@@ -1,0 +1,887 @@
+use crate::queue::{self, Action, Job, Queue, Settings, Status};
+use eframe::egui::{self, Color32, RichText};
+use std::{
+    collections::HashSet,
+    fs,
+    path::{Path, PathBuf},
+    process::Command,
+    time::Duration,
+};
+use url::Url;
+
+const BG: Color32 = Color32::from_rgb(16, 21, 30);
+const SIDE: Color32 = Color32::from_rgb(21, 28, 39);
+const PANEL: Color32 = Color32::from_rgb(26, 35, 49);
+const HOVER: Color32 = Color32::from_rgb(35, 51, 71);
+const LINE: Color32 = Color32::from_rgb(42, 57, 75);
+const TEXT: Color32 = Color32::from_rgb(237, 244, 253);
+const MUTED: Color32 = Color32::from_rgb(166, 184, 204);
+const ACCENT: Color32 = Color32::from_rgb(100, 228, 197);
+const INK: Color32 = Color32::from_rgb(14, 41, 38);
+const RED: Color32 = Color32::from_rgb(255, 173, 174);
+
+#[derive(Clone, Copy, PartialEq)]
+enum Filter {
+    All,
+    Active,
+    Paused,
+    Completed,
+    Failed,
+    Cancelled,
+}
+
+impl Filter {
+    const ALL: [Self; 6] = [
+        Self::All,
+        Self::Active,
+        Self::Paused,
+        Self::Completed,
+        Self::Failed,
+        Self::Cancelled,
+    ];
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::All => "All downloads",
+            Self::Active => "In progress",
+            Self::Paused => "Paused",
+            Self::Completed => "Completed",
+            Self::Failed => "Failed",
+            Self::Cancelled => "Cancelled",
+        }
+    }
+
+    fn contains(self, status: Status) -> bool {
+        match self {
+            Self::All => true,
+            Self::Active => status.busy(),
+            Self::Paused => status == Status::Paused,
+            Self::Completed => status == Status::Completed,
+            Self::Failed => status == Status::Failed,
+            Self::Cancelled => status == Status::Cancelled,
+        }
+    }
+}
+
+enum Dialog {
+    Add {
+        links: String,
+        folder: FolderField,
+    },
+    Settings {
+        folder: FolderField,
+        active: usize,
+        connections: usize,
+    },
+    Cancel(Vec<String>),
+    Message(String),
+    CloseError(String),
+}
+
+struct FolderField {
+    path: String,
+    browsing: Option<(PathBuf, Vec<PathBuf>)>,
+}
+
+impl FolderField {
+    fn new(path: &Path) -> Self {
+        Self {
+            path: path.to_string_lossy().into_owned(),
+            browsing: None,
+        }
+    }
+
+    fn render(&mut self, ui: &mut egui::Ui) {
+        ui.label(RichText::new("Save to").strong());
+        ui.horizontal(|ui| {
+            ui.add(egui::TextEdit::singleline(&mut self.path).desired_width(385.0));
+            if ui.button("Browse…").clicked() {
+                if self.browsing.is_some() {
+                    self.browsing = None;
+                } else {
+                    let path = PathBuf::from(&self.path);
+                    let root = if path.is_dir() { path } else { queue::home() };
+                    self.browsing = Some((root.clone(), child_folders(&root)));
+                }
+            }
+        });
+        if let Some((current, entries)) = &self.browsing {
+            let mut navigate = None;
+            let mut chosen = false;
+            egui::Frame::new().fill(BG).inner_margin(9).show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    if ui
+                        .add_enabled(current.parent().is_some(), egui::Button::new("Up"))
+                        .clicked()
+                    {
+                        navigate = current.parent().map(Path::to_path_buf);
+                    }
+                    ui.add(egui::Label::new(current.display().to_string()).truncate());
+                });
+                egui::ScrollArea::vertical()
+                    .id_salt("folders")
+                    .max_height(120.0)
+                    .show(ui, |ui| {
+                        for path in entries {
+                            let name = path.file_name().unwrap_or_default().to_string_lossy();
+                            if ui.selectable_label(false, name).clicked() {
+                                navigate = Some(path.clone());
+                            }
+                        }
+                    });
+                if ui.button("Use this folder").clicked() {
+                    self.path = current.to_string_lossy().into_owned();
+                    chosen = true;
+                }
+            });
+            if chosen {
+                self.browsing = None;
+            } else if let Some(path) = navigate {
+                self.browsing = Some((path.clone(), child_folders(&path)));
+            }
+        }
+    }
+}
+
+fn child_folders(path: &Path) -> Vec<PathBuf> {
+    let mut folders: Vec<_> = fs::read_dir(path)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| {
+            path.is_dir()
+                && !path
+                    .file_name()
+                    .unwrap_or_default()
+                    .to_string_lossy()
+                    .starts_with('.')
+        })
+        .collect();
+    folders.sort_unstable();
+    folders
+}
+
+pub struct Drift {
+    queue: Result<Queue, String>,
+    filter: Filter,
+    selection: HashSet<String>,
+    dialog: Option<Dialog>,
+    form_error: String,
+    focus_links: bool,
+    closing: bool,
+    ready_to_close: bool,
+}
+
+impl Drift {
+    pub fn new(ctx: &egui::Context) -> Self {
+        let mut visuals = egui::Visuals::dark();
+        visuals.panel_fill = BG;
+        visuals.window_fill = PANEL;
+        visuals.extreme_bg_color = BG;
+        visuals.override_text_color = Some(TEXT);
+        visuals.widgets.inactive.bg_fill = PANEL;
+        visuals.widgets.inactive.weak_bg_fill = PANEL;
+        visuals.widgets.hovered.bg_fill = HOVER;
+        visuals.widgets.hovered.weak_bg_fill = HOVER;
+        visuals.selection.bg_fill = HOVER;
+        ctx.set_visuals(visuals);
+        Self {
+            queue: Queue::open(&queue::data_dir()).map_err(|error| error.to_string()),
+            filter: Filter::All,
+            selection: HashSet::new(),
+            dialog: None,
+            form_error: String::new(),
+            focus_links: false,
+            closing: false,
+            ready_to_close: false,
+        }
+    }
+
+    fn add_dialog(&mut self, settings: &Settings) {
+        self.dialog = Some(Dialog::Add {
+            links: String::new(),
+            folder: FolderField::new(&settings.folder),
+        });
+        self.form_error.clear();
+        self.focus_links = true;
+    }
+
+    fn sidebar(&mut self, ui: &mut egui::Ui, jobs: &[Job], settings: &Settings) {
+        egui::Panel::left("library")
+            .resizable(false)
+            .exact_size(192.0)
+            .frame(egui::Frame::new().fill(SIDE).inner_margin(16))
+            .show(ui, |ui| {
+                ui.add_space(9.0);
+                ui.horizontal(|ui| {
+                    let (rect, _) =
+                        ui.allocate_exact_size(egui::vec2(36.0, 36.0), egui::Sense::hover());
+                    ui.painter().rect_filled(rect, 7, ACCENT);
+                    let p = rect.min;
+                    ui.painter().line(
+                        vec![
+                            p + egui::vec2(18.0, 8.0),
+                            p + egui::vec2(18.0, 21.0),
+                            p + egui::vec2(12.0, 15.0),
+                            p + egui::vec2(18.0, 21.0),
+                            p + egui::vec2(24.0, 15.0),
+                        ],
+                        (2.0, INK),
+                    );
+                    ui.painter().line(
+                        vec![
+                            p + egui::vec2(10.0, 23.0),
+                            p + egui::vec2(10.0, 28.0),
+                            p + egui::vec2(26.0, 28.0),
+                            p + egui::vec2(26.0, 23.0),
+                        ],
+                        (2.0, INK),
+                    );
+                    ui.label(RichText::new("Drift").size(28.0).strong());
+                });
+                ui.add_space(28.0);
+                ui.label(RichText::new("LIBRARY").size(11.0).strong().color(MUTED));
+                ui.add_space(7.0);
+                for filter in Filter::ALL {
+                    let count = jobs
+                        .iter()
+                        .filter(|job| filter.contains(job.status))
+                        .count();
+                    let selected = self.filter == filter;
+                    let title = RichText::new(format!("{}    {count}", filter.label()))
+                        .color(if selected { ACCENT } else { MUTED });
+                    if ui
+                        .add_sized(
+                            [ui.available_width(), 33.0],
+                            egui::Button::selectable(selected, title),
+                        )
+                        .clicked()
+                    {
+                        self.filter = filter;
+                        self.selection.clear();
+                    }
+                }
+                ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
+                    let shortcut = if cfg!(target_os = "macos") {
+                        "⌘L"
+                    } else {
+                        "Ctrl+L"
+                    };
+                    ui.label(
+                        RichText::new(format!("{shortcut}  Add links"))
+                            .size(12.0)
+                            .color(MUTED),
+                    );
+                    ui.add_space(7.0);
+                    if ui
+                        .add_enabled(!self.closing, egui::Button::new("Settings"))
+                        .clicked()
+                    {
+                        self.form_error.clear();
+                        self.dialog = Some(Dialog::Settings {
+                            folder: FolderField::new(&settings.folder),
+                            active: settings.active,
+                            connections: settings.connections,
+                        });
+                    }
+                });
+            });
+    }
+
+    fn main_panel(
+        &mut self,
+        ui: &mut egui::Ui,
+        jobs: &[Job],
+        settings: &Settings,
+        save_error: &str,
+        queue: &Queue,
+    ) {
+        egui::CentralPanel::default()
+            .frame(egui::Frame::new().fill(BG).inner_margin(22))
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.heading(RichText::new(self.filter.label()).size(29.0).strong());
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui
+                            .add_enabled(!self.closing, primary("+ Add download"))
+                            .clicked()
+                        {
+                            self.add_dialog(settings);
+                        }
+                    });
+                });
+                ui.add_space(18.0);
+                let downloading: Vec<_> = jobs
+                    .iter()
+                    .filter(|job| job.status == Status::Downloading)
+                    .collect();
+                let rate = downloading.iter().map(|job| job.rate).sum::<f64>();
+                let completed = jobs
+                    .iter()
+                    .filter(|job| job.status == Status::Completed)
+                    .count();
+                ui.columns(3, |tiles| {
+                    stat(
+                        &mut tiles[0],
+                        "Downloading",
+                        &downloading.len().to_string(),
+                        TEXT,
+                    );
+                    stat(
+                        &mut tiles[1],
+                        "Combined speed",
+                        &format!("{}/s", bytes(rate)),
+                        ACCENT,
+                    );
+                    stat(&mut tiles[2], "Completed", &completed.to_string(), TEXT);
+                });
+                ui.add_space(16.0);
+
+                let visible: Vec<_> = jobs
+                    .iter()
+                    .rev()
+                    .filter(|job| self.filter.contains(job.status))
+                    .collect();
+                egui::Frame::new()
+                    .fill(PANEL)
+                    .stroke(egui::Stroke::new(1.0, LINE))
+                    .corner_radius(6)
+                    .show(ui, |ui| {
+                        let height = (ui.available_height() - 65.0).max(110.0);
+                        let width = ui.available_width();
+                        ui.set_min_size(egui::vec2(width, height));
+                        let columns = [(width - 482.0).max(130.0), 91.0, 113.0, 69.0, 92.0, 68.0];
+                        egui::Frame::new()
+                            .fill(SIDE)
+                            .inner_margin(egui::Margin::symmetric(8, 6))
+                            .show(ui, |ui| {
+                                row(ui, &columns, |ui, index, size| {
+                                    ui.add_sized(
+                                        size,
+                                        egui::Label::new(
+                                            RichText::new(
+                                                [
+                                                    "File",
+                                                    "Status",
+                                                    "Progress",
+                                                    "Size",
+                                                    "Speed",
+                                                    "Time left",
+                                                ][index],
+                                            )
+                                            .color(MUTED)
+                                            .strong(),
+                                        )
+                                        .truncate(),
+                                    );
+                                });
+                            });
+                        if visible.is_empty() {
+                            ui.add_space(((height - 99.0) / 2.0).max(3.0));
+                            ui.vertical_centered(|ui| {
+                                ui.label(
+                                    RichText::new(if jobs.is_empty() {
+                                        "No downloads yet"
+                                    } else {
+                                        "No downloads in this view"
+                                    })
+                                    .size(20.0)
+                                    .strong(),
+                                );
+                                if jobs.is_empty() {
+                                    ui.label(
+                                        RichText::new("Add a direct link to start downloading.")
+                                            .color(MUTED),
+                                    );
+                                }
+                            });
+                        } else {
+                            egui::ScrollArea::vertical()
+                                .auto_shrink([false, false])
+                                .max_height(height - 40.0)
+                                .show(ui, |ui| {
+                                    for job in &visible {
+                                        let selected = self.selection.contains(&job.id);
+                                        let fill = if selected { HOVER } else { PANEL };
+                                        egui::Frame::new()
+                                            .fill(fill)
+                                            .inner_margin(egui::Margin::symmetric(8, 4))
+                                            .show(ui, |ui| {
+                                                row(ui, &columns, |ui, index, size| {
+                                                    if index == 0 {
+                                                        let response = ui.add_sized(
+                                                            size,
+                                                            egui::Button::selectable(
+                                                                selected, &job.name,
+                                                            )
+                                                            .truncate(),
+                                                        );
+                                                        if response.double_clicked()
+                                                            && job.status == Status::Completed
+                                                        {
+                                                            self.open_path(Path::new(&job.path));
+                                                        } else if response.clicked() {
+                                                            if ui.input(|input| {
+                                                                input.modifiers.command
+                                                            }) {
+                                                                if !self.selection.remove(&job.id) {
+                                                                    self.selection
+                                                                        .insert(job.id.clone());
+                                                                }
+                                                            } else {
+                                                                self.selection.clear();
+                                                                self.selection
+                                                                    .insert(job.id.clone());
+                                                            }
+                                                        }
+                                                        response.on_hover_text(&job.name);
+                                                        return;
+                                                    }
+                                                    if index == 2 {
+                                                        if let Some(total) =
+                                                            job.total.filter(|total| *total != 0)
+                                                        {
+                                                            ui.add_sized(
+                                                                size,
+                                                                egui::ProgressBar::new(
+                                                                    (job.received as f64
+                                                                        / total as f64)
+                                                                        .min(1.0)
+                                                                        as f32,
+                                                                )
+                                                                .show_percentage()
+                                                                .fill(ACCENT),
+                                                            );
+                                                        } else {
+                                                            let text = if job.status
+                                                                == Status::Completed
+                                                            {
+                                                                "100%".into()
+                                                            } else {
+                                                                bytes(job.received as f64)
+                                                            };
+                                                            ui.add_sized(
+                                                                size,
+                                                                egui::Label::new(text).truncate(),
+                                                            );
+                                                        }
+                                                        return;
+                                                    }
+                                                    let (value, color) = match index {
+                                                        1 => (
+                                                            job.status.label().to_owned(),
+                                                            status_color(job.status),
+                                                        ),
+                                                        3 => (
+                                                            job.total.map_or_else(
+                                                                || "—".into(),
+                                                                |size| bytes(size as f64),
+                                                            ),
+                                                            MUTED,
+                                                        ),
+                                                        4 if job.rate > 0.0 => {
+                                                            (format!("{}/s", bytes(job.rate)), TEXT)
+                                                        }
+                                                        5 => (eta(job), MUTED),
+                                                        _ => ("—".into(), MUTED),
+                                                    };
+                                                    ui.add_sized(
+                                                        size,
+                                                        egui::Label::new(
+                                                            RichText::new(value)
+                                                                .size(12.0)
+                                                                .color(color),
+                                                        )
+                                                        .truncate(),
+                                                    );
+                                                });
+                                            });
+                                    }
+                                });
+                        }
+                    });
+                ui.add_space(8.0);
+                let selected: Vec<_> = visible
+                    .into_iter()
+                    .filter(|job| self.selection.contains(&job.id))
+                    .collect();
+                let statuses = |status| selected.iter().any(|job| job.status == status);
+                let stable = !self.closing;
+                let ids = || {
+                    selected
+                        .iter()
+                        .map(|job| job.id.clone())
+                        .collect::<Vec<_>>()
+                };
+                ui.horizontal(|ui| {
+                    if ui
+                        .add_enabled(
+                            stable && (statuses(Status::Queued) || statuses(Status::Downloading)),
+                            egui::Button::new("Pause"),
+                        )
+                        .clicked()
+                    {
+                        self.act(queue, &ids(), Action::Pause);
+                    }
+                    if ui
+                        .add_enabled(
+                            stable
+                                && (statuses(Status::Paused)
+                                    || statuses(Status::Failed)
+                                    || statuses(Status::Cancelled)),
+                            egui::Button::new("Resume / Retry"),
+                        )
+                        .clicked()
+                    {
+                        self.act(queue, &ids(), Action::Resume);
+                    }
+                    let cancellable = [
+                        Status::Queued,
+                        Status::Downloading,
+                        Status::Pausing,
+                        Status::Paused,
+                        Status::Failed,
+                    ]
+                    .into_iter()
+                    .any(statuses);
+                    if ui
+                        .add_enabled(stable && cancellable, egui::Button::new("Cancel"))
+                        .clicked()
+                    {
+                        self.dialog = Some(Dialog::Cancel(ids()));
+                    }
+                    if ui
+                        .add_enabled(
+                            stable && selected.len() == 1 && statuses(Status::Completed),
+                            egui::Button::new("Open file"),
+                        )
+                        .clicked()
+                    {
+                        self.open_path(Path::new(&selected[0].path));
+                    }
+                    if ui
+                        .add_enabled(
+                            stable && selected.len() == 1,
+                            egui::Button::new("Open folder"),
+                        )
+                        .clicked()
+                    {
+                        self.open_path(&selected[0].folder);
+                    }
+                    if ui
+                        .add_enabled(
+                            stable && selected.iter().any(|job| !job.status.busy()),
+                            egui::Button::new("Remove"),
+                        )
+                        .clicked()
+                    {
+                        self.act(queue, &ids(), Action::Remove);
+                    }
+                });
+
+                ui.add_space(5.0);
+                let detail = if !save_error.is_empty() {
+                    save_error.to_owned()
+                } else if self.closing {
+                    "Pausing transfers before closing…".into()
+                } else if let [job] = selected.as_slice() {
+                    if job.error.is_empty() {
+                        let host = Url::parse(&job.url)
+                            .ok()
+                            .and_then(|url| url.host_str().map(str::to_owned))
+                            .unwrap_or_default();
+                        let path = if job.path.is_empty() {
+                            job.folder.display().to_string()
+                        } else {
+                            job.path.clone()
+                        };
+                        format!(
+                            "{host}   ·   {} received   ·   {path}",
+                            bytes(job.received as f64)
+                        )
+                    } else {
+                        job.error.clone()
+                    }
+                } else if selected.len() > 1 {
+                    format!("{} downloads selected", selected.len())
+                } else {
+                    format!("Download folder   {}", settings.folder.display())
+                };
+                ui.add(egui::Label::new(RichText::new(&detail).size(12.0).color(MUTED)).truncate())
+                    .on_hover_text(detail);
+            });
+    }
+
+    fn act(&mut self, queue: &Queue, ids: &[String], action: Action) {
+        if let Err(error) = queue.action(ids, action) {
+            self.dialog = Some(Dialog::Message(error.to_string()));
+        }
+    }
+
+    fn open_path(&mut self, path: &Path) {
+        let command = if cfg!(target_os = "windows") {
+            "explorer.exe"
+        } else if cfg!(target_os = "macos") {
+            "open"
+        } else {
+            "xdg-open"
+        };
+        let result = if path.exists() {
+            Command::new(command).arg(path).spawn().map(|_| ())
+        } else {
+            Err(std::io::Error::other(
+                "This file or folder is no longer at its saved location.",
+            ))
+        };
+        if let Err(error) = result {
+            self.dialog = Some(Dialog::Message(error.to_string()));
+        }
+    }
+
+    fn show_dialog(&mut self, ctx: &egui::Context, queue: &Queue) {
+        let Some(mut dialog) = self.dialog.take() else {
+            return;
+        };
+        let mut keep = true;
+        let is_close_error = matches!(dialog, Dialog::CloseError(_));
+        let modal = egui::Modal::new(egui::Id::unique("drift-dialog")).show(ctx, |ui| {
+            ui.set_width(510.0);
+            match &mut dialog {
+                Dialog::Add { links, folder } => {
+                    ui.heading("Download links");
+                    ui.label(
+                        RichText::new("Paste one direct HTTP or HTTPS link per line.").color(MUTED),
+                    );
+                    let entry = ui.add(
+                        egui::TextEdit::multiline(links)
+                            .desired_rows(6)
+                            .desired_width(490.0),
+                    );
+                    if std::mem::take(&mut self.focus_links) {
+                        entry.request_focus();
+                    }
+                    ui.add_space(9.0);
+                    folder.render(ui);
+                    error_text(ui, &self.form_error);
+                    ui.horizontal(|ui| {
+                        if ui.add(primary("Start downloads")).clicked() {
+                            match queue.add(links, Path::new(folder.path.trim())) {
+                                Ok(()) => {
+                                    keep = false;
+                                    self.filter = Filter::All;
+                                    self.selection.clear();
+                                }
+                                Err(error) => self.form_error = error.to_string(),
+                            }
+                        }
+                        if ui.button("Cancel").clicked() {
+                            keep = false;
+                        }
+                    });
+                }
+                Dialog::Settings {
+                    folder,
+                    active,
+                    connections,
+                } => {
+                    ui.heading("Settings");
+                    folder.render(ui);
+                    ui.add_space(9.0);
+                    ui.horizontal(|ui| {
+                        ui.label("Simultaneous downloads");
+                        ui.add(egui::DragValue::new(active).range(1..=5));
+                    });
+                    ui.horizontal(|ui| {
+                        ui.label("Connections per file");
+                        ui.add(egui::DragValue::new(connections).range(1..=8));
+                    });
+                    error_text(ui, &self.form_error);
+                    ui.horizontal(|ui| {
+                        if ui.add(primary("Save settings")).clicked() {
+                            match queue.configure(
+                                Path::new(folder.path.trim()),
+                                *active,
+                                *connections,
+                            ) {
+                                Ok(()) => keep = false,
+                                Err(error) => self.form_error = error.to_string(),
+                            }
+                        }
+                        if ui.button("Cancel").clicked() {
+                            keep = false;
+                        }
+                    });
+                }
+                Dialog::Cancel(ids) => {
+                    ui.heading("Cancel downloads?");
+                    ui.label("Drift will delete partial data for the selected downloads.");
+                    ui.horizontal(|ui| {
+                        if ui.add(primary("Cancel downloads")).clicked() {
+                            self.act(queue, ids, Action::Cancel);
+                            keep = false;
+                        }
+                        if ui.button("Keep downloads").clicked() {
+                            keep = false;
+                        }
+                    });
+                }
+                Dialog::Message(message) => {
+                    ui.heading("Drift");
+                    ui.label(&*message);
+                    if ui.button("OK").clicked() {
+                        keep = false;
+                    }
+                }
+                Dialog::CloseError(message) => {
+                    ui.heading("Could not save the queue");
+                    ui.label(&*message);
+                    ui.horizontal(|ui| {
+                        if ui.button("Retry").clicked() {
+                            keep = false;
+                        }
+                        if ui.button("Close Drift").clicked() {
+                            keep = false;
+                            self.ready_to_close = true;
+                            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                        }
+                    });
+                }
+            }
+        });
+        if keep && (is_close_error || !modal.should_close()) {
+            self.dialog = Some(dialog);
+        }
+    }
+}
+
+impl eframe::App for Drift {
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        let ctx = ui.ctx().clone();
+        let queue = match &self.queue {
+            Ok(queue) => queue.clone(),
+            Err(error) => {
+                egui::CentralPanel::default().show(ui, |ui| {
+                    ui.heading("Could not open Drift");
+                    ui.label(error);
+                });
+                return;
+            }
+        };
+        let (jobs, settings, save_error) = queue.snapshot();
+        if ctx.input(|input| input.viewport().close_requested()) && !self.ready_to_close {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            if !self.closing {
+                self.closing = true;
+                self.dialog = None;
+                queue.begin_close();
+            }
+        }
+        if self.dialog.is_none() {
+            if self.closing && !self.ready_to_close {
+                match queue.finish_close() {
+                    Ok(true) => {
+                        self.ready_to_close = true;
+                        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                    }
+                    Ok(false) => (),
+                    Err(error) => self.dialog = Some(Dialog::CloseError(error.to_string())),
+                }
+            } else if !self.closing
+                && ctx.input_mut(|input| input.consume_key(egui::Modifiers::COMMAND, egui::Key::L))
+            {
+                self.add_dialog(&settings);
+            }
+        }
+        self.sidebar(ui, &jobs, &settings);
+        self.main_panel(ui, &jobs, &settings, &save_error, &queue);
+        self.show_dialog(&ctx, &queue);
+        if self.closing || jobs.iter().any(|job| job.status.busy()) {
+            ctx.request_repaint_after(Duration::from_millis(220));
+        }
+    }
+}
+
+fn row(
+    ui: &mut egui::Ui,
+    columns: &[f32; 6],
+    mut cell: impl FnMut(&mut egui::Ui, usize, egui::Vec2),
+) {
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 4.0;
+        for (index, width) in columns.iter().enumerate() {
+            ui.allocate_ui_with_layout(
+                egui::vec2(*width, 27.0),
+                egui::Layout::left_to_right(egui::Align::Center),
+                |ui| {
+                    cell(ui, index, egui::vec2(*width, 25.0));
+                },
+            );
+        }
+    });
+}
+
+fn primary(text: &str) -> egui::Button<'_> {
+    egui::Button::new(RichText::new(text).color(INK).strong())
+        .fill(ACCENT)
+        .min_size(egui::vec2(127.0, 30.0))
+}
+
+fn stat(ui: &mut egui::Ui, title: &str, value: &str, color: Color32) {
+    let width = ui.available_width();
+    egui::Frame::new()
+        .fill(PANEL)
+        .stroke(egui::Stroke::new(1.0, LINE))
+        .corner_radius(6)
+        .inner_margin(12)
+        .show(ui, |ui| {
+            ui.set_min_width((width - 26.0).max(35.0));
+            ui.label(RichText::new(title).color(MUTED));
+            ui.label(RichText::new(value).size(23.0).color(color).strong());
+        });
+}
+
+fn error_text(ui: &mut egui::Ui, error: &str) {
+    ui.add_space(8.0);
+    if !error.is_empty() {
+        ui.label(RichText::new(error).color(RED));
+    }
+}
+
+fn status_color(status: Status) -> Color32 {
+    match status {
+        Status::Downloading => Color32::from_rgb(141, 187, 255),
+        Status::Completed => ACCENT,
+        Status::Paused => Color32::from_rgb(255, 210, 154),
+        Status::Failed => RED,
+        _ => MUTED,
+    }
+}
+
+fn bytes(mut size: f64) -> String {
+    for (index, unit) in ["B", "KiB", "MiB", "GiB", "TiB"].into_iter().enumerate() {
+        if size < 1024.0 || index == 4 {
+            return if index == 0 {
+                format!("{size:.0} {unit}")
+            } else {
+                format!("{size:.1} {unit}")
+            };
+        }
+        size /= 1024.0;
+    }
+    unreachable!()
+}
+
+fn eta(job: &Job) -> String {
+    let Some(total) = job.total.filter(|_| job.rate > 0.0) else {
+        return "—".into();
+    };
+    let seconds = (total.saturating_sub(job.received) as f64 / job.rate).round() as u64;
+    if seconds >= 3600 {
+        format!("{}h {}m", seconds / 3600, seconds / 60 % 60)
+    } else if seconds >= 60 {
+        format!("{}m {:02}s", seconds / 60, seconds % 60)
+    } else {
+        format!("{seconds}s")
+    }
+}

@@ -1,47 +1,48 @@
 # Drift Download Manager
 
-Drift is a desktop app for downloading files from direct HTTP and HTTPS links. Paste several links at once, choose a download folder, and manage the queue from one window.
+Drift is a Rust desktop app for downloading files from direct HTTP and HTTPS links. Paste several links, choose where to save them, and manage their progress from one window.
 
-![Drift desktop showing active and completed downloads](docs/drift-desktop.png)
+- Run up to five downloads at once and use up to eight connections per file when the server supports validated byte ranges.
+- Pause, resume, cancel, and retry transfers. Drift saves the queue and compatible partial downloads locally.
+- See transfer speed, progress, and time remaining. Filter the queue and open completed files or their folders.
+- Keep existing files. Drift adds a numbered suffix when a filename is already taken.
 
-- **Download in parallel.** Drift can run up to five downloads at once and split a large file across up to eight connections when the server supports validated byte ranges.
-- **Pause, resume, cancel, or retry.** The queue and partial data are saved locally, so compatible downloads can pick up where they left off after Drift closes.
-- **Track transfers.** See the file size, progress, transfer rate, and estimated time remaining. Filter the history and open completed files or their folders.
-- **Keep existing files.** Drift adds a numbered suffix if a filename is already taken.
+## Install on Linux
 
-## Run Drift
+Download `drift_0.2.0_amd64.deb` from the [v0.2.0 release](https://github.com/hassanraza-ai/drift-download-manager/releases/tag/v0.2.0). From the download folder, run:
 
-Drift uses Python 3.10 or later with Tkinter. It has no third-party Python dependencies.
+```sh
+sudo apt install ./drift_0.2.0_amd64.deb
+```
 
-1. Download `drift-0.1.0.pyz` from the [v0.1.0 release](https://github.com/hassanraza-ai/drift-download-manager/releases/tag/v0.1.0).
-2. In a terminal in the folder containing the download, run:
+The package targets 64-bit Intel and AMD systems running Debian 12, Ubuntu 22.04, or newer compatible distributions. It includes the compiled Rust app. APT installs any missing desktop libraries, and Drift needs no Python, Tkinter, or Rust toolchain at runtime.
 
-   ```sh
-   python3 drift-0.1.0.pyz
-   ```
+Open **Drift** from your application menu or run `drift` in a terminal. The app opens existing Drift queues, including compatible partial downloads from v0.1.0.
 
-   On Windows, use `py drift-0.1.0.pyz`. On Linux, install your distribution's Tkinter package if needed (`python3-tk` on Debian or Ubuntu, `python3-tkinter` on Fedora).
-
-To run from a source checkout, use `python3 -m drift` from the repository root. On Windows, use `py -m drift`.
-
-## Download a file
+## Use Drift
 
 1. Select **Add download** or press **Ctrl+L** (**⌘L** on macOS).
 2. Paste one direct file URL per line, choose a folder, and select **Start downloads**.
-3. Select a row to pause, resume, cancel, retry, or open it. **Remove** clears the selected history entries and any partial data. Use your file manager to delete completed files.
+3. Select a filename to pause, resume, cancel, or open its download. Hold **Ctrl** (**⌘** on macOS) to select multiple items. **Remove** clears history entries and any partial data while keeping completed files.
 
-The settings control the default folder and concurrency. If a server ignores ranges, lacks a suitable validator, or changes the file, Drift starts the transfer from the beginning. The destination filesystem needs hard-link support so Drift can publish a finished file atomically. NTFS, APFS, and ext4 support this. Segmented downloads temporarily need space for both the parts and the assembled file.
+The destination filesystem needs hard-link support so Drift can publish finished files atomically. Segmented downloads temporarily need space for both the parts and the assembled file. Servers with limited range support may require starting over when you resume. Signed URLs can be used as direct links, and those URLs are saved in the local queue file.
 
-Drift accepts direct links. This release has no browser extension or integration with signed-in browser sessions. Your queue, including pasted URLs, is stored under your local application data folder. Treat that data as private if you download using signed links.
+## Build from source
 
-## Test
+Requires Rust 1.95 or later and a desktop environment with OpenGL support.
 
 ```sh
-python3 -m unittest discover -s tests -v
+cargo run --locked -j 1
+cargo test --locked -j 1 -- --test-threads=1
 ```
 
-The tests start a local HTTP server to check parallel downloads, resuming, retries, file integrity, queue recovery, and filename collisions.
+To build a DEB on Debian or Ubuntu, install `dpkg-dev` and `python3`. The packaging script uses Python to collect third-party license notices at build time.
+
+```sh
+cargo build --locked --release -j 1
+packaging/build-deb.sh
+```
 
 ## License
 
-[Zero-Clause BSD (0BSD)](LICENSE) allows use, modification, and redistribution for any purpose without attribution.
+[Zero-Clause BSD (0BSD)](LICENSE) allows use, modification, and redistribution for any purpose without attribution. Third-party components retain their licenses.

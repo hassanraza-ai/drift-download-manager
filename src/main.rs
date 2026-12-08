@@ -1,0 +1,38 @@
+#![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
+
+mod queue;
+mod transfer;
+mod ui;
+
+fn main() -> eframe::Result {
+    match std::env::args().nth(1).as_deref() {
+        Some("--version" | "-V") => {
+            println!("Drift {}", env!("CARGO_PKG_VERSION"));
+            return Ok(());
+        }
+        Some("--help" | "-h") => {
+            println!(
+                "Drift {}\n\nUsage: drift [--version | --help]",
+                env!("CARGO_PKG_VERSION")
+            );
+            return Ok(());
+        }
+        _ => {}
+    }
+    let options = eframe::NativeOptions {
+        viewport: eframe::egui::ViewportBuilder::default()
+            .with_inner_size([1100.0, 700.0])
+            .with_min_inner_size([925.0, 560.0])
+            .with_app_id("io.github.hassanraza_ai.Drift"),
+        renderer: eframe::Renderer::Glow,
+        ..Default::default()
+    };
+    eframe::run_native(
+        "Drift · Download Manager",
+        options,
+        Box::new(|cc| Ok(Box::new(ui::Drift::new(&cc.egui_ctx)))),
+    )
+}
+
+#[cfg(test)]
+mod tests;

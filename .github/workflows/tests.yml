@@ -1,22 +1,69 @@
-name: Download tests
+name: Drift build and tests
 
-on: [push, pull_request]
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
-  test:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
-    runs-on: ${{ matrix.os }}
+  linux:
+    name: Linux amd64 package and tests
+    runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - uses: actions/setup-python@v7
+      - name: Install packaging and display tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y dpkg-dev desktop-file-utils libegl1 libgl1 libgl1-mesa-dri libxkbcommon0 xauth xvfb x11-utils
+      - name: Select Rust
+        run: rustup update stable && rustup default stable
+      - run: cargo test --locked --release -j 1 -- --test-threads=1
+      - run: cargo build --locked --release -j 1
+      - run: packaging/build-deb.sh
+      - name: Verify DEB and launch it
+        shell: bash
+        run: |
+          set -euo pipefail
+          package=$(find dist -name '*.deb' -print -quit)
+          dpkg-deb --info "$package"
+          dpkg-deb -x "$package" extracted
+          desktop-file-validate extracted/usr/share/applications/*.desktop
+          extracted/usr/bin/drift --version
+          xvfb-run -a bash -euc '
+            export XDG_DATA_HOME=$(mktemp -d)
+            ./extracted/usr/bin/drift > "$XDG_DATA_HOME/drift.log" 2>&1 &
+            pid=$!
+            trap "kill $pid 2>/dev/null || true" EXIT
+            for ((attempt=0; attempt<40; attempt++)); do
+              kill -0 "$pid" || { cat "$XDG_DATA_HOME/drift.log"; exit 1; }
+              if xwininfo -root -tree | grep -Fq "Drift"; then exit 0; fi
+              sleep 0.25
+            done
+            cat "$XDG_DATA_HOME/drift.log"
+            exit 1
+          '
+      - uses: actions/upload-artifact@v7
         with:
-          python-version: '3.10'
-      - run: python -m unittest discover -s tests -v
+          name: drift-linux-amd64
+          path: dist/*.deb
+          if-no-files-found: error
+
+  test:
+    name: Rust tests (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: rustup update stable
+      - run: cargo +stable test --locked -j 1 -- --test-threads=1

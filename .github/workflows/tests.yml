@@ -51,7 +51,7 @@ jobs:
           )
           length, = struct.unpack("=I", result[:4])
           assert len(result[4:]) == length
-          assert json.loads(result[4:]) == {"ok": True, "version": "0.3.0"}
+          assert json.loads(result[4:]) == {"ok": True, "version": "0.4.0"}
           PY
           xvfb-run -a bash -euc '
             export XDG_DATA_HOME=$(mktemp -d)

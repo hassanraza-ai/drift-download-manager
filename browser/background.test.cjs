@@ -20,12 +20,18 @@ function browserFixture(browser, options = {}) {
   const events = [];
   const current = { ...download, ...options.item };
   let listener;
+  let receiver;
   let searches = 0;
   const api = {
     storage: { local: { get: async () => ({ enabled: options.enabled }) } },
     runtime: {
+      onMessage: { addListener(callback) { receiver = callback; } },
       async sendNativeMessage(name, message) {
         assert.equal(name, host);
+        if (message.action === "video") {
+          assert.equal(message.url, "https://www.youtube.com/watch?v=aqz-KE-bpKQ");
+          return { ok: true };
+        }
         if (message.action === "finish") {
           assert.equal(message.id, "reservation");
           events.push(message.start ? "start" : "discard");
@@ -65,13 +71,29 @@ function browserFixture(browser, options = {}) {
     load("common.js");
   }
   load("background.js");
-  return async () => {
+  const run = async () => {
     await listener({ ...current });
     return events;
   };
+  run.video = (url, sender) => new Promise((resolve) => {
+    if (!receiver({ type: "drift-youtube", url }, sender, resolve)) {
+      resolve(false);
+    }
+  });
+  return run;
 }
 
 for (const browser of ["chrome", "browser"]) {
+  test(`${browser} sends a YouTube video only from a normal top-level YouTube tab`, async () => {
+    const run = browserFixture(browser);
+    const url = "https://www.youtube.com/watch?v=aqz-KE-bpKQ";
+    const page = { url, frameId: 0, tab: { incognito: false } };
+    assert.equal((await run.video(url, page)).ok, true);
+    assert.equal(await run.video(url, { ...page, frameId: 1 }), false);
+    assert.equal(await run.video(url, { ...page, tab: { incognito: true } }), false);
+    assert.equal(await run.video(url, { ...page, url: "https://example.org/" }), false);
+    assert.equal(await run.video(url + "&list=other", page), false);
+  });
   test(`${browser} starts Drift only after the browser copy is cancelled`, async () => {
     assert.deepEqual(await browserFixture(browser)(), ["check", "reserve", "cancel", "start"]);
   });

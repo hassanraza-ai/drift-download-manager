@@ -58,3 +58,17 @@ async function capture(item) {
 }
 
 driftBrowser.downloads.onCreated.addListener((item) => capture(item).catch(() => {}));
+
+driftBrowser.runtime.onMessage.addListener((message, sender, respond) => {
+  if (message?.type !== "drift-youtube" || typeof message.url !== "string" ||
+      sender.frameId !== 0 || sender.tab?.incognito ||
+      !/^https:\/\/(?:www|m)\.youtube\.com\//.test(sender.url ?? "") ||
+      !/^https:\/\/www\.youtube\.com\/watch\?v=[\w-]{11}$/.test(message.url)) {
+    return false;
+  }
+  sendToDrift({ action: "video", url: message.url }).then(
+    (reply) => respond(reply),
+    () => respond({ ok: false, error: "Could not reach Drift. Install the current Linux package." }),
+  );
+  return true;
+});

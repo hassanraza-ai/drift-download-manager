@@ -88,7 +88,7 @@ fn truncate(value: &str, limit: usize) -> &str {
     &value[..value.floor_char_boundary(limit.min(value.len()))]
 }
 
-fn safe_name(value: &str) -> String {
+pub fn safe_name(value: &str) -> String {
     let name: String = value
         .chars()
         .filter(
@@ -213,7 +213,7 @@ fn discard_parts(stage: &Path) -> io::Result<()> {
     remove_if_exists(&stage.join("parts.json"))
 }
 
-fn check(stop: &AtomicBool) -> Result<()> {
+pub fn check(stop: &AtomicBool) -> Result<()> {
     if stop.load(Relaxed) {
         Err(Error::Paused)
     } else {
@@ -524,6 +524,17 @@ fn ranged(
     Ok(staged)
 }
 
+pub fn prepare_stage(stage: &Path) -> Result<()> {
+    let mut directory = fs::DirBuilder::new();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        directory.mode(0o700);
+    }
+    directory.recursive(true).create(stage)?;
+    Ok(())
+}
+
 pub fn download(
     url: &str,
     stage: &Path,
@@ -533,13 +544,7 @@ pub fn download(
     advance: impl Fn(u64) + Sync,
 ) -> Result<PathBuf> {
     check(stop)?;
-    let mut directory = fs::DirBuilder::new();
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::DirBuilderExt;
-        directory.mode(0o700);
-    }
-    directory.recursive(true).create(stage)?;
+    prepare_stage(stage)?;
     let agent: ureq::Agent = ureq::Agent::config_builder()
         .http_status_as_error(false)
         .max_redirects(0)

@@ -36,6 +36,7 @@ enum Request {
     Check { url: String, size: Option<u64> },
     Reserve { url: String },
     Finish { id: String, start: bool },
+    Video { url: String },
 }
 
 #[derive(Debug, Default, Deserialize, Serialize)]
@@ -45,6 +46,8 @@ struct Reply {
     version: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    error: Option<String>,
 }
 
 fn read_frame<T: DeserializeOwned>(mut io: impl Read) -> io::Result<T> {
@@ -147,7 +150,9 @@ fn send_to_desktop(directory: &Path, request: &Request) -> io::Result<Reply> {
     let socket = directory.join("browser.sock");
     match UnixStream::connect(&socket) {
         Ok(stream) => return exchange(stream, request),
-        Err(error) if !matches!(request, Request::Reserve { .. }) => return Err(error),
+        Err(error) if !matches!(request, Request::Reserve { .. } | Request::Video { .. }) => {
+            return Err(error);
+        }
         Err(_) => (),
     }
 
@@ -261,6 +266,18 @@ fn handle_request(
     stream.set_read_timeout(Some(IPC_TIMEOUT))?;
     stream.set_write_timeout(Some(IPC_TIMEOUT))?;
     let reply = match read_frame(&mut stream) {
+        Ok(Request::Video { url }) => {
+            match validate_url(&url).and_then(|url| queue.add_browser_video(url)) {
+                Ok(()) => Reply {
+                    ok: true,
+                    ..Reply::default()
+                },
+                Err(error) => Reply {
+                    error: Some(error.to_string()),
+                    ..Reply::default()
+                },
+            }
+        }
         Ok(Request::Reserve { url }) => {
             let id = validate_url(&url)
                 .and_then(|url| queue.reserve_browser_download(url))
@@ -337,7 +354,7 @@ mod tests {
         let root = std::env::temp_dir().join(Uuid::new_v4().simple().to_string());
         let queue = Queue::open(&root).unwrap();
         let download_folder = root.join("files");
-        queue.configure(&download_folder, 1, 1).unwrap();
+        queue.configure(&download_folder, 1, 1, true).unwrap();
         let bridge = Bridge::start(&root, queue.clone(), || {}).unwrap();
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let url = Url::parse(&format!(

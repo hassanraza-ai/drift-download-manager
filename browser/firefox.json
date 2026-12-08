@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "Drift Download Capture",
-  "version": "0.3.0",
-  "description": "Send eligible browser downloads to the Drift desktop app.",
+  "version": "0.4.0",
+  "description": "Send file and YouTube downloads to the Drift desktop app.",
   "permissions": [
     "downloads",
     "nativeMessaging",
@@ -29,5 +29,21 @@
         ]
       }
     }
-  }
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://www.youtube.com/*",
+        "https://m.youtube.com/*"
+      ],
+      "js": [
+        "common.js",
+        "youtube.js"
+      ],
+      "css": [
+        "youtube.css"
+      ],
+      "run_at": "document_idle"
+    }
+  ]
 }

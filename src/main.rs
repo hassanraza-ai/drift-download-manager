@@ -2,9 +2,11 @@
 
 #[cfg(target_os = "linux")]
 mod browser;
+mod clipboard;
 mod queue;
 mod transfer;
 mod ui;
+mod video;
 
 fn main() -> eframe::Result {
     match std::env::args().nth(1).as_deref() {

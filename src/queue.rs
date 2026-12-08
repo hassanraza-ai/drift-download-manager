@@ -54,6 +54,12 @@ pub struct Settings {
     pub folder: PathBuf,
     pub active: usize,
     pub connections: usize,
+    #[serde(default = "clipboard_default")]
+    pub watch_clipboard: bool,
+}
+
+fn clipboard_default() -> bool {
+    true
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -167,6 +173,7 @@ impl Queue {
                     folder: home().join("Downloads"),
                     active: 2,
                     connections: 4,
+                    watch_clipboard: clipboard_default(),
                 },
                 jobs: Vec::new(),
             },
@@ -248,7 +255,13 @@ impl Queue {
         (jobs, inner.state.settings.clone(), inner.save_error.clone())
     }
 
-    pub fn configure(&self, folder: &Path, active: usize, connections: usize) -> io::Result<()> {
+    pub fn configure(
+        &self,
+        folder: &Path,
+        active: usize,
+        connections: usize,
+        watch_clipboard: bool,
+    ) -> io::Result<()> {
         if !(1..=5).contains(&active) || !(1..=8).contains(&connections) {
             return Err(io::Error::other(
                 "Choose 1–5 simultaneous downloads and 1–8 connections.",
@@ -261,6 +274,7 @@ impl Queue {
             folder,
             active,
             connections,
+            watch_clipboard,
         };
         if let Err(error) = inner.save() {
             inner.state.settings = previous;
@@ -275,7 +289,7 @@ impl Queue {
         let urls: Vec<_> = text
             .lines()
             .filter(|line| !line.trim().is_empty())
-            .map(transfer::validate_url)
+            .map(|link| transfer::validate_url(link).and_then(crate::video::normalize))
             .collect::<Result<_, _>>()?;
         if urls.is_empty() {
             return Err(Error::Message("Enter at least one URL.".into()));
@@ -298,7 +312,11 @@ impl Queue {
         let first = inner.state.jobs.len();
         inner.state.jobs.extend(urls.into_iter().map(|url| Job {
             id: Uuid::new_v4().simple().to_string(),
-            name: transfer::filename(&url, None),
+            name: if crate::video::youtube_host(&url) {
+                "YouTube video".into()
+            } else {
+                transfer::filename(&url, None)
+            },
             url: url.to_string(),
             folder: folder.clone(),
             status,
@@ -326,6 +344,16 @@ impl Queue {
         let folder = self.0.lock().unwrap().state.settings.folder.clone();
         self.add_jobs(vec![url], &folder, Status::Paused)
             .map(|mut ids| ids.remove(0))
+    }
+
+    #[cfg(target_os = "linux")]
+    pub fn add_browser_video(&self, url: Url) -> Result<(), Error> {
+        let url = crate::video::youtube_url(&url)
+            .ok_or_else(|| Error::Message("Expected a single YouTube video URL.".into()))?;
+        crate::video::tool()?;
+        let folder = self.0.lock().unwrap().state.settings.folder.clone();
+        self.add_jobs(vec![url], &folder, Status::Queued)?;
+        Ok(())
     }
 
     pub fn action(&self, ids: &[String], action: Action) -> io::Result<()> {
@@ -442,7 +470,7 @@ impl Queue {
     }
 
     fn run(&self, job: Job, connections: usize, stop: Arc<AtomicBool>) {
-        let report = |source: &Source, received| {
+        let report = |name: &str, size, received| {
             let mut inner = self.0.lock().unwrap();
             if let Some(current) = inner
                 .state
@@ -450,8 +478,8 @@ impl Queue {
                 .iter_mut()
                 .find(|current| current.id == job.id)
             {
-                current.name.clone_from(&source.name);
-                current.total = source.size;
+                current.name = name.to_owned();
+                current.total = size;
                 current.received = received;
                 current.rate = 0.0;
             }
@@ -491,7 +519,20 @@ impl Queue {
             }
         };
         let stage = job.stage();
-        let result = transfer::download(&job.url, &stage, connections, &stop, report, advance);
+        let result = transfer::validate_url(&job.url).and_then(|url| {
+            if let Some(url) = crate::video::youtube_url(&url) {
+                crate::video::download(&url, &stage, &stop, report, advance)
+            } else {
+                transfer::download(
+                    &job.url,
+                    &stage,
+                    connections,
+                    &stop,
+                    |source: &Source, bytes| report(&source.name, source.size, bytes),
+                    advance,
+                )
+            }
+        });
         let mut inner = self.0.lock().unwrap();
         let mut clean = false;
         if let Some(current) = inner

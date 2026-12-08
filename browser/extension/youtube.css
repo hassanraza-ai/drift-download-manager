@@ -1,0 +1,39 @@
+#drift-youtube-download {
+  position: absolute;
+  top: 14px;
+  right: 14px;
+  z-index: 65;
+  display: flex;
+  align-items: flex-end;
+  flex-direction: column;
+  gap: 6px;
+  max-width: min(360px, 80%);
+  font: 600 13px/1.35 system-ui, sans-serif;
+  text-align: right;
+}
+#drift-youtube-download button {
+  padding: 8px 12px;
+  border: 1px solid #385f57;
+  border-radius: 7px;
+  color: #102b27;
+  background: #64e4c5;
+  box-shadow: 0 2px 8px rgb(0 0 0 / 40%);
+  font: inherit;
+  cursor: pointer;
+}
+#drift-youtube-download button:hover {
+  background: #a0f0dd;
+}
+#drift-youtube-download button:disabled {
+  cursor: wait;
+  opacity: .8;
+}
+#drift-youtube-download [role="status"]:not(:empty) {
+  padding: 7px 9px;
+  border-radius: 5px;
+  background: #182432;
+  color: #edf4fd;
+}
+#movie_player.ytp-fullscreen #drift-youtube-download {
+  top: 58px;
+}

@@ -72,6 +72,7 @@ enum Dialog {
         folder: FolderField,
         active: usize,
         connections: usize,
+        watch_clipboard: bool,
     },
     Cancel(Vec<String>),
     Message(String),
@@ -165,6 +166,7 @@ fn child_folders(path: &Path) -> Vec<PathBuf> {
 pub struct Drift {
     #[cfg(target_os = "linux")]
     browser: Option<crate::browser::Bridge>,
+    clipboard: crate::clipboard::Clipboard,
     queue: Result<Queue, String>,
     filter: Filter,
     selection: HashSet<String>,
@@ -190,6 +192,13 @@ impl Drift {
         ctx.set_visuals(visuals);
         let directory = queue::data_dir();
         let queue = Queue::open(&directory).map_err(|error| error.to_string());
+        let watch_clipboard = queue
+            .as_ref()
+            .is_ok_and(|queue| queue.snapshot().1.watch_clipboard);
+        let clipboard_ctx = ctx.clone();
+        let clipboard = crate::clipboard::Clipboard::start(watch_clipboard, move || {
+            clipboard_ctx.request_repaint()
+        });
         #[cfg(target_os = "linux")]
         let browser = queue.as_ref().ok().and_then(|queue| {
             let ctx = ctx.clone();
@@ -206,6 +215,7 @@ impl Drift {
         Self {
             #[cfg(target_os = "linux")]
             browser,
+            clipboard,
             queue,
             filter: Filter::All,
             selection: HashSet::new(),
@@ -217,9 +227,9 @@ impl Drift {
         }
     }
 
-    fn add_dialog(&mut self, settings: &Settings) {
+    fn add_dialog(&mut self, settings: &Settings, links: String) {
         self.dialog = Some(Dialog::Add {
-            links: String::new(),
+            links,
             folder: FolderField::new(&settings.folder),
         });
         self.form_error.clear();
@@ -302,6 +312,7 @@ impl Drift {
                             folder: FolderField::new(&settings.folder),
                             active: settings.active,
                             connections: settings.connections,
+                            watch_clipboard: settings.watch_clipboard,
                         });
                     }
                 });
@@ -326,10 +337,30 @@ impl Drift {
                             .add_enabled(!self.closing, primary("+ Add download"))
                             .clicked()
                         {
-                            self.add_dialog(settings);
+                            self.add_dialog(settings, String::new());
                         }
                     });
                 });
+                if !self.closing
+                    && self.dialog.is_none()
+                    && let Some(links) = self.clipboard.links()
+                {
+                    ui.horizontal(|ui| {
+                        let caption = if links.lines().count() == 1 {
+                            "Link copied to clipboard".into()
+                        } else {
+                            format!("{} links copied to clipboard", links.lines().count())
+                        };
+                        ui.label(RichText::new(caption).color(ACCENT));
+                        if ui.button("Review links").clicked() {
+                            self.clipboard.dismiss();
+                            self.add_dialog(settings, links);
+                        }
+                        if ui.button("Dismiss").clicked() {
+                            self.clipboard.dismiss();
+                        }
+                    });
+                }
                 ui.add_space(18.0);
                 let downloading: Vec<_> = jobs
                     .iter()
@@ -670,7 +701,8 @@ impl Drift {
                 Dialog::Add { links, folder } => {
                     ui.heading("Download links");
                     ui.label(
-                        RichText::new("Paste one direct HTTP or HTTPS link per line.").color(MUTED),
+                        RichText::new("Paste one file or YouTube video link per line.")
+                            .color(MUTED),
                     );
                     let entry = ui.add(
                         egui::TextEdit::multiline(links)
@@ -680,6 +712,10 @@ impl Drift {
                     if std::mem::take(&mut self.focus_links) {
                         entry.request_focus();
                     }
+                    if ui.button("Paste from clipboard").clicked() {
+                        entry.request_focus();
+                        ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaste);
+                    }
                     ui.add_space(9.0);
                     folder.render(ui);
                     error_text(ui, &self.form_error);
@@ -688,6 +724,7 @@ impl Drift {
                             match queue.add(links, Path::new(folder.path.trim())) {
                                 Ok(()) => {
                                     keep = false;
+                                    self.clipboard.dismiss();
                                     self.filter = Filter::All;
                                     self.selection.clear();
                                 }
@@ -703,6 +740,7 @@ impl Drift {
                     folder,
                     active,
                     connections,
+                    watch_clipboard,
                 } => {
                     ui.heading("Settings");
                     folder.render(ui);
@@ -715,6 +753,7 @@ impl Drift {
                         ui.label("Connections per file");
                         ui.add(egui::DragValue::new(connections).range(1..=8));
                     });
+                    ui.checkbox(watch_clipboard, "Detect links on the clipboard");
                     error_text(ui, &self.form_error);
                     ui.horizontal(|ui| {
                         if ui.add(primary("Save settings")).clicked() {
@@ -722,8 +761,12 @@ impl Drift {
                                 Path::new(folder.path.trim()),
                                 *active,
                                 *connections,
+                                *watch_clipboard,
                             ) {
-                                Ok(()) => keep = false,
+                                Ok(()) => {
+                                    self.clipboard.set_enabled(*watch_clipboard);
+                                    keep = false;
+                                }
                                 Err(error) => self.form_error = error.to_string(),
                             }
                         }
@@ -808,10 +851,27 @@ impl eframe::App for Drift {
                     Ok(false) => (),
                     Err(error) => self.dialog = Some(Dialog::CloseError(error.to_string())),
                 }
-            } else if !self.closing
-                && ctx.input_mut(|input| input.consume_key(egui::Modifiers::COMMAND, egui::Key::L))
-            {
-                self.add_dialog(&settings);
+            } else if !self.closing {
+                let paste = ctx.input_mut(|input| {
+                    let index = input
+                        .events
+                        .iter()
+                        .position(|event| matches!(event, egui::Event::Paste(_)))?;
+                    match input.events.remove(index) {
+                        egui::Event::Paste(text) => Some(text),
+                        _ => None,
+                    }
+                });
+                if let Some(text) = paste
+                    && let Some(links) = crate::clipboard::links_in(&text)
+                {
+                    self.clipboard.dismiss();
+                    self.add_dialog(&settings, links);
+                } else if ctx
+                    .input_mut(|input| input.consume_key(egui::Modifiers::COMMAND, egui::Key::L))
+                {
+                    self.add_dialog(&settings, String::new());
+                }
             }
         }
         self.sidebar(ui, &jobs, &settings);

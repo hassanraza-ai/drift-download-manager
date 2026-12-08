@@ -236,7 +236,7 @@ fn setup() -> (Scratch, Queue, PathBuf) {
     let tmp = Scratch::new();
     let folder = tmp.0.join("Downloads");
     let queue = Queue::open(&tmp.0.join("state")).unwrap();
-    queue.configure(&folder, 1, 4).unwrap();
+    queue.configure(&folder, 1, 4, true).unwrap();
     (tmp, queue, folder)
 }
 
@@ -289,7 +289,7 @@ fn pause_reopen_and_resume_with_fewer_connections() {
     drop(queue);
     let queue = Queue::open(&tmp.0.join("state")).unwrap();
     assert_eq!(queue.snapshot().0[0].status, Status::Paused);
-    queue.configure(&folder, 1, 1).unwrap();
+    queue.configure(&folder, 1, 1, true).unwrap();
     server.requests.lock().unwrap().clear();
     queue.action(&[id], Action::Resume).unwrap();
     verify(&wait(&queue, 0, Status::Completed), &payload());

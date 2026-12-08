@@ -14,6 +14,8 @@ root="$stage/pkg"
 doc="$root/usr/share/doc/drift"
 
 install -Dm755 "$binary" "$root/usr/bin/drift"
+install -Dm755 packaging/native-host "$root/usr/lib/drift/native-host"
+python3 browser/package.py hosts "$root"
 install -Dm644 "packaging/$icon.desktop" "$root/usr/share/applications/$icon.desktop"
 install -Dm644 "packaging/$icon.svg" "$root/usr/share/icons/hicolor/scalable/apps/$icon.svg"
 install -Dm644 LICENSE "$doc/copyright"

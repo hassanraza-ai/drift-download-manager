@@ -281,6 +281,9 @@ impl Queue {
         }
         let folder = create_folder(folder)?;
         let mut inner = self.0.lock().unwrap();
+        if inner.closing {
+            return Err(Error::Message("Drift is closing.".into()));
+        }
         let first = inner.state.jobs.len();
         inner.state.jobs.extend(urls.into_iter().map(|url| Job {
             id: Uuid::new_v4().simple().to_string(),
@@ -301,6 +304,12 @@ impl Queue {
         drop(inner);
         self.dispatch();
         Ok(())
+    }
+
+    #[cfg(target_os = "linux")]
+    pub fn add_browser(&self, url: &str) -> Result<(), Error> {
+        let folder = self.0.lock().unwrap().state.settings.folder.clone();
+        self.add(url, &folder)
     }
 
     pub fn action(&self, ids: &[String], action: Action) -> io::Result<()> {

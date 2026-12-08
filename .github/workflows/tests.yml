@@ -25,7 +25,9 @@ jobs:
         run: rustup update stable && rustup default stable
       - run: cargo test --locked --release -j 1 -- --test-threads=1
       - run: cargo build --locked --release -j 1
+      - run: node --test browser/background.test.cjs
       - run: packaging/build-deb.sh
+      - run: python3 browser/package.py extensions dist
       - name: Verify DEB and launch it
         shell: bash
         run: |
@@ -36,6 +38,21 @@ jobs:
           desktop-file-validate extracted/usr/share/applications/*.desktop
           sudo apt-get install -y "$PWD/$package"
           env PATH=/empty /usr/bin/drift --version
+          test -x /usr/lib/drift/native-host
+          test -f /etc/opt/chrome/native-messaging-hosts/io.github.hassanraza_ai.drift.json
+          test -f /usr/lib/mozilla/native-messaging-hosts/io.github.hassanraza_ai.drift.json
+          python3 - <<'PY'
+          import json
+          import struct
+          import subprocess
+          request = b'{"action":"ping"}'
+          result = subprocess.check_output(
+              ["/usr/lib/drift/native-host"], input=struct.pack("=I", len(request)) + request
+          )
+          length, = struct.unpack("=I", result[:4])
+          assert len(result[4:]) == length
+          assert json.loads(result[4:]) == {"ok": True, "version": "0.3.0"}
+          PY
           xvfb-run -a bash -euc '
             export XDG_DATA_HOME=$(mktemp -d)
             env PATH=/empty LIBGL_ALWAYS_SOFTWARE=1 /usr/bin/drift > "$XDG_DATA_HOME/drift.log" 2>&1 &
@@ -51,8 +68,11 @@ jobs:
           '
       - uses: actions/upload-artifact@v7
         with:
-          name: drift-linux-amd64
-          path: dist/*.deb
+          name: drift-release-assets
+          path: |
+            dist/*.deb
+            dist/drift-chrome.zip
+            dist/drift-firefox.xpi
           if-no-files-found: error
 
   test:

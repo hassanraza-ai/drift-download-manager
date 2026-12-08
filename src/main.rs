@@ -1,11 +1,20 @@
 #![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
 
+#[cfg(target_os = "linux")]
+mod browser;
 mod queue;
 mod transfer;
 mod ui;
 
 fn main() -> eframe::Result {
     match std::env::args().nth(1).as_deref() {
+        #[cfg(target_os = "linux")]
+        Some("--native-messaging") => {
+            if let Err(error) = browser::run_host() {
+                eprintln!("Drift browser integration: {error}");
+            }
+            return Ok(());
+        }
         Some("--version" | "-V") => {
             println!("Drift {}", env!("CARGO_PKG_VERSION"));
             return Ok(());

@@ -163,6 +163,8 @@ fn child_folders(path: &Path) -> Vec<PathBuf> {
 }
 
 pub struct Drift {
+    #[cfg(target_os = "linux")]
+    browser: Option<crate::browser::Bridge>,
     queue: Result<Queue, String>,
     filter: Filter,
     selection: HashSet<String>,
@@ -186,8 +188,25 @@ impl Drift {
         visuals.widgets.hovered.weak_bg_fill = HOVER;
         visuals.selection.bg_fill = HOVER;
         ctx.set_visuals(visuals);
+        let directory = queue::data_dir();
+        let queue = Queue::open(&directory).map_err(|error| error.to_string());
+        #[cfg(target_os = "linux")]
+        let browser = queue.as_ref().ok().and_then(|queue| {
+            let ctx = ctx.clone();
+            match crate::browser::Bridge::start(&directory, queue.clone(), move || {
+                ctx.request_repaint()
+            }) {
+                Ok(bridge) => Some(bridge),
+                Err(error) => {
+                    eprintln!("Drift browser integration: {error}");
+                    None
+                }
+            }
+        });
         Self {
-            queue: Queue::open(&queue::data_dir()).map_err(|error| error.to_string()),
+            #[cfg(target_os = "linux")]
+            browser,
+            queue,
             filter: Filter::All,
             selection: HashSet::new(),
             dialog: None,
@@ -775,6 +794,8 @@ impl eframe::App for Drift {
                 self.closing = true;
                 self.dialog = None;
                 queue.begin_close();
+                #[cfg(target_os = "linux")]
+                self.browser.take();
             }
         }
         if self.dialog.is_none() {

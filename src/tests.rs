@@ -124,6 +124,7 @@ fn respond(
     state: &Mutex<Source>,
     requests: &Requests,
 ) -> std::io::Result<()> {
+    stream.set_nonblocking(false)?;
     stream.set_read_timeout(Some(Duration::from_secs(3)))?;
     stream.set_write_timeout(Some(Duration::from_secs(3)))?;
     let mut reader = BufReader::new(&stream);

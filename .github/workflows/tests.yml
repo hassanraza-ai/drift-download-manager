@@ -34,10 +34,11 @@ jobs:
           dpkg-deb --info "$package"
           dpkg-deb -x "$package" extracted
           desktop-file-validate extracted/usr/share/applications/*.desktop
-          extracted/usr/bin/drift --version
+          sudo apt-get install -y "$PWD/$package"
+          env PATH=/empty /usr/bin/drift --version
           xvfb-run -a bash -euc '
             export XDG_DATA_HOME=$(mktemp -d)
-            ./extracted/usr/bin/drift > "$XDG_DATA_HOME/drift.log" 2>&1 &
+            env PATH=/empty LIBGL_ALWAYS_SOFTWARE=1 /usr/bin/drift > "$XDG_DATA_HOME/drift.log" 2>&1 &
             pid=$!
             trap "kill $pid 2>/dev/null || true" EXIT
             for ((attempt=0; attempt<40; attempt++)); do

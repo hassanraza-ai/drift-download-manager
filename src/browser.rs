@@ -1,11 +1,12 @@
 //! Linux native messaging host and same-user queue endpoint.
 
 use crate::{
-    queue::{self, Queue},
+    queue::{self, Action, Queue},
     transfer::validate_url,
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::{
+    collections::HashSet,
     fs::{self, File, OpenOptions},
     io::{self, Read, Write},
     os::unix::{
@@ -28,29 +29,22 @@ const IPC_TIMEOUT: Duration = Duration::from_secs(2);
 const START_TIMEOUT: Duration = Duration::from_secs(6);
 const POLL_INTERVAL: Duration = Duration::from_millis(50);
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(tag = "action", rename_all = "snake_case")]
 enum Request {
     Ping,
     Check { url: String, size: Option<u64> },
-    Capture { url: String },
+    Reserve { url: String },
+    Finish { id: String, start: bool },
 }
 
-#[derive(Deserialize, Serialize)]
-struct Capture {
-    url: String,
-}
-
-#[derive(Serialize)]
+#[derive(Debug, Default, Deserialize, Serialize)]
 struct Reply {
     ok: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
-    version: Option<&'static str>,
-}
-
-#[derive(Debug, Deserialize, Serialize)]
-struct Accepted {
-    ok: bool,
+    version: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    id: Option<String>,
 }
 
 fn read_frame<T: DeserializeOwned>(mut io: impl Read) -> io::Result<T> {
@@ -85,22 +79,15 @@ pub fn run_host() -> io::Result<()> {
     let reply = match read_frame(io::stdin().lock()) {
         Ok(Request::Ping) => Reply {
             ok: true,
-            version: Some(env!("CARGO_PKG_VERSION")),
+            version: Some(env!("CARGO_PKG_VERSION").into()),
+            ..Reply::default()
         },
         Ok(Request::Check { url, size }) => Reply {
             ok: validate_url(&url).is_ok_and(|url| can_download(&url, size)),
-            version: None,
+            ..Reply::default()
         },
-        Ok(Request::Capture { url }) => Reply {
-            ok: validate_url(&url).is_ok_and(|url| {
-                send_to_desktop(&queue::data_dir(), &url).is_ok_and(|answer| answer.ok)
-            }),
-            version: None,
-        },
-        Err(_) => Reply {
-            ok: false,
-            version: None,
-        },
+        Ok(request) => send_to_desktop(&queue::data_dir(), &request).unwrap_or_default(),
+        Err(_) => Reply::default(),
     };
     write_frame(io::stdout().lock(), &reply)
 }
@@ -156,13 +143,12 @@ fn lock_file(path: PathBuf) -> io::Result<File> {
         .open(path)
 }
 
-fn send_to_desktop(directory: &Path, url: &Url) -> io::Result<Accepted> {
-    let request = Capture {
-        url: url.to_string(),
-    };
+fn send_to_desktop(directory: &Path, request: &Request) -> io::Result<Reply> {
     let socket = directory.join("browser.sock");
-    if let Ok(stream) = UnixStream::connect(&socket) {
-        return exchange(stream, &request);
+    match UnixStream::connect(&socket) {
+        Ok(stream) => return exchange(stream, request),
+        Err(error) if !matches!(request, Request::Reserve { .. }) => return Err(error),
+        Err(_) => (),
     }
 
     // Several browser downloads can arrive while the desktop is starting.
@@ -175,7 +161,7 @@ fn send_to_desktop(directory: &Path, url: &Url) -> io::Result<Accepted> {
     let mut launched = false;
     loop {
         if let Ok(stream) = UnixStream::connect(&socket) {
-            return exchange(stream, &request);
+            return exchange(stream, request);
         }
         if Instant::now() >= deadline {
             return Err(io::Error::new(
@@ -200,7 +186,7 @@ fn send_to_desktop(directory: &Path, url: &Url) -> io::Result<Accepted> {
     }
 }
 
-fn exchange(mut stream: UnixStream, request: &Capture) -> io::Result<Accepted> {
+fn exchange(mut stream: UnixStream, request: &Request) -> io::Result<Reply> {
     stream.set_read_timeout(Some(IPC_TIMEOUT))?;
     stream.set_write_timeout(Some(IPC_TIMEOUT))?;
     write_frame(&mut stream, request)?;
@@ -232,10 +218,11 @@ impl Bridge {
         let worker = thread::Builder::new()
             .name("drift-browser".into())
             .spawn(move || {
+                let mut reservations = HashSet::new();
                 while !stopped.load(Relaxed) {
                     match listener.accept() {
                         Ok((stream, _)) => {
-                            if handle_capture(stream, &queue).unwrap_or(false) {
+                            if handle_request(stream, &queue, &mut reservations).unwrap_or(false) {
                                 repaint();
                             }
                         }
@@ -266,15 +253,46 @@ impl Drop for Bridge {
     }
 }
 
-fn handle_capture(mut stream: UnixStream, queue: &Queue) -> io::Result<bool> {
+fn handle_request(
+    mut stream: UnixStream,
+    queue: &Queue,
+    reservations: &mut HashSet<String>,
+) -> io::Result<bool> {
     stream.set_read_timeout(Some(IPC_TIMEOUT))?;
     stream.set_write_timeout(Some(IPC_TIMEOUT))?;
-    let accepted: io::Result<Capture> = read_frame(&mut stream);
-    let ok = accepted.is_ok_and(|message| {
-        validate_url(&message.url).is_ok_and(|url| queue.add_browser(url.as_str()).is_ok())
-    });
-    write_frame(&mut stream, &Accepted { ok })?;
-    Ok(ok)
+    let reply = match read_frame(&mut stream) {
+        Ok(Request::Reserve { url }) => {
+            let id = validate_url(&url)
+                .and_then(|url| queue.reserve_browser_download(url))
+                .ok();
+            if let Some(id) = &id {
+                reservations.insert(id.clone());
+            }
+            Reply {
+                ok: id.is_some(),
+                id,
+                ..Reply::default()
+            }
+        }
+        Ok(Request::Finish { id, start }) if reservations.contains(&id) => {
+            let action = if start {
+                Action::Resume
+            } else {
+                Action::Remove
+            };
+            let ok = queue.action(std::slice::from_ref(&id), action).is_ok();
+            if ok {
+                reservations.remove(&id);
+            }
+            Reply {
+                ok,
+                ..Reply::default()
+            }
+        }
+        _ => Reply::default(),
+    };
+    write_frame(&mut stream, &reply)?;
+    Ok(reply.ok)
 }
 
 #[cfg(test)]
@@ -342,13 +360,37 @@ mod tests {
                 )
                 .unwrap();
         });
-        assert!(send_to_desktop(&root, &url).unwrap().ok);
+        let reserve = Request::Reserve {
+            url: url.to_string(),
+        };
+        let reply = send_to_desktop(&root, &reserve).unwrap();
+        assert!(reply.ok);
+        let id = reply.id.unwrap();
         let saved: serde_json::Value =
             crate::transfer::read_json(&root.join("queue.json")).unwrap();
         assert_eq!(saved["jobs"][0]["url"], url.as_str());
         assert_eq!(
             saved["jobs"][0]["folder"],
             download_folder.to_str().unwrap()
+        );
+        assert_eq!(saved["jobs"][0]["status"], "Paused");
+        let unwanted = send_to_desktop(&root, &reserve).unwrap().id.unwrap();
+        assert!(
+            send_to_desktop(
+                &root,
+                &Request::Finish {
+                    id: unwanted,
+                    start: false
+                }
+            )
+            .unwrap()
+            .ok
+        );
+        assert_eq!(queue.snapshot().0.len(), 1);
+        assert!(
+            send_to_desktop(&root, &Request::Finish { id, start: true })
+                .unwrap()
+                .ok
         );
         server.join().unwrap();
         let deadline = Instant::now() + IPC_TIMEOUT;
@@ -360,7 +402,7 @@ mod tests {
             b"hello"
         );
         queue.begin_close();
-        assert!(!send_to_desktop(&root, &url).unwrap().ok);
+        assert!(!send_to_desktop(&root, &reserve).unwrap().ok);
         drop(bridge);
         assert!(queue.finish_close().unwrap());
         drop(queue);
@@ -370,15 +412,22 @@ mod tests {
     #[test]
     fn native_messages_are_length_prefixed_and_bounded() {
         let mut buffer = Vec::new();
-        write_frame(&mut buffer, &Accepted { ok: true }).unwrap();
-        let message: Accepted = read_frame(Cursor::new(&buffer)).unwrap();
+        write_frame(
+            &mut buffer,
+            &Reply {
+                ok: true,
+                ..Reply::default()
+            },
+        )
+        .unwrap();
+        let message: Reply = read_frame(Cursor::new(&buffer)).unwrap();
         assert!(message.ok);
         assert_eq!(
-            read_frame::<Accepted>(&buffer[..5]).unwrap_err().kind(),
+            read_frame::<Reply>(&buffer[..5]).unwrap_err().kind(),
             io::ErrorKind::UnexpectedEof
         );
         assert_eq!(
-            read_frame::<Accepted>(&(MAX_MESSAGE as u32 + 1).to_ne_bytes()[..])
+            read_frame::<Reply>(&(MAX_MESSAGE as u32 + 1).to_ne_bytes()[..])
                 .unwrap_err()
                 .kind(),
             io::ErrorKind::InvalidData,

@@ -12,6 +12,7 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
+use url::Url;
 use uuid::Uuid;
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -279,6 +280,16 @@ impl Queue {
         if urls.is_empty() {
             return Err(Error::Message("Enter at least one URL.".into()));
         }
+        self.add_jobs(urls, folder, Status::Queued)?;
+        Ok(())
+    }
+
+    fn add_jobs(
+        &self,
+        urls: Vec<Url>,
+        folder: &Path,
+        status: Status,
+    ) -> Result<Vec<String>, Error> {
         let folder = create_folder(folder)?;
         let mut inner = self.0.lock().unwrap();
         if inner.closing {
@@ -290,7 +301,7 @@ impl Queue {
             name: transfer::filename(&url, None),
             url: url.to_string(),
             folder: folder.clone(),
-            status: Status::Queued,
+            status,
             received: 0,
             total: None,
             path: String::new(),
@@ -301,15 +312,20 @@ impl Queue {
             inner.state.jobs.truncate(first);
             return Err(error.into());
         }
+        let ids = inner.state.jobs[first..]
+            .iter()
+            .map(|job| job.id.clone())
+            .collect();
         drop(inner);
         self.dispatch();
-        Ok(())
+        Ok(ids)
     }
 
     #[cfg(target_os = "linux")]
-    pub fn add_browser(&self, url: &str) -> Result<(), Error> {
+    pub fn reserve_browser_download(&self, url: Url) -> Result<String, Error> {
         let folder = self.0.lock().unwrap().state.settings.folder.clone();
-        self.add(url, &folder)
+        self.add_jobs(vec![url], &folder, Status::Paused)
+            .map(|mut ids| ids.remove(0))
     }
 
     pub fn action(&self, ids: &[String], action: Action) -> io::Result<()> {

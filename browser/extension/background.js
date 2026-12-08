@@ -32,35 +32,28 @@ async function capture(item) {
     return;
   }
 
-  let paused = false;
-  let queued = false;
+  const size = Number.isSafeInteger(item.totalBytes) && item.totalBytes > 0 ? item.totalBytes : null;
+  const check = await sendToDrift({ action: "check", url, size });
+  if (check?.ok !== true) {
+    return;
+  }
+  const [current] = await driftBrowser.downloads.search({ id: item.id });
+  if (downloadUrl(current) !== url || current.paused) {
+    return;
+  }
+  const reservation = await sendToDrift({ action: "reserve", url });
+  if (reservation?.ok !== true || typeof reservation.id !== "string") {
+    return;
+  }
+  let start = false;
   try {
-    const size = Number.isSafeInteger(item.totalBytes) && item.totalBytes > 0 ? item.totalBytes : null;
-    const check = await sendToDrift({ action: "check", url, size });
-    if (check?.ok !== true) {
-      return;
-    }
-
-    const [current] = await driftBrowser.downloads.search({ id: item.id });
-    if (downloadUrl(current) !== url || current.paused) {
-      return;
-    }
-    await driftBrowser.downloads.pause(item.id);
-    paused = true;
-
-    const [held] = await driftBrowser.downloads.search({ id: item.id });
-    if (downloadUrl(held) !== url || !held.paused) {
-      return;
-    }
-    const result = await sendToDrift({ action: "capture", url });
-    queued = result?.ok === true;
-    if (queued) {
+    const [latest] = await driftBrowser.downloads.search({ id: item.id });
+    if (downloadUrl(latest) === url && !latest.paused) {
       await driftBrowser.downloads.cancel(item.id);
+      start = true;
     }
   } finally {
-    if (paused && !queued) {
-      await driftBrowser.downloads.resume(item.id).catch(() => {});
-    }
+    await sendToDrift({ action: "finish", id: reservation.id, start });
   }
 }
 

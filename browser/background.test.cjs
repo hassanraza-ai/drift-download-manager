@@ -26,13 +26,18 @@ function browserFixture(browser, options = {}) {
     runtime: {
       async sendNativeMessage(name, message) {
         assert.equal(name, host);
-        assert.equal(message.url, current.url);
-        events.push(message.action);
+        if (message.action === "finish") {
+          assert.equal(message.id, "reservation");
+          events.push(message.start ? "start" : "discard");
+        } else {
+          assert.equal(message.url, current.url);
+          events.push(message.action);
+        }
         const result = options[message.action];
         if (result instanceof Error) {
           throw result;
         }
-        return { ok: result ?? true };
+        return { ok: result ?? true, id: message.action === "reserve" ? "reservation" : undefined };
       },
     },
     downloads: {
@@ -40,15 +45,7 @@ function browserFixture(browser, options = {}) {
       async search(query) {
         assert.equal(query.id, current.id);
         searches += 1;
-        return [{ ...current, ...(searches === 1 ? options.updated : {}) }];
-      },
-      async pause(id) {
-        assert.equal(id, current.id);
-        events.push("pause");
-        if (options.pauseFails) {
-          throw Error("Download finished");
-        }
-        current.paused = true;
+        return [{ ...current, ...(searches === 1 ? options.updated : options.afterReservation) }];
       },
       async cancel(id) {
         assert.equal(id, current.id);
@@ -56,11 +53,6 @@ function browserFixture(browser, options = {}) {
         if (options.cancelFails) {
           throw Error("Browser could not cancel");
         }
-      },
-      async resume(id) {
-        assert.equal(id, current.id);
-        events.push("resume");
-        current.paused = false;
       },
     },
   };
@@ -80,27 +72,30 @@ function browserFixture(browser, options = {}) {
 }
 
 for (const browser of ["chrome", "browser"]) {
-  test(`${browser} cancels only after Drift accepts the download`, async () => {
-    assert.deepEqual(await browserFixture(browser)(), ["check", "pause", "capture", "cancel"]);
+  test(`${browser} starts Drift only after the browser copy is cancelled`, async () => {
+    assert.deepEqual(await browserFixture(browser)(), ["check", "reserve", "cancel", "start"]);
   });
 
-  test(`${browser} resumes if Drift is unavailable after pausing`, async () => {
+  test(`${browser} leaves the browser copy alone if Drift is unavailable`, async () => {
     assert.deepEqual(
-      await browserFixture(browser, { capture: Error("Host disconnected") })(),
-      ["check", "pause", "capture", "resume"],
+      await browserFixture(browser, { reserve: Error("Host disconnected") })(),
+      ["check", "reserve"],
     );
   });
 
   test(`${browser} preserves rejected and already completed downloads`, async () => {
     assert.deepEqual(await browserFixture(browser, { check: false })(), ["check"]);
     assert.deepEqual(await browserFixture(browser, { updated: { state: "complete" } })(), ["check"]);
-    assert.deepEqual(await browserFixture(browser, { pauseFails: true })(), ["check", "pause"]);
+    assert.deepEqual(
+      await browserFixture(browser, { afterReservation: { state: "complete" } })(),
+      ["check", "reserve", "discard"],
+    );
   });
 
-  test(`${browser} keeps the original paused if cancellation fails after acceptance`, async () => {
+  test(`${browser} discards the reservation if cancellation fails`, async () => {
     assert.deepEqual(
       await browserFixture(browser, { cancelFails: true })(),
-      ["check", "pause", "capture", "cancel"],
+      ["check", "reserve", "cancel", "discard"],
     );
   });
 

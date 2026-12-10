@@ -45,7 +45,7 @@ pub fn batch(mut args: impl Iterator<Item = String>) -> Result<(), String> {
 
     let mut output = io::stdout().lock();
     for url in urls {
-        writeln!(output, "{url}").map_err(|error| error.to_string())?;
+        writeln!(output, "{}", url.trim()).map_err(|error| error.to_string())?;
     }
     output.flush().map_err(|error| error.to_string())
 }

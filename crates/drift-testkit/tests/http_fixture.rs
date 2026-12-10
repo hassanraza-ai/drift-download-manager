@@ -395,6 +395,34 @@ fn chunked_full_response_omits_content_length() {
 }
 
 #[test]
+fn chunked_range_preserves_coordinates_with_short_and_long_bodies() {
+    let fixture = Fixture::spawn_scripted(
+        FixtureConfig::new(25),
+        [
+            fault(1, Fault::ChunkedRange { body_length: 3 }),
+            fault(2, Fault::ChunkedRange { body_length: 7 }),
+        ],
+    )
+    .unwrap();
+    let get_range = "GET /file.bin HTTP/1.1\r\nRange: bytes=3-7\r\n";
+    for length in [3, 7] {
+        let response = request(&fixture, get_range);
+        assert_eq!(response.status, 206);
+        assert_eq!(response.header("Content-Range"), Some("bytes 3-7/25"));
+        assert_eq!(response.header("Content-Length"), None);
+        assert_eq!(response.header("Transfer-Encoding"), Some("chunked"));
+        let expected = [
+            format!("{length:x}\r\n").as_bytes(),
+            &payload(3, length),
+            b"\r\n0\r\n\r\n",
+        ]
+        .concat();
+        assert_eq!(response.body, expected);
+    }
+    assert_eq!(request(&fixture, get_range).body, payload(3, 5));
+}
+
+#[test]
 fn script_rejects_ambiguous_request_numbers_and_invalid_headers() {
     for script in [
         vec![fault(1, Fault::Unauthorized), fault(1, Fault::ChunkedFull)],

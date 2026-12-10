@@ -74,6 +74,9 @@ pub enum Fault {
     IgnoreRange { omit_etag: bool },
     /// Ignore the Range and send the full object with chunked framing on GET.
     ChunkedFull,
+    /// Keep the original Content-Range but send the specified number of bytes
+    /// with clean chunked framing.
+    ChunkedRange { body_length: u64 },
     /// Replace Content-Range on a 206 while still serving the requested bytes.
     ContentRange(&'static str),
     /// Change or omit the representation validator for this response alone.
@@ -315,9 +318,9 @@ fn respond(request: Request<Incoming>, state: &State) -> Response<PayloadBody> {
     let mut status = StatusCode::OK;
     let mut span = 0..state.size;
     let mut content_range = None;
-    let chunked = !head && matches!(fault, Some(Fault::ChunkedFull));
+    let chunked_full = !head && matches!(fault, Some(Fault::ChunkedFull));
     if !head
-        && !chunked
+        && !chunked_full
         && !matches!(fault, Some(Fault::IgnoreRange { .. }))
         && if_range_matches(request.headers(), if_range, etag)
     {
@@ -339,6 +342,16 @@ fn respond(request: Request<Incoming>, state: &State) -> Response<PayloadBody> {
             }
             None => {}
         }
+    }
+    let mut chunked = chunked_full;
+    if status == StatusCode::PARTIAL_CONTENT
+        && let Some(Fault::ChunkedRange { body_length }) = fault
+    {
+        let Some(end) = span.start.checked_add(*body_length) else {
+            return empty_response(StatusCode::INTERNAL_SERVER_ERROR);
+        };
+        span.end = end;
+        chunked = true;
     }
     let mut length = span.end - span.start;
     let encoded =

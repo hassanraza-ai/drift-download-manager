@@ -10,8 +10,11 @@ repository = "https://github.com/hassanraza-ai/drift-download-manager"
 [workspace]
 members = [
     "crates/drift-core",
+    "crates/drift-http",
     "crates/drift-ipc",
+    "crates/drift-payload",
     "crates/drift-platform",
+    "crates/drift-store",
     "crates/drift-testkit",
 ]
 resolver = "3"

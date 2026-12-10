@@ -1,7 +1,7 @@
 use drift_core::{ByteRange, RangeSupport};
 use drift_http::{HttpError, HttpSource, RangeResponse};
 use drift_testkit::{Fault, Fixture, FixtureConfig, ScriptedFault};
-use std::num::NonZeroUsize;
+use std::{num::NonZeroUsize, time::Duration};
 use tokio_util::sync::CancellationToken;
 use url::Url;
 
@@ -122,4 +122,73 @@ async fn stops_at_the_probe_redirect_limit() {
         Err(HttpError::TooManyRedirects)
     ));
     assert_eq!(fixture.requests().len(), 11);
+}
+
+#[tokio::test]
+async fn a_chunked_range_must_have_exactly_the_validated_byte_count() {
+    let client = HttpSource::new().unwrap();
+    let cancel = CancellationToken::new();
+    let range = ByteRange::new(1, 6).unwrap();
+    for body_length in [4, 6] {
+        let fixture = fixture([(2, Fault::ChunkedRange { body_length })]);
+        let source = client.probe(&url(&fixture), &cancel).await.unwrap();
+        let response = client.fetch_range(&source, range, &cancel).await.unwrap();
+        let RangeResponse::Stream(mut stream) = response else {
+            panic!("expected a stream, got {response:?}");
+        };
+        let mut received = 0;
+        let error = loop {
+            match stream.next_chunk().await {
+                Ok(Some(chunk)) => received += chunk.len() as u64,
+                Ok(None) => panic!("stream unexpectedly reported a complete range"),
+                Err(error) => break error,
+            }
+        };
+        assert!(received <= range.byte_count());
+        if body_length == 4 {
+            assert_eq!(received, 4);
+            assert!(matches!(
+                error,
+                HttpError::ShortBody {
+                    expected: 5,
+                    received: 4
+                }
+            ));
+        } else {
+            assert!(matches!(error, HttpError::LongBody { expected: 5 }));
+        }
+        assert!(matches!(
+            stream.next_chunk().await,
+            Err(HttpError::StreamFailed)
+        ));
+    }
+}
+
+#[tokio::test]
+async fn cancellation_interrupts_a_pending_range_body_read() {
+    let fixture = fixture([(2, Fault::DelayBody(Duration::from_secs(10)))]);
+    let client = HttpSource::new().unwrap();
+    let cancel = CancellationToken::new();
+    let source = client.probe(&url(&fixture), &cancel).await.unwrap();
+    let range = ByteRange::new(1, 6).unwrap();
+    let response = tokio::time::timeout(
+        Duration::from_secs(5),
+        client.fetch_range(&source, range, &cancel),
+    )
+    .await
+    .expect("range headers should arrive without waiting for the body")
+    .unwrap();
+    let RangeResponse::Stream(mut stream) = response else {
+        panic!("expected a stream, got {response:?}");
+    };
+    let cancel_after_poll = async {
+        tokio::task::yield_now().await;
+        cancel.cancel();
+    };
+    let (result, ()) = tokio::join!(stream.next_chunk(), cancel_after_poll);
+    assert!(matches!(result, Err(HttpError::Cancelled)));
+    assert!(matches!(
+        stream.next_chunk().await,
+        Err(HttpError::StreamFailed)
+    ));
 }

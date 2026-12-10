@@ -273,6 +273,28 @@ fn redirect_parallel_download_and_collision() {
 }
 
 #[test]
+fn parallel_download_matches_shared_http_fixture() {
+    let (_tmp, queue, folder) = setup();
+    let size = 5 * 1024 * 1024 + 13;
+    let server = drift_testkit::Fixture::spawn(drift_testkit::FixtureConfig::new(size)).unwrap();
+    queue.add(&server.url(), &folder).unwrap();
+    verify(
+        &wait(&queue, 0, Status::Completed),
+        &drift_testkit::payload(0, size as usize),
+    );
+
+    let requests = server.requests();
+    assert_eq!(requests[0].range.as_deref(), Some("bytes=0-0"));
+    assert_eq!(
+        requests
+            .iter()
+            .filter(|request| request.if_range.as_deref() == Some("\"drift-testkit-v1\""))
+            .count(),
+        2
+    );
+}
+
+#[test]
 fn pause_reopen_and_resume_with_fewer_connections() {
     let (tmp, queue, folder) = setup();
     let server = Server::new(Mode::Ranges, Duration::from_millis(13));

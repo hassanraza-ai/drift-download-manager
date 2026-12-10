@@ -8,7 +8,12 @@ license = "0BSD"
 repository = "https://github.com/hassanraza-ai/drift-download-manager"
 
 [workspace]
-members = ["crates/drift-core", "crates/drift-ipc", "crates/drift-platform"]
+members = [
+    "crates/drift-core",
+    "crates/drift-ipc",
+    "crates/drift-platform",
+    "crates/drift-testkit",
+]
 resolver = "3"
 
 [dependencies]
@@ -22,6 +27,9 @@ serde_json = "1"
 ureq = { version = "3.4.1", default-features = false, features = ["rustls", "platform-verifier"] }
 url = "2"
 uuid = { version = "1", features = ["v4"] }
+
+[dev-dependencies]
+drift-testkit = { path = "crates/drift-testkit" }
 
 [profile.release]
 strip = "debuginfo"

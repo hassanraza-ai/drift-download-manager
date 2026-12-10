@@ -8,10 +8,11 @@ license = "0BSD"
 repository = "https://github.com/hassanraza-ai/drift-download-manager"
 
 [workspace]
-members = ["crates/drift-platform"]
+members = ["crates/drift-core", "crates/drift-platform"]
 resolver = "3"
 
 [dependencies]
+drift-core = { path = "crates/drift-core" }
 drift-platform = { path = "crates/drift-platform" }
 eframe = { version = "0.37", default-features = false, features = ["clipboard", "default_fonts", "glow", "wayland", "x11"] }
 httpdate = "1"

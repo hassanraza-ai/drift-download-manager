@@ -286,13 +286,9 @@ fn request(
 }
 
 fn bounds(headers: &HeaderMap) -> Option<(u64, u64, u64)> {
-    let (unit, value) = header_text(headers, "content-range")?.split_once(' ')?;
-    if !unit.eq_ignore_ascii_case("bytes") {
-        return None;
-    }
-    let (interval, total) = value.split_once('/')?;
-    let (start, end) = interval.split_once('-')?;
-    Some((start.parse().ok()?, end.parse().ok()?, total.parse().ok()?))
+    let bounds = drift_core::ContentRange::parse(header_text(headers, "content-range")?).ok()?;
+    let range = bounds.range();
+    Some((range.start(), range.end_inclusive(), bounds.total()?))
 }
 
 fn length(headers: &HeaderMap) -> Option<u64> {

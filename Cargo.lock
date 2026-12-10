@@ -489,6 +489,7 @@ checksum = "d8b14ccef22fc6f5a8f4d7d768562a182c04ce9a3b3157b91390b52ddfdf1a76"
 name = "drift"
 version = "0.4.0"
 dependencies = [
+ "drift-core",
  "drift-platform",
  "eframe",
  "httpdate",
@@ -500,6 +501,13 @@ dependencies = [
  "ureq",
  "url",
  "uuid",
+]
+
+[[package]]
+name = "drift-core"
+version = "0.4.0"
+dependencies = [
+ "url",
 ]
 
 [[package]]

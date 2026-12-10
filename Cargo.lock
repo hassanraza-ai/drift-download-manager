@@ -489,7 +489,7 @@ checksum = "d8b14ccef22fc6f5a8f4d7d768562a182c04ce9a3b3157b91390b52ddfdf1a76"
 name = "drift"
 version = "0.4.0"
 dependencies = [
- "arboard",
+ "drift-platform",
  "eframe",
  "httpdate",
  "libc",
@@ -500,6 +500,13 @@ dependencies = [
  "ureq",
  "url",
  "uuid",
+]
+
+[[package]]
+name = "drift-platform"
+version = "0.4.0"
+dependencies = [
+ "arboard",
 ]
 
 [[package]]

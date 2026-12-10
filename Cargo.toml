@@ -7,8 +7,12 @@ description = "Desktop download manager for direct HTTP and HTTPS links"
 license = "0BSD"
 repository = "https://github.com/hassanraza-ai/drift-download-manager"
 
+[workspace]
+members = ["crates/drift-platform"]
+resolver = "3"
+
 [dependencies]
-arboard = { version = "3.7", default-features = false, features = ["wayland-data-control"] }
+drift-platform = { path = "crates/drift-platform" }
 eframe = { version = "0.37", default-features = false, features = ["clipboard", "default_fonts", "glow", "wayland", "x11"] }
 httpdate = "1"
 percent-encoding = "2"

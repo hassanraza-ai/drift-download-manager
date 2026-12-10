@@ -1,5 +1,7 @@
 # Drift Download Manager
 
+<img src="packaging/io.github.hassanraza_ai.Drift.svg" width="72" alt="Drift Download Manager application icon">
+
 Drift is a Rust desktop app for downloading files from direct HTTP and HTTPS links and individual YouTube video addresses. Paste several links, choose where to save them, and manage their progress from one window.
 
 - Run up to five downloads at once and use up to eight connections per file when the server supports validated byte ranges.
@@ -69,3 +71,7 @@ node --test browser/background.test.cjs
 ## License
 
 [Zero-Clause BSD (0BSD)](LICENSE) allows use, modification, and redistribution for any purpose without attribution. Third-party components retain their licenses.
+
+## Project status
+
+See the [workflow and Kanban snapshot](docs/project-board.md) for work available on main, in review, and suggested next.

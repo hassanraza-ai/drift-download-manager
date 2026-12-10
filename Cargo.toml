@@ -8,7 +8,7 @@ license = "0BSD"
 repository = "https://github.com/hassanraza-ai/drift-download-manager"
 
 [workspace]
-members = ["crates/drift-core", "crates/drift-platform"]
+members = ["crates/drift-core", "crates/drift-ipc", "crates/drift-platform"]
 resolver = "3"
 
 [dependencies]
@@ -28,6 +28,9 @@ strip = "debuginfo"
 
 [target.'cfg(windows)'.dependencies]
 same-file = "1"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+drift-ipc = { path = "crates/drift-ipc" }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

@@ -490,6 +490,7 @@ name = "drift"
 version = "0.4.0"
 dependencies = [
  "drift-core",
+ "drift-ipc",
  "drift-platform",
  "eframe",
  "httpdate",
@@ -508,6 +509,14 @@ name = "drift-core"
 version = "0.4.0"
 dependencies = [
  "url",
+]
+
+[[package]]
+name = "drift-ipc"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

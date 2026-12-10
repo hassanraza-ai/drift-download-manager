@@ -7,6 +7,7 @@ license = "0BSD"
 publish = false
 
 [dependencies]
+flate2 = "1"
 hyper = { version = "1", features = ["http1", "server"] }
 hyper-util = { version = "0.1", features = ["http1", "server-graceful", "tokio"] }
 tokio = { version = "1", features = ["macros", "net", "rt", "sync", "time"] }

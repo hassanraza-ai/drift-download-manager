@@ -553,6 +553,7 @@ checksum = "d8b14ccef22fc6f5a8f4d7d768562a182c04ce9a3b3157b91390b52ddfdf1a76"
 name = "drift"
 version = "0.4.0"
 dependencies = [
+ "drift-batch",
  "drift-core",
  "drift-ipc",
  "drift-platform",
@@ -568,6 +569,10 @@ dependencies = [
  "url",
  "uuid",
 ]
+
+[[package]]
+name = "drift-batch"
+version = "0.1.0"
 
 [[package]]
 name = "drift-core"
@@ -627,6 +632,7 @@ dependencies = [
 name = "drift-testkit"
 version = "0.1.0"
 dependencies = [
+ "flate2",
  "hyper",
  "hyper-util",
  "tokio",

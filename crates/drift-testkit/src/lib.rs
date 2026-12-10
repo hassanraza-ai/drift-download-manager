@@ -1,20 +1,23 @@
 //! Deterministic loopback fixtures for Drift's transfer integration tests.
 
+use flate2::{Compression, write::GzEncoder};
 use hyper::{
     Request, Response, StatusCode,
     body::{Body, Bytes, Frame, Incoming, SizeHint},
     header::{
-        ACCEPT_RANGES, ALLOW, CONTENT_LENGTH, CONTENT_RANGE, CONTENT_TYPE, ETAG, HeaderMap,
-        HeaderName, HeaderValue, IF_RANGE, RANGE,
+        ACCEPT_RANGES, ALLOW, CONTENT_ENCODING, CONTENT_LENGTH, CONTENT_RANGE, CONTENT_TYPE, ETAG,
+        HeaderMap, HeaderName, HeaderValue, IF_RANGE, LOCATION, RANGE, RETRY_AFTER,
+        WWW_AUTHENTICATE,
     },
     server::conn::http1,
     service::service_fn,
 };
 use hyper_util::{rt::TokioIo, server::graceful::GracefulShutdown};
 use std::{
+    collections::HashMap,
     convert::Infallible,
     future::Future,
-    io,
+    io::{self, Write},
     net::{SocketAddr, TcpListener},
     num::NonZeroUsize,
     ops::Range,
@@ -28,6 +31,7 @@ use tokio::{runtime::Builder, sync::oneshot, task::JoinSet, time::Sleep};
 
 const PATH: &str = "/file.bin";
 const CHUNK_SIZE: u64 = 64 * 1024;
+const MAX_ENCODED_RANGE: u64 = 8 * 1024 * 1024;
 
 /// Configuration for one deterministic object at `/file.bin`.
 #[derive(Clone, Debug)]
@@ -57,6 +61,36 @@ pub struct Disconnect {
     pub after_bytes: u64,
 }
 
+/// One scripted response adjustment, addressed by the fixture's request log.
+#[derive(Clone, Debug)]
+pub struct ScriptedFault {
+    pub request_number: NonZeroUsize,
+    pub action: Fault,
+}
+
+#[derive(Clone, Debug)]
+pub enum Fault {
+    /// Serve the full object even if a range was requested.
+    IgnoreRange { omit_etag: bool },
+    /// Ignore the Range and send the full object with chunked framing on GET.
+    ChunkedFull,
+    /// Replace Content-Range on a 206 while still serving the requested bytes.
+    ContentRange(&'static str),
+    /// Change or omit the representation validator for this response alone.
+    ReplaceEtag(Option<&'static str>),
+    /// Return a 302 redirect to a relative or absolute location.
+    Redirect { location: String },
+    /// Return a 401 with a Basic challenge for the fixture realm.
+    Unauthorized,
+    /// Return a 429 with Retry-After set to whole seconds.
+    TooManyRequests { retry_after_secs: u64 },
+    /// Send headers normally and wait before emitting the first body bytes.
+    DelayBody(Duration),
+    /// Gzip the real bytes of a 206 but retain uncompressed range coordinates.
+    /// Ranges over 8 MiB receive 500 to keep fixture memory bounded.
+    EncodeRangeGzip,
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct RequestRecord {
     pub number: usize,
@@ -77,8 +111,18 @@ pub struct Fixture {
 
 impl Fixture {
     pub fn spawn(config: FixtureConfig) -> io::Result<Self> {
+        Self::spawn_scripted(config, std::iter::empty())
+    }
+
+    /// Apply at most one adjustment per one-based request number (including
+    /// HEAD). The separately configured disconnect also occupies its number.
+    pub fn spawn_scripted(
+        config: FixtureConfig,
+        script: impl IntoIterator<Item = ScriptedFault>,
+    ) -> io::Result<Self> {
         let etag = parse_etag(&config.etag)
             .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "invalid fixture ETag"))?;
+        let faults = prepare_script(script, config.disconnect)?;
         let listener = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))?;
         let address = listener.local_addr()?;
         listener.set_nonblocking(true)?;
@@ -87,6 +131,7 @@ impl Fixture {
             size: config.size,
             etag,
             disconnect: config.disconnect,
+            faults,
             requests: Mutex::new(Vec::new()),
         });
         let (stop, stopped) = oneshot::channel();
@@ -154,7 +199,40 @@ struct State {
     size: u64,
     etag: HeaderValue,
     disconnect: Option<Disconnect>,
+    faults: HashMap<usize, Fault>,
     requests: Mutex<Vec<RequestRecord>>,
+}
+
+fn prepare_script(
+    script: impl IntoIterator<Item = ScriptedFault>,
+    disconnect: Option<Disconnect>,
+) -> io::Result<HashMap<usize, Fault>> {
+    let mut faults = HashMap::new();
+    for fault in script {
+        let header_is_valid = match &fault.action {
+            Fault::ContentRange(value) => HeaderValue::from_str(value).is_ok(),
+            Fault::ReplaceEtag(Some(value)) => parse_etag(value).is_some(),
+            Fault::Redirect { location } => HeaderValue::from_str(location).is_ok(),
+            _ => true,
+        };
+        if !header_is_valid {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "invalid fixture response header",
+            ));
+        }
+        if disconnect.is_some_and(|item| item.request_number == fault.request_number)
+            || faults
+                .insert(fault.request_number.get(), fault.action)
+                .is_some()
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "multiple fixture faults for one request",
+            ));
+        }
+    }
+    Ok(faults)
 }
 
 async fn serve(
@@ -219,11 +297,30 @@ fn respond(request: Request<Incoming>, state: &State) -> Response<PayloadBody> {
             .insert(ALLOW, HeaderValue::from_static("GET, HEAD"));
         return response;
     }
+    let fault = state.faults.get(&number);
+    if let Some(response) = fault.and_then(status_fault) {
+        return response;
+    }
+
+    let replacement;
+    let etag = match fault {
+        Some(Fault::IgnoreRange { omit_etag: true }) => None,
+        Some(Fault::ReplaceEtag(tag)) => {
+            replacement = tag.and_then(parse_etag);
+            replacement.as_ref()
+        }
+        _ => Some(&state.etag),
+    };
 
     let mut status = StatusCode::OK;
     let mut span = 0..state.size;
     let mut content_range = None;
-    if !head && if_range_matches(request.headers(), if_range, &state.etag) {
+    let chunked = !head && matches!(fault, Some(Fault::ChunkedFull));
+    if !head
+        && !chunked
+        && !matches!(fault, Some(Fault::IgnoreRange { .. }))
+        && if_range_matches(request.headers(), if_range, etag)
+    {
         match range.and_then(|value| parse_range(value, state.size)) {
             Some(Ok(part)) => {
                 status = StatusCode::PARTIAL_CONTENT;
@@ -243,12 +340,26 @@ fn respond(request: Request<Incoming>, state: &State) -> Response<PayloadBody> {
             None => {}
         }
     }
-    let length = span.end - span.start;
+    let mut length = span.end - span.start;
+    let encoded =
+        status == StatusCode::PARTIAL_CONTENT && matches!(fault, Some(Fault::EncodeRangeGzip));
     let mut body = if head {
         PayloadBody::new(0..0)
+    } else if encoded {
+        match encode_range(span) {
+            Ok(body) => {
+                length = body.end;
+                body
+            }
+            Err(_) => return empty_response(StatusCode::INTERNAL_SERVER_ERROR),
+        }
     } else {
         PayloadBody::new(span)
     };
+    if let Some(Fault::DelayBody(delay)) = fault {
+        body.timer = Some(Box::pin(tokio::time::sleep(*delay)));
+    }
+    body.chunked = chunked;
     if !head
         && let Some(disconnect) = state.disconnect
         && disconnect.request_number.get() == number
@@ -262,16 +373,67 @@ fn respond(request: Request<Incoming>, state: &State) -> Response<PayloadBody> {
     *response.status_mut() = status;
     let headers = response.headers_mut();
     headers.insert(ACCEPT_RANGES, HeaderValue::from_static("bytes"));
-    headers.insert(ETAG, state.etag.clone());
+    if let Some(etag) = etag {
+        headers.insert(ETAG, etag.clone());
+    }
     headers.insert(
         CONTENT_TYPE,
         HeaderValue::from_static("application/octet-stream"),
     );
-    headers.insert(CONTENT_LENGTH, length.into());
+    if !chunked {
+        headers.insert(CONTENT_LENGTH, length.into());
+    }
+    if encoded {
+        headers.insert(CONTENT_ENCODING, HeaderValue::from_static("gzip"));
+    }
+    let content_range = match fault {
+        Some(Fault::ContentRange(value)) if status == StatusCode::PARTIAL_CONTENT => Some(*value),
+        _ => content_range.as_deref(),
+    };
     if let Some(value) = content_range {
-        headers.insert(CONTENT_RANGE, HeaderValue::from_str(&value).unwrap());
+        headers.insert(CONTENT_RANGE, HeaderValue::from_str(value).unwrap());
     }
     response
+}
+
+fn status_fault(fault: &Fault) -> Option<Response<PayloadBody>> {
+    let (status, name, value) = match fault {
+        Fault::Redirect { location } => (
+            StatusCode::FOUND,
+            LOCATION,
+            HeaderValue::from_str(location).unwrap(),
+        ),
+        Fault::Unauthorized => (
+            StatusCode::UNAUTHORIZED,
+            WWW_AUTHENTICATE,
+            HeaderValue::from_static("Basic realm=\"drift-testkit\""),
+        ),
+        Fault::TooManyRequests { retry_after_secs } => (
+            StatusCode::TOO_MANY_REQUESTS,
+            RETRY_AFTER,
+            (*retry_after_secs).into(),
+        ),
+        _ => return None,
+    };
+    let mut response = empty_response(status);
+    response.headers_mut().insert(name, value);
+    Some(response)
+}
+
+fn encode_range(span: Range<u64>) -> io::Result<PayloadBody> {
+    let count = span.end - span.start;
+    if count > MAX_ENCODED_RANGE {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "fixture gzip range exceeds its size limit",
+        ));
+    }
+    let mut encoder = GzEncoder::new(Vec::new(), Compression::fast());
+    encoder.write_all(&payload(span.start, count as usize))?;
+    let encoded = Bytes::from(encoder.finish()?);
+    let mut body = PayloadBody::new(0..encoded.len() as u64);
+    body.encoded = Some(encoded);
+    Ok(body)
 }
 
 fn empty_response(status: StatusCode) -> Response<PayloadBody> {
@@ -305,11 +467,17 @@ fn parse_etag(value: &str) -> Option<HeaderValue> {
     None
 }
 
-fn if_range_matches(headers: &HeaderMap, if_range: Option<&str>, etag: &HeaderValue) -> bool {
+fn if_range_matches(
+    headers: &HeaderMap,
+    if_range: Option<&str>,
+    etag: Option<&HeaderValue>,
+) -> bool {
     if !headers.contains_key(IF_RANGE) {
         return true;
     }
-    if_range.is_some_and(|value| !value.starts_with("W/") && value.as_bytes() == etag.as_bytes())
+    if_range.zip(etag).is_some_and(|(value, etag)| {
+        !value.starts_with("W/") && value.as_bytes() == etag.as_bytes()
+    })
 }
 
 /// None means malformed or unsupported; Err means syntactically valid but unsatisfied.
@@ -374,7 +542,9 @@ struct PayloadBody {
     cursor: u64,
     end: u64,
     disconnect: bool,
-    flush: Option<Pin<Box<Sleep>>>,
+    chunked: bool,
+    encoded: Option<Bytes>,
+    timer: Option<Pin<Box<Sleep>>>,
 }
 
 impl PayloadBody {
@@ -383,7 +553,9 @@ impl PayloadBody {
             cursor: span.start,
             end: span.end,
             disconnect: false,
-            flush: None,
+            chunked: false,
+            encoded: None,
+            timer: None,
         }
     }
 }
@@ -397,16 +569,27 @@ impl Body for PayloadBody {
         cx: &mut Context<'_>,
     ) -> Poll<Option<Result<Frame<Self::Data>, Self::Error>>> {
         if self.cursor < self.end {
+            if let Some(timer) = self.timer.as_mut() {
+                if timer.as_mut().poll(cx).is_pending() {
+                    return Poll::Pending;
+                }
+                self.timer = None;
+            }
             let count = (self.end - self.cursor).min(CHUNK_SIZE);
-            let bytes = payload(self.cursor, count as usize);
+            let bytes = match &self.encoded {
+                Some(encoded) => {
+                    encoded.slice(self.cursor as usize..(self.cursor + count) as usize)
+                }
+                None => Bytes::from(payload(self.cursor, count as usize)),
+            };
             self.cursor += count;
-            return Poll::Ready(Some(Ok(Frame::data(Bytes::from(bytes)))));
+            return Poll::Ready(Some(Ok(Frame::data(bytes))));
         }
         if self.disconnect {
             // Yield once before returning the body error to let Hyper flush
             // the headers and the selected prefix.
             let flush = self
-                .flush
+                .timer
                 .get_or_insert_with(|| Box::pin(tokio::time::sleep(Duration::from_millis(1))));
             if flush.as_mut().poll(cx).is_pending() {
                 return Poll::Pending;
@@ -414,15 +597,16 @@ impl Body for PayloadBody {
             self.disconnect = false;
             return Poll::Ready(Some(Err(io::Error::from(io::ErrorKind::ConnectionReset))));
         }
+        self.chunked = false;
         Poll::Ready(None)
     }
 
     fn is_end_stream(&self) -> bool {
-        self.cursor == self.end && !self.disconnect
+        self.cursor == self.end && !self.disconnect && !self.chunked
     }
 
     fn size_hint(&self) -> SizeHint {
-        if self.disconnect {
+        if self.disconnect || self.chunked {
             SizeHint::default()
         } else {
             SizeHint::with_exact(self.end - self.cursor)

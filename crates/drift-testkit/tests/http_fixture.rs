@@ -1,9 +1,10 @@
-use drift_testkit::{Disconnect, Fixture, FixtureConfig, payload};
+use drift_testkit::{Disconnect, Fault, Fixture, FixtureConfig, ScriptedFault, payload};
+use flate2::read::GzDecoder;
 use std::{
     io::{BufRead, BufReader, Read, Write},
     net::TcpStream,
     num::NonZeroUsize,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 struct Response {
@@ -231,4 +232,186 @@ fn dropping_the_fixture_closes_open_connections() {
         Err(error) => assert_eq!(error.kind(), std::io::ErrorKind::ConnectionReset),
     }
     assert!(TcpStream::connect(address).is_err());
+}
+
+fn fault(number: usize, action: Fault) -> ScriptedFault {
+    ScriptedFault {
+        request_number: NonZeroUsize::new(number).unwrap(),
+        action,
+    }
+}
+
+#[test]
+fn script_changes_range_responses_on_only_the_selected_requests() {
+    let config = FixtureConfig::new(25);
+    let fixture = Fixture::spawn_scripted(
+        config,
+        [
+            fault(1, Fault::IgnoreRange { omit_etag: true }),
+            fault(2, Fault::ContentRange("bytes invalid")),
+            fault(3, Fault::ContentRange("bytes 5-9/25")),
+            fault(4, Fault::ContentRange("bytes 3-7/*")),
+        ],
+    )
+    .unwrap();
+    let get_range = "GET /file.bin HTTP/1.1\r\nRange: bytes=3-7\r\n";
+    let ignored = request(&fixture, get_range);
+    assert_eq!(ignored.status, 200);
+    assert_eq!(ignored.header("ETag"), None);
+    assert_eq!(ignored.header("Content-Range"), None);
+    assert_eq!(ignored.body, payload(0, 25));
+
+    for bounds in [
+        "bytes invalid",
+        "bytes 5-9/25",
+        "bytes 3-7/*",
+        "bytes 3-7/25",
+    ] {
+        let response = request(&fixture, get_range);
+        assert_eq!(response.status, 206);
+        assert_eq!(response.header("Content-Range"), Some(bounds));
+        assert_eq!(response.body, payload(3, 5));
+    }
+}
+
+#[test]
+fn script_status_faults_carry_protocol_headers() {
+    let target = Fixture::spawn(FixtureConfig::new(12)).unwrap();
+    let fixture = Fixture::spawn_scripted(
+        FixtureConfig::new(25),
+        [
+            fault(1, Fault::Unauthorized),
+            fault(
+                2,
+                Fault::TooManyRequests {
+                    retry_after_secs: 3,
+                },
+            ),
+            fault(
+                3,
+                Fault::Redirect {
+                    location: target.url(),
+                },
+            ),
+        ],
+    )
+    .unwrap();
+    let get = "GET /file.bin HTTP/1.1\r\n";
+    for (status, header, value) in [
+        (
+            401,
+            "WWW-Authenticate",
+            "Basic realm=\"drift-testkit\"".to_string(),
+        ),
+        (429, "Retry-After", "3".to_string()),
+        (302, "Location", target.url()),
+    ] {
+        let response = request(&fixture, get);
+        assert_eq!(response.status, status);
+        assert_eq!(response.header(header), Some(value.as_str()));
+        assert!(response.body.is_empty());
+    }
+    assert_eq!(request(&fixture, get).body, payload(0, 25));
+}
+
+#[test]
+fn script_uses_the_selected_validator_for_if_range() {
+    let fixture = Fixture::spawn_scripted(
+        FixtureConfig::new(25),
+        [
+            fault(1, Fault::ReplaceEtag(Some("\"updated\""))),
+            fault(2, Fault::ReplaceEtag(None)),
+        ],
+    )
+    .unwrap();
+    let get_range =
+        "GET /file.bin HTTP/1.1\r\nRange: bytes=3-7\r\nIf-Range: \"drift-testkit-v1\"\r\n";
+    for etag in [Some("\"updated\""), None] {
+        let response = request(&fixture, get_range);
+        assert_eq!(response.status, 200);
+        assert_eq!(response.header("ETag"), etag);
+        assert_eq!(response.body, payload(0, 25));
+    }
+    assert_eq!(request(&fixture, get_range).body, payload(3, 5));
+}
+
+#[test]
+fn script_can_delay_a_single_body() {
+    let expected_delay = Duration::from_millis(60);
+    let fixture = Fixture::spawn_scripted(
+        FixtureConfig::new(25),
+        [fault(2, Fault::DelayBody(expected_delay))],
+    )
+    .unwrap();
+    let get = "GET /file.bin HTTP/1.1\r\n";
+    assert_eq!(request(&fixture, get).body, payload(0, 25));
+    let now = Instant::now();
+    assert_eq!(request(&fixture, get).body, payload(0, 25));
+    assert!(now.elapsed() >= expected_delay);
+    assert_eq!(request(&fixture, get).body, payload(0, 25));
+}
+
+#[test]
+fn encoded_range_decompresses_to_the_requested_bytes() {
+    let fixture =
+        Fixture::spawn_scripted(FixtureConfig::new(25), [fault(1, Fault::EncodeRangeGzip)])
+            .unwrap();
+    let get_range = "GET /file.bin HTTP/1.1\r\nRange: bytes=3-7\r\n";
+    let response = request(&fixture, get_range);
+    assert_eq!(response.status, 206);
+    assert_eq!(response.header("Content-Range"), Some("bytes 3-7/25"));
+    assert_eq!(response.header("Content-Encoding"), Some("gzip"));
+    assert_eq!(
+        response.header("Content-Length"),
+        Some(response.body.len().to_string().as_str())
+    );
+    let mut decoded = Vec::new();
+    GzDecoder::new(response.body.as_slice())
+        .read_to_end(&mut decoded)
+        .unwrap();
+    assert_eq!(decoded, payload(3, 5));
+    assert_eq!(request(&fixture, get_range).body, payload(3, 5));
+}
+
+#[test]
+fn chunked_full_response_omits_content_length() {
+    for size in [0, 7] {
+        let fixture =
+            Fixture::spawn_scripted(FixtureConfig::new(size), [fault(1, Fault::ChunkedFull)])
+                .unwrap();
+        let response = request(&fixture, "GET /file.bin HTTP/1.1\r\nRange: bytes=0-0\r\n");
+        assert_eq!(response.status, 200);
+        assert_eq!(response.header("Content-Length"), None);
+        assert_eq!(response.header("Transfer-Encoding"), Some("chunked"));
+        let mut expected = Vec::new();
+        if size > 0 {
+            write!(expected, "{size:x}\r\n").unwrap();
+            expected.extend(payload(0, size as usize));
+            expected.extend(b"\r\n");
+        }
+        expected.extend(b"0\r\n\r\n");
+        assert_eq!(response.body, expected);
+    }
+}
+
+#[test]
+fn script_rejects_ambiguous_request_numbers_and_invalid_headers() {
+    for script in [
+        vec![fault(1, Fault::Unauthorized), fault(1, Fault::ChunkedFull)],
+        vec![fault(1, Fault::ContentRange("first line\r\nsecond line"))],
+        vec![fault(1, Fault::ReplaceEtag(Some("unquoted")))],
+    ] {
+        let error = Fixture::spawn_scripted(FixtureConfig::new(25), script)
+            .err()
+            .unwrap();
+        assert_eq!(error.kind(), std::io::ErrorKind::InvalidInput);
+    }
+    let config = FixtureConfig {
+        disconnect: Some(Disconnect {
+            request_number: NonZeroUsize::new(1).unwrap(),
+            after_bytes: 4,
+        }),
+        ..FixtureConfig::new(25)
+    };
+    assert!(Fixture::spawn_scripted(config, [fault(1, Fault::Unauthorized)]).is_err());
 }

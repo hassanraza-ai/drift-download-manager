@@ -2,6 +2,7 @@
 
 #[cfg(target_os = "linux")]
 mod browser;
+mod cli;
 mod clipboard;
 mod queue;
 mod transfer;
@@ -9,7 +10,15 @@ mod ui;
 mod video;
 
 fn main() -> eframe::Result {
-    match std::env::args().nth(1).as_deref() {
+    let mut args = std::env::args().skip(1);
+    match args.next().as_deref() {
+        Some("batch") => {
+            if let Err(error) = cli::batch(args) {
+                eprintln!("{error}");
+                std::process::exit(2);
+            }
+            return Ok(());
+        }
         #[cfg(target_os = "linux")]
         Some("--native-messaging") => {
             if let Err(error) = browser::run_host() {
@@ -23,8 +32,9 @@ fn main() -> eframe::Result {
         }
         Some("--help" | "-h") => {
             println!(
-                "Drift {}\n\nUsage: drift [--version | --help]",
-                env!("CARGO_PKG_VERSION")
+                "Drift {}\n\nUsage: drift [--version | --help]\n       {}",
+                env!("CARGO_PKG_VERSION"),
+                cli::BATCH_USAGE,
             );
             return Ok(());
         }

@@ -7,8 +7,23 @@ description = "Desktop download manager for direct HTTP and HTTPS links"
 license = "0BSD"
 repository = "https://github.com/hassanraza-ai/drift-download-manager"
 
+[workspace]
+members = [
+    "crates/drift-batch",
+    "crates/drift-core",
+    "crates/drift-http",
+    "crates/drift-ipc",
+    "crates/drift-payload",
+    "crates/drift-platform",
+    "crates/drift-store",
+    "crates/drift-testkit",
+]
+resolver = "3"
+
 [dependencies]
-arboard = { version = "3.7", default-features = false, features = ["wayland-data-control"] }
+drift-batch = { path = "crates/drift-batch" }
+drift-core = { path = "crates/drift-core" }
+drift-platform = { path = "crates/drift-platform" }
 eframe = { version = "0.37", default-features = false, features = ["clipboard", "default_fonts", "glow", "wayland", "x11"] }
 httpdate = "1"
 percent-encoding = "2"
@@ -18,11 +33,17 @@ ureq = { version = "3.4.1", default-features = false, features = ["rustls", "pla
 url = "2"
 uuid = { version = "1", features = ["v4"] }
 
+[dev-dependencies]
+drift-testkit = { path = "crates/drift-testkit" }
+
 [profile.release]
 strip = "debuginfo"
 
 [target.'cfg(windows)'.dependencies]
 same-file = "1"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+drift-ipc = { path = "crates/drift-ipc" }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

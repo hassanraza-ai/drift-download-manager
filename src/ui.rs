@@ -166,7 +166,7 @@ fn child_folders(path: &Path) -> Vec<PathBuf> {
 pub struct Drift {
     #[cfg(target_os = "linux")]
     browser: Option<crate::browser::Bridge>,
-    clipboard: crate::clipboard::Clipboard,
+    clipboard: drift_platform::clipboard::Clipboard,
     queue: Result<Queue, String>,
     filter: Filter,
     selection: HashSet<String>,
@@ -196,9 +196,11 @@ impl Drift {
             .as_ref()
             .is_ok_and(|queue| queue.snapshot().1.watch_clipboard);
         let clipboard_ctx = ctx.clone();
-        let clipboard = crate::clipboard::Clipboard::start(watch_clipboard, move || {
-            clipboard_ctx.request_repaint()
-        });
+        let clipboard = drift_platform::clipboard::Clipboard::start(
+            watch_clipboard,
+            crate::clipboard::links_in,
+            move || clipboard_ctx.request_repaint(),
+        );
         #[cfg(target_os = "linux")]
         let browser = queue.as_ref().ok().and_then(|queue| {
             let ctx = ctx.clone();

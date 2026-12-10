@@ -273,6 +273,28 @@ fn redirect_parallel_download_and_collision() {
 }
 
 #[test]
+fn parallel_download_matches_shared_http_fixture() {
+    let (_tmp, queue, folder) = setup();
+    let size = 5 * 1024 * 1024 + 13;
+    let server = drift_testkit::Fixture::spawn(drift_testkit::FixtureConfig::new(size)).unwrap();
+    queue.add(&server.url(), &folder).unwrap();
+    verify(
+        &wait(&queue, 0, Status::Completed),
+        &drift_testkit::payload(0, size as usize),
+    );
+
+    let requests = server.requests();
+    assert_eq!(requests[0].range.as_deref(), Some("bytes=0-0"));
+    assert_eq!(
+        requests
+            .iter()
+            .filter(|request| request.if_range.as_deref() == Some("\"drift-testkit-v1\""))
+            .count(),
+        2
+    );
+}
+
+#[test]
 fn pause_reopen_and_resume_with_fewer_connections() {
     let (tmp, queue, folder) = setup();
     let server = Server::new(Mode::Ranges, Duration::from_millis(13));
@@ -281,7 +303,9 @@ fn pause_reopen_and_resume_with_fewer_connections() {
         let job = &queue.snapshot().0[0];
         (job.received > 512 * 1024).then(|| job.id.clone())
     });
-    queue.action(&[id.clone()], Action::Pause).unwrap();
+    queue
+        .action(std::slice::from_ref(&id), Action::Pause)
+        .unwrap();
     let paused = wait(&queue, 0, Status::Paused);
     assert!(paused.received < payload().len() as u64);
     queue.begin_close();
@@ -317,7 +341,9 @@ fn changed_etag_discards_partial_data() {
         let job = &queue.snapshot().0[0];
         (job.received > 512 * 1024).then(|| job.id.clone())
     });
-    queue.action(&[id.clone()], Action::Pause).unwrap();
+    queue
+        .action(std::slice::from_ref(&id), Action::Pause)
+        .unwrap();
     wait(&queue, 0, Status::Paused);
     let replacement: Arc<Vec<u8>> = Arc::new(payload().iter().map(|byte| byte ^ 0xff).collect());
     *server.state.lock().unwrap() = Source {

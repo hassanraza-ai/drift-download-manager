@@ -4,11 +4,12 @@ use crate::{
     queue::{self, Action, Queue},
     transfer::validate_url,
 };
-use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use drift_ipc::LEGACY_BROWSER;
+use serde::{Deserialize, Serialize};
 use std::{
     collections::HashSet,
     fs::{self, File, OpenOptions},
-    io::{self, Read, Write},
+    io,
     os::unix::{
         fs::{DirBuilderExt, PermissionsExt},
         net::{UnixListener, UnixStream},
@@ -24,7 +25,6 @@ use std::{
 };
 use url::Url;
 
-const MAX_MESSAGE: usize = 16 * 1024;
 const IPC_TIMEOUT: Duration = Duration::from_secs(2);
 const START_TIMEOUT: Duration = Duration::from_secs(6);
 const POLL_INTERVAL: Duration = Duration::from_millis(50);
@@ -50,36 +50,8 @@ struct Reply {
     error: Option<String>,
 }
 
-fn read_frame<T: DeserializeOwned>(mut io: impl Read) -> io::Result<T> {
-    let mut length = [0; 4];
-    io.read_exact(&mut length)?;
-    let length = u32::from_ne_bytes(length) as usize;
-    if length > MAX_MESSAGE {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            "Message exceeds the size limit",
-        ));
-    }
-    let mut payload = vec![0; length];
-    io.read_exact(&mut payload)?;
-    serde_json::from_slice(&payload).map_err(io::Error::other)
-}
-
-fn write_frame(mut io: impl Write, value: &impl Serialize) -> io::Result<()> {
-    let payload = serde_json::to_vec(value).map_err(io::Error::other)?;
-    if payload.len() > MAX_MESSAGE {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            "Message exceeds the size limit",
-        ));
-    }
-    io.write_all(&(payload.len() as u32).to_ne_bytes())?;
-    io.write_all(&payload)?;
-    io.flush()
-}
-
 pub fn run_host() -> io::Result<()> {
-    let reply = match read_frame(io::stdin().lock()) {
+    let reply = match LEGACY_BROWSER.read(io::stdin().lock()) {
         Ok(Request::Ping) => Reply {
             ok: true,
             version: Some(env!("CARGO_PKG_VERSION").into()),
@@ -92,7 +64,7 @@ pub fn run_host() -> io::Result<()> {
         Ok(request) => send_to_desktop(&queue::data_dir(), &request).unwrap_or_default(),
         Err(_) => Reply::default(),
     };
-    write_frame(io::stdout().lock(), &reply)
+    LEGACY_BROWSER.write(io::stdout().lock(), &reply)
 }
 
 fn can_download(url: &Url, expected_size: Option<u64>) -> bool {
@@ -194,8 +166,8 @@ fn send_to_desktop(directory: &Path, request: &Request) -> io::Result<Reply> {
 fn exchange(mut stream: UnixStream, request: &Request) -> io::Result<Reply> {
     stream.set_read_timeout(Some(IPC_TIMEOUT))?;
     stream.set_write_timeout(Some(IPC_TIMEOUT))?;
-    write_frame(&mut stream, request)?;
-    read_frame(stream)
+    LEGACY_BROWSER.write(&mut stream, request)?;
+    LEGACY_BROWSER.read(stream)
 }
 
 pub struct Bridge {
@@ -265,7 +237,7 @@ fn handle_request(
 ) -> io::Result<bool> {
     stream.set_read_timeout(Some(IPC_TIMEOUT))?;
     stream.set_write_timeout(Some(IPC_TIMEOUT))?;
-    let reply = match read_frame(&mut stream) {
+    let reply = match LEGACY_BROWSER.read(&mut stream) {
         Ok(Request::Video { url }) => {
             match validate_url(&url).and_then(|url| queue.add_browser_video(url)) {
                 Ok(()) => Reply {
@@ -308,14 +280,14 @@ fn handle_request(
         }
         _ => Reply::default(),
     };
-    write_frame(&mut stream, &reply)?;
+    LEGACY_BROWSER.write(&mut stream, &reply)?;
     Ok(reply.ok)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::io::Cursor;
+    use std::io::{Read, Write};
     use std::net::TcpListener;
     use uuid::Uuid;
 
@@ -427,27 +399,20 @@ mod tests {
     }
 
     #[test]
-    fn native_messages_are_length_prefixed_and_bounded() {
+    fn legacy_reply_keeps_its_native_message_wire_format() {
         let mut buffer = Vec::new();
-        write_frame(
-            &mut buffer,
-            &Reply {
-                ok: true,
-                ..Reply::default()
-            },
-        )
-        .unwrap();
-        let message: Reply = read_frame(Cursor::new(&buffer)).unwrap();
-        assert!(message.ok);
-        assert_eq!(
-            read_frame::<Reply>(&buffer[..5]).unwrap_err().kind(),
-            io::ErrorKind::UnexpectedEof
-        );
-        assert_eq!(
-            read_frame::<Reply>(&(MAX_MESSAGE as u32 + 1).to_ne_bytes()[..])
-                .unwrap_err()
-                .kind(),
-            io::ErrorKind::InvalidData,
-        );
+        LEGACY_BROWSER
+            .write(
+                &mut buffer,
+                &Reply {
+                    ok: true,
+                    ..Reply::default()
+                },
+            )
+            .unwrap();
+
+        let payload = br#"{"ok":true}"#;
+        assert_eq!(&buffer[..4], &(payload.len() as u32).to_ne_bytes());
+        assert_eq!(&buffer[4..], payload);
     }
 }

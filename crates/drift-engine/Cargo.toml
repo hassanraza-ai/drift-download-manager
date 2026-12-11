@@ -18,4 +18,5 @@ url.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
+drift-testkit = { path = "../drift-testkit" }
 serde_json.workspace = true

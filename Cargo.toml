@@ -3,8 +3,10 @@ members = [
     "crates/drift-core",
     "crates/drift-engine",
     "crates/drift-http",
+    "crates/drift-ipc",
     "crates/drift-media",
     "crates/drift-store",
+    "crates/drift-testkit",
 ]
 resolver = "3"
 
@@ -19,6 +21,7 @@ repository = "https://github.com/hassanraza-ai/drift-download-manager"
 drift-core = { path = "crates/drift-core" }
 drift-engine = { path = "crates/drift-engine" }
 drift-http = { path = "crates/drift-http" }
+drift-ipc = { path = "crates/drift-ipc" }
 drift-media = { path = "crates/drift-media" }
 drift-store = { path = "crates/drift-store" }
 httpdate = "1"
@@ -49,8 +52,7 @@ eframe = { version = "0.37", default-features = false, features = ["clipboard", 
 url.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
-serde.workspace = true
-serde_json.workspace = true
+drift-ipc.workspace = true
 ureq.workspace = true
 
 [dev-dependencies]

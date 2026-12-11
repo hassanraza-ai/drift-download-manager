@@ -1,3 +1,7 @@
+mod queue;
+
+pub use queue::{QueueState, QueueStore, read_queue_snapshot};
+
 use drift_core::{Error, Result};
 use serde::{Deserialize, Serialize};
 use std::{

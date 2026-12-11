@@ -1,7 +1,7 @@
 use crate::EngineHandle as Queue;
 use drift_core::{Action, Job, Status, validate_url};
 use drift_http::filename;
-use drift_store::{publish, read_json, write_json};
+use drift_store::{publish, read_queue_snapshot, write_json};
 use serde_json::json;
 use std::{
     fs,
@@ -400,12 +400,13 @@ fn cancel_removes_partial_but_remove_preserves_completed_file() {
 }
 
 #[test]
-fn recover_published_file_and_keep_python_queue_format() {
-    let (tmp, queue, folder) = setup();
-    queue.begin_close();
-    assert!(queue.finish_close().unwrap());
-    drop(queue);
-    let queue_path = tmp.0.join("state/queue.json");
+fn legacy_import_recovers_a_published_file_and_only_runs_once() {
+    let tmp = Scratch::new();
+    let state = tmp.0.join("state");
+    let folder = tmp.0.join("Downloads");
+    fs::create_dir(&state).unwrap();
+    fs::create_dir(&folder).unwrap();
+    let queue_path = state.join("queue.json");
     let id = Uuid::new_v4().simple().to_string();
     let stage = folder.join(format!(".drift-{id}.partial"));
     fs::create_dir(&stage).unwrap();
@@ -421,19 +422,39 @@ fn recover_published_file_and_keep_python_queue_format() {
         }),
     )
     .unwrap();
-    let queue = Queue::open(&tmp.0.join("state")).unwrap();
+    let legacy_bytes = fs::read(&queue_path).unwrap();
+    let queue = Queue::open(&state).unwrap();
     verify(&wait(&queue, 0, Status::Completed), b"complete");
-    let persisted: serde_json::Value = read_json(&queue_path).unwrap();
-    assert_eq!(persisted["jobs"][0]["status"], "Completed");
-    assert!(Queue::open(&tmp.0.join("state")).is_err());
+    let persisted = read_queue_snapshot(&state).unwrap();
+    assert_eq!(persisted.jobs[0].status, Status::Completed);
+    assert_eq!(persisted.settings.folder, folder);
+    assert!(persisted.settings.watch_clipboard);
+    assert_eq!(
+        fs::read(state.join("queue.json.bak")).unwrap(),
+        legacy_bytes
+    );
+    assert_eq!(fs::read(&queue_path).unwrap(), legacy_bytes);
+    assert!(Queue::open(&state).is_err());
+
+    queue.action(&[id], Action::Remove).unwrap();
+    queue.begin_close();
+    assert!(queue.finish_close().unwrap());
+    drop(queue);
+    let queue = Queue::open(&state).unwrap();
+    assert!(queue.snapshot().0.is_empty());
+    assert!(folder.join("example.bin").is_file());
+    assert_eq!(
+        fs::read(state.join("queue.json.bak")).unwrap(),
+        legacy_bytes
+    );
 }
 
 #[test]
 fn resumes_data_written_by_the_python_release() {
-    let (tmp, queue, folder) = setup();
-    queue.begin_close();
-    assert!(queue.finish_close().unwrap());
-    drop(queue);
+    let tmp = Scratch::new();
+    let folder = tmp.0.join("Downloads");
+    fs::create_dir(tmp.0.join("state")).unwrap();
+    fs::create_dir(&folder).unwrap();
     let server = Server::new(Mode::Ranges, Duration::ZERO);
     let id = Uuid::new_v4().simple().to_string();
     let stage = folder.join(format!(".drift-{id}.partial"));
@@ -465,6 +486,28 @@ fn resumes_data_written_by_the_python_release() {
             .iter()
             .any(|(range, _)| { range.is_some_and(|(start, _)| start == 65536) })
     );
+}
+
+#[test]
+fn broken_legacy_queue_can_be_retried_after_repair() {
+    let state = Scratch::new();
+    let path = state.0.join("queue.json");
+    fs::write(&path, b"invalid JSON").unwrap();
+    assert!(Queue::open(&state.0).is_err());
+    assert_eq!(fs::read(&path).unwrap(), b"invalid JSON");
+    assert!(!state.0.join("queue.json.bak").exists());
+
+    write_json(
+        &path,
+        &json!({
+            "settings": { "folder": state.0, "active": 3, "connections": 6 },
+            "jobs": [],
+        }),
+    )
+    .unwrap();
+    let queue = Queue::open(&state.0).unwrap();
+    assert_eq!(queue.snapshot().1.active, 3);
+    assert!(state.0.join("queue.json.bak").is_file());
 }
 
 #[test]

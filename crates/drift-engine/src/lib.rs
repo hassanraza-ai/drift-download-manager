@@ -5,8 +5,7 @@ use drift_core::{
 };
 use drift_http::filename;
 use drift_media as video;
-use drift_store::{home, publish, read_json, recover_published, write_json};
-use serde::{Deserialize, Serialize};
+use drift_store::{QueueState, QueueStore, home, publish, recover_published};
 use std::{
     fs,
     fs::{File, OpenOptions},
@@ -22,12 +21,6 @@ use std::{
 use url::Url;
 use uuid::Uuid;
 
-#[derive(Clone, Debug, Deserialize, Serialize)]
-struct State {
-    settings: Settings,
-    jobs: Vec<Job>,
-}
-
 struct Worker {
     id: String,
     stop: Arc<AtomicBool>,
@@ -36,9 +29,9 @@ struct Worker {
 }
 
 struct Inner {
-    location: PathBuf,
+    store: QueueStore,
     lock: File,
-    state: State,
+    state: QueueState,
     workers: Vec<Worker>,
     save_error: String,
     closing: bool,
@@ -46,7 +39,7 @@ struct Inner {
 
 impl Inner {
     fn save(&mut self) -> io::Result<()> {
-        write_json(&self.location, &self.state)?;
+        self.store.save(&self.state)?;
         self.save_error.clear();
         Ok(())
     }
@@ -74,34 +67,13 @@ impl EngineHandle {
             io::Error::other(format!("Could not lock the download queue. {error}"))
         })?;
 
-        let location = directory.join("queue.json");
-        let mut state: State = match read_json(&location) {
-            Ok(state) => state,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => State {
-                settings: Settings {
-                    folder: home().join("Downloads"),
-                    active: 2,
-                    connections: 4,
-                    watch_clipboard: clipboard_default(),
-                },
-                jobs: Vec::new(),
-            },
-            Err(error) => {
-                return Err(io::Error::other(format!(
-                    "Could not read the saved download queue. {error}"
-                )));
-            }
+        let defaults = Settings {
+            folder: home().join("Downloads"),
+            active: 2,
+            connections: 4,
+            watch_clipboard: clipboard_default(),
         };
-        if !(1..=5).contains(&state.settings.active)
-            || !(1..=8).contains(&state.settings.connections)
-            || state.jobs.iter().any(|job| {
-                !job.folder.is_absolute() || Uuid::parse_str(&job.id).is_err() || job.id.len() != 32
-            })
-        {
-            return Err(io::Error::other(
-                "The saved download queue has invalid settings or entries.",
-            ));
-        }
+        let (mut store, mut state) = QueueStore::open(directory, defaults)?;
 
         let mut changed = false;
         let mut cleanup = Vec::new();
@@ -134,13 +106,13 @@ impl EngineHandle {
             }
         }
         if changed {
-            write_json(&location, &state)?;
+            store.save(&state)?;
         }
         for stage in cleanup {
             let _ = fs::remove_dir_all(stage);
         }
         let queue = Self(Arc::new(Mutex::new(Inner {
-            location,
+            store,
             lock,
             state,
             workers: Vec::new(),
@@ -348,6 +320,13 @@ impl EngineHandle {
             };
             job.status = Status::Downloading;
             let job = job.clone();
+            if let Err(error) = inner.save() {
+                if let Some(job) = inner.state.jobs.iter_mut().find(|item| item.id == job.id) {
+                    job.status = Status::Queued;
+                }
+                inner.save_error = format!("Could not save the queue. {error}");
+                break;
+            }
             let stop = Arc::new(AtomicBool::new(false));
             inner.workers.push(Worker {
                 id: job.id.clone(),

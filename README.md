@@ -17,7 +17,7 @@ sudo apt install ./drift_0.4.0_amd64.deb
 
 The package targets 64-bit Intel and AMD systems running Debian 12, Ubuntu 22.04, or newer compatible distributions. It includes the compiled Rust app. APT installs any missing desktop libraries, and Drift needs no Python, Tkinter, or Rust toolchain at runtime.
 
-Open **Drift** from your application menu or run `drift` in a terminal. The app opens existing Drift queues, including compatible partial downloads from v0.1.0.
+Open **Drift** from your application menu or run `drift` in a terminal. Drift imports existing queues into SQLite on first launch, saves a copy as `queue.json.bak`, and keeps compatible partial downloads from v0.1.0.
 
 ## Capture browser downloads
 

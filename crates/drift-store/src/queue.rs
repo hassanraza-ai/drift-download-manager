@@ -1,0 +1,346 @@
+use drift_core::{Job, Settings, Status};
+use rusqlite::{Connection, OpenFlags, Row, Transaction, params, types::Type};
+use serde::Deserialize;
+use std::{
+    collections::{HashMap, HashSet},
+    fs::{self, OpenOptions},
+    io::{self, Write},
+    path::{Path, PathBuf},
+};
+use uuid::Uuid;
+
+const DATABASE: &str = "drift.sqlite3";
+const VERSION: u32 = 1;
+const SCHEMA: &str = "
+    CREATE TABLE settings (
+        key TEXT PRIMARY KEY,
+        value TEXT NOT NULL
+    ) STRICT;
+    CREATE TABLE jobs (
+        id TEXT PRIMARY KEY,
+        url TEXT NOT NULL,
+        folder TEXT NOT NULL,
+        name TEXT NOT NULL,
+        status TEXT NOT NULL CHECK (status IN (
+            'queued', 'downloading', 'pausing', 'paused', 'cancelling',
+            'cancelled', 'failed', 'completed'
+        )),
+        received INTEGER NOT NULL CHECK (received >= 0),
+        total INTEGER CHECK (total >= 0),
+        path TEXT NOT NULL,
+        error TEXT NOT NULL,
+        sort_order INTEGER NOT NULL
+    ) STRICT;
+    CREATE INDEX jobs_status ON jobs (status, sort_order);
+    CREATE INDEX jobs_order ON jobs (sort_order);
+";
+
+#[derive(Clone, Deserialize)]
+pub struct QueueState {
+    pub settings: Settings,
+    pub jobs: Vec<Job>,
+}
+
+pub struct QueueStore {
+    connection: Connection,
+    saved: QueueState,
+}
+
+impl QueueStore {
+    pub fn open(directory: &Path, defaults: Settings) -> io::Result<(Self, QueueState)> {
+        let mut connection =
+            Connection::open(directory.join(DATABASE)).map_err(io::Error::other)?;
+        connection
+            .execute_batch(
+                "PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON;",
+            )
+            .map_err(io::Error::other)?;
+        let version: u32 = connection
+            .pragma_query_value(None, "user_version", |row| row.get(0))
+            .map_err(io::Error::other)?;
+        let state = match version {
+            0 => initialize(&mut connection, directory, defaults)?,
+            VERSION => read_state(&connection)?,
+            _ => {
+                return Err(io::Error::other(format!(
+                    "Unsupported download database version {version}."
+                )));
+            }
+        };
+        validate_state(&state)?;
+        Ok((
+            Self {
+                connection,
+                saved: state.clone(),
+            },
+            state,
+        ))
+    }
+
+    pub fn save(&mut self, state: &QueueState) -> io::Result<()> {
+        let transaction = self.connection.transaction().map_err(io::Error::other)?;
+        if state.settings != self.saved.settings {
+            save_settings(&transaction, &state.settings)?;
+        }
+        let previous: HashMap<_, _> = self
+            .saved
+            .jobs
+            .iter()
+            .enumerate()
+            .map(|(index, job)| (job.id.as_str(), (index, job)))
+            .collect();
+        let current: HashSet<_> = state.jobs.iter().map(|job| job.id.as_str()).collect();
+        {
+            let mut remove = transaction
+                .prepare("DELETE FROM jobs WHERE id = ?1")
+                .map_err(io::Error::other)?;
+            for id in previous.keys().filter(|id| !current.contains(*id)) {
+                remove.execute([*id]).map_err(io::Error::other)?;
+            }
+            save_jobs(
+                &transaction,
+                state.jobs.iter().enumerate().filter(|(index, job)| {
+                    previous
+                        .get(job.id.as_str())
+                        .is_none_or(|(prior_index, prior)| {
+                            prior_index != index || !same_job(prior, job)
+                        })
+                }),
+            )?;
+        }
+        transaction.commit().map_err(io::Error::other)?;
+        self.saved = state.clone();
+        Ok(())
+    }
+}
+
+fn initialize(
+    connection: &mut Connection,
+    directory: &Path,
+    defaults: Settings,
+) -> io::Result<QueueState> {
+    let legacy = directory.join("queue.json");
+    let state = match fs::read(&legacy) {
+        Ok(contents) => {
+            let state = serde_json::from_slice(&contents).map_err(|error| {
+                io::Error::other(format!("Could not read the saved download queue. {error}"))
+            })?;
+            validate_state(&state)?;
+            backup_json(directory, &contents)?;
+            state
+        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => QueueState {
+            settings: defaults,
+            jobs: Vec::new(),
+        },
+        Err(error) => return Err(error),
+    };
+    let transaction = connection.transaction().map_err(io::Error::other)?;
+    transaction
+        .execute_batch(SCHEMA)
+        .map_err(io::Error::other)?;
+    save_settings(&transaction, &state.settings)?;
+    save_jobs(&transaction, state.jobs.iter().enumerate())?;
+    transaction
+        .pragma_update(None, "user_version", VERSION)
+        .map_err(io::Error::other)?;
+    transaction.commit().map_err(io::Error::other)?;
+    Ok(state)
+}
+
+fn backup_json(directory: &Path, bytes: &[u8]) -> io::Result<()> {
+    let backup = directory.join("queue.json.bak");
+    if backup.try_exists()? {
+        return Ok(());
+    }
+    let temporary = directory.join("queue.json.bak.tmp");
+    let mut options = OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut file = options.open(&temporary)?;
+    file.write_all(bytes)?;
+    file.sync_all()?;
+    drop(file);
+    fs::rename(temporary, backup)?;
+    #[cfg(unix)]
+    fs::File::open(directory)?.sync_all()?;
+    Ok(())
+}
+
+fn validate_state(state: &QueueState) -> io::Result<()> {
+    let mut ids = HashSet::new();
+    if !(1..=5).contains(&state.settings.active)
+        || !(1..=8).contains(&state.settings.connections)
+        || state.jobs.iter().any(|job| {
+            !job.folder.is_absolute()
+                || job.id.len() != 32
+                || Uuid::parse_str(&job.id).is_err()
+                || !ids.insert(job.id.as_str())
+        })
+    {
+        return Err(io::Error::other(
+            "The saved download queue has invalid settings or entries.",
+        ));
+    }
+    Ok(())
+}
+
+fn save_settings(transaction: &Transaction<'_>, settings: &Settings) -> io::Result<()> {
+    let value = serde_json::to_string(settings).map_err(io::Error::other)?;
+    transaction
+        .execute(
+            "INSERT INTO settings (key, value) VALUES ('downloads', ?1)
+         ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+            [value],
+        )
+        .map_err(io::Error::other)?;
+    Ok(())
+}
+
+fn save_jobs<'a>(
+    transaction: &Transaction<'_>,
+    jobs: impl Iterator<Item = (usize, &'a Job)>,
+) -> io::Result<()> {
+    let mut insert = transaction.prepare(
+        "INSERT INTO jobs (id, url, folder, name, status, received, total, path, error, sort_order)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
+         ON CONFLICT (id) DO UPDATE SET
+            url = excluded.url, folder = excluded.folder, name = excluded.name, status = excluded.status,
+            received = excluded.received, total = excluded.total, path = excluded.path, error = excluded.error,
+            sort_order = excluded.sort_order",
+    ).map_err(io::Error::other)?;
+
+    for (index, job) in jobs {
+        let folder = job.folder.to_str().ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::InvalidData,
+                "Download folder cannot be stored as UTF-8.",
+            )
+        })?;
+        let received = i64::try_from(job.received).map_err(io::Error::other)?;
+        let total = job
+            .total
+            .map(i64::try_from)
+            .transpose()
+            .map_err(io::Error::other)?;
+        let index = i64::try_from(index).map_err(io::Error::other)?;
+        insert
+            .execute(params![
+                job.id,
+                job.url,
+                folder,
+                job.name,
+                storage_status(job.status),
+                received,
+                total,
+                job.path,
+                job.error,
+                index,
+            ])
+            .map_err(io::Error::other)?;
+    }
+    Ok(())
+}
+
+pub fn read_queue_snapshot(directory: &Path) -> io::Result<QueueState> {
+    let connection =
+        Connection::open_with_flags(directory.join(DATABASE), OpenFlags::SQLITE_OPEN_READ_ONLY)
+            .map_err(io::Error::other)?;
+    let transaction = connection
+        .unchecked_transaction()
+        .map_err(io::Error::other)?;
+    let state = read_state(&transaction)?;
+    transaction.commit().map_err(io::Error::other)?;
+    Ok(state)
+}
+
+fn read_state(connection: &Connection) -> io::Result<QueueState> {
+    let settings: String = connection
+        .query_row(
+            "SELECT value FROM settings WHERE key = 'downloads'",
+            [],
+            |row| row.get(0),
+        )
+        .map_err(io::Error::other)?;
+    let mut statement = connection
+        .prepare(
+            "SELECT id, url, folder, name, status, received, total, path, error
+         FROM jobs ORDER BY sort_order, id",
+        )
+        .map_err(io::Error::other)?;
+    let jobs = statement
+        .query_map([], decode_job)
+        .map_err(io::Error::other)?
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .map_err(io::Error::other)?;
+    Ok(QueueState {
+        settings: serde_json::from_str(&settings).map_err(io::Error::other)?,
+        jobs,
+    })
+}
+
+fn decode_job(row: &Row<'_>) -> rusqlite::Result<Job> {
+    let status = match row.get_ref(4)?.as_str()? {
+        "queued" => Status::Queued,
+        "downloading" => Status::Downloading,
+        "pausing" => Status::Pausing,
+        "paused" => Status::Paused,
+        "cancelling" => Status::Cancelling,
+        "cancelled" => Status::Cancelled,
+        "failed" => Status::Failed,
+        "completed" => Status::Completed,
+        _ => {
+            return Err(rusqlite::Error::FromSqlConversionFailure(
+                4,
+                Type::Text,
+                io::Error::new(io::ErrorKind::InvalidData, "Invalid download status").into(),
+            ));
+        }
+    };
+    Ok(Job {
+        id: row.get(0)?,
+        url: row.get(1)?,
+        folder: PathBuf::from(row.get::<_, String>(2)?),
+        name: row.get(3)?,
+        status,
+        received: u64::try_from(row.get::<_, i64>(5)?)
+            .map_err(|_| rusqlite::Error::IntegralValueOutOfRange(5, -1))?,
+        total: row
+            .get::<_, Option<i64>>(6)?
+            .map(|bytes| {
+                u64::try_from(bytes).map_err(|_| rusqlite::Error::IntegralValueOutOfRange(6, bytes))
+            })
+            .transpose()?,
+        path: row.get(7)?,
+        error: row.get(8)?,
+        rate: 0.0,
+    })
+}
+
+fn storage_status(status: Status) -> &'static str {
+    match status {
+        Status::Queued => "queued",
+        Status::Downloading => "downloading",
+        Status::Pausing => "pausing",
+        Status::Paused => "paused",
+        Status::Cancelling => "cancelling",
+        Status::Cancelled => "cancelled",
+        Status::Failed => "failed",
+        Status::Completed => "completed",
+    }
+}
+
+fn same_job(left: &Job, right: &Job) -> bool {
+    left.url == right.url
+        && left.folder == right.folder
+        && left.name == right.name
+        && left.status == right.status
+        && left.received == right.received
+        && left.total == right.total
+        && left.path == right.path
+        && left.error == right.error
+}

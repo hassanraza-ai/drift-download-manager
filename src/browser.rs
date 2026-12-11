@@ -382,13 +382,10 @@ mod tests {
         let reply = send_to_desktop(&root, &reserve).unwrap();
         assert!(reply.ok);
         let id = reply.id.unwrap();
-        let saved: serde_json::Value = drift_store::read_json(&root.join("queue.json")).unwrap();
-        assert_eq!(saved["jobs"][0]["url"], url.as_str());
-        assert_eq!(
-            saved["jobs"][0]["folder"],
-            download_folder.to_str().unwrap()
-        );
-        assert_eq!(saved["jobs"][0]["status"], "Paused");
+        let saved = drift_store::read_queue_snapshot(&root).unwrap();
+        assert_eq!(saved.jobs[0].url, url.as_str());
+        assert_eq!(saved.jobs[0].folder, download_folder);
+        assert_eq!(saved.jobs[0].status, drift_core::Status::Paused);
         let unwanted = send_to_desktop(&root, &reserve).unwrap().id.unwrap();
         assert!(
             send_to_desktop(

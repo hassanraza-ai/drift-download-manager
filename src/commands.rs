@@ -199,6 +199,8 @@ mod transport {
     }
 
     fn set_timeout(stream: &UnixStream) -> io::Result<()> {
+        // BSD sockets can inherit nonblocking mode from the listener.
+        stream.set_nonblocking(false)?;
         stream.set_read_timeout(Some(TIMEOUT))?;
         stream.set_write_timeout(Some(TIMEOUT))
     }

@@ -71,7 +71,7 @@ The destination filesystem needs hard-link support so Drift can publish finished
 
 Use `drift list [--status STATUS] [--json]` to read saved queue entries and `drift show ID [--json]` to look up a download. JSON output strips query strings and fragments, preserving the video ID for YouTube links.
 
-On Linux and macOS, the open desktop app accepts `drift add URL`, `drift pause ID`, `drift resume ID`, and `drift remove ID` from the same local user. Use `--later` on any platform to save links in a paused state while the app is closed. Add `--dry-run` to `drift batch 'https://example.test/file[01-04].zip'` to print the expanded URLs.
+On Linux, macOS, and Windows, the open desktop app accepts `drift add URL`, `drift pause ID`, `drift resume ID`, and `drift remove ID` from the same local user. Use `--later` to save links in a paused state while the app is closed. Add `--dry-run` to `drift batch 'https://example.test/file[01-04].zip'` to print the expanded URLs.
 
 Use `drift import FILE --dry-run` to validate a URL list. Remove `--dry-run` to enqueue the links, or add `--later` to save them paused. `drift export FILE --status completed` writes the matching links to a new file. Drift recognizes `.json`, `.csv`, `.html`, and `.htm` extensions and uses plain text by default. CSV files need a `url` column. HTML import reads absolute HTTP and HTTPS links from anchor elements.
 

@@ -63,6 +63,10 @@ drift-ui.workspace = true
 drift-http.workspace = true
 libc.workspace = true
 
+[target.'cfg(windows)'.dependencies]
+tokio = { workspace = true, features = ["io-util", "macros", "net", "rt", "sync", "time"] }
+windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Security_Authorization", "Win32_Storage_FileSystem", "Win32_System_Pipes", "Win32_System_Threading"] }
+
 [dev-dependencies]
 url.workspace = true
 uuid.workspace = true

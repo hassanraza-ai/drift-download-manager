@@ -27,7 +27,7 @@ impl DesktopEngine {
         let engine = EngineHandle::open(&directory).map_err(|error| error.to_string())?;
         engine.on_update(repaint.clone());
         let updates = engine.subscribe();
-        #[cfg(unix)]
+        #[cfg(any(unix, windows))]
         let mut command_server = match crate::commands::Server::start(&directory, engine.clone()) {
             Ok(server) => Some(server),
             Err(error) => {
@@ -94,7 +94,7 @@ impl DesktopEngine {
                             .map_err(|error| error.to_string()),
                         DesktopCommand::Close => {
                             engine.begin_close();
-                            #[cfg(unix)]
+                            #[cfg(any(unix, windows))]
                             drop(command_server.take());
                             #[cfg(unix)]
                             drop(browser.take());

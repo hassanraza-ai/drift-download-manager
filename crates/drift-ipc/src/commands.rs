@@ -7,7 +7,7 @@ use std::{
     path::PathBuf,
 };
 
-const MAX_MESSAGE: usize = 1024 * 1024;
+pub const MAX_MESSAGE: usize = 1024 * 1024;
 pub const SOCKET: &str = "commands.sock";
 
 #[derive(Deserialize, Serialize)]

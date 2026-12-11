@@ -5,7 +5,7 @@ use drift_ipc::commands::{Command, Reply};
 use std::path::Path;
 
 pub(crate) fn client(directory: &Path, command: Command) -> Result<Reply, Failure> {
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     match transport::send(directory, &command) {
         Ok(reply) => return Ok(reply),
         Err(transport::SendError::Disconnected) => {}
@@ -114,8 +114,12 @@ fn execute(engine: &EngineHandle, command: Command) -> Reply {
     }
 }
 
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 pub(crate) use transport::Server;
+
+#[cfg(windows)]
+#[path = "windows_commands.rs"]
+mod transport;
 
 #[cfg(unix)]
 mod transport {
@@ -231,10 +235,28 @@ mod transport {
     }
 }
 
-#[cfg(all(test, unix))]
+#[cfg(all(test, any(unix, windows)))]
 mod tests {
     use super::*;
     use drift_core::Status;
+
+    #[test]
+    #[ignore = "run by the live CLI command test"]
+    fn remove_download_as_client_process() {
+        let directory = std::env::var_os("DRIFT_TEST_QUEUE_DIRECTORY").unwrap();
+        let id = std::env::var("DRIFT_TEST_REMOVE_ID").unwrap();
+        let removed = client(
+            Path::new(&directory),
+            Command::Act {
+                ids: vec![id],
+                action: drift_core::Action::Remove,
+                all: false,
+            },
+        )
+        .map_err(|error| error.to_string())
+        .unwrap();
+        assert!(removed.error.is_none(), "{:?}", removed.error);
+    }
 
     #[test]
     fn deferred_download_survives_an_offline_add_and_a_live_command() {
@@ -266,17 +288,22 @@ mod tests {
 
         let engine = EngineHandle::open(directory).unwrap();
         let server = Server::start(directory, engine.clone()).unwrap();
-        let removed = client(
-            directory,
-            Command::Act {
-                ids: added.ids,
-                action: drift_core::Action::Remove,
-                all: false,
-            },
-        )
-        .map_err(|error| error.to_string())
-        .unwrap();
-        assert!(removed.error.is_none());
+        let child = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--ignored",
+                "--exact",
+                "commands::tests::remove_download_as_client_process",
+            ])
+            .env("DRIFT_TEST_QUEUE_DIRECTORY", directory)
+            .env("DRIFT_TEST_REMOVE_ID", &added.ids[0])
+            .output()
+            .unwrap();
+        assert!(
+            child.status.success(),
+            "{} {}",
+            String::from_utf8_lossy(&child.stdout),
+            String::from_utf8_lossy(&child.stderr)
+        );
         assert!(
             drift_store::read_queue_snapshot(directory)
                 .unwrap()

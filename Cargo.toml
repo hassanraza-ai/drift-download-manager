@@ -7,6 +7,7 @@ members = [
     "crates/drift-media",
     "crates/drift-store",
     "crates/drift-testkit",
+    "crates/drift-ui",
 ]
 resolver = "3"
 
@@ -24,6 +25,7 @@ drift-http = { path = "crates/drift-http" }
 drift-ipc = { path = "crates/drift-ipc" }
 drift-media = { path = "crates/drift-media" }
 drift-store = { path = "crates/drift-store" }
+drift-ui = { path = "crates/drift-ui" }
 bytes = "1"
 futures-util = { version = "0.3", default-features = false }
 http = "1"
@@ -48,20 +50,17 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
-arboard = { version = "3.7", default-features = false, features = ["wayland-data-control"] }
 drift-core.workspace = true
 drift-engine.workspace = true
-drift-media.workspace = true
+drift-ipc.workspace = true
 drift-store.workspace = true
-eframe = { version = "0.37", default-features = false, features = ["clipboard", "default_fonts", "glow", "wayland", "x11"] }
-tokio = { workspace = true, features = ["sync"] }
-url.workspace = true
+drift-ui.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
 drift-http.workspace = true
-drift-ipc.workspace = true
 
 [dev-dependencies]
+url.workspace = true
 uuid.workspace = true
 
 [profile.release]

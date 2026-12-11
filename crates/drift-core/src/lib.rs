@@ -1,3 +1,5 @@
+pub mod youtube;
+
 use serde::{Deserialize, Serialize};
 use std::{io, path::PathBuf};
 pub use tokio_util::sync::CancellationToken;

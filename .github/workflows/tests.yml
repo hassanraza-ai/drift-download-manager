@@ -24,6 +24,7 @@ jobs:
       - name: Select Rust
         run: rustup update stable && rustup default stable
       - run: cargo fmt --all -- --check
+      - run: python3 ci/check-workspace.py
       - run: cargo clippy --workspace --all-targets --locked -j 1
       - run: cargo test --workspace --locked --release -j 1 -- --test-threads=1
       - run: cargo build --locked --release -j 1

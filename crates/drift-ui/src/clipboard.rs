@@ -73,7 +73,7 @@ pub fn links_in(text: &str) -> Option<String> {
         .filter(|line| !line.is_empty())
         .map(|line| {
             validate_url(line)
-                .and_then(drift_media::normalize)
+                .and_then(drift_core::youtube::normalize)
                 .map(|url| url.to_string())
         })
         .collect::<Result<Vec<_>, _>>()

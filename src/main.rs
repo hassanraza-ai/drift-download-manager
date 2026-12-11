@@ -2,10 +2,11 @@
 
 #[cfg(target_os = "linux")]
 mod browser;
-mod clipboard;
-mod ui;
+mod desktop;
 
-fn main() -> eframe::Result {
+use desktop::DesktopEngine;
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
     match std::env::args().nth(1).as_deref() {
         #[cfg(target_os = "linux")]
         Some("--native-messaging") => {
@@ -27,17 +28,9 @@ fn main() -> eframe::Result {
         }
         _ => {}
     }
-    let options = eframe::NativeOptions {
-        viewport: eframe::egui::ViewportBuilder::default()
-            .with_inner_size([1100.0, 700.0])
-            .with_min_inner_size([925.0, 560.0])
-            .with_app_id("io.github.hassanraza_ai.Drift"),
-        renderer: eframe::Renderer::Glow,
-        ..Default::default()
-    };
-    eframe::run_native(
-        "Drift · Download Manager",
-        options,
-        Box::new(|cc| Ok(Box::new(ui::Drift::new(&cc.egui_ctx)))),
-    )
+    drift_ui::run(drift_store::home(), |ctx| {
+        let repaint = ctx.clone();
+        DesktopEngine::connect(move || repaint.request_repaint())
+    })?;
+    Ok(())
 }

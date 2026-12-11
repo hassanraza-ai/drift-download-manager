@@ -515,15 +515,12 @@ checksum = "d8b14ccef22fc6f5a8f4d7d768562a182c04ce9a3b3157b91390b52ddfdf1a76"
 name = "drift"
 version = "0.4.0"
 dependencies = [
- "arboard",
  "drift-core",
  "drift-engine",
  "drift-http",
  "drift-ipc",
- "drift-media",
  "drift-store",
- "eframe",
- "tokio",
+ "drift-ui",
  "url",
  "uuid",
 ]
@@ -572,8 +569,10 @@ dependencies = [
 name = "drift-ipc"
 version = "0.4.0"
 dependencies = [
+ "drift-core",
  "serde",
  "serde_json",
+ "tokio",
 ]
 
 [[package]]
@@ -611,6 +610,17 @@ dependencies = [
  "hyper",
  "hyper-util",
  "tokio",
+]
+
+[[package]]
+name = "drift-ui"
+version = "0.4.0"
+dependencies = [
+ "arboard",
+ "drift-core",
+ "drift-ipc",
+ "eframe",
+ "url",
 ]
 
 [[package]]

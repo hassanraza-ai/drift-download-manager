@@ -1,6 +1,7 @@
 mod segments;
 mod transfer;
 
+use drift_core::youtube;
 use drift_core::{
     Action, CancellationToken, EngineSnapshot, Error, Job, MAX_CONNECTIONS_PER_FILE, Settings,
     SourceInfo, Status, clipboard_default, validate_url,
@@ -266,7 +267,7 @@ impl EngineHandle {
         let urls: Vec<_> = text
             .lines()
             .filter(|line| !line.trim().is_empty())
-            .map(|link| validate_url(link).and_then(video::normalize))
+            .map(|link| validate_url(link).and_then(youtube::normalize))
             .collect::<Result<_, _>>()?;
         if urls.is_empty() {
             return Err(Error::Message("Enter at least one URL.".into()));
@@ -289,7 +290,7 @@ impl EngineHandle {
         let first = inner.state.jobs.len();
         inner.state.jobs.extend(urls.into_iter().map(|url| Job {
             id: Uuid::new_v4().simple().to_string(),
-            name: if video::youtube_host(&url) {
+            name: if youtube::youtube_host(&url) {
                 "YouTube video".into()
             } else {
                 filename(&url, None)
@@ -325,7 +326,7 @@ impl EngineHandle {
 
     #[cfg(target_os = "linux")]
     pub fn add_browser_video(&self, url: Url) -> Result<(), Error> {
-        let url = video::youtube_url(&url)
+        let url = youtube::youtube_url(&url)
             .ok_or_else(|| Error::Message("Expected a single YouTube video URL.".into()))?;
         video::tool()?;
         let folder = self.0.lock().unwrap().state.settings.folder.clone();
@@ -495,7 +496,7 @@ impl EngineHandle {
         let stage = job.stage();
         let result = match validate_url(&job.url) {
             Ok(url) => {
-                if let Some(url) = video::youtube_url(&url) {
+                if let Some(url) = youtube::youtube_url(&url) {
                     tokio::task::block_in_place(|| {
                         video::download(&url, &stage, &stop, report, advance)
                     })

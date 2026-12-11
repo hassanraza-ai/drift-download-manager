@@ -1,5 +1,7 @@
 //! Shared wire types for the browser host and desktop app.
 
+pub mod desktop;
+
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::io::{self, Read, Write};
 

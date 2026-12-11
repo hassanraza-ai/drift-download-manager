@@ -10,7 +10,7 @@ function collectPageLinks(limit, mediaOnly = false) {
     try {
       const url = new URL(address);
       if (!["https:", "http:"].includes(url.protocol) || url.username || url.password) return;
-      if (requireMediaExtension && !/\.(m3u8|mp4|m4v|webm|mkv|mp3|m4a|aac|ogg|opus|wav|flac)$/i.test(url.pathname)) return;
+      if (requireMediaExtension && !/\.(m3u8|mpd|mp4|m4v|webm|mkv|mp3|m4a|aac|ogg|opus|wav|flac)$/i.test(url.pathname)) return;
       url.hash = "";
       if (url.href.length <= 8192) urls.add(url.href);
     } catch {
@@ -57,5 +57,8 @@ function requireLinkBatchSupport(reply, urls = []) {
   }
   if (!reply.capabilities.includes("hls") && urls.some((url) => /\.m3u8$/i.test(new URL(url).pathname))) {
     throw new Error("Update the Drift desktop app to download HLS media.");
+  }
+  if (!reply.capabilities.includes("dash") && urls.some((url) => /\.mpd$/i.test(new URL(url).pathname))) {
+    throw new Error("Update the Drift desktop app to download DASH media.");
   }
 }

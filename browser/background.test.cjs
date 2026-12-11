@@ -243,8 +243,12 @@ test("page review checks batch support on older and current native hosts", () =>
   assert.throws(() => requireLinkBatchSupport({ ok: true, version: "0.4.0" }), /Update the Drift desktop app/);
   assert.doesNotThrow(() => requireLinkBatchSupport({ ok: true, capabilities: ["batch"] }));
   const media = ["https://example.test/stream.m3u8"];
+  const dash = ["https://example.test/stream.mpd"];
   assert.throws(() => requireLinkBatchSupport({ ok: true, capabilities: ["batch"] }, media), /download HLS media/);
-  assert.doesNotThrow(() => requireLinkBatchSupport({ ok: true, capabilities: ["batch", "hls"] }, media));
+  const hlsHost = { ok: true, capabilities: ["batch", "hls"] };
+  assert.doesNotThrow(() => requireLinkBatchSupport(hlsHost, media));
+  assert.throws(() => requireLinkBatchSupport(hlsHost, dash), /download DASH media/);
+  assert.doesNotThrow(() => requireLinkBatchSupport({ ok: true, capabilities: ["batch", "dash"] }, dash));
 });
 
 test("media review includes direct players and known media resources", () => {
@@ -255,6 +259,7 @@ test("media review includes direct players and known media resources", () => {
   assert.deepEqual(Array.from(context.collectPageLinks(500, true)), [
     "https://example.test/video?id=12",
     "https://example.test/stream.m3u8",
+    "https://example.test/stream.mpd",
     "https://example.test/audio.flac",
   ]);
 });

@@ -218,6 +218,9 @@ impl EngineHandle {
                     if validate_url(&job.url).is_ok_and(|url| video::hls::is_playlist(&url)) {
                         job.received =
                             video::hls::checkpointed_bytes(&job.stage()).unwrap_or_default();
+                    } else if validate_url(&job.url).is_ok_and(|url| video::dash::is_manifest(&url))
+                    {
+                        job.received = video::dash::checkpointed_bytes(&job.stage());
                     } else {
                         match SparseFile::checkpointed_progress(&job.stage()) {
                             Ok((received, total)) => {
@@ -879,6 +882,9 @@ impl EngineHandle {
                     })
                 } else if video::hls::is_playlist(&url) {
                     video::hls::download(&self.1.client, &url, &stage, &stop, report, advance).await
+                } else if video::dash::is_manifest(&url) {
+                    video::dash::download(&self.1.client, &url, &stage, &stop, report, advance)
+                        .await
                 } else {
                     let download = |source| {
                         transfer::download(
@@ -1064,6 +1070,7 @@ fn validate_mirrors(
         || checksum.is_none()
         || FtpScheme::from_url(&urls[0]).is_some()
         || video::hls::is_playlist(&urls[0])
+        || video::dash::is_manifest(&urls[0])
         || youtube::youtube_host(&urls[0])
     {
         return Err(Error::Message(
@@ -1076,7 +1083,10 @@ fn validate_mirrors(
     let mut sources = Vec::with_capacity(mirrors.len());
     for mirror in mirrors {
         let url = validate_url(mirror)?;
-        if youtube::youtube_host(&url) || video::hls::is_playlist(&url) {
+        if youtube::youtube_host(&url)
+            || video::hls::is_playlist(&url)
+            || video::dash::is_manifest(&url)
+        {
             return Err(Error::Message(
                 "A mirror must be a direct download URL.".into(),
             ));

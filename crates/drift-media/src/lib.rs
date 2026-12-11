@@ -1,4 +1,6 @@
+pub mod dash;
 pub mod hls;
+mod segments;
 
 use drift_core::{CancellationToken, Error, check, safe_name};
 use drift_store::{home, prepare_stage, read_json};
@@ -48,6 +50,78 @@ fn find_executable(program: &str) -> Option<PathBuf> {
                 path.is_file()
             }
         })
+}
+
+async fn mux(
+    video: &Path,
+    audio: &Path,
+    stage: &Path,
+    stop: &CancellationToken,
+) -> Result<PathBuf, Error> {
+    check(stop)?;
+    let program = if cfg!(windows) {
+        "ffmpeg.exe"
+    } else {
+        "ffmpeg"
+    };
+    let tool = find_executable(program).ok_or_else(|| {
+        Error::Message(
+            "Install FFmpeg to merge these downloaded tracks, then resume the job.".into(),
+        )
+    })?;
+    let merged = stage.join("merged.mp4");
+    let mut child = tokio::process::Command::new(tool)
+        .args([
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-nostdin",
+            "-y",
+            "-protocol_whitelist",
+            "file",
+            "-f",
+            "mov",
+            "-i",
+        ])
+        .arg(video)
+        .args(["-protocol_whitelist", "file", "-f", "mov", "-i"])
+        .arg(audio)
+        .args([
+            "-map",
+            "0:v:0",
+            "-map",
+            "1:a:0",
+            "-map_metadata",
+            "-1",
+            "-c",
+            "copy",
+            "-movflags",
+            "+faststart",
+        ])
+        .arg(&merged)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .kill_on_drop(true)
+        .spawn()?;
+    let status = tokio::select! {
+        status = child.wait() => status?,
+        _ = stop.cancelled() => {
+            let _ = child.kill().await;
+            return Err(Error::Paused);
+        }
+    };
+    if !status.success()
+        || merged
+            .metadata()
+            .map_or(true, |metadata| metadata.len() == 0)
+    {
+        return Err(Error::Message(
+            "FFmpeg could not merge the downloaded audio and video.".into(),
+        ));
+    }
+    fs::File::open(&merged)?.sync_all()?;
+    Ok(merged)
 }
 
 fn stop_child(child: &mut Child) {

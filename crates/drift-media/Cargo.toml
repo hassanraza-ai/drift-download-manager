@@ -13,7 +13,10 @@ drift-core.workspace = true
 drift-http.workspace = true
 drift-store.workspace = true
 hls_m3u8 = { version = "0.7", default-features = false }
+jiff = { version = "1.1", default-features = false, features = ["std"] }
+roxmltree = { version = "0.21", default-features = false, features = ["std"] }
 serde.workspace = true
+tokio = { workspace = true, features = ["macros", "process"] }
 url.workspace = true
 
 [target.'cfg(unix)'.dependencies]

@@ -2044,3 +2044,69 @@ fn missed_run_policy_checks_the_latest_elapsed_occurrence() {
     verify(&wait(&queue, 0, Status::Completed), &payload());
     assert_eq!(read_schedule().next_run, Some(first + 1200));
 }
+
+#[test]
+fn dash_static_manifest_queues_inherited_timeline_segments() {
+    use std::io::{BufRead, BufReader, Write};
+    use std::net::TcpListener;
+
+    let (_tmp, queue, folder) = setup();
+    let mut settings = queue.snapshot().1;
+    settings.proxy = drift_core::proxy::ProxySettings::Direct;
+    queue.configure(settings).unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    let manifest = br#"<MPD xmlns="urn:mpeg:dash:schema:mpd:2011" type="static">
+      <BaseURL>media/</BaseURL>
+      <Period duration="PT3S">
+        <AdaptationSet mimeType="video/mp4">
+          <SegmentTemplate timescale="10" startNumber="3" presentationTimeOffset="90"
+                           initialization="$RepresentationID$/init.mp4"
+                           media="$RepresentationID$/$Number%02d$-$Time$.m4s">
+            <SegmentTimeline><S t="90" d="10" r="-1"/></SegmentTimeline>
+          </SegmentTemplate>
+          <Representation id="low" bandwidth="1000"/>
+          <Representation id="high" bandwidth="2000"/>
+        </AdaptationSet>
+      </Period>
+    </MPD>"#;
+    let server = thread::spawn(move || {
+        for (path, body) in [
+            ("/title.mpd", manifest.as_slice()),
+            ("/media/high/init.mp4", b"init"),
+            ("/media/high/03-90.m4s", b"first"),
+            ("/media/high/04-100.m4s", b"second"),
+            ("/media/high/05-110.m4s", b"third"),
+        ] {
+            let (stream, _) = listener.accept().unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(3)))
+                .unwrap();
+            let mut stream = BufReader::new(stream);
+            let mut request = String::new();
+            stream.read_line(&mut request).unwrap();
+            assert_eq!(request, format!("GET {path} HTTP/1.1\r\n"));
+            loop {
+                request.clear();
+                assert_ne!(stream.read_line(&mut request).unwrap(), 0);
+                if request == "\r\n" {
+                    break;
+                }
+            }
+            write!(
+                stream.get_mut(),
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                body.len()
+            )
+            .unwrap();
+            stream.get_mut().write_all(body).unwrap();
+        }
+    });
+    queue
+        .add(&format!("http://{address}/title.mpd"), &folder)
+        .unwrap();
+    let job = wait(&queue, 0, Status::Completed);
+    assert_eq!(job.name, "title.mp4");
+    verify(&job, b"initfirstsecondthird");
+    server.join().unwrap();
+}

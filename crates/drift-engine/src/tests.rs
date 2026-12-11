@@ -173,6 +173,86 @@ fn batch_head_preview_reports_size_and_collision_without_queuing_jobs() {
 }
 
 #[test]
+fn hls_vod_selects_a_variant_and_assembles_byte_ranges_in_order() {
+    use std::io::{BufRead, BufReader, Write};
+    use std::net::TcpListener;
+
+    let (_tmp, queue, folder) = setup();
+    let mut settings = queue.snapshot().1;
+    settings.proxy = drift_core::proxy::ProxySettings::Direct;
+    queue.configure(settings).unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    let server = thread::spawn(move || {
+        let master = b"#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=128000\nlow.m3u8\n#EXT-X-STREAM-INF:BANDWIDTH=256000\nvod.m3u8\n";
+        let vod = b"#EXTM3U\n#EXT-X-VERSION:4\n#EXT-X-TARGETDURATION:2\n#EXTINF:2,\n#EXT-X-BYTERANGE:4@0\nfile.ts\n#EXTINF:2,\n#EXT-X-BYTERANGE:4\nfile.ts\n#EXT-X-ENDLIST\n";
+        for index in 0..4 {
+            let (stream, _) = listener.accept().unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(3)))
+                .unwrap();
+            let mut stream = BufReader::new(stream);
+            let mut request = String::new();
+            loop {
+                let start = request.len();
+                assert_ne!(stream.read_line(&mut request).unwrap(), 0);
+                if &request[start..] == "\r\n" {
+                    break;
+                }
+            }
+            let (status, header, body): (_, _, &[u8]) = match index {
+                0 => {
+                    assert!(request.starts_with("GET /media.m3u8 "));
+                    ("200 OK", "", master)
+                }
+                1 => {
+                    assert!(request.starts_with("GET /vod.m3u8 "));
+                    ("200 OK", "", vod)
+                }
+                2 => {
+                    assert!(
+                        request
+                            .to_ascii_lowercase()
+                            .contains("range: bytes=0-3\r\n")
+                    );
+                    (
+                        "206 Partial Content",
+                        "Content-Range: bytes 0-3/8\r\n",
+                        b"abcd",
+                    )
+                }
+                _ => {
+                    assert!(
+                        request
+                            .to_ascii_lowercase()
+                            .contains("range: bytes=4-7\r\n")
+                    );
+                    (
+                        "206 Partial Content",
+                        "Content-Range: bytes 4-7/8\r\n",
+                        b"efgh",
+                    )
+                }
+            };
+            write!(
+                stream.get_mut(),
+                "HTTP/1.1 {status}\r\n{header}Content-Length: {}\r\nConnection: close\r\n\r\n",
+                body.len()
+            )
+            .unwrap();
+            stream.get_mut().write_all(body).unwrap();
+        }
+    });
+    queue
+        .add(&format!("http://{address}/media.m3u8"), &folder)
+        .unwrap();
+    let job = wait(&queue, 0, Status::Completed);
+    assert_eq!(job.name, "media.ts");
+    verify(&job, b"abcdefgh");
+    server.join().unwrap();
+}
+
+#[test]
 fn a_full_batch_of_ten_thousand_jobs_survives_reopen() {
     use drift_core::batch::{self, Wildcard};
 

@@ -855,6 +855,8 @@ impl EngineHandle {
                     tokio::task::block_in_place(|| {
                         video::download(&url, &stage, &stop, report, advance)
                     })
+                } else if video::hls::is_playlist(&url) {
+                    video::hls::download(&self.1.client, &url, &stage, &stop, report, advance).await
                 } else {
                     let download = |source| {
                         transfer::download(
@@ -1039,6 +1041,7 @@ fn validate_mirrors(
     if urls.len() != 1
         || checksum.is_none()
         || FtpScheme::from_url(&urls[0]).is_some()
+        || video::hls::is_playlist(&urls[0])
         || youtube::youtube_host(&urls[0])
     {
         return Err(Error::Message(
@@ -1051,7 +1054,7 @@ fn validate_mirrors(
     let mut sources = Vec::with_capacity(mirrors.len());
     for mirror in mirrors {
         let url = validate_url(mirror)?;
-        if youtube::youtube_host(&url) {
+        if youtube::youtube_host(&url) || video::hls::is_playlist(&url) {
             return Err(Error::Message(
                 "A mirror must be a direct download URL.".into(),
             ));

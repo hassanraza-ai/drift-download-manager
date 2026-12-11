@@ -47,6 +47,10 @@ Right-click an HTTP or HTTPS link and choose **Download link with Drift**, or op
 
 Drift downloads one video per link and uses an available format with audio and video together, preferring MP4. Restricted, live, or unavailable videos can fail. Drift shows the provider’s error on the queue entry.
 
+Paste a direct `.m3u8` URL to download a completed, unencrypted HLS playlist with same-origin segments. Drift selects the highest-bandwidth compatible variant and saves MPEG-TS or fragmented MP4. Playlists with separate audio, discontinuities, encryption, or live segments require further support. Interrupted HLS downloads start again when resumed.
+
+Use **Review media** in the extension popup to list media links from players and resources already loaded by the current tab.
+
 ## Use Drift
 
 1. Press **Ctrl+V** (**⌘V** on macOS) on the main window to review copied links. You can also select **Add download**, then **Paste from clipboard**.

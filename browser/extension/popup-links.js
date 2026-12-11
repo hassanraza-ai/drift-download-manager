@@ -8,6 +8,7 @@ const linkMessage = document.querySelector("#link-message");
 const queueLinks = document.querySelector("#queue-links");
 const selectLinks = document.querySelector("#select-links");
 const reviewLinks = document.querySelector("#review-links");
+const reviewMedia = document.querySelector("#review-media");
 let links = [];
 let selected = new Set();
 let busy = false;
@@ -58,8 +59,13 @@ for (const field of [linkText, linkExtensions]) {
   });
 }
 
-reviewLinks.addEventListener("click", async () => {
-  reviewLinks.disabled = true;
+function lockReview(locked) {
+  reviewLinks.disabled = locked;
+  reviewMedia.disabled = locked;
+}
+
+async function reviewPage(mediaOnly) {
+  lockReview(true);
   linkPanel.hidden = false;
   linkMessage.textContent = "Reading this page…";
   links = [];
@@ -74,19 +80,22 @@ reviewLinks.addEventListener("click", async () => {
     const [{ result } = {}] = await driftBrowser.scripting.executeScript({
       target: { tabId: tab.id },
       func: collectPageLinks,
-      args: [MAX_PREVIEW_LINKS],
+      args: [MAX_PREVIEW_LINKS, mediaOnly],
     });
     links = Array.isArray(result) ? result : [];
     renderLinks();
     linkMessage.textContent = links.length === MAX_PREVIEW_LINKS
       ? "Showing the first 500 links from this page."
-      : links.length === 0 ? "No HTTP or HTTPS links found." : "";
+      : links.length === 0 ? (mediaOnly ? "No media links found." : "No HTTP or HTTPS links found.") : "";
   } catch {
     linkMessage.textContent = "Drift could not read links from this page.";
   } finally {
-    reviewLinks.disabled = false;
+    lockReview(false);
   }
-});
+}
+
+reviewLinks.addEventListener("click", () => reviewPage(false));
+reviewMedia.addEventListener("click", () => reviewPage(true));
 
 selectLinks.addEventListener("click", () => {
   const visible = visibleLinks();
@@ -97,13 +106,13 @@ selectLinks.addEventListener("click", () => {
 
 queueLinks.addEventListener("click", async () => {
   busy = true;
-  reviewLinks.disabled = true;
+  lockReview(true);
   linkText.disabled = true;
   linkExtensions.disabled = true;
   renderLinks();
   try {
     const message = linkBatch([...selected]);
-    requireLinkBatchSupport(await driftConnection);
+    requireLinkBatchSupport(await driftConnection, message.urls);
     const reply = await sendToDrift(message);
     if (reply?.ok !== true) throw new Error(reply?.error || "Could not reach Drift.");
     linkMessage.textContent = `Added ${message.urls.length} links to Drift.`;
@@ -112,7 +121,7 @@ queueLinks.addEventListener("click", async () => {
     linkMessage.textContent = error.message;
   } finally {
     busy = false;
-    reviewLinks.disabled = false;
+    lockReview(false);
     linkText.disabled = false;
     linkExtensions.disabled = false;
     renderLinks();

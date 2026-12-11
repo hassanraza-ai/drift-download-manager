@@ -86,10 +86,30 @@ impl HttpClient {
 
     pub async fn request(
         &self,
+        url: Url,
+        range: Option<(u64, u64)>,
+        validator: Option<&Validator>,
+        stop: &CancellationToken,
+    ) -> Result<(Url, HttpResponse)> {
+        self.follow(url, range, validator, stop, false).await
+    }
+
+    pub async fn request_same_origin(
+        &self,
+        url: Url,
+        range: Option<(u64, u64)>,
+        stop: &CancellationToken,
+    ) -> Result<(Url, HttpResponse)> {
+        self.follow(url, range, None, stop, true).await
+    }
+
+    async fn follow(
+        &self,
         mut url: Url,
         range: Option<(u64, u64)>,
         mut validator: Option<&Validator>,
         stop: &CancellationToken,
+        same_origin: bool,
     ) -> Result<(Url, HttpResponse)> {
         for _ in 0..=10 {
             let response = self
@@ -100,6 +120,11 @@ impl HttpClient {
             }
             let target = redirect_target(&url, response.headers())?;
             if target.origin() != url.origin() {
+                if same_origin {
+                    return Err(Error::Message(
+                        "The media server redirected to a different origin.".into(),
+                    ));
+                }
                 validator = None;
             }
             url = target;

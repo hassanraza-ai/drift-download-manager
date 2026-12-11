@@ -200,10 +200,11 @@ for (const browser of ["chrome", "browser"]) {
   });
 }
 
-function linkReview(hrefs) {
+function linkReview(hrefs, { sources: elements = [], resources = [] } = {}) {
   const context = vm.createContext({ URL, TextEncoder, document: {
     links: hrefs.map((href) => ({ href })),
-  } });
+    querySelectorAll: () => elements,
+  }, performance: { getEntriesByType: () => resources.map((name) => ({ name })) } });
   const source = fs.readFileSync(path.join(sources, "links.js"), "utf8");
   vm.runInContext(source, context);
   return context;
@@ -241,4 +242,19 @@ test("page review checks batch support on older and current native hosts", () =>
   assert.throws(() => requireLinkBatchSupport(null), /Could not reach Drift/);
   assert.throws(() => requireLinkBatchSupport({ ok: true, version: "0.4.0" }), /Update the Drift desktop app/);
   assert.doesNotThrow(() => requireLinkBatchSupport({ ok: true, capabilities: ["batch"] }));
+  const media = ["https://example.test/stream.m3u8"];
+  assert.throws(() => requireLinkBatchSupport({ ok: true, capabilities: ["batch"] }, media), /download HLS media/);
+  assert.doesNotThrow(() => requireLinkBatchSupport({ ok: true, capabilities: ["batch", "hls"] }, media));
+});
+
+test("media review includes direct players and known media resources", () => {
+  const context = linkReview(["https://example.test/article", "https://example.test/audio.flac"], {
+    sources: [{ currentSrc: "blob:https://example.test/stream" }, { src: "https://example.test/video?id=12" }],
+    resources: ["https://example.test/stream.m3u8#player", "https://example.test/stream.mpd", "https://example.test/theme.css"],
+  });
+  assert.deepEqual(Array.from(context.collectPageLinks(500, true)), [
+    "https://example.test/video?id=12",
+    "https://example.test/stream.m3u8",
+    "https://example.test/audio.flac",
+  ]);
 });

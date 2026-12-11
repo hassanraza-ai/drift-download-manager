@@ -3,18 +3,33 @@
 const MAX_BATCH_LINKS = 100;
 const MAX_PREVIEW_LINKS = 500;
 
-function collectPageLinks(limit) {
+function collectPageLinks(limit, mediaOnly = false) {
   const urls = new Set();
-  for (const link of document.links) {
+  function add(address, requireMediaExtension) {
+    if (!address || urls.size >= limit) return;
     try {
-      const url = new URL(link.href);
-      if (!["https:", "http:"].includes(url.protocol) || url.username || url.password) continue;
+      const url = new URL(address);
+      if (!["https:", "http:"].includes(url.protocol) || url.username || url.password) return;
+      if (requireMediaExtension && !/\.(m3u8|mp4|m4v|webm|mkv|mp3|m4a|aac|ogg|opus|wav|flac)$/i.test(url.pathname)) return;
       url.hash = "";
       if (url.href.length <= 8192) urls.add(url.href);
-      if (urls.size === limit) break;
     } catch {
       // Ignore elements without an address.
     }
+  }
+  if (mediaOnly) {
+    for (const element of document.querySelectorAll("video, audio, video source, audio source")) {
+      add(element.currentSrc || element.src, false);
+      if (urls.size >= limit) break;
+    }
+    for (const entry of performance.getEntriesByType("resource")) {
+      add(entry.name, true);
+      if (urls.size >= limit) break;
+    }
+  }
+  for (const link of document.links) {
+    add(link.href, mediaOnly);
+    if (urls.size >= limit) break;
   }
   return [...urls];
 }
@@ -35,9 +50,12 @@ function linkBatch(urls) {
   return message;
 }
 
-function requireLinkBatchSupport(reply) {
+function requireLinkBatchSupport(reply, urls = []) {
   if (reply?.ok !== true) throw new Error("Could not reach Drift.");
   if (!Array.isArray(reply.capabilities) || !reply.capabilities.includes("batch")) {
     throw new Error("Update the Drift desktop app to add links from this page.");
+  }
+  if (!reply.capabilities.includes("hls") && urls.some((url) => /\.m3u8$/i.test(new URL(url).pathname))) {
+    throw new Error("Update the Drift desktop app to download HLS media.");
   }
 }

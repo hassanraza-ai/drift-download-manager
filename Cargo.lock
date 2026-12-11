@@ -788,7 +788,9 @@ name = "drift-media"
 version = "0.4.0"
 dependencies = [
  "drift-core",
+ "drift-http",
  "drift-store",
+ "hls_m3u8",
  "libc",
  "url",
  "uuid",
@@ -1454,6 +1456,15 @@ name = "hermit-abi"
 version = "0.5.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e17592d60ebacc7d5e169f4663c5f84f9161cc90328abcfe8456f41e4dfcb284"
+
+[[package]]
+name = "hls_m3u8"
+version = "0.7.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "bb594d4791abe0396469f972ce0f633c5f435e2a47c72f631d0115dc3dcccd5e"
+dependencies = [
+ "stable-vec",
+]
 
 [[package]]
 name = "html5ever"
@@ -3548,6 +3559,12 @@ dependencies = [
  "cc",
  "rsqlite-vfs",
 ]
+
+[[package]]
+name = "stable-vec"
+version = "0.4.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "047720fbc1c4cc7daa75c925adba9ce3fa8e1f7b039337c281b142d4ecc6d86b"
 
 [[package]]
 name = "stable_deref_trait"

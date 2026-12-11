@@ -1,3 +1,5 @@
+pub mod hls;
+
 use drift_core::{CancellationToken, Error, check, safe_name};
 use drift_store::{home, prepare_stage, read_json};
 use std::{

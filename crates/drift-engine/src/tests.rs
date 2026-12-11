@@ -1491,6 +1491,8 @@ fn schedules_persist_their_next_run_and_skip_browser_reservations() {
                 action,
                 delay_minutes: delay,
                 interval_minutes: interval,
+                calendar: None,
+                on_missed: Default::default(),
             })
             .unwrap();
     }
@@ -1520,4 +1522,83 @@ fn schedules_persist_their_next_run_and_skip_browser_reservations() {
     reopened.remove_schedule("pause").unwrap();
     assert_eq!(reopened.snapshot().1.schedules.len(), 1);
     assert!(reopened.snapshot().0[1].browser_reserved);
+}
+
+#[test]
+fn calendar_schedules_round_trip_and_advance_from_a_missed_run() {
+    use drift_core::schedule::{CalendarSchedule, ScheduleAction, ScheduleRequest};
+
+    let (tmp, queue, _) = setup();
+    let calendar = CalendarSchedule {
+        time: "08:30".into(),
+        timezone: "Asia/Karachi".into(),
+        weekdays: "Mon, Wed, Fri".into(),
+    };
+    queue
+        .save_schedule(ScheduleRequest {
+            name: "Weekdays".into(),
+            queue: drift_core::main_queue_id(),
+            action: ScheduleAction::Pause,
+            delay_minutes: 0,
+            interval_minutes: None,
+            calendar: Some(calendar.clone()),
+            on_missed: Default::default(),
+        })
+        .unwrap();
+    let directory = tmp.0.join("state");
+    let saved = read_queue_snapshot(&directory).unwrap();
+    let schedule = &saved.settings.schedules[0];
+    assert_eq!(schedule.calendar.as_ref(), Some(&calendar));
+    let original = schedule.next_run.unwrap();
+    assert!(schedule.next_label(original).contains("08:30"));
+    let wake = original + 15 * 60;
+    queue.run_schedules(wake);
+    let next = read_queue_snapshot(&directory).unwrap().settings.schedules[0].next_run;
+    assert_eq!(next, Some(calendar.next_after(wake).unwrap()));
+    assert!(next.unwrap() > wake);
+}
+
+#[test]
+fn missed_run_policy_checks_the_latest_elapsed_occurrence() {
+    use drift_core::schedule::{MissedPolicy, ScheduleAction, ScheduleRequest};
+
+    let (tmp, queue, folder) = setup();
+    let server = Server::new(Mode::Ignore, Duration::ZERO);
+    queue
+        .enqueue(
+            &server.url,
+            AddOptions {
+                folder: Some(&folder),
+                later: true,
+                ..AddOptions::default()
+            },
+        )
+        .unwrap();
+    queue
+        .save_schedule(ScheduleRequest {
+            name: "Start".into(),
+            queue: drift_core::main_queue_id(),
+            action: ScheduleAction::Start,
+            delay_minutes: 1,
+            interval_minutes: Some(5),
+            calendar: None,
+            on_missed: MissedPolicy::Skip,
+        })
+        .unwrap();
+    let directory = tmp.0.join("state");
+    let read_schedule = || {
+        read_queue_snapshot(&directory)
+            .unwrap()
+            .settings
+            .schedules
+            .remove(0)
+    };
+    let first = read_schedule().next_run.unwrap();
+    queue.run_schedules(first + 6);
+    assert_eq!(queue.snapshot().0[0].status, Status::Paused);
+    assert_eq!(read_schedule().next_run, Some(first + 300));
+
+    queue.run_schedules(first + 901);
+    verify(&wait(&queue, 0, Status::Completed), &payload());
+    assert_eq!(read_schedule().next_run, Some(first + 1200));
 }

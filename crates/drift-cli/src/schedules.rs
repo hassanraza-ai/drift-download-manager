@@ -1,5 +1,5 @@
 use crate::{Failure, apply, number, required, utf8};
-use drift_core::schedule::{ScheduleAction, ScheduleRequest, unix_seconds};
+use drift_core::schedule::{MissedPolicy, ScheduleAction, ScheduleRequest, unix_seconds};
 use drift_ipc::commands::{Command, Reply};
 use std::{ffi::OsString, path::Path};
 
@@ -14,10 +14,16 @@ pub(crate) fn run(
                 Ok(settings) => {
                     let now = unix_seconds();
                     for schedule in settings.schedules {
-                        let next = schedule.next_run.map_or_else(
-                            || "finished".to_owned(),
-                            |time| format!("in {} minutes", time.saturating_sub(now).div_ceil(60)),
-                        );
+                        let next = if schedule.calendar.is_some() {
+                            schedule.next_label(now)
+                        } else {
+                            schedule.next_run.map_or_else(
+                                || "finished".to_owned(),
+                                |time| {
+                                    format!("in {} minutes", time.saturating_sub(now).div_ceil(60))
+                                },
+                            )
+                        };
                         println!(
                             "{}  {}  {}  {}",
                             schedule.name,
@@ -46,12 +52,35 @@ pub(crate) fn run(
                 action: ScheduleAction::Start,
                 delay_minutes: 0,
                 interval_minutes: None,
+                calendar: None,
+                on_missed: MissedPolicy::RunNow,
             };
             while let Some(arg) = args.next() {
                 match arg.to_str() {
                     Some("--in") => request.delay_minutes = number(&mut args, "--in")?,
                     Some("--every") => {
                         request.interval_minutes = Some(number(&mut args, "--every")?)
+                    }
+                    Some("--at") => {
+                        request.calendar.get_or_insert_default().time =
+                            utf8(required(&mut args, "--at")?, "local time")?;
+                    }
+                    Some("--timezone") => {
+                        request.calendar.get_or_insert_default().timezone =
+                            utf8(required(&mut args, "--timezone")?, "time zone")?;
+                    }
+                    Some("--days") => {
+                        request.calendar.get_or_insert_default().weekdays =
+                            utf8(required(&mut args, "--days")?, "weekdays")?;
+                    }
+                    Some("--missed") => {
+                        let value = utf8(required(&mut args, "--missed")?, "missed-run policy")?;
+                        request.on_missed = match value.as_str() {
+                            "run" => MissedPolicy::RunNow,
+                            "skip" => MissedPolicy::Skip,
+                            "within-hour" => MissedPolicy::WithinHour,
+                            _ => return Err(Failure::usage("Choose run, skip, or within-hour.")),
+                        };
                     }
                     Some("--queue") => {
                         request.queue = utf8(required(&mut args, "--queue")?, "queue name")?
@@ -64,16 +93,29 @@ pub(crate) fn run(
                             _ => return Err(Failure::usage("Choose start or pause.")),
                         };
                     }
-                    _ => return Err(Failure::usage("Use --in, --every, --queue, or --action.")),
+                    _ => {
+                        return Err(Failure::usage(
+                            "Use --in or --at with --timezone. See drift --help.",
+                        ));
+                    }
                 }
             }
-            if request.delay_minutes == 0 {
-                return Err(Failure::usage("Use --in to specify a delay in minutes."));
+            if let Some(calendar) = &request.calendar {
+                if request.delay_minutes != 0 || request.interval_minutes.is_some() {
+                    return Err(Failure::usage(
+                        "Choose a calendar time or an elapsed delay and interval.",
+                    ));
+                }
+                calendar
+                    .next_after(unix_seconds())
+                    .map_err(Failure::usage)?;
+            } else if request.delay_minutes == 0 {
+                return Err(Failure::usage("Use --in or --at with --timezone."));
             }
             apply(execute, Command::SaveSchedule { request })
         }
         _ => Err(Failure::usage(
-            "Usage: drift schedule list | add NAME --in MINUTES | remove NAME",
+            "Use drift schedule list, add, or remove. See drift --help for arguments.",
         )),
     }
 }

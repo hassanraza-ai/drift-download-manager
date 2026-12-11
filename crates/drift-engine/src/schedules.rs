@@ -13,8 +13,16 @@ impl EngineHandle {
                 "Use a schedule name between 1 and 80 bytes without control characters.",
             ));
         }
+        let now = schedule::unix_seconds();
         let valid = |minutes| (1..=schedule::MAX_MINUTES).contains(&minutes);
-        if !valid(request.delay_minutes)
+        let next_run = if let Some(calendar) = &request.calendar {
+            if request.delay_minutes != 0 || request.interval_minutes.is_some() {
+                return Err(io::Error::other(
+                    "Choose a calendar time or an elapsed delay and interval.",
+                ));
+            }
+            calendar.next_after(now).map_err(io::Error::other)?
+        } else if !valid(request.delay_minutes)
             || request
                 .interval_minutes
                 .is_some_and(|minutes| !valid(minutes))
@@ -22,7 +30,9 @@ impl EngineHandle {
             return Err(io::Error::other(
                 "Use a delay and repeat interval between one minute and one year.",
             ));
-        }
+        } else {
+            now + request.delay_minutes * 60
+        };
 
         let mut inner = self.0.lock().unwrap();
         if inner.closing {
@@ -46,7 +56,9 @@ impl EngineHandle {
             queue_id: queue.id.clone(),
             action: request.action,
             interval_minutes: request.interval_minutes,
-            next_run: Some(schedule::unix_seconds() + request.delay_minutes * 60),
+            calendar: request.calendar,
+            on_missed: request.on_missed,
+            next_run: Some(next_run),
         };
         let schedules = &mut inner.state.settings.schedules;
         let previous = schedules.clone();
@@ -113,26 +125,31 @@ impl EngineHandle {
             .iter()
             .enumerate()
             .filter_map(|(index, schedule)| {
-                if schedule.action == ScheduleAction::Start && inner.storage_error.is_some() {
+                let deadline = schedule.latest_due(now)?;
+                let run = schedule.on_missed.allows(now - deadline);
+                if run && schedule.action == ScheduleAction::Start && inner.storage_error.is_some()
+                {
                     return None;
                 }
-                Some((schedule.next_run.filter(|time| *time <= now)?, index))
+                Some((deadline, index, run))
             })
             .collect();
         if due.is_empty() {
             return;
         }
-        // Apply overdue schedules in chronological order. Each receives at most
-        // one invocation when the program restarts or a device wakes.
+        // Use the most recent missed occurrence of each schedule, in time order.
         due.sort_unstable();
         let previous_schedules = inner.state.settings.schedules.clone();
         let previous_jobs = inner.state.jobs.clone();
         let mut stopping = Vec::new();
-        for (_, index) in due {
+        for (_, index, run) in due {
             let schedule = &mut inner.state.settings.schedules[index];
+            schedule.consume(now);
+            if !run {
+                continue;
+            }
             let queue = schedule.queue_id.clone();
             let action = schedule.action;
-            schedule.consume(now);
             for job in inner
                 .state
                 .jobs

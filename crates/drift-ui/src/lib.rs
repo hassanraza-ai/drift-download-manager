@@ -1,4 +1,6 @@
-use drift_core::schedule::{self, Schedule, ScheduleAction, ScheduleRequest};
+use drift_core::schedule::{
+    self, CalendarSchedule, MissedPolicy, Schedule, ScheduleAction, ScheduleRequest,
+};
 mod clipboard;
 
 use drift_core::{
@@ -127,6 +129,8 @@ enum Dialog {
         action: ScheduleAction,
         delay: u64,
         repeat: u64,
+        calendar: Option<CalendarSchedule>,
+        on_missed: MissedPolicy,
     },
     Cancel(Vec<String>),
     Message(String),
@@ -537,6 +541,8 @@ impl Drift {
                             action: ScheduleAction::Start,
                             delay: 10,
                             repeat: 0,
+                            calendar: None,
+                            on_missed: MissedPolicy::RunNow,
                         });
                     }
                     if ui
@@ -1444,6 +1450,8 @@ impl Drift {
                     action,
                     delay,
                     repeat,
+                    calendar,
+                    on_missed,
                 } => {
                     ui.heading("Download schedules");
                     if !existing.is_empty() {
@@ -1457,21 +1465,12 @@ impl Drift {
                                             .iter()
                                             .find(|queue| queue.id == rule.queue_id)
                                             .map_or("Main", |queue| queue.name.as_str());
-                                        let next = rule.next_run.map_or_else(
-                                            || "Finished".to_owned(),
-                                            |time| {
-                                                format!(
-                                                    "In {} min",
-                                                    time.saturating_sub(now).div_ceil(60)
-                                                )
-                                            },
-                                        );
                                         ui.label(format!(
                                             "{} · {} {} · {}",
                                             rule.name,
                                             rule.action.label(),
                                             queue_name,
-                                            next
+                                            rule.next_label(now)
                                         ));
                                         if ui.button("Edit").clicked() {
                                             name.clone_from(&rule.name);
@@ -1481,6 +1480,8 @@ impl Drift {
                                                 time.saturating_sub(now).div_ceil(60).max(1)
                                             });
                                             *repeat = rule.interval_minutes.unwrap_or_default();
+                                            calendar.clone_from(&rule.calendar);
+                                            *on_missed = rule.on_missed;
                                         }
                                         if ui.button("Remove").clicked() {
                                             self.form_error = self
@@ -1520,19 +1521,67 @@ impl Drift {
                         ui.selectable_value(action, ScheduleAction::Pause, "Pause");
                     });
                     ui.horizontal(|ui| {
-                        ui.label("Run in");
-                        ui.add(
-                            egui::DragValue::new(delay)
-                                .range(1..=schedule::MAX_MINUTES)
-                                .suffix(" min"),
-                        );
-                        ui.label("Repeat every");
-                        ui.add(
-                            egui::DragValue::new(repeat)
-                                .range(0..=schedule::MAX_MINUTES)
-                                .suffix(" min"),
-                        );
-                        ui.label("0 runs once");
+                        if ui
+                            .selectable_label(calendar.is_none(), "After a delay")
+                            .clicked()
+                        {
+                            *calendar = None;
+                        }
+                        if ui
+                            .selectable_label(calendar.is_some(), "At a local time")
+                            .clicked()
+                            && calendar.is_none()
+                        {
+                            *calendar = Some(CalendarSchedule {
+                                time: "08:00".into(),
+                                timezone: "UTC".into(),
+                                weekdays: String::new(),
+                            });
+                        }
+                    });
+                    if let Some(day) = calendar {
+                        ui.horizontal(|ui| {
+                            ui.label("Time (HH:MM)");
+                            ui.add(egui::TextEdit::singleline(&mut day.time).desired_width(60.0));
+                            ui.label("Time zone");
+                            ui.add(
+                                egui::TextEdit::singleline(&mut day.timezone)
+                                    .hint_text("Europe/London"),
+                            );
+                        });
+                        ui.horizontal(|ui| {
+                            ui.label("Days");
+                            ui.add(
+                                egui::TextEdit::singleline(&mut day.weekdays)
+                                    .hint_text("Every day, or Mon, Wed, Fri"),
+                            );
+                        });
+                    } else {
+                        ui.horizontal(|ui| {
+                            ui.label("Run in");
+                            ui.add(
+                                egui::DragValue::new(delay)
+                                    .range(1..=schedule::MAX_MINUTES)
+                                    .suffix(" min"),
+                            );
+                            ui.label("Repeat every");
+                            ui.add(
+                                egui::DragValue::new(repeat)
+                                    .range(0..=schedule::MAX_MINUTES)
+                                    .suffix(" min"),
+                            );
+                            ui.label("0 runs once");
+                        });
+                    }
+                    ui.horizontal(|ui| {
+                        ui.label("Missed runs");
+                        egui::ComboBox::from_id_salt("schedule_missed_runs")
+                            .selected_text(on_missed.label())
+                            .show_ui(ui, |ui| {
+                                for policy in MissedPolicy::VALUES {
+                                    ui.selectable_value(on_missed, policy, policy.label());
+                                }
+                            });
                     });
                     error_text(ui, &self.form_error);
                     ui.horizontal(|ui| {
@@ -1541,8 +1590,11 @@ impl Drift {
                                 name: name.clone(),
                                 queue: queue_id.clone(),
                                 action: *action,
-                                delay_minutes: *delay,
-                                interval_minutes: (*repeat != 0).then_some(*repeat),
+                                delay_minutes: if calendar.is_none() { *delay } else { 0 },
+                                interval_minutes: (calendar.is_none() && *repeat != 0)
+                                    .then_some(*repeat),
+                                calendar: calendar.clone(),
+                                on_missed: *on_missed,
                             };
                             self.form_error = self
                                 .submit(

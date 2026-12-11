@@ -59,7 +59,7 @@ Use **New queue** to give a group of downloads its own folder and concurrent dow
 
 Under **Categories**, assign file extensions to a queue and optionally a folder. Drift uses the first matching rule when you add a URL. You can also manage these rules with `drift category list` and `drift category save`.
 
-Use **Schedules** to start or pause a queue after a delay. Set a repeat interval for recurring runs. Overdue schedules run once when Drift opens or wakes. The CLI accepts the same settings with `drift schedule add`.
+Use **Schedules** to start or pause a queue after a delay, at a repeated interval, or at a local time on selected days. Calendar schedules use an IANA time zone. They skip clock times that disappear when the clock moves forward and use the first occurrence when the clock moves back. By default, an overdue schedule runs once when Drift opens or wakes. You can also skip runs that are more than five seconds late or allow runs up to an hour late. For example, use `drift schedule add Morning --at 08:00 --timezone Europe/London --days Mon,Wed,Fri --missed within-hour`.
 
 When adding a single file, you can enter an expected SHA-256, SHA-1, MD5, or CRC32 checksum. Drift checks the completed data before publishing the file. On a mismatch, the queue entry shows both values and the data stays in the staging folder. For one direct download with a checksum, add mirror URLs in the dialog or repeat `--mirror URL` on the command line. Drift tries those URLs in order after the primary source fails.
 

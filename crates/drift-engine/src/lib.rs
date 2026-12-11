@@ -105,22 +105,11 @@ impl EngineHandle {
             io::Error::other(format!("Could not lock the download queue. {error}"))
         })?;
 
-        let http = Arc::new(HttpRuntime {
-            client: HttpClient::new().map_err(io::Error::other)?,
-            runtime: Some(
-                tokio::runtime::Builder::new_multi_thread()
-                    .worker_threads(
-                        std::thread::available_parallelism().map_or(1, |cores| cores.get().min(8)),
-                    )
-                    .max_blocking_threads(8)
-                    .enable_all()
-                    .build()?,
-            ),
-        });
         let defaults = Settings {
             folder: home().join("Downloads"),
             active: 2,
             connections: 4,
+            connection_limits: Default::default(),
             watch_clipboard: clipboard_default(),
         };
         let (mut store, mut state) = QueueStore::open(directory, defaults)?;
@@ -172,6 +161,18 @@ impl EngineHandle {
         for stage in cleanup {
             let _ = fs::remove_dir_all(stage);
         }
+        let http = Arc::new(HttpRuntime {
+            client: HttpClient::new(state.settings.connection_limits).map_err(io::Error::other)?,
+            runtime: Some(
+                tokio::runtime::Builder::new_multi_thread()
+                    .worker_threads(
+                        std::thread::available_parallelism().map_or(1, |cores| cores.get().min(8)),
+                    )
+                    .max_blocking_threads(8)
+                    .enable_all()
+                    .build()?,
+            ),
+        });
         let (updates, _) = watch::channel(Arc::new(EngineSnapshot {
             jobs: state.jobs.clone(),
             settings: state.settings.clone(),
@@ -230,31 +231,31 @@ impl EngineHandle {
         });
     }
 
-    pub fn configure(
-        &self,
-        folder: &Path,
-        active: usize,
-        connections: usize,
-        watch_clipboard: bool,
-    ) -> io::Result<()> {
-        if !(1..=5).contains(&active) || !(1..=MAX_CONNECTIONS_PER_FILE).contains(&connections) {
+    pub fn configure(&self, mut settings: Settings) -> io::Result<()> {
+        if !(1..=5).contains(&settings.active)
+            || !(1..=MAX_CONNECTIONS_PER_FILE).contains(&settings.connections)
+        {
             return Err(io::Error::other(format!(
-                "Choose 1–5 simultaneous downloads and 1–{MAX_CONNECTIONS_PER_FILE} connections."
+                "Choose 1–5 simultaneous downloads and 1–{MAX_CONNECTIONS_PER_FILE} connections per file."
             )));
         }
-        let folder = create_folder(folder)?;
+        if !settings.connection_limits.is_valid() {
+            return Err(io::Error::other(
+                "Choose valid global and per-host connection limits.",
+            ));
+        }
+        settings.folder = create_folder(&settings.folder)?;
+        let limits = settings.connection_limits;
         let mut inner = self.0.lock().unwrap();
-        let previous = inner.state.settings.clone();
-        inner.state.settings = Settings {
-            folder,
-            active,
-            connections,
-            watch_clipboard,
-        };
+        if inner.closing {
+            return Err(io::Error::other("Drift is closing."));
+        }
+        let previous = std::mem::replace(&mut inner.state.settings, settings);
         if let Err(error) = inner.save() {
             inner.state.settings = previous;
             return Err(error);
         }
+        self.1.client.set_connection_limits(limits);
         drop(inner);
         self.dispatch();
         Ok(())

@@ -1,4 +1,7 @@
-use drift_core::{Action, EngineSnapshot, Job, MAX_CONNECTIONS_PER_FILE, Settings, Status};
+use drift_core::{
+    Action, ConnectionLimits, EngineSnapshot, Job, MAX_CONNECTIONS_PER_FILE,
+    MAX_CONNECTIONS_PER_HOST, MAX_GLOBAL_CONNECTIONS, Settings, Status,
+};
 use drift_engine::EngineHandle as Queue;
 use drift_store::{data_dir, home};
 use eframe::egui::{self, Color32, RichText};
@@ -75,6 +78,7 @@ enum Dialog {
         folder: FolderField,
         active: usize,
         connections: usize,
+        connection_limits: ConnectionLimits,
         watch_clipboard: bool,
     },
     Cancel(Vec<String>),
@@ -322,6 +326,7 @@ impl Drift {
                             folder: FolderField::new(&settings.folder),
                             active: settings.active,
                             connections: settings.connections,
+                            connection_limits: settings.connection_limits,
                             watch_clipboard: settings.watch_clipboard,
                         });
                     }
@@ -750,6 +755,7 @@ impl Drift {
                     folder,
                     active,
                     connections,
+                    connection_limits,
                     watch_clipboard,
                 } => {
                     ui.heading("Settings");
@@ -765,16 +771,31 @@ impl Drift {
                             egui::DragValue::new(connections).range(1..=MAX_CONNECTIONS_PER_FILE),
                         );
                     });
+                    ui.horizontal(|ui| {
+                        ui.label("Connections per host");
+                        ui.add(
+                            egui::DragValue::new(&mut connection_limits.per_host)
+                                .range(1..=MAX_CONNECTIONS_PER_HOST),
+                        );
+                    });
+                    ui.horizontal(|ui| {
+                        ui.label("Total connections");
+                        ui.add(
+                            egui::DragValue::new(&mut connection_limits.global)
+                                .range(1..=MAX_GLOBAL_CONNECTIONS),
+                        );
+                    });
                     ui.checkbox(watch_clipboard, "Detect links on the clipboard");
                     error_text(ui, &self.form_error);
                     ui.horizontal(|ui| {
                         if ui.add(primary("Save settings")).clicked() {
-                            match queue.configure(
-                                Path::new(folder.path.trim()),
-                                *active,
-                                *connections,
-                                *watch_clipboard,
-                            ) {
+                            match queue.configure(Settings {
+                                folder: PathBuf::from(folder.path.trim()),
+                                active: *active,
+                                connections: *connections,
+                                connection_limits: *connection_limits,
+                                watch_clipboard: *watch_clipboard,
+                            }) {
                                 Ok(()) => {
                                     self.clipboard.set_enabled(*watch_clipboard);
                                     keep = false;

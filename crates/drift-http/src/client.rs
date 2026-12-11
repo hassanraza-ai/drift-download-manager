@@ -1,5 +1,10 @@
-use crate::header_text;
-use drift_core::{CancellationToken, Error, Result, Validator, check, validate_url};
+use crate::{
+    connection_limit::{ConnectionLimit, Permit},
+    header_text,
+};
+use drift_core::{
+    CancellationToken, ConnectionLimits, Error, Result, Validator, check, validate_url,
+};
 use http::{HeaderMap, StatusCode, header};
 use reqwest::{Client, redirect::Policy};
 use std::{
@@ -7,23 +12,25 @@ use std::{
     sync::{Arc, Mutex, Weak},
     time::{Duration, SystemTime},
 };
-use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use url::{Origin, Url};
 
 const TIMEOUT: Duration = Duration::from_secs(10);
-const HOST_CONNECTIONS: usize = 8;
-const TOTAL_CONNECTIONS: usize = 16;
 const MAX_RETRIES: u32 = 3;
 const MAX_RETRY_WAIT: Duration = Duration::from_secs(30);
 
 pub struct HttpClient {
     client: Client,
-    connections: Arc<Semaphore>,
-    hosts: Mutex<HashMap<Origin, Weak<Semaphore>>>,
+    connections: Arc<ConnectionLimit>,
+    hosts: Mutex<Hosts>,
+}
+
+struct Hosts {
+    limit: usize,
+    active: HashMap<Origin, Weak<ConnectionLimit>>,
 }
 
 impl HttpClient {
-    pub fn new() -> Result<Self> {
+    pub fn new(limits: ConnectionLimits) -> Result<Self> {
         let client = Client::builder()
             .redirect(Policy::none())
             .referer(false)
@@ -34,9 +41,21 @@ impl HttpClient {
             .map_err(|error| Error::Message(format!("Could not initialize HTTP. {error}")))?;
         Ok(Self {
             client,
-            connections: Arc::new(Semaphore::new(TOTAL_CONNECTIONS)),
-            hosts: Mutex::new(HashMap::new()),
+            connections: Arc::new(ConnectionLimit::new(limits.global)),
+            hosts: Mutex::new(Hosts {
+                limit: limits.per_host,
+                active: HashMap::new(),
+            }),
         })
+    }
+
+    pub fn set_connection_limits(&self, limits: ConnectionLimits) {
+        let mut hosts = self.hosts.lock().unwrap();
+        hosts.limit = limits.per_host;
+        for host in hosts.active.values().filter_map(Weak::upgrade) {
+            host.set(limits.per_host);
+        }
+        self.connections.set(limits.global);
     }
 
     pub async fn request(
@@ -102,16 +121,17 @@ impl HttpClient {
         check(stop)?;
         let limit = {
             let mut hosts = self.hosts.lock().unwrap();
-            hosts.retain(|_, entry| entry.strong_count() != 0);
-            let entry = hosts.entry(url.origin()).or_default();
+            hosts.active.retain(|_, entry| entry.strong_count() != 0);
+            let host_limit = hosts.limit;
+            let entry = hosts.active.entry(url.origin()).or_default();
             entry.upgrade().unwrap_or_else(|| {
-                let limit = Arc::new(Semaphore::new(HOST_CONNECTIONS));
+                let limit = Arc::new(ConnectionLimit::new(host_limit));
                 *entry = Arc::downgrade(&limit);
                 limit
             })
         };
-        let host = permit(limit, stop).await?;
-        let connection = permit(self.connections.clone(), stop).await?;
+        let host = limit.acquire(stop).await?;
+        let connection = self.connections.acquire(stop).await?;
         let mut request = self
             .client
             .get(url.clone())
@@ -141,8 +161,8 @@ impl HttpClient {
 
 pub struct HttpResponse {
     response: reqwest::Response,
-    _host: OwnedSemaphorePermit,
-    _connection: OwnedSemaphorePermit,
+    _host: Permit,
+    _connection: Permit,
 }
 
 impl HttpResponse {
@@ -162,14 +182,6 @@ impl HttpResponse {
                 Error::Transient(format!("The connection was interrupted. {}", error.without_url()))
             }),
         }
-    }
-}
-
-async fn permit(limit: Arc<Semaphore>, stop: &CancellationToken) -> Result<OwnedSemaphorePermit> {
-    tokio::select! {
-        biased;
-        _ = stop.cancelled() => Err(Error::Paused),
-        result = limit.acquire_owned() => result.map_err(|_| Error::Message("The HTTP client is closing.".into())),
     }
 }
 

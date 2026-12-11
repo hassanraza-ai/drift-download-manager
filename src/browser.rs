@@ -266,7 +266,15 @@ mod tests {
         let root = std::env::temp_dir().join(Uuid::new_v4().simple().to_string());
         let queue = Queue::open(&root).unwrap();
         let download_folder = root.join("files");
-        queue.configure(&download_folder, 1, 1, true).unwrap();
+        queue
+            .configure(drift_core::Settings {
+                folder: download_folder.clone(),
+                active: 1,
+                connections: 1,
+                connection_limits: Default::default(),
+                watch_clipboard: true,
+            })
+            .unwrap();
         let bridge = Bridge::start(&root, queue.clone(), || {}).unwrap();
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let url = Url::parse(&format!(

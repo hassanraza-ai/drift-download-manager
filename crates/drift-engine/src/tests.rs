@@ -1,5 +1,5 @@
 use crate::EngineHandle as Queue;
-use drift_core::{Action, Job, Status, validate_url};
+use drift_core::{Action, ConnectionLimits, Job, Settings, Status, validate_url};
 use drift_http::filename;
 use drift_store::{publish, read_queue_snapshot, write_json};
 use drift_testkit::{Mode, Server, Source, payload};
@@ -57,7 +57,15 @@ fn setup() -> (Scratch, Queue, PathBuf) {
     let tmp = Scratch::new();
     let folder = tmp.0.join("Downloads");
     let queue = Queue::open(&tmp.0.join("state")).unwrap();
-    queue.configure(&folder, 1, 4, true).unwrap();
+    queue
+        .configure(Settings {
+            folder: folder.clone(),
+            active: 1,
+            connections: 4,
+            connection_limits: ConnectionLimits::default(),
+            watch_clipboard: true,
+        })
+        .unwrap();
     (tmp, queue, folder)
 }
 
@@ -110,7 +118,15 @@ fn pause_reopen_and_resume_with_fewer_connections() {
     drop(queue);
     let queue = Queue::open(&tmp.0.join("state")).unwrap();
     assert_eq!(queue.snapshot().0[0].status, Status::Paused);
-    queue.configure(&folder, 1, 1, true).unwrap();
+    queue
+        .configure(Settings {
+            folder: folder.clone(),
+            active: 1,
+            connections: 1,
+            connection_limits: ConnectionLimits::default(),
+            watch_clipboard: true,
+        })
+        .unwrap();
     server.requests.lock().unwrap().clear();
     queue.action(&[id], Action::Resume).unwrap();
     verify(&wait(&queue, 0, Status::Completed), &payload());
@@ -250,6 +266,10 @@ fn legacy_import_recovers_a_published_file_and_only_runs_once() {
     assert_eq!(persisted.jobs[0].status, Status::Completed);
     assert_eq!(persisted.settings.folder, folder);
     assert!(persisted.settings.watch_clipboard);
+    assert_eq!(
+        persisted.settings.connection_limits,
+        ConnectionLimits::default()
+    );
     assert_eq!(
         fs::read(state.join("queue.json.bak")).unwrap(),
         legacy_bytes
@@ -437,7 +457,15 @@ fn crash_fixture_process() {
     let url = std::env::var("DRIFT_CRASH_TEST_URL").unwrap();
     let queue = Queue::open(PathBuf::from(state).as_path()).unwrap();
     let folder = PathBuf::from(folder);
-    queue.configure(&folder, 1, 4, false).unwrap();
+    queue
+        .configure(Settings {
+            folder: folder.clone(),
+            active: 1,
+            connections: 4,
+            connection_limits: ConnectionLimits::default(),
+            watch_clipboard: false,
+        })
+        .unwrap();
     queue.add(&url, &folder).unwrap();
     thread::sleep(Duration::from_secs(30));
 }
@@ -566,7 +594,18 @@ fn segmented_http_throughput() {
 
     for connections in [1, 2, 4, 8, 16] {
         let (_tmp, queue, folder) = setup();
-        queue.configure(&folder, 1, connections, false).unwrap();
+        queue
+            .configure(Settings {
+                folder: folder.clone(),
+                active: 1,
+                connections,
+                connection_limits: ConnectionLimits {
+                    global: 16,
+                    per_host: 16,
+                },
+                watch_clipboard: false,
+            })
+            .unwrap();
         let server = Server::new(Mode::Generated(size), Duration::from_millis(delay_ms));
 
         let started = Instant::now();
@@ -607,4 +646,72 @@ fn segmented_http_throughput() {
         queue.begin_close();
         assert!(queue.finish_close().unwrap());
     }
+}
+
+#[test]
+fn active_jobs_follow_global_and_per_host_connection_limits() {
+    let (tmp, queue, folder) = setup();
+    let mut settings = Settings {
+        folder: folder.clone(),
+        active: 2,
+        connections: 4,
+        connection_limits: ConnectionLimits {
+            global: 1,
+            per_host: 1,
+        },
+        watch_clipboard: false,
+    };
+    queue.configure(settings.clone()).unwrap();
+    let first = Server::new(Mode::Ranges, Duration::from_secs(6));
+    let second = Server::new(Mode::Ranges, Duration::from_secs(6));
+    queue
+        .add(&format!("{}\n{}", first.url, second.url), &folder)
+        .unwrap();
+    let segment_requests = |server: &Server| {
+        server
+            .requests
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(_, validator)| validator.is_some())
+            .count()
+    };
+    let requested = || segment_requests(&first) + segment_requests(&second);
+
+    eventually(|| (requested() > 0).then_some(()));
+    thread::sleep(Duration::from_millis(100));
+    assert_eq!(requested(), 1);
+
+    settings.connection_limits.global = 2;
+    queue.configure(settings.clone()).unwrap();
+    eventually(|| (requested() >= 2).then_some(()));
+    assert_eq!(segment_requests(&first), 1);
+    assert_eq!(segment_requests(&second), 1);
+
+    settings.connection_limits = ConnectionLimits {
+        global: 4,
+        per_host: 2,
+    };
+    queue.configure(settings.clone()).unwrap();
+    eventually(|| (requested() >= 4).then_some(()));
+    assert_eq!(segment_requests(&first), 2);
+    assert_eq!(segment_requests(&second), 2);
+
+    let ids = queue
+        .snapshot()
+        .0
+        .into_iter()
+        .map(|job| job.id)
+        .collect::<Vec<_>>();
+    queue.action(&ids, Action::Cancel).unwrap();
+    wait(&queue, 0, Status::Cancelled);
+    wait(&queue, 1, Status::Cancelled);
+    queue.begin_close();
+    assert!(queue.finish_close().unwrap());
+    drop(queue);
+    let reopened = Queue::open(&tmp.0.join("state")).unwrap();
+    assert_eq!(
+        reopened.snapshot().1.connection_limits,
+        settings.connection_limits
+    );
 }

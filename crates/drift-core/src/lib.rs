@@ -4,6 +4,30 @@ pub use tokio_util::sync::CancellationToken;
 use url::Url;
 
 pub const MAX_CONNECTIONS_PER_FILE: usize = 32;
+pub const MAX_CONNECTIONS_PER_HOST: usize = 32;
+pub const MAX_GLOBAL_CONNECTIONS: usize = 128;
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct ConnectionLimits {
+    pub global: usize,
+    pub per_host: usize,
+}
+
+impl ConnectionLimits {
+    pub fn is_valid(self) -> bool {
+        (1..=MAX_GLOBAL_CONNECTIONS).contains(&self.global)
+            && (1..=MAX_CONNECTIONS_PER_HOST).contains(&self.per_host)
+    }
+}
+
+impl Default for ConnectionLimits {
+    fn default() -> Self {
+        Self {
+            global: 16,
+            per_host: 8,
+        }
+    }
+}
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub enum Status {
@@ -44,6 +68,8 @@ pub struct Settings {
     pub folder: PathBuf,
     pub active: usize,
     pub connections: usize,
+    #[serde(default)]
+    pub connection_limits: ConnectionLimits,
     #[serde(default = "clipboard_default")]
     pub watch_clipboard: bool,
 }

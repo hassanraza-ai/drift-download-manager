@@ -1,4 +1,5 @@
 mod client;
+mod connection_limit;
 
 pub use client::{HttpClient, HttpResponse, anonymous_download_available, retry_wait};
 

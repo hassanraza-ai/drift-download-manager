@@ -173,7 +173,8 @@ fn backup_json(directory: &Path, bytes: &[u8]) -> io::Result<()> {
 
 fn validate_state(state: &QueueState) -> io::Result<()> {
     let mut ids = HashSet::new();
-    if !(1..=5).contains(&state.settings.active)
+    if !state.settings.connection_limits.is_valid()
+        || !(1..=5).contains(&state.settings.active)
         || !(1..=MAX_CONNECTIONS_PER_FILE).contains(&state.settings.connections)
         || state.jobs.iter().any(|job| {
             !job.folder.is_absolute()

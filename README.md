@@ -2,7 +2,7 @@
 
 Drift is a Rust desktop app for downloading files from direct HTTP and HTTPS links and individual YouTube video addresses. Paste several links, choose where to save them, and manage their progress from one window.
 
-- Run up to five downloads at once. Choose up to 32 connections per file when the server supports validated byte ranges. The engine currently allows 16 simultaneous HTTP requests in total and eight per host.
+- Run up to five downloads at once. Choose up to 32 connections per file when the server supports validated byte ranges. The defaults allow 16 simultaneous HTTP requests in total and eight per host. Both limits are adjustable in Settings.
 - Pause, resume, cancel, and retry transfers. Drift saves the queue and compatible partial downloads locally.
 - See transfer speed, progress, and time remaining. Filter the queue and open completed files or their folders.
 - Keep existing files. Drift adds a numbered suffix when a filename is already taken.

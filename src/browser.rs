@@ -1,6 +1,9 @@
-//! Native messaging host and same-user Unix queue endpoint.
+//! Native messaging host and same-user queue handoff.
 
-use crate::unix_peer::verify_peer;
+#[cfg(unix)]
+mod unix;
+#[cfg(windows)]
+use crate::commands::forward_browser as forward;
 use drift_core::{Action, validate_url};
 use drift_engine::{AddOptions, EngineHandle as Queue};
 use drift_http::anonymous_download_available as can_download;
@@ -9,25 +12,22 @@ use drift_ipc::{
     write_browser_frame as write_frame,
 };
 use drift_store::data_dir;
+#[cfg(unix)]
+pub(crate) use unix::Bridge;
+#[cfg(unix)]
+use unix::forward;
 
 use std::{
     collections::HashSet,
     fs::{self, File, OpenOptions},
     io,
-    os::unix::{
-        fs::{DirBuilderExt, PermissionsExt},
-        net::{UnixListener, UnixStream},
-    },
     path::{Path, PathBuf},
     process::{Command, Stdio},
-    sync::{
-        Arc,
-        atomic::{AtomicBool, Ordering::Relaxed},
-    },
-    thread::{self, JoinHandle},
+    thread,
     time::{Duration, Instant},
 };
 
+#[cfg(any(unix, test))]
 const IPC_TIMEOUT: Duration = Duration::from_secs(2);
 const START_TIMEOUT: Duration = Duration::from_secs(6);
 const POLL_INTERVAL: Duration = Duration::from_millis(50);
@@ -68,31 +68,33 @@ fn lock_file(path: PathBuf) -> io::Result<File> {
 }
 
 fn send_to_desktop(directory: &Path, request: &Request) -> io::Result<Reply> {
-    let socket = directory.join("browser.sock");
-    match UnixStream::connect(&socket) {
-        Ok(stream) => return exchange(stream, request),
-        Err(error)
-            if !matches!(
-                request,
-                Request::Reserve { .. } | Request::Batch { .. } | Request::Video { .. }
-            ) =>
-        {
-            return Err(error);
-        }
-        Err(_) => (),
+    if let Some(reply) = forward(directory, request)? {
+        return Ok(reply);
+    }
+    if !matches!(
+        request,
+        Request::Reserve { .. } | Request::Batch { .. } | Request::Video { .. }
+    ) {
+        return Err(io::Error::new(
+            io::ErrorKind::NotConnected,
+            "Drift is closed",
+        ));
     }
 
     // Several browser downloads can arrive while the desktop is starting.
-    fs::DirBuilder::new()
-        .mode(0o700)
-        .recursive(true)
-        .create(directory)?;
+    let mut folder = fs::DirBuilder::new();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        folder.mode(0o700);
+    }
+    folder.recursive(true).create(directory)?;
     let launch_lock = lock_file(directory.join("browser-launch.lock"))?;
     let deadline = Instant::now() + START_TIMEOUT;
     let mut launched = false;
     loop {
-        if let Ok(stream) = UnixStream::connect(&socket) {
-            return exchange(stream, request);
+        if let Some(reply) = forward(directory, request)? {
+            return Ok(reply);
         }
         if Instant::now() >= deadline {
             return Err(io::Error::new(
@@ -117,85 +119,13 @@ fn send_to_desktop(directory: &Path, request: &Request) -> io::Result<Reply> {
     }
 }
 
-fn exchange(mut stream: UnixStream, request: &Request) -> io::Result<Reply> {
-    verify_peer(&stream)?;
-    stream.set_read_timeout(Some(IPC_TIMEOUT))?;
-    stream.set_write_timeout(Some(IPC_TIMEOUT))?;
-    write_frame(&mut stream, request)?;
-    read_frame(stream)
-}
-
-pub struct Bridge {
-    stop: Arc<AtomicBool>,
-    worker: Option<JoinHandle<()>>,
-}
-
-impl Bridge {
-    pub fn start(
-        directory: &Path,
-        queue: Queue,
-        repaint: impl Fn() + Send + 'static,
-    ) -> io::Result<Self> {
-        let socket = directory.join("browser.sock");
-        match fs::remove_file(&socket) {
-            Ok(()) => (),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => (),
-            Err(error) => return Err(error),
-        }
-        let listener = UnixListener::bind(&socket)?;
-        fs::set_permissions(&socket, fs::Permissions::from_mode(0o600))?;
-        listener.set_nonblocking(true)?;
-        let stop = Arc::new(AtomicBool::new(false));
-        let stopped = stop.clone();
-        let worker = thread::Builder::new()
-            .name("drift-browser".into())
-            .spawn(move || {
-                let mut reservations = HashSet::new();
-                while !stopped.load(Relaxed) {
-                    match listener.accept() {
-                        Ok((stream, _)) => {
-                            if handle_request(stream, &queue, &mut reservations).unwrap_or(false) {
-                                repaint();
-                            }
-                        }
-                        Err(error)
-                            if error.kind() == io::ErrorKind::WouldBlock
-                                || error.kind() == io::ErrorKind::Interrupted =>
-                        {
-                            thread::sleep(POLL_INTERVAL)
-                        }
-                        Err(_) => break,
-                    }
-                }
-                let _ = fs::remove_file(socket);
-            })?;
-        Ok(Self {
-            stop,
-            worker: Some(worker),
-        })
-    }
-}
-
-impl Drop for Bridge {
-    fn drop(&mut self) {
-        self.stop.store(true, Relaxed);
-        if let Some(worker) = self.worker.take() {
-            let _ = worker.join();
-        }
-    }
-}
-
-fn handle_request(
-    mut stream: UnixStream,
+pub(crate) fn execute(
+    request: Request,
     queue: &Queue,
     reservations: &mut HashSet<String>,
-) -> io::Result<bool> {
-    verify_peer(&stream)?;
-    stream.set_nonblocking(false)?;
-    stream.set_read_timeout(Some(IPC_TIMEOUT))?;
-    stream.set_write_timeout(Some(IPC_TIMEOUT))?;
-    let reply = match read_frame(&mut stream) {
-        Ok(Request::Video { url }) => {
+) -> Reply {
+    match request {
+        Request::Video { url } => {
             match validate_url(&url).and_then(|url| queue.add_browser_video(url)) {
                 Ok(()) => Reply {
                     ok: true,
@@ -207,7 +137,7 @@ fn handle_request(
                 },
             }
         }
-        Ok(Request::Reserve { url }) => {
+        Request::Reserve { url } => {
             let id = validate_url(&url)
                 .and_then(|url| queue.reserve_browser_download(url))
                 .ok();
@@ -220,7 +150,7 @@ fn handle_request(
                 ..Reply::default()
             }
         }
-        Ok(Request::Batch { urls }) => {
+        Request::Batch { urls } => {
             let result = if urls.is_empty() || urls.len() > MAX_BATCH_LINKS {
                 Err(drift_core::Error::Message(
                     "Select between 1 and 100 links.".into(),
@@ -245,7 +175,7 @@ fn handle_request(
                 },
             }
         }
-        Ok(Request::Finish { id, start }) if reservations.contains(&id) => {
+        Request::Finish { id, start } if reservations.contains(&id) => {
             let action = if start {
                 Action::Resume
             } else {
@@ -261,9 +191,7 @@ fn handle_request(
             }
         }
         _ => Reply::default(),
-    };
-    write_frame(&mut stream, &reply)?;
-    Ok(reply.ok)
+    }
 }
 
 #[cfg(test)]
@@ -273,6 +201,13 @@ mod tests {
     use std::net::TcpListener;
     use url::Url;
     use uuid::Uuid;
+
+    fn start_bridge(directory: &Path, queue: Queue) -> impl Drop {
+        #[cfg(unix)]
+        return Bridge::start(directory, queue, || {}).unwrap();
+        #[cfg(windows)]
+        return crate::commands::Server::start(directory, queue).unwrap();
+    }
 
     #[test]
     fn availability_check_requires_anonymous_file_response() {
@@ -327,7 +262,7 @@ mod tests {
                 watch_clipboard: true,
             })
             .unwrap();
-        let bridge = Bridge::start(&root, queue.clone(), || {}).unwrap();
+        let bridge = start_bridge(&root, queue.clone());
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let url = Url::parse(&format!(
             "http://{}/file.zip",
@@ -404,7 +339,7 @@ mod tests {
         let (_, mut settings, _) = queue.snapshot();
         settings.folder = root.join("files");
         queue.configure(settings).unwrap();
-        let bridge = Bridge::start(&root, queue.clone(), || {}).unwrap();
+        let bridge = start_bridge(&root, queue.clone());
         let first = "https://example.test/first.zip";
         let second = "https://example.test/second.zip";
         for invalid in [

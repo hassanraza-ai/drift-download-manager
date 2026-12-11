@@ -33,6 +33,7 @@ pub(crate) fn client(directory: &Path, command: Command) -> Result<Reply, Failur
 
 fn execute(engine: &EngineHandle, command: Command) -> Reply {
     match command {
+        Command::Browser { .. } => Reply::error(2, "Expected a browser endpoint."),
         Command::Add {
             links,
             folder,
@@ -120,6 +121,24 @@ pub(crate) use transport::Server;
 #[cfg(windows)]
 #[path = "windows_commands.rs"]
 mod transport;
+
+#[cfg(windows)]
+pub(crate) fn forward_browser(
+    directory: &Path,
+    request: &drift_ipc::BrowserRequest,
+) -> std::io::Result<Option<drift_ipc::BrowserReply>> {
+    let command = Command::Browser {
+        request: request.clone(),
+    };
+    match transport::send(directory, &command) {
+        Ok(reply) => reply
+            .browser
+            .map(Some)
+            .ok_or_else(|| std::io::Error::other("Invalid browser handoff response.")),
+        Err(transport::SendError::Disconnected) => Ok(None),
+        Err(transport::SendError::Failed(error)) => Err(error),
+    }
+}
 
 #[cfg(unix)]
 mod transport {

@@ -102,6 +102,7 @@ impl Server {
             .name("drift-cli-ipc".into())
             .spawn(move || {
                 runtime.block_on(async {
+                    let mut reservations = std::collections::HashSet::new();
                     loop {
                         let connected = tokio::select! {
                             biased;
@@ -122,7 +123,17 @@ impl Server {
                             endpoint.verify_peer(pipe.as_raw_handle(), true)?;
                             let frame = read_message(&mut pipe).await?;
                             let command = read_command_frame(&frame[..])?;
-                            let reply = execute(&engine, command);
+                            let reply = match command {
+                                Command::Browser { request } => Reply {
+                                    browser: Some(crate::browser::execute(
+                                        request,
+                                        &engine,
+                                        &mut reservations,
+                                    )),
+                                    ..Reply::default()
+                                },
+                                command => execute(&engine, command),
+                            };
                             write_message(&mut pipe, |frame| write_command_frame(frame, &reply))
                                 .await
                         })

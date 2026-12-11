@@ -1,4 +1,4 @@
-use crate::{read_frame, write_frame};
+use crate::{BrowserReply, BrowserRequest, read_frame, write_frame};
 use drift_core::schedule::ScheduleRequest;
 use drift_core::{Action, CategoryRule};
 use serde::{Deserialize, Serialize};
@@ -13,6 +13,9 @@ pub const SOCKET: &str = "commands.sock";
 #[derive(Deserialize, Serialize)]
 #[serde(tag = "command", rename_all = "snake_case")]
 pub enum Command {
+    Browser {
+        request: BrowserRequest,
+    },
     Add {
         links: Vec<String>,
         folder: Option<PathBuf>,
@@ -48,6 +51,8 @@ pub struct Reply {
     pub ids: Vec<String>,
     pub code: u8,
     pub error: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub browser: Option<BrowserReply>,
 }
 
 impl Reply {

@@ -9,7 +9,7 @@ use std::io::{self, Read, Write};
 // Preserve the framing and request shapes used by the existing extensions.
 const MAX_MESSAGE: usize = 16 * 1024;
 
-#[derive(Deserialize, Serialize)]
+#[derive(Clone, Deserialize, Serialize)]
 #[serde(tag = "action", rename_all = "snake_case")]
 pub enum BrowserRequest {
     Ping,

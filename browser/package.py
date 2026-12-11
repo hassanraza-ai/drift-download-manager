@@ -38,7 +38,7 @@ def write_extensions(output, manifests):
         print(path)
 
 
-def write_hosts(root, manifests, app=None):
+def write_hosts(root, manifests, app=None, windows=False):
     key = base64.b64decode(manifests["chrome"]["key"], validate=True)
     chrome_id = hashlib.sha256(key).hexdigest()[:32].translate(
         str.maketrans("0123456789abcdef", "abcdefghijklmnop")
@@ -46,7 +46,23 @@ def write_hosts(root, manifests, app=None):
     firefox_id = manifests["firefox"]["browser_specific_settings"]["gecko"]["id"]
     chrome = {"allowed_origins": [f"chrome-extension://{chrome_id}/"]}
     firefox = {"allowed_extensions": [firefox_id]}
-    if app is None:
+    registry = {}
+    if windows:
+        if os.name != "nt":
+            raise ValueError("Windows browser registration must run on Windows.")
+        import winreg
+
+        app = app.resolve()
+        host = app.with_name("drift-browser-host.exe")
+        if app.name.lower() != "drift.exe" or not app.is_file() or not host.is_file():
+            raise ValueError("Keep drift.exe and drift-browser-host.exe in the same directory.")
+        host_path = str(host)
+        registrations = {"chromium": chrome, "firefox": firefox}
+        registry = {
+            "chromium": (r"Google\Chrome", "Chromium", r"Microsoft\Edge"),
+            "firefox": ("Mozilla",),
+        }
+    elif app is None:
         host_path = HOST_PATH
         registrations = {
             "etc/opt/chrome/native-messaging-hosts": chrome,
@@ -72,6 +88,10 @@ def write_hosts(root, manifests, app=None):
             "type": "stdio",
         } | allowed
         path.write_text(json.dumps(manifest, indent=2) + "\n")
+        for browser in registry.get(directory, ()):
+            key = rf"Software\{browser}\NativeMessagingHosts\{HOST}"
+            with winreg.CreateKeyEx(winreg.HKEY_CURRENT_USER, key, access=winreg.KEY_WRITE | winreg.KEY_WOW64_32KEY) as entry:
+                winreg.SetValueEx(entry, "", 0, winreg.REG_SZ, str(path.resolve()))
 
 
 
@@ -90,17 +110,17 @@ def write_macos_launcher(root, app):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("mode", choices=("extensions", "hosts", "macos-hosts"))
+    parser.add_argument("mode", choices=("extensions", "hosts", "macos-hosts", "windows-hosts"))
     parser.add_argument("output", type=Path)
-    parser.add_argument("--app", type=Path, help="executable Drift binary for macos-hosts")
+    parser.add_argument("--app", type=Path, help="executable Drift binary for user registration")
     arguments = parser.parse_args()
-    if (arguments.mode == "macos-hosts") != (arguments.app is not None):
-        parser.error("macos-hosts requires --app")
+    if (arguments.mode in {"macos-hosts", "windows-hosts"}) != (arguments.app is not None):
+        parser.error("macos-hosts and windows-hosts require --app")
     manifests = load_manifests()
     if arguments.mode == "extensions":
         write_extensions(arguments.output, manifests)
     else:
-        write_hosts(arguments.output, manifests, arguments.app)
+        write_hosts(arguments.output, manifests, arguments.app, arguments.mode == "windows-hosts")
 
 
 if __name__ == "__main__":

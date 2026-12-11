@@ -8,6 +8,7 @@ repository.workspace = true
 publish = false
 
 [dependencies]
+aws-lc-rs = { version = "1", default-features = false }
 drift-core.workspace = true
 drift-http.workspace = true
 drift-store.workspace = true

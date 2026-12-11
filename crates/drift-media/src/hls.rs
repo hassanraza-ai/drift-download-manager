@@ -1,8 +1,17 @@
+use aws_lc_rs::{
+    cipher::{AES_128, DecryptionContext, StreamingDecryptingKey, UnboundCipherKey},
+    iv::FixedLength,
+};
 use drift_core::{CancellationToken, Error, Result, validate_url};
 use drift_http::{HttpClient, bounds, filename, identity_encoding, length};
 use drift_store::prepare_stage;
-use hls_m3u8::{MasterPlaylist, MediaPlaylist, tags::VariantStream, types::ByteRange};
+use hls_m3u8::{
+    MasterPlaylist, MediaPlaylist,
+    tags::{ExtXKey, VariantStream},
+    types::{ByteRange, DecryptionKey, EncryptionMethod, KeyFormat},
+};
 use std::{
+    collections::HashMap,
     fs::File,
     io::Write,
     path::{Path, PathBuf},
@@ -20,6 +29,13 @@ pub fn is_playlist(url: &Url) -> bool {
 struct Part {
     url: Url,
     range: Option<(u64, u64)>,
+    encryption: Option<Encryption>,
+}
+
+#[derive(PartialEq)]
+struct Encryption {
+    uri: Url,
+    iv: [u8; 16],
 }
 
 pub async fn download(
@@ -72,11 +88,31 @@ pub async fn download(
     let path = stage.join("hls-output");
     let mut file = File::create(&path)?;
     let total = parts.iter().try_fold(0_u64, |total, part| {
+        if part.encryption.is_some() {
+            return None;
+        }
         let (start, end) = part.range?;
         total.checked_add(end - start + 1)
     });
     report(&name, total, 0);
+    let mut keys = HashMap::<Url, [u8; 16]>::new();
+    let mut output = Vec::new();
     for part in parts {
+        let mut decrypt = match part.encryption {
+            Some(Encryption { uri, iv }) => {
+                let key = match keys.entry(uri) {
+                    std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
+                    std::collections::hash_map::Entry::Vacant(entry) => {
+                        let key = fetch_key(client, entry.key().clone(), stop).await?;
+                        entry.insert(key)
+                    }
+                };
+                let key = UnboundCipherKey::new(&AES_128, key).map_err(|_| invalid_encryption())?;
+                let iv = DecryptionContext::Iv128(FixedLength::from(&iv));
+                Some(StreamingDecryptingKey::cbc_pkcs7(key, iv).map_err(|_| invalid_encryption())?)
+            }
+            None => None,
+        };
         let (_, mut response) = client
             .request_same_origin(part.url, part.range, stop)
             .await?;
@@ -109,9 +145,30 @@ pub async fn download(
                     .checked_sub(chunk.len() as u64)
                     .ok_or(Error::RangeMismatch)?;
             }
-            file.write_all(&chunk)?;
-            advance(chunk.len() as u64);
-            wrote = true;
+            let bytes = if let Some(decrypt) = decrypt.as_mut() {
+                output.resize(chunk.len() + AES_128.block_len(), 0);
+                let written = decrypt
+                    .update(&chunk, &mut output)
+                    .map_err(|_| invalid_encryption())?
+                    .written()
+                    .len();
+                &output[..written]
+            } else {
+                &chunk
+            };
+            file.write_all(bytes)?;
+            advance(bytes.len() as u64);
+            wrote |= !bytes.is_empty();
+        }
+        if let Some(decrypt) = decrypt {
+            output.resize(AES_128.block_len(), 0);
+            let update = decrypt
+                .finish(&mut output)
+                .map_err(|_| invalid_encryption())?;
+            let bytes = update.written();
+            file.write_all(bytes)?;
+            advance(bytes.len() as u64);
+            wrote |= !bytes.is_empty();
         }
         if !wrote || remaining.is_some_and(|bytes| bytes != 0) {
             return Err(Error::Transient("An HLS segment was incomplete.".into()));
@@ -119,6 +176,28 @@ pub async fn download(
     }
     file.sync_data()?;
     Ok(path)
+}
+
+async fn fetch_key(client: &HttpClient, url: Url, stop: &CancellationToken) -> Result<[u8; 16]> {
+    let (_, mut response) = client.request_same_origin(url, None, stop).await?;
+    if response.status().as_u16() != 200 || !identity_encoding(response.headers()) {
+        return Err(invalid_encryption());
+    }
+    let mut bytes = [0; 16];
+    let mut offset = 0;
+    while let Some(chunk) = response.chunk(stop).await? {
+        let end = offset + chunk.len();
+        bytes
+            .get_mut(offset..end)
+            .ok_or_else(invalid_encryption)?
+            .copy_from_slice(&chunk);
+        offset = end;
+    }
+    if offset == bytes.len() {
+        Ok(bytes)
+    } else {
+        Err(invalid_encryption())
+    }
 }
 
 async fn fetch_playlist(
@@ -146,21 +225,82 @@ async fn fetch_playlist(
 }
 
 fn reject_protection(text: &str) -> Result<()> {
-    for line in text.lines() {
-        if line.starts_with("#EXT-X-SESSION-KEY:")
-            || line
-                .strip_prefix("#EXT-X-KEY:")
-                .is_some_and(|value| value.trim() != "METHOD=NONE")
-        {
-            return Err(Error::Message(
-                "This HLS playlist is encrypted or protected.".into(),
-            ));
+    for line in text.lines().map(str::trim) {
+        let Some(value) = line
+            .strip_prefix("#EXT-X-KEY:")
+            .or_else(|| line.strip_prefix("#EXT-X-SESSION-KEY:"))
+        else {
+            continue;
+        };
+        let value = format!("#EXT-X-KEY:{value}");
+        let key = ExtXKey::try_from(value.as_str()).map_err(|_| protected_playlist())?;
+        if key.0.as_ref().is_some_and(|key| !supported_key(key)) {
+            return Err(protected_playlist());
         }
     }
     Ok(())
 }
 
+fn supported_key(key: &DecryptionKey<'_>) -> bool {
+    key.method == EncryptionMethod::Aes128 && matches!(key.format, None | Some(KeyFormat::Identity))
+}
+
+fn protected_playlist() -> Error {
+    Error::Message("This HLS playlist uses unsupported content protection.".into())
+}
+
+fn invalid_encryption() -> Error {
+    Error::Message("Could not decrypt an HLS segment with the playlist key.".into())
+}
+
+fn validate_playlist_bounds(text: &str) -> Result<()> {
+    let mut segments = 0;
+    for line in text.lines().map(str::trim).filter(|line| !line.is_empty()) {
+        if !line.starts_with('#') {
+            segments += 1;
+            if segments > MAX_SEGMENTS {
+                return Err(invalid_playlist());
+            }
+        } else if let Some(sequence) = line.strip_prefix("#EXT-X-MEDIA-SEQUENCE:") {
+            if sequence
+                .trim()
+                .parse::<usize>()
+                .ok()
+                .is_none_or(|value| value > usize::MAX - MAX_SEGMENTS)
+            {
+                return Err(invalid_playlist());
+            }
+        } else if let Some(range) = line.strip_prefix("#EXT-X-BYTERANGE:") {
+            validate_byte_range(range)?;
+        } else if let Some(map) = line.strip_prefix("#EXT-X-MAP:") {
+            let mut quoted = false;
+            for attribute in map.split(|character| {
+                if character == '"' {
+                    quoted = !quoted;
+                }
+                character == ',' && !quoted
+            }) {
+                if let Some(("BYTERANGE", range)) = attribute.trim().split_once('=') {
+                    validate_byte_range(range.trim_matches('"'))?;
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+fn validate_byte_range(range: &str) -> Result<()> {
+    let (length, offset) = range.trim().split_once('@').unwrap_or((range.trim(), "0"));
+    let length = length.parse::<usize>().map_err(|_| invalid_playlist())?;
+    let offset = offset.parse::<usize>().map_err(|_| invalid_playlist())?;
+    if length == 0 || offset.checked_add(length).is_none() {
+        return Err(Error::RangeMismatch);
+    }
+    Ok(())
+}
+
 fn media_parts(base: &Url, text: &str) -> Result<(Vec<Part>, &'static str)> {
+    validate_playlist_bounds(text)?;
     let playlist = MediaPlaylist::try_from(text).map_err(|_| invalid_playlist())?;
     if !playlist.has_end_list {
         return Err(Error::Message(
@@ -179,12 +319,12 @@ fn media_parts(base: &Url, text: &str) -> Result<(Vec<Part>, &'static str)> {
     // enforce the requirement that the previous range belongs to the same resource.
     let mut ranges = text
         .lines()
-        .filter_map(|line| line.strip_prefix("#EXT-X-BYTERANGE:"));
+        .filter_map(|line| line.trim().strip_prefix("#EXT-X-BYTERANGE:"));
     let mut previous: Option<(Url, u64)> = None;
     for segment in playlist.segments.values() {
-        if segment.has_discontinuity || segment.keys.iter().any(|key| key.is_some()) {
+        if segment.has_discontinuity {
             return Err(Error::Message(
-                "This playlist requires HLS discontinuity or encryption support.".into(),
+                "This HLS playlist contains discontinuities.".into(),
             ));
         }
         if let Some(map) = &segment.map {
@@ -199,7 +339,21 @@ fn media_parts(base: &Url, text: &str) -> Result<(Vec<Part>, &'static str)> {
             init = Some(part);
         }
         let range = segment.byte_range.as_ref().map(|range| **range);
-        let part = make_part(base, segment.uri(), range)?;
+        let mut part = make_part(base, segment.uri(), range)?;
+        let mut keys = segment.keys.iter().filter_map(|key| key.0.as_ref());
+        if let Some(key) = keys.next() {
+            if keys.next().is_some() || !supported_key(key) {
+                return Err(protected_playlist());
+            }
+            part.encryption = Some(Encryption {
+                uri: same_origin_link(base, key.uri())?,
+                iv: key
+                    .iv
+                    .to_u128()
+                    .unwrap_or(segment.number() as u128)
+                    .to_be_bytes(),
+            });
+        }
         if let Some((start, end)) = part.range {
             let declared = ranges.next().ok_or(Error::RangeMismatch)?;
             if !declared.contains('@')
@@ -219,6 +373,15 @@ fn media_parts(base: &Url, text: &str) -> Result<(Vec<Part>, &'static str)> {
         return Err(Error::RangeMismatch);
     }
     let extension = if let Some(init) = init {
+        if text
+            .lines()
+            .map(str::trim)
+            .any(|line| line.starts_with("#EXT-X-KEY:") && line != "#EXT-X-KEY:METHOD=NONE")
+        {
+            return Err(Error::Message(
+                "This HLS playlist uses encrypted fragmented MP4.".into(),
+            ));
+        }
         segments.insert(0, init);
         "mp4"
     } else if segments
@@ -249,7 +412,11 @@ fn make_part(base: &Url, uri: &str, range: Option<ByteRange>) -> Result<Part> {
             Ok::<_, Error>((start, end - 1))
         })
         .transpose()?;
-    Ok(Part { url, range })
+    Ok(Part {
+        url,
+        range,
+        encryption: None,
+    })
 }
 
 fn same_origin_link(base: &Url, uri: &str) -> Result<Url> {
@@ -281,5 +448,20 @@ mod tests {
         assert!(same_origin_link(&base, "https://another.test/video.ts").is_err());
         assert!(same_origin_link(&base, "file:///video.ts").is_err());
         assert!(same_origin_link(&base, "part.ts").is_ok());
+    }
+
+    #[test]
+    fn hls_bounds_reject_offsets_that_could_overflow_during_parsing() {
+        assert!(
+            validate_playlist_bounds(&format!("#EXT-X-MEDIA-SEQUENCE:{}", usize::MAX)).is_err()
+        );
+        assert!(validate_playlist_bounds(&format!("#EXT-X-BYTERANGE:2@{}", usize::MAX)).is_err());
+        assert!(
+            validate_playlist_bounds(&format!(
+                "#EXT-X-MAP:URI=\"x\",BYTERANGE=\"2@{}\"",
+                usize::MAX
+            ))
+            .is_err()
+        );
     }
 }

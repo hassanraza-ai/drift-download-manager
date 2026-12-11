@@ -253,6 +253,76 @@ fn hls_vod_selects_a_variant_and_assembles_byte_ranges_in_order() {
 }
 
 #[test]
+fn hls_aes128_uses_the_sequence_iv_and_fetches_each_key_once() {
+    use aws_lc_rs::{
+        cipher::{AES_128, EncryptionContext, PaddedBlockEncryptingKey, UnboundCipherKey},
+        iv::FixedLength,
+    };
+    use std::io::{BufRead, BufReader, Write};
+    use std::net::TcpListener;
+
+    let (_tmp, queue, folder) = setup();
+    let mut settings = queue.snapshot().1;
+    settings.proxy = drift_core::proxy::ProxySettings::Direct;
+    queue.configure(settings).unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    let key = [23; 16];
+    let encrypt = |data: &[u8], sequence: u128| {
+        let mut bytes = data.to_vec();
+        let encrypt =
+            PaddedBlockEncryptingKey::cbc_pkcs7(UnboundCipherKey::new(&AES_128, &key).unwrap())
+                .unwrap();
+        encrypt
+            .less_safe_encrypt(
+                &mut bytes,
+                EncryptionContext::Iv128(FixedLength::from(&sequence.to_be_bytes())),
+            )
+            .unwrap();
+        bytes
+    };
+    let first = encrypt(b"first segment", 7);
+    let second = encrypt(b"second segment", 8);
+    let server = thread::spawn(move || {
+        let manifest = b"#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-MEDIA-SEQUENCE:7\n#EXT-X-TARGETDURATION:2\n#EXT-X-KEY:METHOD=AES-128,URI=\"key.bin\"\n#EXTINF:2,\none.ts\n#EXTINF:2,\ntwo.ts\n#EXT-X-ENDLIST\n";
+        for (path, body) in [
+            ("secure.m3u8", manifest.as_slice()),
+            ("key.bin", key.as_slice()),
+            ("one.ts", first.as_slice()),
+            ("two.ts", second.as_slice()),
+        ] {
+            let (stream, _) = listener.accept().unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(3)))
+                .unwrap();
+            let mut stream = BufReader::new(stream);
+            let mut line = String::new();
+            stream.read_line(&mut line).unwrap();
+            assert!(line.starts_with(&format!("GET /{path} ")));
+            while line != "\r\n" {
+                line.clear();
+                assert_ne!(stream.read_line(&mut line).unwrap(), 0);
+            }
+            write!(
+                stream.get_mut(),
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                body.len()
+            )
+            .unwrap();
+            stream.get_mut().write_all(body).unwrap();
+        }
+    });
+    queue
+        .add(&format!("http://{address}/secure.m3u8"), &folder)
+        .unwrap();
+    verify(
+        &wait(&queue, 0, Status::Completed),
+        b"first segmentsecond segment",
+    );
+    server.join().unwrap();
+}
+
+#[test]
 fn a_full_batch_of_ten_thousand_jobs_survives_reopen() {
     use drift_core::batch::{self, Wildcard};
 

@@ -48,6 +48,8 @@ Use **Batch download** to preview numbered and lettered links before adding them
 
 Use **New queue** to give a group of downloads its own folder and concurrent download limit. Select a queue from the dropdown before adding links, or pass `--queue NAME` on the command line. Select **Priority** to give urgent downloads an earlier turn while older downloads continue to advance.
 
+Under **Categories**, assign file extensions to a queue and optionally a folder. Drift uses the first matching rule when you add a URL. You can also manage these rules with `drift category list` and `drift category save`.
+
 When adding a single file, you can enter an expected SHA-256, SHA-1, MD5, or CRC32 checksum. Drift checks the completed data before publishing the file. On a mismatch, the queue entry shows both values and the data stays in the staging folder. For one direct download with a checksum, add mirror URLs in the dialog or repeat `--mirror URL` on the command line. Drift tries those URLs in order after the primary source fails.
 
 Drift shows a **Review links** prompt when it detects copied links while running. You can turn detection off in **Settings**. The prompt does not start a download until you confirm it.

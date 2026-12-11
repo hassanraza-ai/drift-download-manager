@@ -53,6 +53,9 @@ impl DesktopEngine {
                         DesktopCommand::Configure(settings) => engine
                             .configure(settings)
                             .map_err(|error| error.to_string()),
+                        DesktopCommand::SaveCategory(rule) => engine
+                            .save_category(rule)
+                            .map_err(|error| error.to_string()),
                         DesktopCommand::SaveQueue {
                             name,
                             folder,
@@ -71,7 +74,7 @@ impl DesktopEngine {
                             .enqueue(
                                 &links,
                                 AddOptions {
-                                    folder: Some(&folder),
+                                    folder: folder.as_deref(),
                                     queue: queue.as_deref(),
                                     checksum,
                                     mirrors: &mirrors,

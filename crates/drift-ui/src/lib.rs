@@ -1,8 +1,8 @@
 mod clipboard;
 
 use drift_core::{
-    Action, ConnectionLimits, DownloadQueue, EngineSnapshot, Job, MAX_CONNECTIONS_PER_FILE,
-    MAX_CONNECTIONS_PER_HOST, MAX_GLOBAL_CONNECTIONS, Settings, Status,
+    Action, CategoryRule, ConnectionLimits, DownloadQueue, EngineSnapshot, Job,
+    MAX_CONNECTIONS_PER_FILE, MAX_CONNECTIONS_PER_HOST, MAX_GLOBAL_CONNECTIONS, Settings, Status,
 };
 use drift_core::{
     batch::{self, Wildcard},
@@ -104,6 +104,15 @@ enum Dialog {
         folder: FolderField,
         active: usize,
     },
+    Categories {
+        queues: Vec<DownloadQueue>,
+        rules: Vec<CategoryRule>,
+        selected: Option<usize>,
+        name: String,
+        extensions: String,
+        folder: FolderField,
+        queue_id: String,
+    },
     Cancel(Vec<String>),
     Message(String),
     CloseError(String),
@@ -178,6 +187,11 @@ impl FolderField {
     }
 }
 
+fn folder_path(field: &FolderField) -> Option<PathBuf> {
+    let path = field.path.trim();
+    (!path.is_empty()).then(|| PathBuf::from(path))
+}
+
 fn child_folders(path: &Path) -> Vec<PathBuf> {
     let mut folders: Vec<_> = fs::read_dir(path)
         .into_iter()
@@ -226,6 +240,7 @@ enum PendingAction {
     Add,
     Configure(bool),
     SaveQueue,
+    SaveCategory,
     Act,
     Close,
 }
@@ -314,7 +329,18 @@ impl Drift {
         let folder = destination
             .and_then(|queue| queue.folder.as_deref())
             .unwrap_or(&settings.folder);
-        (selected.map(|queue| queue.id.clone()), folder)
+        let category_controls_folder = settings
+            .categories
+            .iter()
+            .any(|rule| selected.is_none_or(|queue| queue.id == rule.queue_id));
+        (
+            selected.map(|queue| queue.id.clone()),
+            if category_controls_folder {
+                Path::new("")
+            } else {
+                folder
+            },
+        )
     }
 
     fn sidebar(&mut self, ui: &mut egui::Ui, jobs: &[Job], settings: &Settings) {
@@ -478,6 +504,21 @@ impl Drift {
                                 }
                             }
                         });
+                    if ui
+                        .add_enabled(!self.closing, egui::Button::new("Categories"))
+                        .clicked()
+                    {
+                        self.form_error.clear();
+                        self.dialog = Some(Dialog::Categories {
+                            queues: queues.to_vec(),
+                            rules: settings.categories.clone(),
+                            selected: None,
+                            name: String::new(),
+                            extensions: String::new(),
+                            folder: FolderField::new(Path::new("")),
+                            queue_id: drift_core::main_queue_id(),
+                        });
+                    }
                     if ui
                         .add_enabled(!self.closing, egui::Button::new("New queue"))
                         .clicked()
@@ -826,7 +867,8 @@ impl Drift {
                             job.path.clone()
                         };
                         format!(
-                            "{host}   ·   {} received   ·   {path}",
+                            "{host}   ·   {}   ·   {} received   ·   {path}",
+                            job.category,
                             bytes(job.received as f64)
                         )
                     } else {
@@ -896,14 +938,17 @@ impl Drift {
                 self.clipboard.set_enabled(watch_clipboard);
                 self.dialog = None;
             }
-            (PendingAction::SaveQueue, Ok(())) => self.dialog = None,
+            (PendingAction::SaveQueue | PendingAction::SaveCategory, Ok(())) => self.dialog = None,
             (PendingAction::Act, Ok(())) => {}
             (PendingAction::Close, Ok(())) => {
                 self.ready_to_close = true;
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             }
             (
-                PendingAction::Add | PendingAction::Configure(_) | PendingAction::SaveQueue,
+                PendingAction::Add
+                | PendingAction::Configure(_)
+                | PendingAction::SaveQueue
+                | PendingAction::SaveCategory,
                 Err(error),
             ) => self.form_error = error,
             (PendingAction::Act, Err(error)) => self.dialog = Some(Dialog::Message(error)),
@@ -997,7 +1042,7 @@ impl Drift {
                                     queue,
                                     DesktopCommand::Add {
                                         links: links.clone(),
-                                        folder: PathBuf::from(folder.path.trim()),
+                                        folder: folder_path(folder),
                                         queue: target_queue.clone(),
                                         mirrors: mirrors
                                             .lines()
@@ -1087,7 +1132,7 @@ impl Drift {
                                 checksum: None,
                                 mirrors: Vec::new(),
                                 queue: target_queue.clone(),
-                                folder: PathBuf::from(folder.path.trim()),
+                                folder: folder_path(folder),
                             };
                             self.form_error = self
                                 .submit(queue, command, PendingAction::Add)
@@ -1201,6 +1246,7 @@ impl Drift {
                                 connection_limits: *connection_limits,
                                 proxy: proxy.clone(),
                                 bandwidth_limit: std::num::NonZeroU64::new(*bandwidth_kib * 1024),
+                                categories: Vec::new(),
                                 watch_clipboard: *watch_clipboard,
                             });
                             self.form_error = self
@@ -1243,6 +1289,90 @@ impl Drift {
                             };
                             self.form_error = self
                                 .submit(queue, command, PendingAction::SaveQueue)
+                                .err()
+                                .unwrap_or_default();
+                        }
+                        if ui.button("Cancel").clicked() {
+                            keep = false;
+                        }
+                    });
+                }
+                Dialog::Categories {
+                    queues,
+                    rules,
+                    selected,
+                    name,
+                    extensions,
+                    folder,
+                    queue_id,
+                } => {
+                    ui.heading("Download categories");
+                    let prior = *selected;
+                    let current = prior.map_or("New category", |index| rules[index].name.as_str());
+                    egui::ComboBox::from_id_salt("category_rule")
+                        .selected_text(current)
+                        .show_ui(ui, |ui| {
+                            ui.selectable_value(selected, None, "New category");
+                            for (index, rule) in rules.iter().enumerate() {
+                                ui.selectable_value(selected, Some(index), &rule.name);
+                            }
+                        });
+                    if prior != *selected {
+                        let rule = selected.map(|index| &rules[index]);
+                        *name = rule.map_or_else(String::new, |rule| rule.name.clone());
+                        *extensions =
+                            rule.map_or_else(String::new, |rule| rule.extensions.join(", "));
+                        *folder = FolderField::new(
+                            rule.and_then(|rule| rule.folder.as_deref())
+                                .unwrap_or_else(|| Path::new("")),
+                        );
+                        *queue_id = rule
+                            .map_or_else(drift_core::main_queue_id, |rule| rule.queue_id.clone());
+                        self.form_error.clear();
+                    }
+                    ui.horizontal(|ui| {
+                        ui.label("Category name");
+                        ui.add_enabled(selected.is_none(), egui::TextEdit::singleline(name));
+                    });
+                    ui.horizontal(|ui| {
+                        ui.label("File extensions");
+                        ui.add(egui::TextEdit::singleline(extensions).hint_text("zip, tar, 7z"));
+                    });
+                    ui.horizontal(|ui| {
+                        ui.label("Queue");
+                        let current = queues
+                            .iter()
+                            .find(|queue| queue.id == *queue_id)
+                            .map_or("Main", |queue| queue.name.as_str());
+                        egui::ComboBox::from_id_salt("category_queue")
+                            .selected_text(current)
+                            .show_ui(ui, |ui| {
+                                for queue in queues {
+                                    ui.selectable_value(queue_id, queue.id.clone(), &queue.name);
+                                }
+                            });
+                    });
+                    folder.render(ui, &self.home);
+                    ui.label("Leave the folder empty to use the queue folder.");
+                    error_text(ui, &self.form_error);
+                    ui.horizontal(|ui| {
+                        if ui.add(primary("Save category")).clicked() {
+                            let rule = CategoryRule {
+                                name: name.clone(),
+                                extensions: extensions
+                                    .split(',')
+                                    .filter(|value| !value.trim().is_empty())
+                                    .map(str::to_owned)
+                                    .collect(),
+                                folder: folder_path(folder),
+                                queue_id: queue_id.clone(),
+                            };
+                            self.form_error = self
+                                .submit(
+                                    queue,
+                                    DesktopCommand::SaveCategory(rule),
+                                    PendingAction::SaveCategory,
+                                )
                                 .err()
                                 .unwrap_or_default();
                         }

@@ -3,14 +3,16 @@ mod segments;
 mod transfer;
 
 use drift_core::{
-    Action, CancellationToken, DownloadQueue, EngineSnapshot, Error, Job, MAIN_QUEUE_ID,
-    MAX_CONNECTIONS_PER_FILE, Settings, SourceInfo, Status, clipboard_default, validate_url,
+    Action, CancellationToken, CategoryRule, DownloadQueue, EngineSnapshot, Error, Job,
+    MAIN_QUEUE_ID, MAX_CONNECTIONS_PER_FILE, Settings, SourceInfo, Status, clipboard_default,
+    validate_url,
 };
 use drift_core::{checksum::Checksum, youtube};
 use drift_http::{HttpClient, filename};
 use drift_media as video;
 use drift_store::{QueueState, QueueStore, SparseFile, home, publish, recover_published};
 use std::{
+    collections::HashMap,
     fs,
     fs::{File, OpenOptions},
     io,
@@ -154,6 +156,7 @@ impl EngineHandle {
             connection_limits: Default::default(),
             proxy: Default::default(),
             bandwidth_limit: None,
+            categories: Vec::new(),
             watch_clipboard: clipboard_default(),
         };
         let (mut store, mut state) = QueueStore::open(directory, defaults)?;
@@ -315,6 +318,9 @@ impl EngineHandle {
             .then(|| HttpClient::build_client(&settings.proxy))
             .transpose()
             .map_err(io::Error::other)?;
+        settings
+            .categories
+            .clone_from(&inner.state.settings.categories);
         let previous = std::mem::replace(&mut inner.state.settings, settings);
         if let Err(error) = inner.save() {
             inner.state.settings = previous;
@@ -376,63 +382,82 @@ impl EngineHandle {
         } else {
             Status::Queued
         };
-        let (queue_id, destination) = {
+        let (settings, queues) = {
             let inner = self.0.lock().unwrap();
-            let queues = &inner.state.queues;
-            let queue = queue.unwrap_or(MAIN_QUEUE_ID);
-            let queue = queues
+            (inner.state.settings.clone(), inner.state.queues.clone())
+        };
+        let find_queue = |name: &str| {
+            queues
                 .iter()
-                .find(|item| item.id == queue)
+                .find(|queue| queue.id == name)
                 .or_else(|| {
                     queues
                         .iter()
-                        .find(|item| item.name.eq_ignore_ascii_case(queue))
+                        .find(|queue| queue.name.eq_ignore_ascii_case(name))
                 })
-                .ok_or_else(|| Error::Message("Download queue not found.".into()))?;
-            let destination = folder
-                .or(queue.folder.as_deref())
-                .unwrap_or(&inner.state.settings.folder);
-            (queue.id.clone(), destination.to_path_buf())
+                .ok_or_else(|| Error::Message("Download queue not found.".into()))
         };
-        self.add_jobs(urls, &destination, &queue_id, status, checksum, &mirrors)
+        let requested_queue = queue.map(find_queue).transpose()?;
+        let default_queue = find_queue(MAIN_QUEUE_ID)?;
+        let mut destinations = HashMap::new();
+        let mut jobs = Vec::with_capacity(urls.len());
+        for url in urls {
+            let filename = filename(&url, None);
+            let category = settings.categories.iter().find(|rule| {
+                requested_queue.is_none_or(|queue| queue.id == rule.queue_id)
+                    && rule.matches_filename(&filename)
+            });
+            let queue = match (requested_queue, category) {
+                (Some(queue), _) => queue,
+                (None, Some(rule)) => find_queue(&rule.queue_id)?,
+                (None, None) => default_queue,
+            };
+            let destination = folder
+                .or_else(|| category.and_then(|rule| rule.folder.as_deref()))
+                .or(queue.folder.as_deref())
+                .unwrap_or(&settings.folder);
+            let folder = match destinations.get(destination) {
+                Some(folder) => PathBuf::clone(folder),
+                None => {
+                    let folder = create_folder(destination)?;
+                    destinations.insert(destination, folder.clone());
+                    folder
+                }
+            };
+            jobs.push(Job {
+                id: Uuid::new_v4().simple().to_string(),
+                name: if youtube::youtube_host(&url) {
+                    "YouTube video".into()
+                } else {
+                    filename
+                },
+                url: url.to_string(),
+                mirrors: mirrors.clone(),
+                folder,
+                queue_id: queue.id.clone(),
+                priority: Default::default(),
+                category: category
+                    .map_or_else(drift_core::other_category, |rule| rule.name.clone()),
+                status,
+                received: 0,
+                total: None,
+                path: String::new(),
+                error: String::new(),
+                checksum_expected: checksum.as_ref().map(ToString::to_string),
+                checksum_actual: None,
+                rate: 0.0,
+            });
+        }
+        self.add_jobs(jobs)
     }
 
-    fn add_jobs(
-        &self,
-        urls: Vec<Url>,
-        folder: &Path,
-        queue_id: &str,
-        status: Status,
-        checksum: Option<Checksum>,
-        mirrors: &[String],
-    ) -> Result<Vec<String>, Error> {
-        let folder = create_folder(folder)?;
+    fn add_jobs(&self, jobs: Vec<Job>) -> Result<Vec<String>, Error> {
         let mut inner = self.0.lock().unwrap();
         if inner.closing {
             return Err(Error::Message("Drift is closing.".into()));
         }
         let first = inner.state.jobs.len();
-        inner.state.jobs.extend(urls.into_iter().map(|url| Job {
-            id: Uuid::new_v4().simple().to_string(),
-            name: if youtube::youtube_host(&url) {
-                "YouTube video".into()
-            } else {
-                filename(&url, None)
-            },
-            url: url.to_string(),
-            mirrors: mirrors.to_vec(),
-            folder: folder.clone(),
-            queue_id: queue_id.to_owned(),
-            priority: Default::default(),
-            status,
-            received: 0,
-            total: None,
-            path: String::new(),
-            error: String::new(),
-            checksum_expected: checksum.as_ref().map(ToString::to_string),
-            checksum_actual: None,
-            rate: 0.0,
-        }));
+        inner.state.jobs.extend(jobs);
         if let Err(error) = inner.save() {
             inner.state.jobs.truncate(first);
             return Err(error.into());
@@ -500,11 +525,81 @@ impl EngineHandle {
         Ok(queue)
     }
 
+    pub fn save_category(&self, mut rule: CategoryRule) -> io::Result<()> {
+        rule.name = rule.name.trim().to_owned();
+        if rule.name.is_empty()
+            || rule.name.len() > 80
+            || rule.name.chars().any(char::is_control)
+            || rule.name.eq_ignore_ascii_case("Other")
+        {
+            return Err(io::Error::other(
+                "Choose a category name other than Other, with 1–80 bytes.",
+            ));
+        }
+        for extension in &mut rule.extensions {
+            *extension = extension
+                .trim()
+                .trim_start_matches('.')
+                .to_ascii_lowercase();
+        }
+        rule.extensions.sort();
+        rule.extensions.dedup();
+        if rule.extensions.is_empty()
+            || rule.extensions.iter().any(|value| {
+                value.is_empty()
+                    || value.len() > 24
+                    || !value.bytes().all(|byte| byte.is_ascii_alphanumeric())
+            })
+        {
+            return Err(io::Error::other(
+                "Enter one or more file extensions, such as mp4 or zip.",
+            ));
+        }
+        rule.folder = rule.folder.as_deref().map(create_folder).transpose()?;
+        let mut inner = self.0.lock().unwrap();
+        if inner.closing {
+            return Err(io::Error::other("Drift is closing."));
+        }
+        let queue = inner
+            .state
+            .queues
+            .iter()
+            .find(|queue| queue.id == rule.queue_id)
+            .or_else(|| {
+                inner
+                    .state
+                    .queues
+                    .iter()
+                    .find(|queue| queue.name.eq_ignore_ascii_case(&rule.queue_id))
+            })
+            .ok_or_else(|| io::Error::other("Download queue not found."))?;
+        rule.queue_id = queue.id.clone();
+        let rules = &mut inner.state.settings.categories;
+        let previous = rules.clone();
+        match rules
+            .iter_mut()
+            .find(|existing| existing.name.eq_ignore_ascii_case(&rule.name))
+        {
+            Some(existing) => *existing = rule,
+            None => rules.push(rule),
+        }
+        if let Err(error) = inner.save() {
+            inner.state.settings.categories = previous;
+            return Err(error);
+        }
+        Ok(())
+    }
+
     #[cfg(target_os = "linux")]
     pub fn reserve_browser_download(&self, url: Url) -> Result<String, Error> {
-        let folder = self.main_folder();
-        self.add_jobs(vec![url], &folder, MAIN_QUEUE_ID, Status::Paused, None, &[])
-            .map(|mut ids| ids.remove(0))
+        self.enqueue(
+            url.as_str(),
+            AddOptions {
+                later: true,
+                ..AddOptions::default()
+            },
+        )
+        .map(|mut ids| ids.remove(0))
     }
 
     #[cfg(target_os = "linux")]
@@ -512,21 +607,8 @@ impl EngineHandle {
         let url = youtube::youtube_url(&url)
             .ok_or_else(|| Error::Message("Expected a single YouTube video URL.".into()))?;
         video::tool()?;
-        let folder = self.main_folder();
-        self.add_jobs(vec![url], &folder, MAIN_QUEUE_ID, Status::Queued, None, &[])?;
+        self.enqueue(url.as_str(), AddOptions::default())?;
         Ok(())
-    }
-
-    #[cfg(target_os = "linux")]
-    fn main_folder(&self) -> PathBuf {
-        let inner = self.0.lock().unwrap();
-        inner
-            .state
-            .queues
-            .iter()
-            .find(|queue| queue.id == MAIN_QUEUE_ID)
-            .and_then(|queue| queue.folder.clone())
-            .unwrap_or_else(|| inner.state.settings.folder.clone())
     }
 
     pub fn action(&self, ids: &[String], action: Action) -> io::Result<()> {

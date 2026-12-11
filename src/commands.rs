@@ -16,7 +16,7 @@ pub(crate) fn client(directory: &Path, command: Command) -> Result<Reply, Failur
 
     if matches!(
         command,
-        Command::Add { later: true, .. } | Command::SaveQueue { .. }
+        Command::Add { later: true, .. } | Command::SaveQueue { .. } | Command::SaveCategory { .. }
     ) {
         let engine = EngineHandle::open_idle(directory)
             .map_err(|error| Failure::unavailable(error.to_string()))?;
@@ -61,6 +61,10 @@ fn execute(engine: &EngineHandle, command: Command) -> Reply {
                 Err(error) => Reply::error(4, error.to_string()),
             }
         }
+        Command::SaveCategory { rule } => match engine.save_category(rule) {
+            Ok(()) => Reply::default(),
+            Err(error) => Reply::error(4, error.to_string()),
+        },
         Command::SaveQueue {
             name,
             folder,

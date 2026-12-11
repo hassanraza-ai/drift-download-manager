@@ -65,6 +65,7 @@ fn setup() -> (Scratch, Queue, PathBuf) {
             connection_limits: ConnectionLimits::default(),
             proxy: Default::default(),
             bandwidth_limit: None,
+            categories: Vec::new(),
             watch_clipboard: true,
         })
         .unwrap();
@@ -128,6 +129,7 @@ fn pause_reopen_and_resume_with_fewer_connections() {
             connection_limits: ConnectionLimits::default(),
             proxy: Default::default(),
             bandwidth_limit: None,
+            categories: Vec::new(),
             watch_clipboard: true,
         })
         .unwrap();
@@ -490,6 +492,7 @@ fn crash_fixture_process() {
                 connection_limits: ConnectionLimits::default(),
                 proxy: Default::default(),
                 bandwidth_limit: None,
+                categories: Vec::new(),
                 watch_clipboard: false,
             })
             .unwrap();
@@ -646,6 +649,7 @@ fn segmented_http_throughput() {
                 },
                 proxy: Default::default(),
                 bandwidth_limit: None,
+                categories: Vec::new(),
                 watch_clipboard: false,
             })
             .unwrap();
@@ -710,6 +714,7 @@ fn active_jobs_follow_global_and_per_host_connection_limits() {
         },
         proxy: Default::default(),
         bandwidth_limit: None,
+        categories: Vec::new(),
         watch_clipboard: false,
     };
     queue.configure(settings.clone()).unwrap();
@@ -1294,4 +1299,68 @@ fn priorities_allow_overtakes_and_give_the_oldest_job_a_turn() {
         queue.action(&ids[index..=index], Action::Cancel).unwrap();
         wait(&queue, index, Status::Cancelled);
     }
+}
+
+#[test]
+fn categories_route_mixed_batches_and_respect_an_explicit_folder() {
+    use drift_core::CategoryRule;
+    let (tmp, queue, folder) = setup();
+    let target = queue.save_queue("Media", None, None).unwrap();
+    let videos = folder.join("Video");
+    let overrides = folder.join("Overrides");
+    queue
+        .save_category(CategoryRule {
+            name: "Video".into(),
+            extensions: vec![".MP4".into(), "mkv".into()],
+            queue_id: target.id.clone(),
+            folder: Some(videos.clone()),
+        })
+        .unwrap();
+    queue
+        .save_category(CategoryRule {
+            name: "Clips".into(),
+            extensions: vec!["mp4".into()],
+            queue_id: drift_core::main_queue_id(),
+            folder: None,
+        })
+        .unwrap();
+
+    let settings = queue.snapshot().1;
+    queue
+        .configure(Settings {
+            categories: Vec::new(),
+            ..settings.clone()
+        })
+        .unwrap();
+    let input = "https://example.test/movie.MP4?size=5\nhttps://example.test/archive.zip";
+    queue
+        .enqueue(
+            input,
+            AddOptions {
+                later: true,
+                ..AddOptions::default()
+            },
+        )
+        .unwrap();
+    queue
+        .enqueue(
+            "https://example.test/second.mkv",
+            AddOptions {
+                folder: Some(&overrides),
+                later: true,
+                ..AddOptions::default()
+            },
+        )
+        .unwrap();
+    let saved = read_queue_snapshot(&tmp.0.join("state")).unwrap();
+    let jobs = saved.jobs;
+    assert_eq!(saved.settings.categories.len(), 2);
+    assert_eq!(jobs[0].queue_id, target.id);
+    assert_eq!(jobs[0].category, "Video");
+    assert_eq!(jobs[0].folder, videos.canonicalize().unwrap());
+    assert_eq!(jobs[1].queue_id, drift_core::MAIN_QUEUE_ID);
+    assert_eq!(jobs[1].category, "Other");
+    assert_eq!(jobs[1].folder, folder.canonicalize().unwrap());
+    assert_eq!(jobs[2].category, "Video");
+    assert_eq!(jobs[2].folder, overrides.canonicalize().unwrap());
 }

@@ -1,5 +1,5 @@
 use crate::{read_frame, write_frame};
-use drift_core::Action;
+use drift_core::{Action, CategoryRule};
 use serde::{Deserialize, Serialize};
 use std::{
     io::{self, Read, Write},
@@ -20,6 +20,9 @@ pub enum Command {
         mirrors: Vec<String>,
         later: bool,
         checksum: Option<String>,
+    },
+    SaveCategory {
+        rule: CategoryRule,
     },
     SaveQueue {
         name: String,

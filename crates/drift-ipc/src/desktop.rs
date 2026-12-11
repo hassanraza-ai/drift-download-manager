@@ -1,4 +1,4 @@
-use drift_core::{Action, EngineSnapshot, Settings, checksum::Checksum};
+use drift_core::{Action, CategoryRule, EngineSnapshot, Settings, checksum::Checksum};
 use std::{
     path::PathBuf,
     sync::{Arc, mpsc::Receiver},
@@ -10,6 +10,7 @@ pub type CommandReply = Receiver<Result<(), String>>;
 
 pub enum DesktopCommand {
     Configure(Settings),
+    SaveCategory(CategoryRule),
     SaveQueue {
         name: String,
         folder: Option<PathBuf>,
@@ -17,7 +18,7 @@ pub enum DesktopCommand {
     },
     Add {
         links: String,
-        folder: PathBuf,
+        folder: Option<PathBuf>,
         queue: Option<String>,
         mirrors: Vec<String>,
         checksum: Option<Checksum>,

@@ -212,6 +212,7 @@ mod tests {
             folder: PathBuf::new(),
             queue_id: drift_core::main_queue_id(),
             priority: Default::default(),
+            category: drift_core::other_category(),
             name: "file".into(),
             status,
             received: 0,

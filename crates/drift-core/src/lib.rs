@@ -79,6 +79,8 @@ pub struct Settings {
     pub proxy: proxy::ProxySettings,
     #[serde(default)]
     pub bandwidth_limit: Option<std::num::NonZeroU64>,
+    #[serde(default)]
+    pub categories: Vec<CategoryRule>,
     #[serde(default = "clipboard_default")]
     pub watch_clipboard: bool,
 }
@@ -110,6 +112,28 @@ impl DownloadQueue {
             active: None,
         }
     }
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct CategoryRule {
+    pub name: String,
+    pub extensions: Vec<String>,
+    pub queue_id: String,
+    pub folder: Option<PathBuf>,
+}
+
+impl CategoryRule {
+    pub fn matches_filename(&self, filename: &str) -> bool {
+        filename.rsplit_once('.').is_some_and(|(_, extension)| {
+            self.extensions
+                .iter()
+                .any(|value| value.eq_ignore_ascii_case(extension))
+        })
+    }
+}
+
+pub fn other_category() -> String {
+    "Other".to_owned()
 }
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
@@ -144,6 +168,8 @@ pub struct Job {
     pub queue_id: String,
     #[serde(default)]
     pub priority: Priority,
+    #[serde(default = "other_category")]
+    pub category: String,
     pub name: String,
     pub status: Status,
     pub received: u64,

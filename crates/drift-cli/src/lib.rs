@@ -20,6 +20,7 @@ pub const HELP: &str = "Usage: drift [COMMAND]
   list [--status STATUS] [--queue NAME] [--json]
   show ID [--json]
   queue list | queue save NAME [--folder DIR] [--active N]
+  category list | category save NAME --extensions CSV [--queue NAME] [--folder DIR]
   import FILE [--format auto|json|text] [--folder DIR] [--later] [--dry-run]
   export FILE [--format auto|json|text] [--status STATUS]
   pause|resume|remove ID...
@@ -67,6 +68,7 @@ pub fn run(
     match command.to_str() {
         Some("list" | "show") => display(directory, command == "show", args),
         Some("queue") => queues(directory, args, execute),
+        Some("category") => categories(directory, args, execute),
         Some("import" | "export") => {
             queue_files::run(directory, command == "import", args, execute)
         }
@@ -415,6 +417,66 @@ fn queues(
         }
         _ => Err(Failure::usage(
             "Usage: drift queue list | drift queue save NAME [--folder DIR] [--active N]",
+        )),
+    }
+}
+
+fn categories(
+    directory: &Path,
+    mut args: impl Iterator<Item = OsString>,
+    execute: impl FnOnce(Command) -> Result<Reply, Failure>,
+) -> Result<(), Failure> {
+    match args.next().as_deref().and_then(std::ffi::OsStr::to_str) {
+        Some("list") if args.next().is_none() => {
+            let settings = match drift_store::read_settings(directory) {
+                Ok(settings) => settings,
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+                Err(error) => return Err(Failure::unavailable(error.to_string())),
+            };
+            for rule in settings.categories {
+                println!(
+                    "{}  {}  {}",
+                    rule.name,
+                    rule.queue_id,
+                    rule.extensions.join(", ")
+                );
+            }
+            Ok(())
+        }
+        Some("save") => {
+            let name = utf8(required(&mut args, "category name")?, "category name")?;
+            let mut rule = drift_core::CategoryRule {
+                name,
+                extensions: Vec::new(),
+                queue_id: drift_core::main_queue_id(),
+                folder: None,
+            };
+            while let Some(arg) = args.next() {
+                match arg.to_str() {
+                    Some("--folder") => {
+                        rule.folder = Some(PathBuf::from(required(&mut args, "--folder")?))
+                    }
+                    Some("--queue") => {
+                        rule.queue_id = utf8(required(&mut args, "--queue")?, "queue name")?
+                    }
+                    Some("--extensions") => {
+                        let input = utf8(required(&mut args, "--extensions")?, "file extensions")?;
+                        rule.extensions = input.split(',').map(str::to_owned).collect();
+                    }
+                    _ => {
+                        return Err(Failure::usage(
+                            "Use --extensions, --queue, or --folder after the category name.",
+                        ));
+                    }
+                }
+            }
+            if rule.extensions.is_empty() {
+                return Err(Failure::usage("Supply file extensions with --extensions."));
+            }
+            apply(execute, Command::SaveCategory { rule })
+        }
+        _ => Err(Failure::usage(
+            "Usage: drift category list | drift category save NAME --extensions CSV [--queue NAME] [--folder DIR]",
         )),
     }
 }

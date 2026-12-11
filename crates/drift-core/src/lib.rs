@@ -1,3 +1,4 @@
+pub mod batch;
 pub mod youtube;
 
 use serde::{Deserialize, Serialize};

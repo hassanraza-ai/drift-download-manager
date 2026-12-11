@@ -1,5 +1,6 @@
 mod clipboard;
 
+use drift_core::batch::{self, Wildcard};
 use drift_core::{
     Action, ConnectionLimits, EngineSnapshot, Job, MAX_CONNECTIONS_PER_FILE,
     MAX_CONNECTIONS_PER_HOST, MAX_GLOBAL_CONNECTIONS, Settings, Status,
@@ -73,6 +74,12 @@ impl Filter {
 enum Dialog {
     Add {
         links: String,
+        folder: FolderField,
+    },
+    Batch {
+        pattern: String,
+        wildcard: Wildcard,
+        preview: Vec<String>,
         folder: FolderField,
     },
     Settings {
@@ -371,6 +378,22 @@ impl Drift {
                             .clicked()
                         {
                             self.add_dialog(settings, String::new());
+                        }
+                        if ui
+                            .add_enabled(!self.closing, egui::Button::new("Batch download"))
+                            .clicked()
+                        {
+                            self.form_error.clear();
+                            self.dialog = Some(Dialog::Batch {
+                                pattern: String::new(),
+                                wildcard: Wildcard {
+                                    from: 1,
+                                    to: 10,
+                                    padding: 0,
+                                },
+                                preview: Vec::new(),
+                                folder: FolderField::new(&settings.folder),
+                            });
                         }
                     });
                 });
@@ -821,6 +844,83 @@ impl Drift {
                         if ui.add(primary("Start downloads")).clicked() {
                             let command = DesktopCommand::Add {
                                 links: links.clone(),
+                                folder: PathBuf::from(folder.path.trim()),
+                            };
+                            self.form_error = self
+                                .submit(queue, command, PendingAction::Add)
+                                .err()
+                                .unwrap_or_default();
+                        }
+                        if ui.button("Cancel").clicked() {
+                            keep = false;
+                        }
+                    });
+                }
+                Dialog::Batch {
+                    pattern,
+                    wildcard,
+                    preview,
+                    folder,
+                } => {
+                    ui.heading("Batch download");
+                    let mut changed = ui
+                        .add(
+                            egui::TextEdit::singleline(pattern)
+                                .hint_text("https://example.com/file[001-100].zip")
+                                .desired_width(490.0),
+                        )
+                        .changed();
+                    if pattern.contains('*') {
+                        ui.horizontal(|ui| {
+                            ui.label("From");
+                            changed |= ui
+                                .add(egui::DragValue::new(&mut wildcard.from).range(0..=u64::MAX))
+                                .changed();
+                            ui.label("To");
+                            changed |= ui
+                                .add(egui::DragValue::new(&mut wildcard.to).range(0..=u64::MAX))
+                                .changed();
+                            ui.label("Padding");
+                            changed |= ui
+                                .add(egui::DragValue::new(&mut wildcard.padding).range(0..=20))
+                                .changed();
+                        });
+                    }
+                    if changed {
+                        preview.clear();
+                        self.form_error.clear();
+                    }
+                    if ui.button("Preview URLs").clicked() {
+                        match batch::expand(pattern, *wildcard) {
+                            Ok(urls) => {
+                                *preview = urls;
+                                self.form_error.clear();
+                            }
+                            Err(error) => self.form_error = error.to_string(),
+                        }
+                    }
+                    if !preview.is_empty() {
+                        ui.label(format!("{} URLs", preview.len()));
+                        egui::ScrollArea::vertical().max_height(135.0).show_rows(
+                            ui,
+                            20.0,
+                            preview.len(),
+                            |ui, rows| {
+                                for url in &preview[rows] {
+                                    ui.add(egui::Label::new(url).truncate()).on_hover_text(url);
+                                }
+                            },
+                        );
+                    }
+                    folder.render(ui, &self.home);
+                    error_text(ui, &self.form_error);
+                    ui.horizontal(|ui| {
+                        if ui
+                            .add_enabled(!preview.is_empty(), primary("Start downloads"))
+                            .clicked()
+                        {
+                            let command = DesktopCommand::Add {
+                                links: preview.join("\n"),
                                 folder: PathBuf::from(folder.path.trim()),
                             };
                             self.form_error = self

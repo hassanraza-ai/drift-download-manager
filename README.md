@@ -44,6 +44,8 @@ Drift downloads one video per link and uses an available format with audio and v
 2. Enter one file or YouTube video URL per line, choose a folder, and select **Start downloads**.
 3. Select a filename to pause, resume, cancel, or open its download. Hold **Ctrl** (**⌘** on macOS) to select multiple items. **Remove** clears history entries and any partial data while keeping completed files.
 
+Use **Batch download** to preview numbered and lettered links before adding them to the queue. The dialog supports patterns such as `file[001-100].zip`, `[a-z]/index.html`, `img/{1..12}.jpg`, and numeric `*` wildcards.
+
 Drift shows a **Review links** prompt when it detects copied links while running. You can turn detection off in **Settings**. The prompt does not start a download until you confirm it.
 
 The destination filesystem needs hard-link support so Drift can publish finished files atomically. Segmented downloads write directly into a sparse staging file and periodically checkpoint completed blocks. Servers with limited range support may require starting over when you resume. Signed URLs can be used as direct links, and those URLs are saved in the local queue file.

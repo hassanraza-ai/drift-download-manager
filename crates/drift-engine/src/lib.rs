@@ -159,6 +159,7 @@ impl EngineHandle {
             connection_limits: Default::default(),
             proxy: Default::default(),
             bandwidth_limit: None,
+            bandwidth_profiles: Vec::new(),
             collision_policy: Default::default(),
             categories: Vec::new(),
             schedules: Vec::new(),
@@ -228,7 +229,9 @@ impl EngineHandle {
             client: HttpClient::new(
                 state.settings.connection_limits,
                 &state.settings.proxy,
-                state.settings.bandwidth_limit,
+                state
+                    .settings
+                    .bandwidth_at(drift_core::schedule::unix_seconds()),
             )
             .map_err(io::Error::other)?,
             runtime: Some(
@@ -322,9 +325,15 @@ impl EngineHandle {
             ));
         }
         settings.proxy.validate().map_err(io::Error::other)?;
+        if settings.bandwidth_profiles.len() > drift_core::bandwidth::MAX_PROFILES {
+            return Err(io::Error::other("Use at most twenty bandwidth profiles."));
+        }
+        for profile in &settings.bandwidth_profiles {
+            profile.validate().map_err(io::Error::other)?;
+        }
         settings.folder = create_folder(&settings.folder)?;
         let limits = settings.connection_limits;
-        let bandwidth_limit = settings.bandwidth_limit;
+        let bandwidth_limit = settings.bandwidth_at(drift_core::schedule::unix_seconds());
         let mut inner = self.0.lock().unwrap();
         if inner.closing {
             return Err(io::Error::other("Drift is closing."));

@@ -118,6 +118,11 @@ impl EngineHandle {
         if inner.closing || !inner.dispatch_enabled {
             return;
         }
+        if !inner.state.settings.bandwidth_profiles.is_empty() {
+            self.1
+                .client
+                .set_bandwidth_limit(inner.state.settings.bandwidth_at(now));
+        }
         let mut due: Vec<_> = inner
             .state
             .settings

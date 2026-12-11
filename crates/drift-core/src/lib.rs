@@ -1,3 +1,4 @@
+pub mod bandwidth;
 pub mod batch;
 pub mod checksum;
 pub mod proxy;
@@ -103,6 +104,8 @@ pub struct Settings {
     pub proxy: proxy::ProxySettings,
     #[serde(default)]
     pub bandwidth_limit: Option<std::num::NonZeroU64>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub bandwidth_profiles: Vec<bandwidth::BandwidthProfile>,
     #[serde(default)]
     pub collision_policy: CollisionPolicy,
     #[serde(default)]
@@ -111,6 +114,12 @@ pub struct Settings {
     pub schedules: Vec<schedule::Schedule>,
     #[serde(default = "clipboard_default")]
     pub watch_clipboard: bool,
+}
+
+impl Settings {
+    pub fn bandwidth_at(&self, now: u64) -> Option<std::num::NonZeroU64> {
+        bandwidth::effective_limit(&self.bandwidth_profiles, self.bandwidth_limit, now)
+    }
 }
 
 pub fn clipboard_default() -> bool {

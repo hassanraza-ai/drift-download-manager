@@ -320,6 +320,7 @@ mod tests {
                 connection_limits: Default::default(),
                 proxy: Default::default(),
                 bandwidth_limit: None,
+                bandwidth_profiles: Vec::new(),
                 collision_policy: Default::default(),
                 categories: Vec::new(),
                 schedules: Vec::new(),

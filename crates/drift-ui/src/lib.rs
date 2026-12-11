@@ -6,6 +6,7 @@ mod clipboard;
 use drift_core::{
     Action, CategoryRule, CollisionPolicy, ConnectionLimits, DownloadQueue, EngineSnapshot, Job,
     MAX_CONNECTIONS_PER_FILE, MAX_CONNECTIONS_PER_HOST, MAX_GLOBAL_CONNECTIONS, Settings, Status,
+    bandwidth::{BandwidthProfile, MAX_KIB, MAX_PROFILES},
 };
 use drift_core::{
     batch::{self, ProbeResult, Wildcard},
@@ -108,6 +109,7 @@ enum Dialog {
         connection_limits: ConnectionLimits,
         proxy: ProxySettings,
         bandwidth_kib: u64,
+        bandwidth_profiles: Vec<BandwidthProfile>,
         collision_policy: CollisionPolicy,
         watch_clipboard: bool,
     },
@@ -449,6 +451,7 @@ impl Drift {
                             bandwidth_kib: settings
                                 .bandwidth_limit
                                 .map_or(0, |limit| limit.get().div_ceil(1024)),
+                            bandwidth_profiles: settings.bandwidth_profiles.clone(),
                             collision_policy: settings.collision_policy,
                             watch_clipboard: settings.watch_clipboard,
                         });
@@ -1274,6 +1277,7 @@ impl Drift {
                     connection_limits,
                     proxy,
                     bandwidth_kib,
+                    bandwidth_profiles,
                     collision_policy,
                     watch_clipboard,
                 } => {
@@ -1360,6 +1364,73 @@ impl Drift {
                         ui.label("0 is unlimited");
                     });
                     ui.checkbox(watch_clipboard, "Detect links on the clipboard");
+                    ui.collapsing("Scheduled bandwidth limits", |ui| {
+                        let mut remove = None;
+                        egui::ScrollArea::vertical()
+                            .max_height(230.0)
+                            .show(ui, |ui| {
+                                for (index, profile) in bandwidth_profiles.iter_mut().enumerate() {
+                                    ui.push_id(index, |ui| {
+                                        ui.horizontal(|ui| {
+                                            ui.label("Name");
+                                            ui.add(
+                                                egui::TextEdit::singleline(&mut profile.name)
+                                                    .desired_width(220.0),
+                                            );
+                                            if ui.button("Remove").clicked() {
+                                                remove = Some(index);
+                                            }
+                                        });
+                                        ui.horizontal(|ui| {
+                                            ui.label("From");
+                                            ui.add(
+                                                egui::TextEdit::singleline(&mut profile.from)
+                                                    .desired_width(50.0),
+                                            );
+                                            ui.label("To");
+                                            ui.add(
+                                                egui::TextEdit::singleline(&mut profile.to)
+                                                    .desired_width(50.0),
+                                            );
+                                            ui.label("Time zone");
+                                            ui.add(
+                                                egui::TextEdit::singleline(&mut profile.timezone)
+                                                    .desired_width(120.0),
+                                            );
+                                        });
+                                        ui.horizontal(|ui| {
+                                            ui.label("Days");
+                                            ui.add(
+                                                egui::TextEdit::singleline(&mut profile.weekdays)
+                                                    .hint_text("Every day, or Mon,Fri")
+                                                    .desired_width(160.0),
+                                            );
+                                            ui.add(
+                                                egui::DragValue::new(&mut profile.kib_per_second)
+                                                    .range(0..=MAX_KIB)
+                                                    .suffix(" KiB/s"),
+                                            );
+                                        });
+                                        ui.separator();
+                                    });
+                                }
+                            });
+                        if let Some(index) = remove {
+                            bandwidth_profiles.remove(index);
+                        }
+                        if ui
+                            .add_enabled(
+                                bandwidth_profiles.len() < MAX_PROFILES,
+                                egui::Button::new("Add profile"),
+                            )
+                            .clicked()
+                        {
+                            bandwidth_profiles.push(BandwidthProfile::default());
+                        }
+                        if !bandwidth_profiles.is_empty() {
+                            ui.label("The first matching profile applies. 0 is unlimited.");
+                        }
+                    });
                     ui.horizontal(|ui| {
                         ui.label("When a filename already exists");
                         egui::ComboBox::from_id_salt("file-collision-policy")
@@ -1380,6 +1451,7 @@ impl Drift {
                                 connection_limits: *connection_limits,
                                 proxy: proxy.clone(),
                                 bandwidth_limit: std::num::NonZeroU64::new(*bandwidth_kib * 1024),
+                                bandwidth_profiles: bandwidth_profiles.clone(),
                                 collision_policy: *collision_policy,
                                 categories: Vec::new(),
                                 schedules: Vec::new(),

@@ -1,8 +1,8 @@
 use jiff::{
     Timestamp, ToSpan,
-    civil::Time,
+    civil::{Time, Weekday},
     fmt::strtime::BrokenDownTime,
-    tz::{self, AmbiguousOffset},
+    tz::{self, AmbiguousOffset, TimeZone},
 };
 use serde::{Deserialize, Serialize};
 use std::time::SystemTime;
@@ -93,26 +93,9 @@ impl CalendarSchedule {
     }
 
     fn occurrence(&self, now: u64, past: bool) -> Result<u64, String> {
-        let time = Time::strptime("%H:%M", self.time.trim())
-            .map_err(|_| "Enter a local time in 24-hour HH:MM format.")?;
-        let timezone = tz::db()
-            .get(self.timezone.trim())
-            .map_err(|_| "Enter an IANA time zone such as Europe/London or UTC.")?;
-        if self.weekdays.len() > 128 {
-            return Err("Enter a list of weekdays up to 128 bytes.".into());
-        }
-        let weekdays = self
-            .weekdays
-            .split(|character: char| character == ',' || character.is_ascii_whitespace())
-            .filter(|part| !part.is_empty())
-            .map(|part| {
-                BrokenDownTime::parse("%a", part)
-                    .or_else(|_| BrokenDownTime::parse("%A", part))
-                    .ok()?
-                    .weekday()
-            })
-            .collect::<Option<Vec<_>>>()
-            .ok_or("Enter weekdays such as Mon, Wed, Fri, or leave them blank for every day.")?;
+        let time = local_time(&self.time)?;
+        let timezone = timezone(&self.timezone)?;
+        let weekdays = weekdays(&self.weekdays)?;
         let date = i64::try_from(now)
             .ok()
             .and_then(|seconds| Timestamp::from_second(seconds).ok())
@@ -139,6 +122,33 @@ impl CalendarSchedule {
         }
         Err("The calendar schedule has no matching occurrence.".into())
     }
+}
+
+pub(crate) fn local_time(value: &str) -> Result<Time, &'static str> {
+    Time::strptime("%H:%M", value.trim()).map_err(|_| "Enter a local time in 24-hour HH:MM format.")
+}
+
+pub(crate) fn timezone(value: &str) -> Result<TimeZone, &'static str> {
+    tz::db()
+        .get(value.trim())
+        .map_err(|_| "Enter an IANA time zone such as Europe/London or UTC.")
+}
+
+pub(crate) fn weekdays(input: &str) -> Result<Vec<Weekday>, &'static str> {
+    if input.len() > 128 {
+        return Err("Enter a list of weekdays up to 128 bytes.");
+    }
+    input
+        .split(|character: char| character == ',' || character.is_ascii_whitespace())
+        .filter(|part| !part.is_empty())
+        .map(|part| {
+            BrokenDownTime::parse("%a", part)
+                .or_else(|_| BrokenDownTime::parse("%A", part))
+                .ok()?
+                .weekday()
+        })
+        .collect::<Option<Vec<_>>>()
+        .ok_or("Enter weekdays such as Mon, Wed, Fri, or leave them blank for every day.")
 }
 
 pub fn unix_seconds() -> u64 {

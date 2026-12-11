@@ -53,10 +53,11 @@ fn find_executable(program: &str) -> Option<PathBuf> {
 }
 
 async fn mux(
-    video: &Path,
-    audio: &Path,
+    video: (&Path, &str),
+    audio: (&Path, &str),
     stage: &Path,
     stop: &CancellationToken,
+    expected_duration: Option<f64>,
 ) -> Result<PathBuf, Error> {
     check(stop)?;
     let program = if cfg!(windows) {
@@ -80,12 +81,12 @@ async fn mux(
             "-protocol_whitelist",
             "file",
             "-f",
-            "mov",
+            video.1,
             "-i",
         ])
-        .arg(video)
-        .args(["-protocol_whitelist", "file", "-f", "mov", "-i"])
-        .arg(audio)
+        .arg(video.0)
+        .args(["-protocol_whitelist", "file", "-f", audio.1, "-i"])
+        .arg(audio.0)
         .args([
             "-map",
             "0:v:0",
@@ -120,8 +121,60 @@ async fn mux(
             "FFmpeg could not merge the downloaded audio and video.".into(),
         ));
     }
+    let duration = probe_duration(&merged, stop).await?;
+    if let Some(expected) = expected_duration
+        && (duration - expected).abs() > (expected * 0.02).max(1.0)
+    {
+        return Err(Error::Message(
+            "The merged file duration differs from the media manifest.".into(),
+        ));
+    }
     fs::File::open(&merged)?.sync_all()?;
     Ok(merged)
+}
+
+async fn probe_duration(path: &Path, stop: &CancellationToken) -> Result<f64, Error> {
+    let program = if cfg!(windows) {
+        "ffprobe.exe"
+    } else {
+        "ffprobe"
+    };
+    let tool = find_executable(program).ok_or_else(|| {
+        Error::Message("Install FFprobe to verify the merged file, then resume the job.".into())
+    })?;
+    let mut command = tokio::process::Command::new(tool);
+    command
+        .args([
+            "-v",
+            "error",
+            "-protocol_whitelist",
+            "file",
+            "-f",
+            "mov",
+            "-show_entries",
+            "format=duration",
+            "-of",
+            "default=noprint_wrappers=1:nokey=1",
+            "-i",
+        ])
+        .arg(path)
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .kill_on_drop(true);
+
+    let output = tokio::select! {
+        output = command.output() => output?,
+        _ = stop.cancelled() => return Err(Error::Paused),
+    };
+    output
+        .status
+        .success()
+        .then(|| String::from_utf8_lossy(&output.stdout))
+        .and_then(|text| text.trim().parse::<f64>().ok())
+        .filter(|duration| duration.is_finite() && *duration > 0.0)
+        .ok_or_else(|| {
+            Error::Message("FFprobe could not verify the duration of the merged file.".into())
+        })
 }
 
 fn stop_child(child: &mut Child) {

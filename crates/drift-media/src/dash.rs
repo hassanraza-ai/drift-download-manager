@@ -28,7 +28,11 @@ pub async fn download(
     advance: impl Fn(u64),
 ) -> Result<PathBuf> {
     let (base, text) = segments::fetch_manifest(client, url.clone(), stop).await?;
-    let Presentation { primary, audio } = parse(&base, &text)?;
+    let Presentation {
+        primary,
+        audio,
+        duration,
+    } = parse(&base, &text)?;
     let original_name = filename(url, None);
     let stem = original_name
         .rsplit_once('.')
@@ -78,7 +82,7 @@ pub async fn download(
             ),
         )
         .await?;
-        let merged = crate::mux(&output, &audio, stage, stop).await?;
+        let merged = crate::mux((&output, "mov"), (&audio, "mov"), stage, stop, duration).await?;
         let bytes = merged.metadata()?.len();
         report(&name, Some(bytes), bytes);
         return Ok(merged);
@@ -94,6 +98,7 @@ struct Track {
 struct Presentation {
     primary: Track,
     audio: Option<Track>,
+    duration: Option<f64>,
 }
 
 fn is(node: Node<'_, '_>, tag: &str) -> bool {
@@ -180,7 +185,11 @@ fn parse(base: &Url, xml: &str) -> Result<Presentation> {
     } else {
         None
     };
-    Ok(Presentation { primary, audio })
+    Ok(Presentation {
+        primary,
+        audio,
+        duration,
+    })
 }
 
 fn track(

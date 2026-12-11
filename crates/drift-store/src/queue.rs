@@ -629,6 +629,7 @@ fn decode_job(row: &Row<'_>) -> rusqlite::Result<Job> {
         },
         category: row.get(13)?,
         browser_reserved: row.get(14)?,
+        recording: false,
         name: row.get(3)?,
         status,
         received: u64::try_from(row.get::<_, i64>(5)?)

@@ -31,6 +31,7 @@ struct Worker {
     id: String,
     queue_id: String,
     stop: CancellationToken,
+    save_recording: CancellationToken,
     sample: Instant,
     bytes: u64,
 }
@@ -477,6 +478,7 @@ impl EngineHandle {
                 category: category
                     .map_or_else(drift_core::other_category, |rule| rule.name.clone()),
                 browser_reserved,
+                recording: false,
                 status,
                 received: 0,
                 total: None,
@@ -654,6 +656,26 @@ impl EngineHandle {
         if inner.closing {
             return Err(io::Error::other("Drift is closing."));
         }
+        if matches!(action, Action::SaveRecording) {
+            let mut saving = false;
+            for worker in &inner.workers {
+                if ids.contains(&worker.id)
+                    && inner.state.jobs.iter().any(|job| {
+                        job.id == worker.id && job.status == Status::Downloading && job.recording
+                    })
+                {
+                    worker.save_recording.cancel();
+                    saving = true;
+                }
+            }
+            return if saving {
+                Ok(())
+            } else {
+                Err(io::Error::other(
+                    "Select an active recording with saved segments.",
+                ))
+            };
+        }
         let previous = inner.state.jobs.clone();
         let mut interrupted = Vec::new();
         let mut resuming = false;
@@ -793,24 +815,33 @@ impl EngineHandle {
                 inner.priority_overtakes += 1;
             }
             let stop = CancellationToken::new();
+            let save_recording = CancellationToken::new();
             inner.workers.push(Worker {
                 id: job.id.clone(),
                 queue_id: job.queue_id.clone(),
                 stop: stop.clone(),
+                save_recording: save_recording.clone(),
                 bytes: 0,
                 sample: Instant::now(),
             });
             let queue = self.clone();
-            self.1
-                .runtime
-                .as_ref()
-                .unwrap()
-                .spawn(queue.run(job, connections, stop));
+            self.1.runtime.as_ref().unwrap().spawn(queue.run(
+                job,
+                connections,
+                stop,
+                save_recording,
+            ));
             slots -= 1;
         }
     }
 
-    async fn run(self, job: Job, connections: usize, stop: CancellationToken) {
+    async fn run(
+        self,
+        job: Job,
+        connections: usize,
+        stop: CancellationToken,
+        save_recording: CancellationToken,
+    ) {
         let report = |name: &str, size, received| {
             let mut inner = self.0.lock().unwrap();
             if let Some(current) = inner
@@ -881,7 +912,30 @@ impl EngineHandle {
                         video::download(&url, &stage, &stop, report, advance)
                     })
                 } else if video::hls::is_playlist(&url) {
-                    video::hls::download(&self.1.client, &url, &stage, &stop, report, advance).await
+                    let ready = || {
+                        let mut inner = self.0.lock().unwrap();
+                        if let Some(current) =
+                            inner.state.jobs.iter_mut().find(|item| item.id == job.id)
+                            && !current.recording
+                        {
+                            current.recording = true;
+                            inner.publish();
+                        }
+                    };
+                    let control = video::hls::LiveControl {
+                        save: &save_recording,
+                        ready: &ready,
+                    };
+                    video::hls::download(
+                        &self.1.client,
+                        &url,
+                        &stage,
+                        &stop,
+                        control,
+                        report,
+                        advance,
+                    )
+                    .await
                 } else if video::dash::is_manifest(&url) {
                     video::dash::download(&self.1.client, &url, &stage, &stop, report, advance)
                         .await
@@ -1003,6 +1057,7 @@ impl EngineHandle {
                 }
             }
             current.rate = 0.0;
+            current.recording = false;
         }
         inner.workers.retain(|worker| worker.id != job.id);
         if disk_full {

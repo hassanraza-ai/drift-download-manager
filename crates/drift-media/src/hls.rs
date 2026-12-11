@@ -6,7 +6,7 @@ use drift_http::{HttpClient, filename};
 use hls_m3u8::{
     MasterPlaylist, MediaPlaylist,
     tags::{ExtXKey, VariantStream},
-    types::{ByteRange, DecryptionKey, EncryptionMethod, KeyFormat},
+    types::{ByteRange, DecryptionKey, EncryptionMethod, KeyFormat, MediaType},
 };
 use std::path::{Path, PathBuf};
 use url::Url;
@@ -18,7 +18,18 @@ pub fn is_playlist(url: &Url) -> bool {
 }
 
 pub fn checkpointed_bytes(stage: &Path) -> std::io::Result<u64> {
-    live::checkpointed_bytes(stage).or_else(|_| segments::checkpointed_bytes(stage, "hls"))
+    live::checkpointed_bytes(stage).or_else(|_| {
+        segments::checkpointed_bytes(stage, "hls").map(|bytes| {
+            bytes.saturating_add(
+                segments::checkpointed_bytes(stage, "hls-audio").unwrap_or_default(),
+            )
+        })
+    })
+}
+
+pub struct LiveControl<'a> {
+    pub save: &'a CancellationToken,
+    pub ready: &'a (dyn Fn() + Sync),
 }
 
 pub async fn download(
@@ -26,40 +37,19 @@ pub async fn download(
     url: &Url,
     stage: &Path,
     stop: &CancellationToken,
+    live_control: LiveControl<'_>,
     report: impl Fn(&str, Option<u64>, u64),
     advance: impl Fn(u64),
 ) -> Result<PathBuf> {
     let (mut base, mut text) = segments::fetch_manifest(client, url.clone(), stop).await?;
     reject_protection(&text)?;
+    let mut audio_url = None;
     if text
         .lines()
         .any(|line| line.starts_with("#EXT-X-STREAM-INF:"))
     {
-        let master = MasterPlaylist::try_from(text.as_str()).map_err(|_| invalid_playlist())?;
-        let selected = master
-            .variant_streams
-            .iter()
-            .filter_map(|stream| match stream {
-                VariantStream::ExtXStreamInf {
-                    uri,
-                    audio: None,
-                    stream_data,
-                    ..
-                } if stream_data.video().is_none() => Some((
-                    stream_data
-                        .average_bandwidth()
-                        .unwrap_or_else(|| stream_data.bandwidth()),
-                    uri,
-                )),
-                _ => None,
-            })
-            .max_by_key(|(rate, _)| *rate)
-            .ok_or_else(|| {
-                Error::Message(
-                    "No HLS variant with a combined audio and video stream is available.".into(),
-                )
-            })?;
-        let variant = same_origin_link(&base, selected.1)?;
+        let (variant, audio) = select_variant(&base, &text)?;
+        audio_url = audio;
         (base, text) = segments::fetch_manifest(client, variant, stop).await?;
         reject_protection(&text)?;
     }
@@ -69,25 +59,154 @@ pub async fn download(
         .rsplit_once('.')
         .map_or(original_name.as_str(), |(name, _)| name);
     if !playlist.has_end_list || live::has_capture(stage, &base) {
+        if audio_url.is_some() {
+            return Err(Error::Message(
+                "The live HLS stream has a separate audio rendition.".into(),
+            ));
+        }
         drop(playlist);
-        return live::capture(client, (base, text), stage, stop, stem, (report, advance)).await;
+        return live::capture(
+            client,
+            (base, text),
+            stage,
+            (stop, live_control),
+            stem,
+            (report, advance),
+        )
+        .await;
     }
-    let MediaParts {
-        init,
-        mut parts,
-        extension,
-    } = media_parts(&base, &text, &playlist)?;
+    let media = media_parts(&base, &text, &playlist)?;
+    let expected = playlist.duration().as_secs_f64();
+    let format = media.format();
+    let extension = if audio_url.is_some() {
+        "mp4"
+    } else {
+        media.extension
+    };
     let name = format!("{stem}.{extension}");
-    if let Some(init) = init {
-        parts.insert(0, init);
-    }
-    Manifest {
+    let audio = match audio_url {
+        Some(url) => {
+            let (url, text) = segments::fetch_manifest(client, url, stop).await?;
+            reject_protection(&text)?;
+            let audio = parse_playlist(&text)?;
+            if !audio.has_end_list {
+                return Err(Error::Message(
+                    "The HLS audio rendition is still live.".into(),
+                ));
+            }
+            let parts = media_parts(&url, &text, &audio)?;
+            drop(audio);
+            Some((url, text, parts))
+        }
+        None => None,
+    };
+    let output = Manifest {
         kind: "hls",
         url: &base,
         text: &text,
     }
-    .save(client, stage, stop, &name, parts, (report, advance))
-    .await
+    .save(
+        client,
+        stage,
+        stop,
+        &name,
+        media.into_parts(),
+        (
+            |name: &str, total, bytes| {
+                report(name, if audio.is_some() { None } else { total }, bytes)
+            },
+            &advance,
+        ),
+    )
+    .await?;
+    if let Some((url, text, parts)) = audio {
+        let audio_format = parts.format();
+        let offset = output.metadata()?.len();
+        let audio = Manifest {
+            kind: "hls-audio",
+            url: &url,
+            text: &text,
+        }
+        .save(
+            client,
+            stage,
+            stop,
+            &name,
+            parts.into_parts(),
+            (
+                |name: &str, total: Option<u64>, bytes: u64| {
+                    report(
+                        name,
+                        total.and_then(|n| n.checked_add(offset)),
+                        bytes.saturating_add(offset),
+                    )
+                },
+                &advance,
+            ),
+        )
+        .await?;
+        let merged = crate::mux(
+            (&output, format),
+            (&audio, audio_format),
+            stage,
+            stop,
+            Some(expected),
+        )
+        .await?;
+        let bytes = merged.metadata()?.len();
+        report(&name, Some(bytes), bytes);
+        return Ok(merged);
+    }
+    Ok(output)
+}
+
+fn select_variant(base: &Url, text: &str) -> Result<(Url, Option<Url>)> {
+    let master = MasterPlaylist::try_from(text).map_err(|_| invalid_playlist())?;
+    let (_, video, group) = master
+        .variant_streams
+        .iter()
+        .filter_map(|stream| match stream {
+            VariantStream::ExtXStreamInf {
+                uri,
+                audio,
+                stream_data,
+                ..
+            } if stream_data.video().is_none() => Some((
+                stream_data
+                    .average_bandwidth()
+                    .unwrap_or_else(|| stream_data.bandwidth()),
+                uri,
+                audio,
+            )),
+            _ => None,
+        })
+        .max_by_key(|(rate, _, _)| *rate)
+        .ok_or_else(|| Error::Message("This HLS manifest has no supported variant.".into()))?;
+    let audio = match group {
+        Some(group) => {
+            let mut renditions = master
+                .media
+                .iter()
+                .filter(|item| item.media_type == MediaType::Audio && item.group_id() == group);
+            let first = renditions.next().ok_or_else(invalid_playlist)?;
+            let chosen = std::iter::once(first)
+                .chain(renditions)
+                .fold(first, |best, item| {
+                    if (item.is_default, item.is_autoselect) > (best.is_default, best.is_autoselect)
+                    {
+                        item
+                    } else {
+                        best
+                    }
+                });
+            chosen
+                .uri()
+                .map(|uri| same_origin_link(base, uri))
+                .transpose()?
+        }
+        None => None,
+    };
+    Ok((same_origin_link(base, video)?, audio))
 }
 
 fn reject_protection(text: &str) -> Result<()> {
@@ -172,6 +291,23 @@ struct MediaParts {
     extension: &'static str,
 }
 
+impl MediaParts {
+    fn format(&self) -> &'static str {
+        match self.extension {
+            "mp4" => "mov",
+            "aac" => "aac",
+            _ => "mpegts",
+        }
+    }
+
+    fn into_parts(mut self) -> Vec<Part> {
+        if let Some(init) = self.init {
+            self.parts.insert(0, init);
+        }
+        self.parts
+    }
+}
+
 fn media_parts(base: &Url, text: &str, playlist: &MediaPlaylist<'_>) -> Result<MediaParts> {
     if playlist.has_i_frames_only
         || playlist.segments.is_empty()
@@ -254,6 +390,11 @@ fn media_parts(base: &Url, text: &str, playlist: &MediaPlaylist<'_>) -> Result<M
         .all(|part| part.url.path().to_ascii_lowercase().ends_with(".ts"))
     {
         "ts"
+    } else if segments
+        .iter()
+        .all(|part| part.url.path().to_ascii_lowercase().ends_with(".aac"))
+    {
+        "aac"
     } else {
         return Err(Error::Message(
             "This HLS playlist uses an unsupported segment format.".into(),
@@ -305,6 +446,20 @@ mod tests {
         assert!(same_origin_link(&base, "https://another.test/video.ts").is_err());
         assert!(same_origin_link(&base, "file:///video.ts").is_err());
         assert!(same_origin_link(&base, "part.ts").is_ok());
+    }
+
+    #[test]
+    fn hls_selects_the_default_audio_rendition() {
+        let base = Url::parse("https://example.test/media/index.m3u8").unwrap();
+        let master = r#"#EXTM3U
+#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="sound",NAME="Other",URI="other.m3u8"
+#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="sound",NAME="Default",DEFAULT=YES,AUTOSELECT=YES,URI="audio.m3u8"
+#EXT-X-STREAM-INF:BANDWIDTH=640000,AUDIO="sound"
+video.m3u8
+"#;
+        let (video, audio) = select_variant(&base, master).unwrap();
+        assert_eq!(video.path(), "/media/video.m3u8");
+        assert_eq!(audio.unwrap().path(), "/media/audio.m3u8");
     }
 
     #[test]

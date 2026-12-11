@@ -54,7 +54,7 @@ Right-click an HTTP or HTTPS link and choose **Download link with Drift**, or op
 
 Drift downloads one video per link and uses an available format with audio and video together, preferring MP4. Restricted, live, or unavailable videos can fail. Drift shows the provider’s error on the queue entry.
 
-Paste a direct `.m3u8` URL to download a completed HLS playlist with same-origin segments. Drift selects the highest-bandwidth compatible variant and saves MPEG-TS or fragmented MP4. MPEG-TS streams can use standard AES-128 encryption with a key served by the playlist origin. Interrupted downloads resume from the last saved segment when the playlist still matches. For a live playlist, Drift saves new segments as they appear until the stream ends or reaches two hours or 4 GiB.
+Paste a direct `.m3u8` URL to download a completed HLS playlist with same-origin segments. Drift selects the highest-bandwidth compatible variant and saves MPEG-TS or fragmented MP4. MPEG-TS streams can use standard AES-128 encryption with a key served by the playlist origin. Interrupted downloads resume from the last saved segment when the playlist still matches. For a live playlist, Drift saves new segments as they appear until the stream ends or reaches two hours or 4 GiB. Select **Save recording** or run `drift save-recording ID` to publish the segments captured so far.
 
 Paste a direct `.mpd` URL or select it in the browser extension to download a same-origin, static DASH presentation in fragmented MP4. Drift resumes from saved segments and uses FFmpeg from PATH when the manifest provides separate audio and video tracks. Install FFmpeg and resume the job if it is missing.
 

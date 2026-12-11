@@ -871,6 +871,14 @@ impl Drift {
                     {
                         self.act(queue, &ids(), Action::Resume);
                     }
+                    if stable
+                        && selected
+                            .iter()
+                            .any(|job| job.recording && job.status == Status::Downloading)
+                        && ui.button("Save recording").clicked()
+                    {
+                        self.act(queue, &ids(), Action::SaveRecording);
+                    }
                     ui.add_enabled_ui(stable && !selected.is_empty(), |ui| {
                         ui.menu_button("Priority", |ui| {
                             for priority in drift_core::Priority::VALUES {

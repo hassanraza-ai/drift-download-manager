@@ -2113,6 +2113,15 @@ fn dash_static_manifest_queues_inherited_timeline_segments() {
 
 #[test]
 fn hls_live_appends_each_new_sequence_once_and_finishes_at_endlist() {
+    run_live_fixture(false);
+}
+
+#[test]
+fn hls_save_recording_publishes_the_completed_prefix() {
+    run_live_fixture(true);
+}
+
+fn run_live_fixture(save: bool) {
     use std::io::{BufRead, BufReader, Write};
     use std::net::TcpListener;
 
@@ -2126,12 +2135,13 @@ fn hls_live_appends_each_new_sequence_once_and_finishes_at_endlist() {
         let first =
             b"#EXTM3U\n#EXT-X-TARGETDURATION:1\n#EXT-X-MEDIA-SEQUENCE:19\n#EXTINF:1,\nfirst.ts\n";
         let next = b"#EXTM3U\n#EXT-X-TARGETDURATION:1\n#EXT-X-MEDIA-SEQUENCE:19\n#EXTINF:1,\nfirst.ts\n#EXTINF:1,\nnext.ts\n#EXT-X-ENDLIST\n";
-        for (path, body) in [
+        let responses = [
             ("/live.m3u8", first.as_slice()),
             ("/first.ts", b"first"),
             ("/live.m3u8", next.as_slice()),
             ("/next.ts", b"second"),
-        ] {
+        ];
+        for (path, body) in responses.into_iter().take(if save { 2 } else { 4 }) {
             let (stream, _) = listener.accept().unwrap();
             stream
                 .set_read_timeout(Some(Duration::from_secs(3)))
@@ -2159,8 +2169,16 @@ fn hls_live_appends_each_new_sequence_once_and_finishes_at_endlist() {
     queue
         .add(&format!("http://{address}/live.m3u8"), &folder)
         .unwrap();
+    if save {
+        let id = eventually(|| {
+            let job = &queue.snapshot().0[0];
+            job.recording.then(|| job.id.clone())
+        });
+        queue.action(&[id], Action::SaveRecording).unwrap();
+    }
     let job = wait(&queue, 0, Status::Completed);
     assert_eq!(job.name, "live.ts");
-    verify(&job, b"firstsecond");
+    assert!(!job.recording);
+    verify(&job, if save { b"first" } else { b"firstsecond" });
     server.join().unwrap();
 }

@@ -27,6 +27,7 @@ pub const HELP: &str = "Usage: drift [COMMAND]
   webdav list URL [--files]
   pause|resume|remove ID...
   pause-all | resume-all
+  save-recording <id>...
   priority low|normal|high ID...
   schedule list | schedule remove NAME
   schedule add NAME --in MINUTES [--every MINUTES] [--queue NAME] [--action start|pause]
@@ -163,11 +164,12 @@ pub fn run(
                 },
             )
         }
-        Some("pause" | "resume" | "remove" | "pause-all" | "resume-all") => {
+        Some("pause" | "resume" | "remove" | "pause-all" | "resume-all" | "save-recording") => {
             let all = command == "pause-all" || command == "resume-all";
             let action = match command.to_str() {
                 Some("pause" | "pause-all") => Action::Pause,
                 Some("resume" | "resume-all") => Action::Resume,
+                Some("save-recording") => Action::SaveRecording,
                 _ => Action::Remove,
             };
             let ids = args

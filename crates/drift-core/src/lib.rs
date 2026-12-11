@@ -209,6 +209,8 @@ pub struct Job {
     pub category: String,
     #[serde(default, skip_serializing_if = "is_false")]
     pub browser_reserved: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub recording: bool,
     pub name: String,
     pub status: Status,
     pub received: u64,
@@ -249,6 +251,7 @@ pub struct EngineSnapshot {
 pub enum Action {
     Pause,
     Resume,
+    SaveRecording,
     Cancel,
     Remove,
     SetPriority(Priority),

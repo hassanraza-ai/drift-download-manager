@@ -1,4 +1,4 @@
-use super::{media_parts, parse_playlist, reject_protection};
+use super::{LiveControl, media_parts, parse_playlist, reject_protection};
 use crate::segments::{SegmentWriter, fetch_manifest, identity};
 use drift_core::{CancellationToken, Error, Result, check};
 use drift_http::HttpClient;
@@ -44,11 +44,12 @@ pub(super) async fn capture(
     client: &HttpClient,
     manifest: (Url, String),
     stage: &Path,
-    stop: &CancellationToken,
+    control: (&CancellationToken, LiveControl<'_>),
     stem: &str,
     callbacks: (impl Fn(&str, Option<u64>, u64), impl Fn(u64)),
 ) -> Result<PathBuf> {
     let (report, advance) = callbacks;
+    let (stop, LiveControl { save, ready }) = control;
     let (mut url, mut text) = manifest;
     prepare_stage(stage)?;
     let source = identity(&url, "hls-live");
@@ -100,7 +101,12 @@ pub(super) async fn capture(
             finished: false,
         });
         report(&name, None, state.bytes);
-        if state.finished {
+        if state.bytes > 0 {
+            ready();
+        }
+        if state.finished || state.bytes > 0 && save.is_cancelled() {
+            state.finished = true;
+            write_json(&checkpoint, state)?;
             report(&name, Some(state.bytes), state.bytes);
             return Ok(path);
         }
@@ -128,10 +134,16 @@ pub(super) async fn capture(
             }
             let duration = state.duration.saturating_add(segment.duration.duration());
             let available = MAX_BYTES.saturating_sub(file.stream_position()?);
-            if duration > MAX_DURATION
-                || available == 0
-                || !writer.write(part, &mut file, available, &advance).await?
-            {
+            let written = if duration > MAX_DURATION || available == 0 {
+                false
+            } else {
+                tokio::select! {
+                    biased;
+                    _ = save.cancelled(), if state.bytes > 0 => false,
+                    written = writer.write(part, &mut file, available, &advance) => written?,
+                }
+            };
+            if !written {
                 file.set_len(state.bytes)?;
                 if state.bytes == 0 {
                     return Err(Error::Message(
@@ -150,6 +162,7 @@ pub(super) async fn capture(
             state.finished = duration >= MAX_DURATION || state.bytes >= MAX_BYTES;
             file.sync_data()?;
             write_json(&checkpoint, state)?;
+            ready();
             last_segment = Instant::now();
             if state.finished {
                 break;
@@ -171,11 +184,20 @@ pub(super) async fn capture(
                 "The HLS stream stopped publishing new segments.".into(),
             ));
         }
-        tokio::select! {
-            _ = stop.cancelled() => return Err(Error::Paused),
-            _ = sleep(interval) => (),
-        }
         drop(playlist);
-        (url, text) = fetch_manifest(client, url, stop).await?;
+        let next = tokio::select! {
+            _ = stop.cancelled() => return Err(Error::Paused),
+            _ = save.cancelled() => {
+                state.finished = true;
+                write_json(&checkpoint, state)?;
+                report(&name, Some(state.bytes), state.bytes);
+                return Ok(path);
+            }
+            next = async {
+                sleep(interval).await;
+                fetch_manifest(client, url, stop).await
+            } => next,
+        };
+        (url, text) = next?;
     }
 }

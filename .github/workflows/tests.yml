@@ -95,6 +95,35 @@ jobs:
           persist-credentials: false
       - run: rustup update stable
       - run: cargo +stable test --workspace --locked -j 1 -- --test-threads=1
+      - name: Verify macOS browser host registration
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo +stable build --locked -j 1
+          support="$RUNNER_TEMP/Application Support"
+          python3 browser/package.py macos-hosts "$support" --app target/debug/drift
+          python3 - "$support" <<'PY'
+          import json
+          from pathlib import Path
+          import struct
+          import subprocess
+          import sys
+          support = Path(sys.argv[1])
+          host = support / "Drift/native-host"
+          for browser, field in [("Google/Chrome", "allowed_origins"),
+                                 ("Chromium", "allowed_origins"),
+                                 ("Microsoft Edge", "allowed_origins"),
+                                 ("Mozilla", "allowed_extensions")]:
+              manifest = support / browser / "NativeMessagingHosts/io.github.hassanraza_ai.drift.json"
+              data = json.loads(manifest.read_text())
+              assert Path(data["path"]).samefile(host)
+              assert data[field]
+          request = b'{"action":"ping"}'
+          reply = subprocess.check_output([host], input=struct.pack("=I", len(request)) + request)
+          assert struct.unpack("=I", reply[:4])[0] == len(reply[4:])
+          assert json.loads(reply[4:])["ok"] is True
+          PY
 
   large-recovery:
     name: 4 GiB crash recovery

@@ -21,9 +21,14 @@ Open **Drift** from your application menu or run `drift` in a terminal. Drift im
 
 ## Capture browser downloads
 
-Install the Drift 0.4.0 DEB first. It registers the native messaging host used by the Chrome, Chromium, and Firefox extensions on Linux.
+On Linux, install the Drift DEB to register the native messaging host for Chrome, Chromium, and Firefox. On macOS, build Drift from source and register the host for your user account. Point `--app` to the executable you plan to keep installed.
 
-- **Chrome or Chromium.** Download and extract `drift-chrome.zip`. Open `chrome://extensions`, turn on **Developer mode**, select **Load unpacked**, and choose the extracted folder containing `manifest.json`. Keep that folder in place.
+```sh
+cargo build --locked --release -j 1
+python3 browser/package.py macos-hosts "$HOME/Library/Application Support" --app target/release/drift
+```
+
+- **Chrome or Chromium on Linux or macOS, and Edge on macOS.** Download and extract `drift-chrome.zip`. Open your browser’s extensions page, turn on **Developer mode**, select **Load unpacked**, and choose the extracted folder containing `manifest.json`. Keep that folder in place.
 - **Firefox.** Download `drift-firefox.xpi`. Open `about:debugging#/runtime/this-firefox`, select **Load Temporary Add-on**, and choose the XPI. The GitHub build is unsigned, so Firefox requires loading it again after a browser restart. [Firefox installation and signing](https://extensionworkshop.com/documentation/publish/signing-and-distribution-overview/)
 
 Capture starts enabled. Use the extension popup to turn it off. Eligible downloads open Drift if needed and go to its configured download folder. Drift checks direct HTTP and HTTPS links with an anonymous request before taking over. The browser handles private, flagged, session-dependent, unsupported, and already finished downloads. The browser continues until Drift has saved a queue entry. If the browser finishes first or blocks cancellation, the extension discards the reserved entry. If Drift closes before it can start an accepted transfer, resume the saved entry when you reopen it.

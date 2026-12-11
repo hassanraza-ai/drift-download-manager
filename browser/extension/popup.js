@@ -15,11 +15,12 @@ async function initialize() {
       status.textContent = "Could not save the setting.";
     }
   });
+  const unavailable = "Drift’s browser integration is unavailable.";
   try {
     const reply = await sendToDrift({ action: "ping" });
-    status.textContent = reply?.ok ? `Drift ${reply.version} is available.` : "Install the current Drift Linux package.";
+    status.textContent = reply?.ok ? `Drift ${reply.version} is available.` : unavailable;
   } catch {
-    status.textContent = "Install the current Drift Linux package.";
+    status.textContent = unavailable;
   }
 }
 

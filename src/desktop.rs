@@ -36,7 +36,7 @@ impl DesktopEngine {
             }
         };
         let (commands, inbox) = mpsc::sync_channel::<CommandRequest>(8);
-        #[cfg(target_os = "linux")]
+        #[cfg(unix)]
         let mut browser =
             match crate::browser::Bridge::start(&directory, engine.clone(), repaint.clone()) {
                 Ok(bridge) => Some(bridge),
@@ -96,7 +96,7 @@ impl DesktopEngine {
                             engine.begin_close();
                             #[cfg(unix)]
                             drop(command_server.take());
-                            #[cfg(target_os = "linux")]
+                            #[cfg(unix)]
                             drop(browser.take());
                             loop {
                                 match engine.finish_close() {

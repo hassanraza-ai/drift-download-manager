@@ -1,9 +1,11 @@
 #![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
 
-#[cfg(target_os = "linux")]
+#[cfg(unix)]
 mod browser;
 mod commands;
 mod desktop;
+#[cfg(unix)]
+mod unix_peer;
 
 use desktop::DesktopEngine;
 
@@ -11,7 +13,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut args = std::env::args_os().skip(1);
     let first = args.next();
     match first.as_deref().and_then(std::ffi::OsStr::to_str) {
-        #[cfg(target_os = "linux")]
+        #[cfg(unix)]
         Some("--native-messaging") => {
             if let Err(error) = browser::run_host() {
                 eprintln!("Drift browser integration: {error}");

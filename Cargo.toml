@@ -59,10 +59,8 @@ drift-ipc.workspace = true
 drift-store.workspace = true
 drift-ui.workspace = true
 
-[target.'cfg(target_os = "linux")'.dependencies]
-drift-http.workspace = true
-
 [target.'cfg(unix)'.dependencies]
+drift-http.workspace = true
 libc.workspace = true
 
 [dev-dependencies]

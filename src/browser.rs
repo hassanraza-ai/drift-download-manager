@@ -1,5 +1,6 @@
-//! Linux native messaging host and same-user queue endpoint.
+//! Native messaging host and same-user Unix queue endpoint.
 
+use crate::unix_peer::verify_peer;
 use drift_core::{Action, validate_url};
 use drift_engine::{AddOptions, EngineHandle as Queue};
 use drift_http::anonymous_download_available as can_download;
@@ -116,6 +117,7 @@ fn send_to_desktop(directory: &Path, request: &Request) -> io::Result<Reply> {
 }
 
 fn exchange(mut stream: UnixStream, request: &Request) -> io::Result<Reply> {
+    verify_peer(&stream)?;
     stream.set_read_timeout(Some(IPC_TIMEOUT))?;
     stream.set_write_timeout(Some(IPC_TIMEOUT))?;
     write_frame(&mut stream, request)?;
@@ -187,6 +189,7 @@ fn handle_request(
     queue: &Queue,
     reservations: &mut HashSet<String>,
 ) -> io::Result<bool> {
+    verify_peer(&stream)?;
     stream.set_nonblocking(false)?;
     stream.set_read_timeout(Some(IPC_TIMEOUT))?;
     stream.set_write_timeout(Some(IPC_TIMEOUT))?;

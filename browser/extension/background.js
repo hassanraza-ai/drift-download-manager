@@ -68,7 +68,7 @@ driftBrowser.runtime.onMessage.addListener((message, sender, respond) => {
   }
   sendToDrift({ action: "video", url: message.url }).then(
     (reply) => respond(reply),
-    () => respond({ ok: false, error: "Could not reach Drift. Install the current Linux package." }),
+    () => respond({ ok: false, error: "Drift’s browser integration is unavailable." }),
   );
   return true;
 });

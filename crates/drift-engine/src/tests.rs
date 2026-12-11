@@ -383,31 +383,50 @@ fn paths_and_protocols_are_validated() {
     );
 }
 
-#[cfg(unix)]
-#[test]
-fn resumes_byte_identically_after_sigkill() {
-    use std::process::{Child, Command};
+struct TransferProcess(std::process::Child);
 
-    struct TransferProcess(Child);
-    impl Drop for TransferProcess {
-        fn drop(&mut self) {
-            let _ = self.0.kill();
-            let _ = self.0.wait();
+impl TransferProcess {
+    fn kill(&mut self) {
+        self.0.kill().unwrap();
+        let status = self.0.wait().unwrap();
+        assert!(!status.success());
+        #[cfg(unix)]
+        {
+            use std::os::unix::process::ExitStatusExt;
+            assert_eq!(status.signal(), Some(9));
         }
     }
+}
 
+impl Drop for TransferProcess {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+fn fixture_process(
+    state: &std::path::Path,
+    folder: &std::path::Path,
+    url: &str,
+) -> TransferProcess {
+    let process = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--ignored", "--exact", "tests::crash_fixture_process"])
+        .env("DRIFT_CRASH_TEST_STATE", state)
+        .env("DRIFT_CRASH_TEST_FOLDER", folder)
+        .env("DRIFT_CRASH_TEST_URL", url)
+        .spawn()
+        .unwrap();
+    TransferProcess(process)
+}
+
+#[test]
+fn resumes_byte_identically_after_forced_termination() {
     let tmp = Scratch::new();
     let state = tmp.0.join("state");
     let folder = tmp.0.join("Downloads");
     let server = Server::new(Mode::Ranges, Duration::from_millis(160));
-    let child = Command::new(std::env::current_exe().unwrap())
-        .args(["--ignored", "--exact", "tests::crash_fixture_process"])
-        .env("DRIFT_CRASH_TEST_STATE", &state)
-        .env("DRIFT_CRASH_TEST_FOLDER", &folder)
-        .env("DRIFT_CRASH_TEST_URL", &server.url)
-        .spawn()
-        .unwrap();
-    let mut process = TransferProcess(child);
+    let mut process = fixture_process(&state, &folder, &server.url);
     let id = eventually(|| {
         let snapshot = read_queue_snapshot(&state).ok()?;
         let job = snapshot.jobs.first()?;
@@ -416,10 +435,7 @@ fn resumes_byte_identically_after_sigkill() {
             .is_file()
             .then(|| job.id.clone())
     });
-    process.0.kill().unwrap();
-    let status = process.0.wait().unwrap();
-    use std::os::unix::process::ExitStatusExt;
-    assert_eq!(status.signal(), Some(9));
+    process.kill();
 
     server.state.lock().unwrap().delay = Duration::ZERO;
     server.requests.lock().unwrap().clear();
@@ -448,25 +464,31 @@ fn resumes_byte_identically_after_sigkill() {
     assert!(validated_bytes > 0 && validated_bytes < payload().len());
 }
 
-#[cfg(unix)]
 #[test]
-#[ignore = "run in a subprocess by resumes_byte_identically_after_sigkill"]
+#[ignore = "run in a subprocess by resumes_byte_identically_after_forced_termination"]
 fn crash_fixture_process() {
     let state = std::env::var_os("DRIFT_CRASH_TEST_STATE").unwrap();
     let folder = std::env::var_os("DRIFT_CRASH_TEST_FOLDER").unwrap();
     let url = std::env::var("DRIFT_CRASH_TEST_URL").unwrap();
     let queue = Queue::open(PathBuf::from(state).as_path()).unwrap();
     let folder = PathBuf::from(folder);
-    queue
-        .configure(Settings {
-            folder: folder.clone(),
-            active: 1,
-            connections: 4,
-            connection_limits: ConnectionLimits::default(),
-            watch_clipboard: false,
-        })
-        .unwrap();
-    queue.add(&url, &folder).unwrap();
+    let jobs = queue.snapshot().0;
+    if let Some(job) = jobs.first() {
+        queue
+            .action(std::slice::from_ref(&job.id), Action::Resume)
+            .unwrap();
+    } else {
+        queue
+            .configure(Settings {
+                folder: folder.clone(),
+                active: 1,
+                connections: 4,
+                connection_limits: ConnectionLimits::default(),
+                watch_clipboard: false,
+            })
+            .unwrap();
+        queue.add(&url, &folder).unwrap();
+    }
     thread::sleep(Duration::from_secs(30));
 }
 
@@ -764,4 +786,101 @@ fn a_closed_engine_handle_cannot_change_the_reopened_queue() {
     assert!(queue.configure(settings).is_err());
     assert!(queue.action(&[], Action::Resume).is_err());
     assert_eq!(reopened.snapshot().1.active, 1);
+}
+
+#[test]
+#[ignore = "writes and hashes a 4 GiB file by default"]
+fn large_file_survives_three_process_kills() {
+    use aws_lc_rs::digest::{Context, SHA256};
+    use std::io::{BufReader, Read};
+
+    let mib: usize = std::env::var("DRIFT_CRASH_TRANSFER_MIB").map_or(4096, |value| {
+        value
+            .parse()
+            .expect("DRIFT_CRASH_TRANSFER_MIB must be a number")
+    });
+    assert!((64..=4096).contains(&mib));
+    let size = mib * 1024 * 1024;
+    let delay_ms = if mib < 512 { 250 } else { 20 };
+
+    let tmp = Scratch::new();
+    let state = tmp.0.join("state");
+    let folder = tmp.0.join("Downloads");
+    let server = Server::new(Mode::Generated(size), Duration::from_millis(delay_ms));
+    let mut checkpoint = 0;
+    for _ in 0..3 {
+        let mut process = fixture_process(&state, &folder, &server.url);
+        let advanced = eventually(|| {
+            let snapshot = read_queue_snapshot(&state).ok()?;
+            let job = snapshot.jobs.first()?;
+            let (written, _) = drift_store::SparseFile::checkpointed_progress(&job.stage()).ok()?;
+            (written > checkpoint && written < size as u64).then_some(written)
+        });
+        process.kill();
+        let recovery_started = Instant::now();
+        let queue = Queue::open(&state).unwrap();
+        let job = &queue.snapshot().0[0];
+        assert_eq!(job.status, Status::Paused);
+        assert!(job.received >= advanced);
+        assert_eq!(job.total, Some(size as u64));
+        assert!(recovery_started.elapsed() < Duration::from_secs(2));
+        checkpoint = job.received;
+    }
+    println!("Recovered {checkpoint} checkpointed bytes after three process kills");
+
+    server.state.lock().unwrap().delay = Duration::ZERO;
+    server.requests.lock().unwrap().clear();
+    let queue = Queue::open(&state).unwrap();
+    let id = queue.snapshot().0[0].id.clone();
+    queue.action(&[id], Action::Resume).unwrap();
+
+    let deadline = Instant::now() + Duration::from_secs(1500);
+    let job = loop {
+        let jobs = queue.snapshot().0;
+        let job = &jobs[0];
+        assert_ne!(job.status, Status::Failed, "{}", job.error);
+        if job.status == Status::Completed {
+            break jobs.into_iter().next().unwrap();
+        }
+        assert!(Instant::now() < deadline, "large transfer timed out");
+        thread::sleep(Duration::from_millis(100));
+    };
+    assert_eq!(job.received, size as u64);
+    assert!(!job.stage().exists());
+    let mut requested_ranges: Vec<_> = server
+        .requests
+        .lock()
+        .unwrap()
+        .iter()
+        .filter_map(|(range, validator)| validator.as_ref().and(*range))
+        .collect();
+    requested_ranges.sort_unstable();
+    let mut end_of_last_range = 0;
+    let mut validated_bytes = 0;
+    for (start, end) in requested_ranges {
+        let exclusive_end = end + 1;
+        validated_bytes += exclusive_end.saturating_sub(start.max(end_of_last_range));
+        end_of_last_range = end_of_last_range.max(exclusive_end);
+    }
+    assert_eq!(validated_bytes as u64 + checkpoint, size as u64);
+
+    let mut output = BufReader::new(fs::File::open(&job.path).unwrap());
+    assert_eq!(output.get_ref().metadata().unwrap().len(), size as u64);
+    let mut actual_hash = Context::new(&SHA256);
+    let mut expected_hash = Context::new(&SHA256);
+    let mut actual = vec![0; 1024 * 1024];
+    let mut expected = vec![0; actual.len()];
+    for offset in (0..size).step_by(actual.len()) {
+        output.read_exact(&mut actual).unwrap();
+        for (index, byte) in expected.iter_mut().enumerate() {
+            *byte = drift_testkit::payload_byte(offset + index);
+        }
+        actual_hash.update(&actual);
+        expected_hash.update(&expected);
+    }
+    assert_eq!(
+        actual_hash.finish().as_ref(),
+        expected_hash.finish().as_ref()
+    );
+    println!("Verified SHA-256 for {mib} MiB");
 }

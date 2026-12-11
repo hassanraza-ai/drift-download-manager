@@ -1,0 +1,24 @@
+[package]
+name = "drift-fuzz"
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.95"
+license = "0BSD"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+drift-core = { path = "../crates/drift-core" }
+drift-ipc = { path = "../crates/drift-ipc" }
+libfuzzer-sys = "0.4"
+
+[[bin]]
+name = "browser_inputs"
+path = "fuzz_targets/browser_inputs.rs"
+test = false
+doc = false
+bench = false
+
+[workspace]

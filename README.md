@@ -65,6 +65,12 @@ cargo test --locked -p drift-engine --lib -j 1 segmented_http_throughput -- --ig
 
 The benchmark requests 1, 2, 4, 8, and 16 connections against the same origin. Set `DRIFT_BENCH_MIB` to change the generated file size and `DRIFT_BENCH_CHUNK_DELAY_MS` to change the per-stream delay between 64 KiB chunks.
 
+The manual CI workflow also runs a 4 GiB recovery test. It interrupts a transfer three times, checks the recovered progress, and compares SHA-256 hashes of the source and completed file. To run a smaller version locally:
+
+```sh
+DRIFT_CRASH_TRANSFER_MIB=64 cargo test --locked -p drift-engine --lib -j 1 large_file_survives_three_process_kills -- --ignored --test-threads=1 --nocapture
+```
+
 To build a DEB on Debian or Ubuntu, install `dpkg-dev` and `python3`. The packaging script uses Python to collect third-party license notices at build time.
 
 ```sh

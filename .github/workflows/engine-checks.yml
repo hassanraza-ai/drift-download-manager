@@ -1,0 +1,41 @@
+name: Drift engine checks
+
+on:
+  push:
+    branches: [main, codex/idm-parity]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  dependencies:
+    name: Rust dependencies
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: EmbarkStudios/cargo-deny-action@v2
+        with:
+          rust-version: stable
+          arguments: --workspace --locked
+          command: check advisories sources
+
+  fuzz:
+    name: Browser input fuzz smoke
+    runs-on: ubuntu-latest
+    env:
+      CARGO_BUILD_JOBS: 1
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install nightly --profile minimal
+      - run: cargo install cargo-fuzz --locked -j 1
+      - run: cargo +nightly fuzz run browser_inputs -- -max_total_time=15 -max_len=20000

@@ -9,6 +9,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   linux:
     name: Linux amd64 package and tests
@@ -84,10 +88,24 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, macos-latest]
+        os: [ubuntu-24.04, windows-latest, macos-latest]
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
       - run: rustup update stable
       - run: cargo +stable test --workspace --locked -j 1 -- --test-threads=1
+
+  large-recovery:
+    name: 4 GiB crash recovery
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: rustup update stable
+      - run: cargo test --locked --release -p drift-engine --lib -j 1 large_file_survives_three_process_kills -- --ignored --test-threads=1 --nocapture
+        env:
+          TMPDIR: ${{ runner.temp }}

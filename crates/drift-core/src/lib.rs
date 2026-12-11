@@ -3,6 +3,7 @@ pub mod batch;
 pub mod checksum;
 pub mod proxy;
 pub mod schedule;
+pub mod site;
 pub mod youtube;
 
 use serde::{Deserialize, Serialize};

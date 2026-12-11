@@ -2,6 +2,7 @@ use drift_core::schedule::{
     self, CalendarSchedule, MissedPolicy, Schedule, ScheduleAction, ScheduleRequest,
 };
 mod clipboard;
+mod site;
 
 use drift_core::{
     Action, CategoryRule, CollisionPolicy, ConnectionLimits, DownloadQueue, EngineSnapshot, Job,
@@ -103,6 +104,7 @@ enum Dialog {
         probing: Option<(BatchProbeUpdates, CommandReply)>,
         folder: FolderField,
     },
+    SiteGrabber(Box<site::SiteDialog>),
     SiteLogin {
         address: String,
         username: String,
@@ -470,6 +472,15 @@ impl Drift {
                             collision_policy: settings.collision_policy,
                             watch_clipboard: settings.watch_clipboard,
                         });
+                    }
+                    if ui
+                        .add_enabled(!self.closing, egui::Button::new("Site grabber"))
+                        .clicked()
+                    {
+                        self.form_error.clear();
+                        self.dialog = Some(Dialog::SiteGrabber(Box::new(site::SiteDialog::new(
+                            &settings.folder,
+                        ))));
                     }
                     if ui
                         .add_enabled(!self.closing, egui::Button::new("Site login"))
@@ -1321,6 +1332,11 @@ impl Drift {
                         }
                     });
                 }
+                Dialog::SiteGrabber(site) => match site.show(ui, &self.home, queue) {
+                    site::SiteAction::Keep => {}
+                    site::SiteAction::Close => keep = false,
+                    site::SiteAction::Open(path) => self.open_path(&path),
+                },
                 Dialog::SiteLogin {
                     address,
                     username,

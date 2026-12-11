@@ -2,6 +2,7 @@ mod bandwidth;
 mod client;
 mod connection_limit;
 pub mod credentials;
+pub mod site;
 pub mod webdav;
 
 pub use client::{HttpClient, HttpResponse, anonymous_download_available, retry_wait};

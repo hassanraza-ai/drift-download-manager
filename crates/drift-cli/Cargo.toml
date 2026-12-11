@@ -15,6 +15,7 @@ scraper = { version = "0.29", default-features = false }
 drift-core.workspace = true
 drift-http.workspace = true
 drift-ipc.workspace = true
+drift-site.workspace = true
 drift-store.workspace = true
 serde.workspace = true
 serde_json.workspace = true

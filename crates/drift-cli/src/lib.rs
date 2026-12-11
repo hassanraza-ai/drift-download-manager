@@ -1,5 +1,6 @@
 mod queue_files;
 mod schedules;
+mod site;
 
 use drift_core::{
     Action, Job, Status,
@@ -25,6 +26,9 @@ pub const HELP: &str = "Usage: drift [COMMAND]
   import FILE [--format auto|json|csv|html|text] [--folder DIR] [--later] [--dry-run]
   export FILE [--format auto|json|csv|html|text] [--status STATUS]
   webdav list URL [--files]
+  site start URL NEW_PROJECT_DIR [--levels N] [--max-pages N] [--max-mib N]
+             [--path-prefix PREFIX] [--delay-ms MS] [--allow-local]
+  site resume PROJECT_DIR | site status PROJECT_DIR
   site-login save HTTPS_URL USERNAME | site-login forget HTTPS_URL
   pause|resume|remove ID...
   pause-all | resume-all
@@ -78,6 +82,7 @@ pub fn run(
         Some("queue") => queues(directory, args, execute),
         Some("category") => categories(directory, args, execute),
         Some("schedule") => schedules::run(directory, args, execute),
+        Some("site") => site::run(args),
         Some("site-login") => site_login(args),
         Some("webdav") => {
             let action = args.next();

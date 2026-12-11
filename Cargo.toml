@@ -6,6 +6,7 @@ members = [
     "crates/drift-http",
     "crates/drift-ipc",
     "crates/drift-media",
+    "crates/drift-site",
     "crates/drift-store",
     "crates/drift-testkit",
     "crates/drift-ui",
@@ -26,6 +27,7 @@ drift-engine = { path = "crates/drift-engine" }
 drift-http = { path = "crates/drift-http" }
 drift-ipc = { path = "crates/drift-ipc" }
 drift-media = { path = "crates/drift-media" }
+drift-site = { path = "crates/drift-site" }
 drift-store = { path = "crates/drift-store" }
 drift-ui = { path = "crates/drift-ui" }
 bytes = "1"
@@ -56,6 +58,7 @@ repository.workspace = true
 drift-cli.workspace = true
 drift-core.workspace = true
 drift-engine.workspace = true
+drift-site.workspace = true
 drift-http.workspace = true
 drift-ipc.workspace = true
 drift-store.workspace = true

@@ -23,6 +23,7 @@ const MAX_RETRY_WAIT: Duration = Duration::from_secs(30);
 
 pub struct HttpClient {
     client: RwLock<Client>,
+    site_logins: bool,
     connections: Arc<ConnectionLimit>,
     hosts: Mutex<Hosts>,
     bandwidth: Arc<Bandwidth>,
@@ -39,32 +40,34 @@ impl HttpClient {
         settings: &ProxySettings,
         bandwidth_limit: Option<NonZeroU64>,
     ) -> Result<Self> {
-        let client = Self::build_client(settings)?;
-        Ok(Self {
+        Ok(Self::with_client(
+            Self::build_client(settings)?,
+            limits,
+            bandwidth_limit,
+            true,
+        ))
+    }
+
+    pub(crate) fn with_client(
+        client: Client,
+        limits: ConnectionLimits,
+        bandwidth_limit: Option<NonZeroU64>,
+        site_logins: bool,
+    ) -> Self {
+        Self {
             client: RwLock::new(client),
+            site_logins,
             bandwidth: Arc::new(Bandwidth::new(bandwidth_limit)),
             connections: Arc::new(ConnectionLimit::new(limits.global)),
             hosts: Mutex::new(Hosts {
                 limit: limits.per_host,
                 active: HashMap::new(),
             }),
-        })
+        }
     }
 
     pub fn build_client(settings: &ProxySettings) -> Result<Client> {
-        configure_proxy(Client::builder(), settings)?
-            .redirect(Policy::none())
-            .referer(false)
-            .retry(reqwest::retry::never())
-            .connect_timeout(TIMEOUT)
-            .read_timeout(TIMEOUT)
-            .build()
-            .map_err(|error| {
-                Error::Message(format!(
-                    "Could not initialize HTTP. {}",
-                    error.without_url()
-                ))
-            })
+        configure_client(configure_proxy(Client::builder(), settings)?)
     }
 
     pub fn replace_client(&self, client: Client) {
@@ -182,7 +185,7 @@ impl HttpClient {
         ))
     }
 
-    async fn request_with_retry(
+    pub(crate) async fn request_with_retry(
         &self,
         url: &Url,
         range: Option<(u64, u64)>,
@@ -265,7 +268,7 @@ impl HttpClient {
         if let Some(Validator(_, value)) = validator {
             request = request.header(header::IF_RANGE, value);
         }
-        let retry = if url.scheme() == "https" {
+        let retry = if self.site_logins && url.scheme() == "https" {
             request.try_clone()
         } else {
             None
@@ -334,6 +337,22 @@ impl HttpResponse {
     }
 }
 
+pub(crate) fn configure_client(builder: ClientBuilder) -> Result<Client> {
+    builder
+        .redirect(Policy::none())
+        .referer(false)
+        .retry(reqwest::retry::never())
+        .connect_timeout(TIMEOUT)
+        .read_timeout(TIMEOUT)
+        .build()
+        .map_err(|error| {
+            Error::Message(format!(
+                "Could not initialize HTTP. {}",
+                error.without_url()
+            ))
+        })
+}
+
 async fn send_request(
     request: reqwest::RequestBuilder,
     stop: &CancellationToken,
@@ -355,7 +374,7 @@ fn classify_request_error(error: reqwest::Error) -> Error {
     }
 }
 
-fn redirect_target(url: &Url, headers: &HeaderMap) -> Result<Url> {
+pub(crate) fn redirect_target(url: &Url, headers: &HeaderMap) -> Result<Url> {
     header_text(headers, "location")
         .and_then(|target| url.join(target).ok())
         .and_then(|target| validate_url(target.as_str()).ok())

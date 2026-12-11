@@ -1,5 +1,7 @@
 use drift_engine::{AddOptions, EngineHandle};
-use drift_ipc::desktop::{CommandReply, DesktopCommand, DesktopConnection, EngineUpdates};
+use drift_ipc::desktop::{
+    CommandReply, DesktopCommand, DesktopConnection, EngineUpdates, SiteEvent, SiteOperation,
+};
 use std::{
     sync::{
         Arc,
@@ -95,6 +97,43 @@ impl DesktopEngine {
                             queue,
                             updates,
                         } => engine.probe_batch(urls, folder, queue, updates),
+                        DesktopCommand::CrawlSite {
+                            directory,
+                            operation,
+                            stop,
+                            updates,
+                        } => {
+                            let repaint = repaint.clone();
+                            let on_error = updates.clone();
+                            let task = thread::Builder::new()
+                                .name("drift-site-crawl".into())
+                                .spawn(move || {
+                                    let progress = |report| {
+                                        let _ = updates.send(SiteEvent::Progress(report));
+                                        repaint();
+                                    };
+                                    let outcome = match operation {
+                                        SiteOperation::Start(project) => drift_site::run_project(
+                                            &directory,
+                                            Some(project),
+                                            &stop,
+                                            progress,
+                                        ),
+                                        SiteOperation::Resume => drift_site::run_project(
+                                            &directory, None, &stop, progress,
+                                        ),
+                                        SiteOperation::Status => drift_site::status(&directory),
+                                    };
+                                    let _ = updates.send(SiteEvent::Finished(
+                                        outcome.map_err(|error| error.to_string()),
+                                    ));
+                                    repaint();
+                                });
+                            if let Err(error) = task {
+                                let _ = on_error.send(SiteEvent::Finished(Err(error.to_string())));
+                            }
+                            Ok(())
+                        }
                         DesktopCommand::SaveSiteLogin {
                             address,
                             username,

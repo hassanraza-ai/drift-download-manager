@@ -1,11 +1,16 @@
 use drift_core::schedule::ScheduleRequest;
 use drift_core::{
-    Action, CategoryRule, EngineSnapshot, Settings, WebDavResource, batch::ProbeResult,
+    Action, CategoryRule, EngineSnapshot, Settings, WebDavResource,
+    batch::ProbeResult,
     checksum::Checksum,
+    site::{Project, Report},
 };
 use std::{
     path::PathBuf,
-    sync::{Arc, mpsc::Receiver},
+    sync::{
+        Arc,
+        mpsc::{Receiver, Sender},
+    },
 };
 pub use tokio::sync::oneshot::error::TryRecvError as WebDavReceiveError;
 use tokio::sync::{mpsc, oneshot, watch};
@@ -25,6 +30,17 @@ pub fn batch_probe_channel() -> (
     BatchProbeUpdates,
 ) {
     mpsc::unbounded_channel()
+}
+
+pub enum SiteOperation {
+    Start(Project),
+    Resume,
+    Status,
+}
+
+pub enum SiteEvent {
+    Progress(Report),
+    Finished(Result<Report, String>),
 }
 
 pub enum DesktopCommand {
@@ -49,6 +65,12 @@ pub enum DesktopCommand {
         folder: Option<PathBuf>,
         queue: Option<String>,
         updates: mpsc::UnboundedSender<(usize, ProbeResult)>,
+    },
+    CrawlSite {
+        directory: PathBuf,
+        operation: SiteOperation,
+        stop: drift_core::CancellationToken,
+        updates: Sender<SiteEvent>,
     },
     SaveSiteLogin {
         address: String,

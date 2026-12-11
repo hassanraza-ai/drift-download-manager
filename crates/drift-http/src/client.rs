@@ -1,7 +1,7 @@
 use crate::{
     bandwidth::Bandwidth,
     connection_limit::{ConnectionLimit, Permit},
-    header_text,
+    credentials, header_text,
 };
 use drift_core::{
     CancellationToken, ConnectionLimits, Error, Result, Validator, check, proxy::ProxySettings,
@@ -265,11 +265,26 @@ impl HttpClient {
         if let Some(Validator(_, value)) = validator {
             request = request.header(header::IF_RANGE, value);
         }
-        let response = tokio::select! {
-            biased;
-            _ = stop.cancelled() => return Err(Error::Paused),
-            result = request.send() => result.map_err(classify_request_error)?,
+        let retry = if url.scheme() == "https" {
+            request.try_clone()
+        } else {
+            None
         };
+        let mut response = send_request(request, stop).await?;
+        if response.status() == StatusCode::UNAUTHORIZED
+            && let Some(retry) = retry
+            && credentials::offers_basic(response.headers())
+        {
+            let url = url.clone();
+            let secret = tokio::select! {
+                _ = stop.cancelled() => return Err(Error::Paused),
+                found = tokio::task::spawn_blocking(move || credentials::authorization(&url)) => found,
+            };
+            if let Ok(Ok(Some(value))) = secret {
+                drop(response);
+                response = send_request(retry.header(header::AUTHORIZATION, value), stop).await?;
+            }
+        }
         Ok(HttpResponse {
             response,
             buffered: bytes::Bytes::new(),
@@ -316,6 +331,17 @@ impl HttpResponse {
         }
         let count = self.bandwidth.take(self.buffered.len(), stop).await?;
         Ok(Some(self.buffered.split_to(count)))
+    }
+}
+
+async fn send_request(
+    request: reqwest::RequestBuilder,
+    stop: &CancellationToken,
+) -> Result<reqwest::Response> {
+    tokio::select! {
+        biased;
+        _ = stop.cancelled() => Err(Error::Paused),
+        result = request.send() => result.map_err(classify_request_error),
     }
 }
 

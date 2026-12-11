@@ -95,6 +95,16 @@ impl DesktopEngine {
                             queue,
                             updates,
                         } => engine.probe_batch(urls, folder, queue, updates),
+                        DesktopCommand::SaveSiteLogin {
+                            address,
+                            username,
+                            password,
+                        } => drift_http::credentials::save(&address, &username, &password)
+                            .map_err(|error| error.to_string()),
+                        DesktopCommand::ForgetSiteLogin(address) => {
+                            drift_http::credentials::remove(&address)
+                                .map_err(|error| error.to_string())
+                        }
                         DesktopCommand::BrowseWebDav { address, updates } => {
                             engine.browse_webdav(address, updates);
                             Ok(())

@@ -103,6 +103,11 @@ enum Dialog {
         probing: Option<(BatchProbeUpdates, CommandReply)>,
         folder: FolderField,
     },
+    SiteLogin {
+        address: String,
+        username: String,
+        password: zeroize::Zeroizing<String>,
+    },
     WebDav {
         address: String,
         resources: Vec<WebDavResource>,
@@ -277,6 +282,7 @@ enum PendingAction {
     SaveQueue,
     SaveCategory,
     SaveSchedule,
+    SiteLogin,
     Act,
     Close,
 }
@@ -463,6 +469,17 @@ impl Drift {
                             bandwidth_profiles: settings.bandwidth_profiles.clone(),
                             collision_policy: settings.collision_policy,
                             watch_clipboard: settings.watch_clipboard,
+                        });
+                    }
+                    if ui
+                        .add_enabled(!self.closing, egui::Button::new("Site login"))
+                        .clicked()
+                    {
+                        self.form_error.clear();
+                        self.dialog = Some(Dialog::SiteLogin {
+                            address: String::new(),
+                            username: String::new(),
+                            password: zeroize::Zeroizing::new(String::new()),
                         });
                     }
                 });
@@ -1025,7 +1042,8 @@ impl Drift {
             (
                 PendingAction::SaveQueue
                 | PendingAction::SaveCategory
-                | PendingAction::SaveSchedule,
+                | PendingAction::SaveSchedule
+                | PendingAction::SiteLogin,
                 Ok(()),
             ) => self.dialog = None,
             (PendingAction::Act, Ok(())) => {}
@@ -1038,7 +1056,8 @@ impl Drift {
                 | PendingAction::Configure(_)
                 | PendingAction::SaveQueue
                 | PendingAction::SaveCategory
-                | PendingAction::SaveSchedule,
+                | PendingAction::SaveSchedule
+                | PendingAction::SiteLogin,
                 Err(error),
             ) => self.form_error = error,
             (PendingAction::Act, Err(error)) => self.dialog = Some(Dialog::Message(error)),
@@ -1294,6 +1313,61 @@ impl Drift {
                             };
                             self.form_error = self
                                 .submit(queue, command, PendingAction::Add)
+                                .err()
+                                .unwrap_or_default();
+                        }
+                        if ui.button("Cancel").clicked() {
+                            keep = false;
+                        }
+                    });
+                }
+                Dialog::SiteLogin {
+                    address,
+                    username,
+                    password,
+                } => {
+                    ui.heading("Site login");
+                    ui.label("HTTPS site");
+                    ui.add(egui::TextEdit::singleline(address).desired_width(470.0));
+                    ui.label("Username");
+                    ui.add(egui::TextEdit::singleline(username).desired_width(470.0));
+                    ui.label("Password");
+                    ui.add(
+                        egui::TextEdit::singleline(&mut **password)
+                            .password(true)
+                            .desired_width(470.0),
+                    );
+                    ui.horizontal(|ui| {
+                        if ui
+                            .add_enabled(
+                                !address.trim().is_empty() && !username.is_empty(),
+                                primary("Save login"),
+                            )
+                            .clicked()
+                        {
+                            let command = DesktopCommand::SaveSiteLogin {
+                                address: address.to_owned(),
+                                username: username.to_owned(),
+                                password: std::mem::replace(
+                                    password,
+                                    zeroize::Zeroizing::new(String::new()),
+                                ),
+                            };
+                            self.form_error = self
+                                .submit(queue, command, PendingAction::SiteLogin)
+                                .err()
+                                .unwrap_or_default();
+                        }
+                        if ui
+                            .add_enabled(
+                                !address.trim().is_empty(),
+                                egui::Button::new("Forget login"),
+                            )
+                            .clicked()
+                        {
+                            let command = DesktopCommand::ForgetSiteLogin(address.to_owned());
+                            self.form_error = self
+                                .submit(queue, command, PendingAction::SiteLogin)
                                 .err()
                                 .unwrap_or_default();
                         }

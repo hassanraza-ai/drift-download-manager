@@ -25,6 +25,7 @@ pub const HELP: &str = "Usage: drift [COMMAND]
   import FILE [--format auto|json|csv|html|text] [--folder DIR] [--later] [--dry-run]
   export FILE [--format auto|json|csv|html|text] [--status STATUS]
   webdav list URL [--files]
+  site-login save HTTPS_URL USERNAME | site-login forget HTTPS_URL
   pause|resume|remove ID...
   pause-all | resume-all
   save-recording <id>...
@@ -77,6 +78,7 @@ pub fn run(
         Some("queue") => queues(directory, args, execute),
         Some("category") => categories(directory, args, execute),
         Some("schedule") => schedules::run(directory, args, execute),
+        Some("site-login") => site_login(args),
         Some("webdav") => {
             let action = args.next();
             if action.as_deref().and_then(std::ffi::OsStr::to_str) != Some("list") {
@@ -186,6 +188,33 @@ pub fn run(
         }
         _ => Err(Failure::usage(HELP)),
     }
+}
+
+fn site_login(mut args: impl Iterator<Item = OsString>) -> Result<(), Failure> {
+    let operation = utf8(required(&mut args, "operation")?, "operation")?;
+    let address = utf8(required(&mut args, "HTTPS URL")?, "HTTPS URL")?;
+    let result = match operation.as_str() {
+        "save" => {
+            let username = utf8(required(&mut args, "username")?, "username")?;
+            if args.next().is_some() {
+                return Err(Failure::usage(
+                    "Use drift site-login save HTTPS_URL USERNAME.",
+                ));
+            }
+            let password =
+                zeroize::Zeroizing::new(rpassword::prompt_password("Site password: ").map_err(
+                    |_| Failure::unavailable("Could not read a password from the terminal."),
+                )?);
+            drift_http::credentials::save(&address, &username, &password)
+        }
+        "forget" if args.next().is_none() => drift_http::credentials::remove(&address),
+        _ => {
+            return Err(Failure::usage(
+                "Use drift site-login save or drift site-login forget.",
+            ));
+        }
+    };
+    result.map_err(|error| Failure::unavailable(error.to_string()))
 }
 
 fn apply(

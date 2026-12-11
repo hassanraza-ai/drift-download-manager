@@ -50,6 +50,12 @@ pub enum DesktopCommand {
         queue: Option<String>,
         updates: mpsc::UnboundedSender<(usize, ProbeResult)>,
     },
+    SaveSiteLogin {
+        address: String,
+        username: String,
+        password: zeroize::Zeroizing<String>,
+    },
+    ForgetSiteLogin(String),
     BrowseWebDav {
         address: String,
         updates: oneshot::Sender<WebDavResult>,

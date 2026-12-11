@@ -8,8 +8,10 @@ repository.workspace = true
 publish = false
 
 [dependencies]
+base64 = "0.22"
 bytes.workspace = true
 http.workspace = true
+keyring = "4.2"
 reqwest.workspace = true
 roxmltree = { version = "0.21", default-features = false, features = ["std"] }
 tokio = { workspace = true, features = ["macros", "net", "rt", "sync", "time"] }
@@ -17,3 +19,4 @@ drift-core.workspace = true
 percent-encoding.workspace = true
 httpdate.workspace = true
 url.workspace = true
+zeroize = "1"

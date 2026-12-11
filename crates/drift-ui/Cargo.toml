@@ -8,6 +8,7 @@ repository.workspace = true
 publish = false
 
 [dependencies]
+zeroize = "1"
 arboard = { version = "3.7", default-features = false, features = ["wayland-data-control"] }
 drift-core.workspace = true
 drift-ipc.workspace = true

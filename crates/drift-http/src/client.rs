@@ -1,4 +1,5 @@
 use crate::{
+    bandwidth::Bandwidth,
     connection_limit::{ConnectionLimit, Permit},
     header_text,
 };
@@ -10,6 +11,7 @@ use http::{HeaderMap, StatusCode, header};
 use reqwest::{Client, ClientBuilder, NoProxy, Proxy, redirect::Policy};
 use std::{
     collections::HashMap,
+    num::NonZeroU64,
     sync::{Arc, Mutex, RwLock, Weak},
     time::{Duration, SystemTime},
 };
@@ -23,6 +25,7 @@ pub struct HttpClient {
     client: RwLock<Client>,
     connections: Arc<ConnectionLimit>,
     hosts: Mutex<Hosts>,
+    bandwidth: Arc<Bandwidth>,
 }
 
 struct Hosts {
@@ -31,10 +34,15 @@ struct Hosts {
 }
 
 impl HttpClient {
-    pub fn new(limits: ConnectionLimits, settings: &ProxySettings) -> Result<Self> {
+    pub fn new(
+        limits: ConnectionLimits,
+        settings: &ProxySettings,
+        bandwidth_limit: Option<NonZeroU64>,
+    ) -> Result<Self> {
         let client = Self::build_client(settings)?;
         Ok(Self {
             client: RwLock::new(client),
+            bandwidth: Arc::new(Bandwidth::new(bandwidth_limit)),
             connections: Arc::new(ConnectionLimit::new(limits.global)),
             hosts: Mutex::new(Hosts {
                 limit: limits.per_host,
@@ -70,6 +78,10 @@ impl HttpClient {
             host.set(limits.per_host);
         }
         self.connections.set(limits.global);
+    }
+
+    pub fn set_bandwidth_limit(&self, limit: Option<NonZeroU64>) {
+        self.bandwidth.set(limit);
     }
 
     pub async fn request(
@@ -169,6 +181,8 @@ impl HttpClient {
         };
         Ok(HttpResponse {
             response,
+            buffered: bytes::Bytes::new(),
+            bandwidth: self.bandwidth.clone(),
             _host: host,
             _connection: connection,
         })
@@ -177,6 +191,8 @@ impl HttpClient {
 
 pub struct HttpResponse {
     response: reqwest::Response,
+    buffered: bytes::Bytes,
+    bandwidth: Arc<Bandwidth>,
     _host: Permit,
     _connection: Permit,
 }
@@ -191,13 +207,21 @@ impl HttpResponse {
     }
 
     pub async fn chunk(&mut self, stop: &CancellationToken) -> Result<Option<bytes::Bytes>> {
-        tokio::select! {
-            biased;
-            _ = stop.cancelled() => Err(Error::Paused),
-            result = self.response.chunk() => result.map_err(|error| {
-                Error::Transient(format!("The connection was interrupted. {}", error.without_url()))
-            }),
+        while self.buffered.is_empty() {
+            let incoming = tokio::select! {
+                biased;
+                _ = stop.cancelled() => return Err(Error::Paused),
+                result = self.response.chunk() => result.map_err(|error| {
+                    Error::Transient(format!("The connection was interrupted. {}", error.without_url()))
+                })?,
+            };
+            let Some(chunk) = incoming else {
+                return Ok(None);
+            };
+            self.buffered = chunk;
         }
+        let count = self.bandwidth.take(self.buffered.len(), stop).await?;
+        Ok(Some(self.buffered.split_to(count)))
     }
 }
 

@@ -77,6 +77,8 @@ pub struct Settings {
     pub connection_limits: ConnectionLimits,
     #[serde(default)]
     pub proxy: proxy::ProxySettings,
+    #[serde(default)]
+    pub bandwidth_limit: Option<std::num::NonZeroU64>,
     #[serde(default = "clipboard_default")]
     pub watch_clipboard: bool,
 }

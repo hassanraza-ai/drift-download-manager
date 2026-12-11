@@ -123,6 +123,7 @@ impl EngineHandle {
             connections: 4,
             connection_limits: Default::default(),
             proxy: Default::default(),
+            bandwidth_limit: None,
             watch_clipboard: clipboard_default(),
         };
         let (mut store, mut state) = QueueStore::open(directory, defaults)?;
@@ -180,8 +181,12 @@ impl EngineHandle {
             let _ = fs::remove_dir_all(stage);
         }
         let http = Arc::new(HttpRuntime {
-            client: HttpClient::new(state.settings.connection_limits, &state.settings.proxy)
-                .map_err(io::Error::other)?,
+            client: HttpClient::new(
+                state.settings.connection_limits,
+                &state.settings.proxy,
+                state.settings.bandwidth_limit,
+            )
+            .map_err(io::Error::other)?,
             runtime: Some(
                 tokio::runtime::Builder::new_multi_thread()
                     .worker_threads(
@@ -267,6 +272,7 @@ impl EngineHandle {
         settings.proxy.validate().map_err(io::Error::other)?;
         settings.folder = create_folder(&settings.folder)?;
         let limits = settings.connection_limits;
+        let bandwidth_limit = settings.bandwidth_limit;
         let mut inner = self.0.lock().unwrap();
         if inner.closing {
             return Err(io::Error::other("Drift is closing."));
@@ -281,6 +287,7 @@ impl EngineHandle {
             return Err(error);
         }
         self.1.client.set_connection_limits(limits);
+        self.1.client.set_bandwidth_limit(bandwidth_limit);
         if let Some(client) = replacement {
             self.1.client.replace_client(client);
         }

@@ -92,6 +92,7 @@ enum Dialog {
         connections: usize,
         connection_limits: ConnectionLimits,
         proxy: ProxySettings,
+        bandwidth_kib: u64,
         watch_clipboard: bool,
     },
     Cancel(Vec<String>),
@@ -359,6 +360,9 @@ impl Drift {
                             connections: settings.connections,
                             connection_limits: settings.connection_limits,
                             proxy: settings.proxy.clone(),
+                            bandwidth_kib: settings
+                                .bandwidth_limit
+                                .map_or(0, |limit| limit.get().div_ceil(1024)),
                             watch_clipboard: settings.watch_clipboard,
                         });
                     }
@@ -967,6 +971,7 @@ impl Drift {
                     connections,
                     connection_limits,
                     proxy,
+                    bandwidth_kib,
                     watch_clipboard,
                 } => {
                     ui.heading("Settings");
@@ -1042,6 +1047,15 @@ impl Drift {
                             );
                         });
                     }
+                    ui.horizontal(|ui| {
+                        ui.label("Total bandwidth limit");
+                        ui.add(
+                            egui::DragValue::new(bandwidth_kib)
+                                .range(0..=10_485_760)
+                                .suffix(" KiB/s"),
+                        );
+                        ui.label("0 is unlimited");
+                    });
                     ui.checkbox(watch_clipboard, "Detect links on the clipboard");
                     error_text(ui, &self.form_error);
                     ui.horizontal(|ui| {
@@ -1052,6 +1066,7 @@ impl Drift {
                                 connections: *connections,
                                 connection_limits: *connection_limits,
                                 proxy: proxy.clone(),
+                                bandwidth_limit: std::num::NonZeroU64::new(*bandwidth_kib * 1024),
                                 watch_clipboard: *watch_clipboard,
                             });
                             self.form_error = self

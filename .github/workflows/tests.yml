@@ -109,3 +109,5 @@ jobs:
       - run: cargo test --locked --release -p drift-engine --lib -j 1 large_file_survives_three_process_kills -- --ignored --test-threads=1 --nocapture
         env:
           TMPDIR: ${{ runner.temp }}
+      - name: Verify four connections on a 100 Mbps link
+        run: bash ci/check-transfer-rate.sh

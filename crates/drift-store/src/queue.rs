@@ -426,6 +426,7 @@ mod tests {
             connections: 7,
             connection_limits: Default::default(),
             proxy: Default::default(),
+            bandwidth_limit: None,
             watch_clipboard: false,
         };
 

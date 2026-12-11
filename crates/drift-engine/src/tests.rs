@@ -64,6 +64,7 @@ fn setup() -> (Scratch, Queue, PathBuf) {
             connections: 4,
             connection_limits: ConnectionLimits::default(),
             proxy: Default::default(),
+            bandwidth_limit: None,
             watch_clipboard: true,
         })
         .unwrap();
@@ -126,6 +127,7 @@ fn pause_reopen_and_resume_with_fewer_connections() {
             connections: 1,
             connection_limits: ConnectionLimits::default(),
             proxy: Default::default(),
+            bandwidth_limit: None,
             watch_clipboard: true,
         })
         .unwrap();
@@ -487,6 +489,7 @@ fn crash_fixture_process() {
                 connections: 4,
                 connection_limits: ConnectionLimits::default(),
                 proxy: Default::default(),
+                bandwidth_limit: None,
                 watch_clipboard: false,
             })
             .unwrap();
@@ -617,7 +620,20 @@ fn segmented_http_throughput() {
     let size = size_mib * 1024 * 1024;
     let mut sample = [0; 4096];
 
-    for connections in [1, 2, 4, 8, 16] {
+    let counts =
+        std::env::var("DRIFT_BENCH_CONNECTION_COUNTS").unwrap_or_else(|_| "1,2,4,8,16".into());
+    let minimum = std::env::var("DRIFT_BENCH_MIN_MBPS").ok().map(|value| {
+        let minimum = value
+            .parse::<f64>()
+            .expect("DRIFT_BENCH_MIN_MBPS must be a number");
+        assert!(minimum.is_finite() && minimum > 0.0);
+        minimum
+    });
+    for connections in counts.split(',') {
+        let connections = connections
+            .trim()
+            .parse::<usize>()
+            .expect("Connection count must be a number");
         let (_tmp, queue, folder) = setup();
         queue
             .configure(Settings {
@@ -625,10 +641,11 @@ fn segmented_http_throughput() {
                 active: 1,
                 connections,
                 connection_limits: ConnectionLimits {
-                    global: 16,
-                    per_host: 16,
+                    global: connections,
+                    per_host: connections,
                 },
                 proxy: Default::default(),
+                bandwidth_limit: None,
                 watch_clipboard: false,
             })
             .unwrap();
@@ -667,6 +684,12 @@ fn segmented_http_throughput() {
         println!(
             "{connections:>2} requested connections, {size_mib} MiB, {seconds:.2} s, {megabits_per_second:.1} Mbps"
         );
+        if let Some(minimum) = minimum {
+            assert!(
+                megabits_per_second >= minimum,
+                "Expected at least {minimum} Mbps"
+            );
+        }
         // Close the output before the temporary directory is cleaned up on Windows.
         drop(output);
         queue.begin_close();
@@ -686,6 +709,7 @@ fn active_jobs_follow_global_and_per_host_connection_limits() {
             per_host: 1,
         },
         proxy: Default::default(),
+        bandwidth_limit: None,
         watch_clipboard: false,
     };
     queue.configure(settings.clone()).unwrap();
@@ -1040,4 +1064,26 @@ fn socks5_proxy_can_resolve_the_download_host() {
         .unwrap();
     verify(&wait(&queue, 0, Status::Completed), b"socks data");
     proxy.join().unwrap();
+}
+
+#[test]
+fn simultaneous_downloads_share_the_total_bandwidth_limit() {
+    use std::num::NonZeroU64;
+
+    let (_tmp, queue, folder) = setup();
+    let mut settings = queue.snapshot().1;
+    settings.active = 2;
+    settings.bandwidth_limit = NonZeroU64::new(256 * 1024);
+    queue.configure(settings).unwrap();
+    let server = Server::new(Mode::Ignore, Duration::ZERO);
+    let bytes = Arc::new(vec![104; 128 * 1024]);
+    server.state.lock().unwrap().data = bytes.clone();
+
+    let started = Instant::now();
+    queue
+        .add(&format!("{0}/one\n{0}/two", server.url), &folder)
+        .unwrap();
+    verify(&wait(&queue, 0, Status::Completed), &bytes);
+    verify(&wait(&queue, 1, Status::Completed), &bytes);
+    assert!(started.elapsed() >= Duration::from_millis(900));
 }

@@ -609,7 +609,6 @@ impl EngineHandle {
         Ok(())
     }
 
-    #[cfg(target_os = "linux")]
     pub fn reserve_browser_download(&self, url: Url) -> Result<String, Error> {
         self.enqueue_urls(
             url.as_str(),
@@ -622,7 +621,6 @@ impl EngineHandle {
         .map(|mut ids| ids.remove(0))
     }
 
-    #[cfg(target_os = "linux")]
     pub fn add_browser_video(&self, url: Url) -> Result<(), Error> {
         let url = youtube::youtube_url(&url)
             .ok_or_else(|| Error::Message("Expected a single YouTube video URL.".into()))?;

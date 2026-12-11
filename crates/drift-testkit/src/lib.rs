@@ -39,6 +39,7 @@ pub enum Mode {
     Unknown,
     Truncated,
     ResetOnce,
+    ChangeOnFirstSegment,
     SlowFirstRange,
     Generated(usize),
     EncodedRanges,
@@ -146,13 +147,15 @@ fn respond(
     requests.lock().unwrap().push((range, validator.clone()));
 
     let mut reply = Response::builder();
-    if let Some(target) = match request.uri().path() {
-        "/redirect" => Some("/file"),
-        "/unsupported" => Some("ftp://example.test/file"),
+    if let Some((status, target)) = match request.uri().path() {
+        "/redirect" => Some((StatusCode::FOUND, "/temporary")),
+        "/temporary" => Some((StatusCode::TEMPORARY_REDIRECT, "/file")),
+        "/loop" => Some((StatusCode::TEMPORARY_REDIRECT, "/loop")),
+        "/unsupported" => Some((StatusCode::FOUND, "ftp://example.test/file")),
         _ => None,
     } {
         return reply
-            .status(StatusCode::FOUND)
+            .status(status)
             .header(header::LOCATION, target)
             .body(empty())
             .unwrap();
@@ -160,6 +163,11 @@ fn respond(
 
     let mut source = {
         let mut active = state.lock().unwrap();
+        if active.mode == Mode::ChangeOnFirstSegment && validator.is_some() {
+            active.mode = Mode::Ranges;
+            active.etag = "\"b\"";
+            active.data = Arc::new(b"The replacement file".to_vec());
+        }
         let source = active.clone();
         if source.mode == Mode::ResetOnce && validator.is_some() {
             active.mode = Mode::Ranges;
@@ -191,6 +199,7 @@ fn respond(
         Mode::Ranges
             | Mode::Broken
             | Mode::ResetOnce
+            | Mode::ChangeOnFirstSegment
             | Mode::SlowFirstRange
             | Mode::EncodedRanges
             | Mode::Generated(_)

@@ -106,6 +106,42 @@ fn redirect_parallel_download_and_collision() {
 }
 
 #[test]
+fn redirect_loops_fail_without_publishing_and_the_queue_advances() {
+    let (_tmp, queue, folder) = setup();
+    let server = Server::new(Mode::Ranges, Duration::ZERO);
+    queue
+        .add(
+            &format!("{}/loop\n{}/file", server.url, server.url),
+            &folder,
+        )
+        .unwrap();
+
+    let failed = wait(&queue, 0, Status::Failed);
+    assert!(failed.error.contains("redirected too many times"));
+    assert!(failed.path.is_empty());
+    verify(&wait(&queue, 1, Status::Completed), &payload());
+}
+
+#[test]
+fn changed_validator_and_size_after_probe_publish_only_the_replacement() {
+    let (_tmp, queue, folder) = setup();
+    let server = Server::new(Mode::ChangeOnFirstSegment, Duration::ZERO);
+    queue.add(&server.url, &folder).unwrap();
+
+    verify(&wait(&queue, 0, Status::Completed), b"The replacement file");
+    let requests = server.requests.lock().unwrap();
+    assert!(
+        requests
+            .iter()
+            .any(|(_, validator)| validator.as_deref() == Some("\"a\""))
+    );
+    assert_eq!(
+        requests.iter().filter(|(range, _)| range.is_none()).count(),
+        1
+    );
+}
+
+#[test]
 fn pause_reopen_and_resume_with_fewer_connections() {
     let (tmp, queue, folder) = setup();
     let server = Server::new(Mode::Ranges, Duration::from_millis(13));

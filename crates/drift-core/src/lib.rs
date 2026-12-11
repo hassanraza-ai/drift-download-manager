@@ -1,0 +1,200 @@
+use serde::{Deserialize, Serialize};
+use std::{
+    io,
+    path::PathBuf,
+    sync::atomic::{AtomicBool, Ordering::Relaxed},
+};
+use url::Url;
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub enum Status {
+    Queued,
+    Downloading,
+    Pausing,
+    Paused,
+    Cancelling,
+    Cancelled,
+    Failed,
+    Completed,
+}
+
+impl Status {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Queued => "Queued",
+            Self::Downloading => "Downloading",
+            Self::Pausing => "Pausing",
+            Self::Paused => "Paused",
+            Self::Cancelling => "Cancelling",
+            Self::Cancelled => "Cancelled",
+            Self::Failed => "Failed",
+            Self::Completed => "Completed",
+        }
+    }
+
+    pub fn busy(self) -> bool {
+        matches!(
+            self,
+            Self::Queued | Self::Downloading | Self::Pausing | Self::Cancelling
+        )
+    }
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct Settings {
+    pub folder: PathBuf,
+    pub active: usize,
+    pub connections: usize,
+    #[serde(default = "clipboard_default")]
+    pub watch_clipboard: bool,
+}
+
+pub fn clipboard_default() -> bool {
+    true
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct Job {
+    pub id: String,
+    pub url: String,
+    pub folder: PathBuf,
+    pub name: String,
+    pub status: Status,
+    pub received: u64,
+    pub total: Option<u64>,
+    #[serde(default)]
+    pub path: String,
+    #[serde(default)]
+    pub error: String,
+    #[serde(skip)]
+    pub rate: f64,
+}
+
+impl Job {
+    pub fn stage(&self) -> PathBuf {
+        self.folder.join(format!(".drift-{}.partial", self.id))
+    }
+}
+
+#[derive(Clone, Copy)]
+pub enum Action {
+    Pause,
+    Resume,
+    Cancel,
+    Remove,
+}
+
+#[derive(Debug)]
+pub enum Error {
+    Paused,
+    RangeMismatch,
+    Message(String),
+}
+
+impl From<io::Error> for Error {
+    fn from(error: io::Error) -> Self {
+        Self::Message(error.to_string())
+    }
+}
+
+impl std::fmt::Display for Error {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Paused => formatter.write_str("Transfer paused"),
+            Self::RangeMismatch => {
+                formatter.write_str("The server returned an unexpected byte range.")
+            }
+            Self::Message(message) => formatter.write_str(message),
+        }
+    }
+}
+
+pub type Result<T> = std::result::Result<T, Error>;
+
+impl std::error::Error for Error {}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+pub struct Validator(pub String, pub String);
+
+pub struct SourceInfo {
+    pub url: Url,
+    pub name: String,
+    pub size: Option<u64>,
+    pub validator: Option<Validator>,
+}
+
+pub fn validate_url(value: &str) -> Result<Url> {
+    let value = value.trim();
+    if value.is_ascii()
+        && !value
+            .bytes()
+            .any(|byte| byte.is_ascii_whitespace() || byte.is_ascii_control())
+        && let Ok(url) = Url::parse(value)
+        && matches!(url.scheme(), "http" | "https")
+        && url.has_host()
+        && url.username().is_empty()
+        && url.password().is_none()
+        && url.port() != Some(0)
+    {
+        return Ok(url);
+    }
+    Err(Error::Message(
+        "Enter a direct HTTP or HTTPS URL with spaces and Unicode percent-encoded.".into(),
+    ))
+}
+
+fn truncate(value: &str, limit: usize) -> &str {
+    &value[..value.floor_char_boundary(limit.min(value.len()))]
+}
+
+pub fn safe_name(value: &str) -> String {
+    let name: String = value
+        .chars()
+        .filter(
+            |character| !matches!(*character, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}'),
+        )
+        .map(|character| {
+            if character.is_control() || "<>:\"/\\|?*".contains(character) {
+                '_'
+            } else {
+                character
+            }
+        })
+        .collect();
+    let name = name.trim_matches(['.', ' ']);
+    if name.is_empty() {
+        return "download".into();
+    }
+    let reserved = name
+        .split('.')
+        .next()
+        .unwrap_or_default()
+        .trim_end()
+        .to_ascii_uppercase();
+    let prefix = if matches!(reserved.as_str(), "CON" | "PRN" | "AUX" | "NUL")
+        || reserved
+            .strip_prefix("COM")
+            .or_else(|| reserved.strip_prefix("LPT"))
+            .is_some_and(|suffix| suffix.chars().count() == 1 && "0123456789¹²³".contains(suffix))
+    {
+        "_"
+    } else {
+        ""
+    };
+    let (stem, suffix) = name.rsplit_once('.').unwrap_or((name, ""));
+    let suffix = truncate(suffix, 39);
+    let stem = truncate(stem, 180 - suffix.len() - prefix.len() - 1).trim_end_matches(['.', ' ']);
+    if suffix.is_empty() {
+        format!("{prefix}{stem}")
+    } else {
+        format!("{prefix}{stem}.{suffix}")
+    }
+}
+
+pub fn check(stop: &AtomicBool) -> Result<()> {
+    if stop.load(Relaxed) {
+        Err(Error::Paused)
+    } else {
+        Ok(())
+    }
+}

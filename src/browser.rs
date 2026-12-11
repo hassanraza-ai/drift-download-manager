@@ -1,9 +1,8 @@
 //! Linux native messaging host and same-user queue endpoint.
 
-use crate::{
-    queue::{self, Action, Queue},
-    transfer::validate_url,
-};
+use drift_core::{Action, validate_url};
+use drift_engine::EngineHandle as Queue;
+use drift_store::data_dir;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::{
     collections::HashSet,
@@ -89,7 +88,7 @@ pub fn run_host() -> io::Result<()> {
             ok: validate_url(&url).is_ok_and(|url| can_download(&url, size)),
             ..Reply::default()
         },
-        Ok(request) => send_to_desktop(&queue::data_dir(), &request).unwrap_or_default(),
+        Ok(request) => send_to_desktop(&data_dir(), &request).unwrap_or_default(),
         Err(_) => Reply::default(),
     };
     write_frame(io::stdout().lock(), &reply)
@@ -383,8 +382,7 @@ mod tests {
         let reply = send_to_desktop(&root, &reserve).unwrap();
         assert!(reply.ok);
         let id = reply.id.unwrap();
-        let saved: serde_json::Value =
-            crate::transfer::read_json(&root.join("queue.json")).unwrap();
+        let saved: serde_json::Value = drift_store::read_json(&root.join("queue.json")).unwrap();
         assert_eq!(saved["jobs"][0]["url"], url.as_str());
         assert_eq!(
             saved["jobs"][0]["folder"],

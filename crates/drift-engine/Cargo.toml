@@ -1,0 +1,21 @@
+[package]
+name = "drift-engine"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+drift-core.workspace = true
+drift-http.workspace = true
+drift-media.workspace = true
+drift-store.workspace = true
+serde.workspace = true
+ureq.workspace = true
+url.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true

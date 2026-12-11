@@ -1,4 +1,5 @@
-use crate::transfer::{self, Error};
+use drift_core::{Error, check, safe_name};
+use drift_store::{home, prepare_stage, read_json};
 use std::{
     env, fs, io,
     path::{Path, PathBuf},
@@ -64,7 +65,7 @@ pub fn tool() -> Result<PathBuf, Error> {
 }
 
 fn find_executable(program: &str) -> Option<PathBuf> {
-    let home = crate::queue::home();
+    let home = home();
     let candidates = [
         home.join(".local/bin"),
         home.join(".deno/bin"),
@@ -108,8 +109,8 @@ pub fn download(
     report: impl Fn(&str, Option<u64>, u64),
     advance: impl Fn(u64),
 ) -> Result<PathBuf, Error> {
-    transfer::check(stop)?;
-    transfer::prepare_stage(stage)?;
+    check(stop)?;
+    prepare_stage(stage)?;
     let provider = tool()?;
     run_provider(&provider, url, stage, stop, report, advance)
 }
@@ -179,7 +180,7 @@ fn run_provider(
     report(&id, None, current);
     let mut child = command.spawn()?;
     let status = loop {
-        if let Err(error) = transfer::check(stop) {
+        if let Err(error) = check(stop) {
             stop_child(&mut child);
             return Err(error);
         }
@@ -213,7 +214,7 @@ fn run_provider(
             .collect::<String>();
         return Err(Error::Message(reason));
     }
-    let title: String = transfer::read_json(&title)?;
+    let title: String = read_json(&title)?;
     let mut files = stage
         .read_dir()?
         .filter_map(std::result::Result::ok)
@@ -234,7 +235,7 @@ fn run_provider(
         .filter(|_| files.next().is_none())
         .ok_or_else(|| Error::Message("yt-dlp did not produce one complete video file.".into()))?;
     report(
-        &transfer::safe_name(&format!("{title}.{extension}")),
+        &safe_name(&format!("{title}.{extension}")),
         Some(size),
         size,
     );

@@ -490,16 +490,71 @@ name = "drift"
 version = "0.4.0"
 dependencies = [
  "arboard",
+ "drift-core",
+ "drift-engine",
+ "drift-media",
+ "drift-store",
  "eframe",
- "httpdate",
- "libc",
- "percent-encoding",
- "same-file",
  "serde",
  "serde_json",
  "ureq",
  "url",
  "uuid",
+]
+
+[[package]]
+name = "drift-core"
+version = "0.4.0"
+dependencies = [
+ "serde",
+ "url",
+]
+
+[[package]]
+name = "drift-engine"
+version = "0.4.0"
+dependencies = [
+ "drift-core",
+ "drift-http",
+ "drift-media",
+ "drift-store",
+ "serde",
+ "serde_json",
+ "ureq",
+ "url",
+ "uuid",
+]
+
+[[package]]
+name = "drift-http"
+version = "0.4.0"
+dependencies = [
+ "drift-core",
+ "httpdate",
+ "percent-encoding",
+ "ureq",
+ "url",
+]
+
+[[package]]
+name = "drift-media"
+version = "0.4.0"
+dependencies = [
+ "drift-core",
+ "drift-store",
+ "libc",
+ "url",
+ "uuid",
+]
+
+[[package]]
+name = "drift-store"
+version = "0.4.0"
+dependencies = [
+ "drift-core",
+ "same-file",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

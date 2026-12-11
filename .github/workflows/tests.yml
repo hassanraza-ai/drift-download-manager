@@ -2,7 +2,7 @@ name: Drift build and tests
 
 on:
   push:
-    branches: [main]
+    branches: [main, codex/idm-parity]
   pull_request:
   workflow_dispatch:
 
@@ -23,7 +23,9 @@ jobs:
           sudo apt-get install -y dpkg-dev desktop-file-utils libegl1 libgl1 libgl1-mesa-dri libxkbcommon0 xauth xvfb x11-utils
       - name: Select Rust
         run: rustup update stable && rustup default stable
-      - run: cargo test --locked --release -j 1 -- --test-threads=1
+      - run: cargo fmt --all -- --check
+      - run: cargo clippy --workspace --all-targets --locked -j 1
+      - run: cargo test --workspace --locked --release -j 1 -- --test-threads=1
       - run: cargo build --locked --release -j 1
       - run: node --test browser/background.test.cjs
       - run: packaging/build-deb.sh
@@ -87,4 +89,4 @@ jobs:
         with:
           persist-credentials: false
       - run: rustup update stable
-      - run: cargo +stable test --locked -j 1 -- --test-threads=1
+      - run: cargo +stable test --workspace --locked -j 1 -- --test-threads=1

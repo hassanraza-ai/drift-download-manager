@@ -1,7 +1,14 @@
-use crate::transfer::{self, Error, Source};
+mod transfer;
+
+use drift_core::{
+    Action, Error, Job, Settings, SourceInfo, Status, clipboard_default, validate_url,
+};
+use drift_http::filename;
+use drift_media as video;
+use drift_store::{home, publish, read_json, recover_published, write_json};
 use serde::{Deserialize, Serialize};
 use std::{
-    env, fs,
+    fs,
     fs::{File, OpenOptions},
     io,
     path::{Path, PathBuf},
@@ -14,76 +21,6 @@ use std::{
 };
 use url::Url;
 use uuid::Uuid;
-
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
-pub enum Status {
-    Queued,
-    Downloading,
-    Pausing,
-    Paused,
-    Cancelling,
-    Cancelled,
-    Failed,
-    Completed,
-}
-
-impl Status {
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Queued => "Queued",
-            Self::Downloading => "Downloading",
-            Self::Pausing => "Pausing",
-            Self::Paused => "Paused",
-            Self::Cancelling => "Cancelling",
-            Self::Cancelled => "Cancelled",
-            Self::Failed => "Failed",
-            Self::Completed => "Completed",
-        }
-    }
-
-    pub fn busy(self) -> bool {
-        matches!(
-            self,
-            Self::Queued | Self::Downloading | Self::Pausing | Self::Cancelling
-        )
-    }
-}
-
-#[derive(Clone, Debug, Deserialize, Serialize)]
-pub struct Settings {
-    pub folder: PathBuf,
-    pub active: usize,
-    pub connections: usize,
-    #[serde(default = "clipboard_default")]
-    pub watch_clipboard: bool,
-}
-
-fn clipboard_default() -> bool {
-    true
-}
-
-#[derive(Clone, Debug, Deserialize, Serialize)]
-pub struct Job {
-    pub id: String,
-    pub url: String,
-    pub folder: PathBuf,
-    pub name: String,
-    pub status: Status,
-    pub received: u64,
-    pub total: Option<u64>,
-    #[serde(default)]
-    pub path: String,
-    #[serde(default)]
-    pub error: String,
-    #[serde(skip)]
-    pub rate: f64,
-}
-
-impl Job {
-    pub fn stage(&self) -> PathBuf {
-        self.folder.join(format!(".drift-{}.partial", self.id))
-    }
-}
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 struct State {
@@ -109,44 +46,16 @@ struct Inner {
 
 impl Inner {
     fn save(&mut self) -> io::Result<()> {
-        transfer::write_json(&self.location, &self.state)?;
+        write_json(&self.location, &self.state)?;
         self.save_error.clear();
         Ok(())
     }
 }
 
 #[derive(Clone)]
-pub struct Queue(Arc<Mutex<Inner>>);
+pub struct EngineHandle(Arc<Mutex<Inner>>);
 
-#[derive(Clone, Copy)]
-pub enum Action {
-    Pause,
-    Resume,
-    Cancel,
-    Remove,
-}
-
-pub fn home() -> PathBuf {
-    #[cfg(target_os = "windows")]
-    let value = env::var_os("USERPROFILE");
-    #[cfg(not(target_os = "windows"))]
-    let value = env::var_os("HOME");
-    value.map_or_else(|| PathBuf::from("."), PathBuf::from)
-}
-
-pub fn data_dir() -> PathBuf {
-    #[cfg(target_os = "windows")]
-    let base =
-        env::var_os("LOCALAPPDATA").map_or_else(|| home().join("AppData/Local"), PathBuf::from);
-    #[cfg(target_os = "macos")]
-    let base = home().join("Library/Application Support");
-    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
-    let base =
-        env::var_os("XDG_DATA_HOME").map_or_else(|| home().join(".local/share"), PathBuf::from);
-    base.join("Drift")
-}
-
-impl Queue {
+impl EngineHandle {
     pub fn open(directory: &Path) -> io::Result<Self> {
         let mut initialize = fs::DirBuilder::new();
         #[cfg(unix)]
@@ -166,7 +75,7 @@ impl Queue {
         })?;
 
         let location = directory.join("queue.json");
-        let mut state: State = match transfer::read_json(&location) {
+        let mut state: State = match read_json(&location) {
             Ok(state) => state,
             Err(error) if error.kind() == io::ErrorKind::NotFound => State {
                 settings: Settings {
@@ -198,7 +107,7 @@ impl Queue {
         let mut cleanup = Vec::new();
         for job in &mut state.jobs {
             if !matches!(job.status, Status::Completed | Status::Cancelled) {
-                if let Some(path) = transfer::recover_published(&job.stage(), &job.folder) {
+                if let Some(path) = recover_published(&job.stage(), &job.folder) {
                     job.status = Status::Completed;
                     job.name = path
                         .file_name()
@@ -225,7 +134,7 @@ impl Queue {
             }
         }
         if changed {
-            transfer::write_json(&location, &state)?;
+            write_json(&location, &state)?;
         }
         for stage in cleanup {
             let _ = fs::remove_dir_all(stage);
@@ -289,7 +198,7 @@ impl Queue {
         let urls: Vec<_> = text
             .lines()
             .filter(|line| !line.trim().is_empty())
-            .map(|link| transfer::validate_url(link).and_then(crate::video::normalize))
+            .map(|link| validate_url(link).and_then(video::normalize))
             .collect::<Result<_, _>>()?;
         if urls.is_empty() {
             return Err(Error::Message("Enter at least one URL.".into()));
@@ -312,10 +221,10 @@ impl Queue {
         let first = inner.state.jobs.len();
         inner.state.jobs.extend(urls.into_iter().map(|url| Job {
             id: Uuid::new_v4().simple().to_string(),
-            name: if crate::video::youtube_host(&url) {
+            name: if video::youtube_host(&url) {
                 "YouTube video".into()
             } else {
-                transfer::filename(&url, None)
+                filename(&url, None)
             },
             url: url.to_string(),
             folder: folder.clone(),
@@ -348,9 +257,9 @@ impl Queue {
 
     #[cfg(target_os = "linux")]
     pub fn add_browser_video(&self, url: Url) -> Result<(), Error> {
-        let url = crate::video::youtube_url(&url)
+        let url = video::youtube_url(&url)
             .ok_or_else(|| Error::Message("Expected a single YouTube video URL.".into()))?;
-        crate::video::tool()?;
+        video::tool()?;
         let folder = self.0.lock().unwrap().state.settings.folder.clone();
         self.add_jobs(vec![url], &folder, Status::Queued)?;
         Ok(())
@@ -519,16 +428,16 @@ impl Queue {
             }
         };
         let stage = job.stage();
-        let result = transfer::validate_url(&job.url).and_then(|url| {
-            if let Some(url) = crate::video::youtube_url(&url) {
-                crate::video::download(&url, &stage, &stop, report, advance)
+        let result = validate_url(&job.url).and_then(|url| {
+            if let Some(url) = video::youtube_url(&url) {
+                video::download(&url, &stage, &stop, report, advance)
             } else {
                 transfer::download(
                     &job.url,
                     &stage,
                     connections,
                     &stop,
-                    |source: &Source, bytes| report(&source.name, source.size, bytes),
+                    |source: &SourceInfo, bytes| report(&source.name, source.size, bytes),
                     advance,
                 )
             }
@@ -548,9 +457,7 @@ impl Queue {
             } else if stop.load(Relaxed) || matches!(result, Err(Error::Paused)) {
                 current.status = Status::Paused;
             } else {
-                match result
-                    .and_then(|file| transfer::publish(&stage, &file, &job.folder, &current.name))
-                {
+                match result.and_then(|file| publish(&stage, &file, &job.folder, &current.name)) {
                     Ok(path) => {
                         current.status = Status::Completed;
                         current.total = Some(current.received);
@@ -619,3 +526,6 @@ fn create_folder(path: &Path) -> io::Result<PathBuf> {
     fs::create_dir_all(&path)?;
     path.canonicalize()
 }
+
+#[cfg(test)]
+mod tests;

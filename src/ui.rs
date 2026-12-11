@@ -1,4 +1,6 @@
-use crate::queue::{self, Action, Job, Queue, Settings, Status};
+use drift_core::{Action, Job, Settings, Status};
+use drift_engine::EngineHandle as Queue;
+use drift_store::{data_dir, home};
 use eframe::egui::{self, Color32, RichText};
 use std::{
     collections::HashSet,
@@ -101,7 +103,7 @@ impl FolderField {
                     self.browsing = None;
                 } else {
                     let path = PathBuf::from(&self.path);
-                    let root = if path.is_dir() { path } else { queue::home() };
+                    let root = if path.is_dir() { path } else { home() };
                     self.browsing = Some((root.clone(), child_folders(&root)));
                 }
             }
@@ -190,7 +192,7 @@ impl Drift {
         visuals.widgets.hovered.weak_bg_fill = HOVER;
         visuals.selection.bg_fill = HOVER;
         ctx.set_visuals(visuals);
-        let directory = queue::data_dir();
+        let directory = data_dir();
         let queue = Queue::open(&directory).map_err(|error| error.to_string());
         let watch_clipboard = queue
             .as_ref()

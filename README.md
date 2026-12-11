@@ -54,7 +54,7 @@ Requires Rust 1.95 or later and a desktop environment with OpenGL support.
 
 ```sh
 cargo run --locked -j 1
-cargo test --locked -j 1 -- --test-threads=1
+cargo test --workspace --locked -j 1 -- --test-threads=1
 ```
 
 To build a DEB on Debian or Ubuntu, install `dpkg-dev` and `python3`. The packaging script uses Python to collect third-party license notices at build time.

@@ -1,19 +1,21 @@
 use aws_lc_rs::{
     cipher::{AES_128, DecryptionContext, StreamingDecryptingKey, UnboundCipherKey},
+    digest::{Context, SHA256},
     iv::FixedLength,
 };
 use drift_core::{CancellationToken, Error, Result, validate_url};
 use drift_http::{HttpClient, bounds, filename, identity_encoding, length};
-use drift_store::prepare_stage;
+use drift_store::{prepare_stage, read_json, write_json};
 use hls_m3u8::{
     MasterPlaylist, MediaPlaylist,
     tags::{ExtXKey, VariantStream},
     types::{ByteRange, DecryptionKey, EncryptionMethod, KeyFormat},
 };
+use serde::{Deserialize, Serialize};
 use std::{
     collections::HashMap,
-    fs::File,
-    io::Write,
+    fs::{self, File, OpenOptions},
+    io::{self, Seek, SeekFrom, Write},
     path::{Path, PathBuf},
 };
 use url::Url;
@@ -36,6 +38,60 @@ struct Part {
 struct Encryption {
     uri: Url,
     iv: [u8; 16],
+}
+
+#[derive(Deserialize, Serialize)]
+struct Checkpoint {
+    playlist: [u8; 32],
+    parts: usize,
+    bytes: u64,
+}
+
+fn open_output(stage: &Path, url: &Url, text: &str, parts: usize) -> Result<(File, Checkpoint)> {
+    let mut digest = Context::new(&SHA256);
+    digest.update(url.as_str().as_bytes());
+    digest.update(b"\0");
+    digest.update(text.as_bytes());
+    let playlist = digest
+        .finish()
+        .as_ref()
+        .try_into()
+        .expect("SHA-256 digest length");
+    let output = stage.join("hls-output");
+    let saved = read_json::<Checkpoint>(&stage.join("hls-checkpoint.json")).ok();
+    if let Some(checkpoint) = saved
+        && checkpoint.playlist == playlist
+        && (1..=parts).contains(&checkpoint.parts)
+        && checkpoint.bytes > 0
+        && let Ok(mut file) = OpenOptions::new().write(true).open(&output)
+        && file.metadata()?.len() >= checkpoint.bytes
+    {
+        file.set_len(checkpoint.bytes)?;
+        file.seek(SeekFrom::Start(checkpoint.bytes))?;
+        return Ok((file, checkpoint));
+    }
+    match fs::remove_file(stage.join("hls-checkpoint.json")) {
+        Ok(()) => {}
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error.into()),
+    }
+    let file = File::create(output)?;
+    Ok((
+        file,
+        Checkpoint {
+            playlist,
+            parts: 0,
+            bytes: 0,
+        },
+    ))
+}
+
+pub fn checkpointed_bytes(stage: &Path) -> io::Result<u64> {
+    let checkpoint: Checkpoint = read_json(&stage.join("hls-checkpoint.json"))?;
+    if fs::metadata(stage.join("hls-output"))?.len() < checkpoint.bytes {
+        return Err(io::Error::other("HLS staging file is too short."));
+    }
+    Ok(checkpoint.bytes)
 }
 
 pub async fn download(
@@ -86,7 +142,7 @@ pub async fn download(
     let name = format!("{stem}.{extension}");
     prepare_stage(stage)?;
     let path = stage.join("hls-output");
-    let mut file = File::create(&path)?;
+    let (mut file, mut checkpoint) = open_output(stage, &base, &text, parts.len())?;
     let total = parts.iter().try_fold(0_u64, |total, part| {
         if part.encryption.is_some() {
             return None;
@@ -94,10 +150,10 @@ pub async fn download(
         let (start, end) = part.range?;
         total.checked_add(end - start + 1)
     });
-    report(&name, total, 0);
+    report(&name, total, checkpoint.bytes);
     let mut keys = HashMap::<Url, [u8; 16]>::new();
     let mut output = Vec::new();
-    for part in parts {
+    for part in parts.into_iter().skip(checkpoint.parts) {
         let mut decrypt = match part.encryption {
             Some(Encryption { uri, iv }) => {
                 let key = match keys.entry(uri) {
@@ -173,8 +229,11 @@ pub async fn download(
         if !wrote || remaining.is_some_and(|bytes| bytes != 0) {
             return Err(Error::Transient("An HLS segment was incomplete.".into()));
         }
+        file.sync_data()?;
+        checkpoint.parts += 1;
+        checkpoint.bytes = file.stream_position()?;
+        write_json(&stage.join("hls-checkpoint.json"), &checkpoint)?;
     }
-    file.sync_data()?;
     Ok(path)
 }
 
@@ -438,6 +497,34 @@ fn invalid_playlist() -> Error {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hls_checkpoint_keeps_only_completed_parts_for_the_matching_playlist() {
+        let stage = std::env::temp_dir().join(format!("drift-hls-{}", uuid::Uuid::new_v4()));
+        prepare_stage(&stage).unwrap();
+        let url = Url::parse("https://example.test/media.m3u8").unwrap();
+        let (mut file, mut state) = open_output(&stage, &url, "first playlist", 3).unwrap();
+        file.write_all(b"finished").unwrap();
+        file.sync_data().unwrap();
+        state.parts = 1;
+        state.bytes = 8;
+        write_json(&stage.join("hls-checkpoint.json"), &state).unwrap();
+        file.write_all(b"partial").unwrap();
+        drop(file);
+
+        let (mut file, resumed) = open_output(&stage, &url, "first playlist", 3).unwrap();
+        assert_eq!(resumed.parts, 1);
+        assert_eq!(resumed.bytes, 8);
+        assert_eq!(file.stream_position().unwrap(), 8);
+        assert_eq!(fs::read(stage.join("hls-output")).unwrap(), b"finished");
+        drop(file);
+
+        let (file, resumed) = open_output(&stage, &url, "changed playlist", 3).unwrap();
+        assert_eq!(resumed.bytes, 0);
+        assert_eq!(file.metadata().unwrap().len(), 0);
+        drop(file);
+        fs::remove_dir_all(stage).unwrap();
+    }
 
     #[test]
     fn hls_rejects_protected_playlists_and_cross_origin_segments() {

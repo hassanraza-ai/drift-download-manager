@@ -198,15 +198,20 @@ impl EngineHandle {
                     changed = true;
                 } else if matches!(job.status, Status::Downloading | Status::Pausing) {
                     job.status = Status::Paused;
-                    match SparseFile::checkpointed_progress(&job.stage()) {
-                        Ok((received, total)) => {
-                            job.received = received;
-                            job.total = Some(total);
-                        }
-                        Err(error) if error.kind() == io::ErrorKind::NotFound => (),
-                        Err(_) => {
-                            job.received = 0;
-                            job.error = "Could not read the download checkpoint. Resume to download the unverified bytes again.".into();
+                    if validate_url(&job.url).is_ok_and(|url| video::hls::is_playlist(&url)) {
+                        job.received =
+                            video::hls::checkpointed_bytes(&job.stage()).unwrap_or_default();
+                    } else {
+                        match SparseFile::checkpointed_progress(&job.stage()) {
+                            Ok((received, total)) => {
+                                job.received = received;
+                                job.total = Some(total);
+                            }
+                            Err(error) if error.kind() == io::ErrorKind::NotFound => (),
+                            Err(_) => {
+                                job.received = 0;
+                                job.error = "Could not read the download checkpoint. Resume to download the unverified bytes again.".into();
+                            }
                         }
                     }
                     changed = true;

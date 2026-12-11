@@ -793,6 +793,7 @@ dependencies = [
  "drift-store",
  "hls_m3u8",
  "libc",
+ "serde",
  "url",
  "uuid",
 ]

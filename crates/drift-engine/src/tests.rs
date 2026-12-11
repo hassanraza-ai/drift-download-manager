@@ -1087,3 +1087,55 @@ fn simultaneous_downloads_share_the_total_bandwidth_limit() {
     verify(&wait(&queue, 1, Status::Completed), &bytes);
     assert!(started.elapsed() >= Duration::from_millis(900));
 }
+
+#[test]
+fn queue_limits_leave_room_for_other_queues_and_survive_reopen() {
+    let (tmp, queue, folder) = setup();
+    let mut settings = queue.snapshot().1;
+    settings.active = 2;
+    queue.configure(settings).unwrap();
+    let archives = folder.join("Archives");
+    let named = queue
+        .save_queue("Archives", Some(&archives), Some(1))
+        .unwrap();
+    assert_eq!(
+        queue
+            .save_queue("archives", Some(&archives), Some(1))
+            .unwrap()
+            .id,
+        named.id
+    );
+
+    let server = Server::new(Mode::Ignore, Duration::from_millis(20));
+    let ids = queue
+        .enqueue(
+            &format!("{0}/one\n{0}/two", server.url),
+            None,
+            Some("Archives"),
+            None,
+            false,
+        )
+        .unwrap();
+    queue.add(&format!("{}/main", server.url), &folder).unwrap();
+
+    let initial = queue.snapshot().0;
+    assert_eq!(initial[0].status, Status::Downloading);
+    assert_eq!(initial[1].status, Status::Queued);
+    assert_eq!(initial[2].status, Status::Downloading);
+    assert_eq!(initial[0].folder, archives);
+    assert_eq!(initial[1].queue_id, named.id);
+    assert_eq!(initial[2].queue_id, drift_core::MAIN_QUEUE_ID);
+
+    queue.action(&ids, Action::Pause).unwrap();
+    wait(&queue, 0, Status::Paused);
+    wait(&queue, 1, Status::Paused);
+    wait(&queue, 2, Status::Completed);
+    queue.begin_close();
+    assert!(queue.finish_close().unwrap());
+    drop(queue);
+
+    let reopened = Queue::open(&tmp.0.join("state")).unwrap();
+    let updates = reopened.subscribe();
+    assert!(updates.borrow().queues.contains(&named));
+    assert_eq!(reopened.snapshot().0[1].queue_id, named.id);
+}

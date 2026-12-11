@@ -10,9 +10,15 @@ pub type CommandReply = Receiver<Result<(), String>>;
 
 pub enum DesktopCommand {
     Configure(Settings),
+    SaveQueue {
+        name: String,
+        folder: Option<PathBuf>,
+        active: Option<usize>,
+    },
     Add {
         links: String,
         folder: PathBuf,
+        queue: Option<String>,
         checksum: Option<Checksum>,
     },
     Act {

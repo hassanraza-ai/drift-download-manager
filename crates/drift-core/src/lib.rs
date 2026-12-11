@@ -87,11 +87,38 @@ pub fn clipboard_default() -> bool {
     true
 }
 
+pub const MAIN_QUEUE_ID: &str = "main";
+
+pub fn main_queue_id() -> String {
+    MAIN_QUEUE_ID.to_owned()
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct DownloadQueue {
+    pub id: String,
+    pub name: String,
+    pub folder: Option<PathBuf>,
+    pub active: Option<usize>,
+}
+
+impl DownloadQueue {
+    pub fn main() -> Self {
+        Self {
+            id: main_queue_id(),
+            name: "Main".to_owned(),
+            folder: None,
+            active: None,
+        }
+    }
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct Job {
     pub id: String,
     pub url: String,
     pub folder: PathBuf,
+    #[serde(default = "main_queue_id")]
+    pub queue_id: String,
     pub name: String,
     pub status: Status,
     pub received: u64,
@@ -116,6 +143,7 @@ impl Job {
 
 #[derive(Clone, Debug)]
 pub struct EngineSnapshot {
+    pub queues: Vec<DownloadQueue>,
     pub jobs: Vec<Job>,
     pub settings: Settings,
     pub save_error: String,

@@ -1,7 +1,7 @@
 mod clipboard;
 
 use drift_core::{
-    Action, ConnectionLimits, EngineSnapshot, Job, MAX_CONNECTIONS_PER_FILE,
+    Action, ConnectionLimits, DownloadQueue, EngineSnapshot, Job, MAX_CONNECTIONS_PER_FILE,
     MAX_CONNECTIONS_PER_HOST, MAX_GLOBAL_CONNECTIONS, Settings, Status,
 };
 use drift_core::{
@@ -77,11 +77,13 @@ impl Filter {
 enum Dialog {
     Add {
         links: String,
+        queue: Option<String>,
         checksum: String,
         folder: FolderField,
     },
     Batch {
         pattern: String,
+        queue: Option<String>,
         wildcard: Wildcard,
         preview: Vec<String>,
         folder: FolderField,
@@ -94,6 +96,12 @@ enum Dialog {
         proxy: ProxySettings,
         bandwidth_kib: u64,
         watch_clipboard: bool,
+    },
+    QueueSettings {
+        name: String,
+        new: bool,
+        folder: FolderField,
+        active: usize,
     },
     Cancel(Vec<String>),
     Message(String),
@@ -216,6 +224,7 @@ type ConnectedQueue = (DesktopQueue, EngineUpdates);
 enum PendingAction {
     Add,
     Configure(bool),
+    SaveQueue,
     Act,
     Close,
 }
@@ -226,6 +235,7 @@ struct Drift {
     queue: Result<ConnectedQueue, String>,
     pending: Option<(PendingAction, CommandReply)>,
     filter: Filter,
+    queue_filter: Option<String>,
     selection: HashSet<String>,
     dialog: Option<Dialog>,
     form_error: String,
@@ -263,6 +273,7 @@ impl Drift {
             queue,
             pending: None,
             filter: Filter::All,
+            queue_filter: None,
             selection: HashSet::new(),
             dialog: None,
             form_error: String::new(),
@@ -272,14 +283,36 @@ impl Drift {
         }
     }
 
-    fn add_dialog(&mut self, settings: &Settings, links: String) {
+    fn add_dialog(&mut self, settings: &Settings, queues: &[DownloadQueue], links: String) {
+        let (queue, folder) = self.download_target(settings, queues);
         self.dialog = Some(Dialog::Add {
             links,
+            queue,
             checksum: String::new(),
-            folder: FolderField::new(&settings.folder),
+            folder: FolderField::new(folder),
         });
         self.form_error.clear();
         self.focus_links = true;
+    }
+
+    fn download_target<'a>(
+        &self,
+        settings: &'a Settings,
+        queues: &'a [DownloadQueue],
+    ) -> (Option<String>, &'a Path) {
+        let selected = self
+            .queue_filter
+            .as_deref()
+            .and_then(|id| queues.iter().find(|queue| queue.id == id));
+        let destination = selected.or_else(|| {
+            queues
+                .iter()
+                .find(|queue| queue.id == drift_core::MAIN_QUEUE_ID)
+        });
+        let folder = destination
+            .and_then(|queue| queue.folder.as_deref())
+            .unwrap_or(&settings.folder);
+        (selected.map(|queue| queue.id.clone()), folder)
     }
 
     fn sidebar(&mut self, ui: &mut egui::Ui, jobs: &[Job], settings: &Settings) {
@@ -374,6 +407,7 @@ impl Drift {
         &mut self,
         ui: &mut egui::Ui,
         jobs: &[Job],
+        queues: &[DownloadQueue],
         settings: &Settings,
         save_error: &str,
         queue: &dyn DesktopConnection,
@@ -388,25 +422,90 @@ impl Drift {
                             .add_enabled(!self.closing, primary("+ Add download"))
                             .clicked()
                         {
-                            self.add_dialog(settings, String::new());
+                            self.add_dialog(settings, queues, String::new());
                         }
                         if ui
                             .add_enabled(!self.closing, egui::Button::new("Batch download"))
                             .clicked()
                         {
                             self.form_error.clear();
+                            let (queue, folder) = self.download_target(settings, queues);
                             self.dialog = Some(Dialog::Batch {
                                 pattern: String::new(),
+                                queue,
                                 wildcard: Wildcard {
                                     from: 1,
                                     to: 10,
                                     padding: 0,
                                 },
                                 preview: Vec::new(),
-                                folder: FolderField::new(&settings.folder),
+                                folder: FolderField::new(folder),
                             });
                         }
                     });
+                });
+                ui.horizontal(|ui| {
+                    let selected = self
+                        .queue_filter
+                        .as_deref()
+                        .and_then(|id| queues.iter().find(|queue| queue.id == id));
+                    let selected_name = selected
+                        .map_or("All queues", |queue| queue.name.as_str())
+                        .to_owned();
+                    egui::ComboBox::from_id_salt("queue_filter")
+                        .selected_text(selected_name)
+                        .show_ui(ui, |ui| {
+                            if ui
+                                .selectable_value(&mut self.queue_filter, None, "All queues")
+                                .changed()
+                            {
+                                self.selection.clear();
+                                ui.ctx().request_repaint();
+                            }
+                            for queue in queues {
+                                if ui
+                                    .selectable_value(
+                                        &mut self.queue_filter,
+                                        Some(queue.id.clone()),
+                                        &queue.name,
+                                    )
+                                    .changed()
+                                {
+                                    self.selection.clear();
+                                    ui.ctx().request_repaint();
+                                }
+                            }
+                        });
+                    if ui
+                        .add_enabled(!self.closing, egui::Button::new("New queue"))
+                        .clicked()
+                    {
+                        self.form_error.clear();
+                        self.dialog = Some(Dialog::QueueSettings {
+                            name: String::new(),
+                            new: true,
+                            folder: FolderField::new(Path::new("")),
+                            active: 0,
+                        });
+                    }
+                    if let Some(current) = self
+                        .queue_filter
+                        .as_ref()
+                        .and_then(|id| queues.iter().find(|queue| queue.id == *id))
+                        && ui
+                            .add_enabled(!self.closing, egui::Button::new("Edit queue"))
+                            .clicked()
+                    {
+                        self.form_error.clear();
+                        self.dialog = Some(Dialog::QueueSettings {
+                            name: current.name.clone(),
+                            new: false,
+                            folder: FolderField::new(
+                                current.folder.as_deref().unwrap_or_else(|| Path::new("")),
+                            ),
+                            active: current.active.unwrap_or_default(),
+                        });
+                    }
                 });
                 if !self.closing
                     && self.dialog.is_none()
@@ -421,7 +520,7 @@ impl Drift {
                         ui.label(RichText::new(caption).color(ACCENT));
                         if ui.button("Review links").clicked() {
                             self.clipboard.dismiss();
-                            self.add_dialog(settings, links);
+                            self.add_dialog(settings, queues, links);
                         }
                         if ui.button("Dismiss").clicked() {
                             self.clipboard.dismiss();
@@ -784,14 +883,16 @@ impl Drift {
                 self.clipboard.set_enabled(watch_clipboard);
                 self.dialog = None;
             }
+            (PendingAction::SaveQueue, Ok(())) => self.dialog = None,
             (PendingAction::Act, Ok(())) => {}
             (PendingAction::Close, Ok(())) => {
                 self.ready_to_close = true;
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             }
-            (PendingAction::Add | PendingAction::Configure(_), Err(error)) => {
-                self.form_error = error
-            }
+            (
+                PendingAction::Add | PendingAction::Configure(_) | PendingAction::SaveQueue,
+                Err(error),
+            ) => self.form_error = error,
             (PendingAction::Act, Err(error)) => self.dialog = Some(Dialog::Message(error)),
             (PendingAction::Close, Err(error)) => self.dialog = Some(Dialog::CloseError(error)),
         }
@@ -834,6 +935,7 @@ impl Drift {
                     links,
                     checksum,
                     folder,
+                    queue: target_queue,
                 } => {
                     ui.heading("Download links");
                     ui.label(
@@ -874,6 +976,7 @@ impl Drift {
                                     DesktopCommand::Add {
                                         links: links.clone(),
                                         folder: PathBuf::from(folder.path.trim()),
+                                        queue: target_queue.clone(),
                                         checksum,
                                     },
                                     PendingAction::Add,
@@ -892,6 +995,7 @@ impl Drift {
                     wildcard,
                     preview,
                     folder,
+                    queue: target_queue,
                 } => {
                     ui.heading("Batch download");
                     let mut changed = ui
@@ -953,6 +1057,7 @@ impl Drift {
                             let command = DesktopCommand::Add {
                                 links: preview.join("\n"),
                                 checksum: None,
+                                queue: target_queue.clone(),
                                 folder: PathBuf::from(folder.path.trim()),
                             };
                             self.form_error = self
@@ -1079,6 +1184,44 @@ impl Drift {
                         }
                     });
                 }
+                Dialog::QueueSettings {
+                    name,
+                    new,
+                    folder,
+                    active,
+                } => {
+                    ui.heading("Queue settings");
+                    ui.horizontal(|ui| {
+                        ui.label("Queue name");
+                        ui.add_enabled(*new, egui::TextEdit::singleline(name));
+                    });
+                    folder.render(ui, &self.home);
+                    ui.label("Leave the folder empty to use the default download folder.");
+                    ui.horizontal(|ui| {
+                        ui.label("Simultaneous downloads");
+                        ui.add(egui::DragValue::new(active).range(0..=5));
+                        ui.label("0 uses the global limit");
+                    });
+                    error_text(ui, &self.form_error);
+                    ui.horizontal(|ui| {
+                        if ui.add(primary("Save queue")).clicked() {
+                            let destination = folder.path.trim();
+                            let command = DesktopCommand::SaveQueue {
+                                name: name.trim().to_owned(),
+                                folder: (!destination.is_empty())
+                                    .then(|| PathBuf::from(destination)),
+                                active: (*active != 0).then_some(*active),
+                            };
+                            self.form_error = self
+                                .submit(queue, command, PendingAction::SaveQueue)
+                                .err()
+                                .unwrap_or_default();
+                        }
+                        if ui.button("Cancel").clicked() {
+                            keep = false;
+                        }
+                    });
+                }
                 Dialog::Cancel(ids) => {
                     ui.heading("Cancel downloads?");
                     ui.label("Drift will delete partial data for the selected downloads.");
@@ -1136,9 +1279,17 @@ impl eframe::App for Drift {
         };
         let EngineSnapshot {
             jobs,
+            queues,
             settings,
             save_error,
         } = snapshot.as_ref();
+        let filtered = self.queue_filter.as_ref().map(|id| {
+            jobs.iter()
+                .filter(|job| job.queue_id == *id)
+                .cloned()
+                .collect::<Vec<_>>()
+        });
+        let jobs = filtered.as_deref().unwrap_or(jobs);
         if ctx.input(|input| input.viewport().close_requested()) && !self.ready_to_close {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             if !self.closing {
@@ -1169,16 +1320,16 @@ impl eframe::App for Drift {
                     && let Some(links) = clipboard::links_in(&text)
                 {
                     self.clipboard.dismiss();
-                    self.add_dialog(settings, links);
+                    self.add_dialog(settings, queues, links);
                 } else if ctx
                     .input_mut(|input| input.consume_key(egui::Modifiers::COMMAND, egui::Key::L))
                 {
-                    self.add_dialog(settings, String::new());
+                    self.add_dialog(settings, queues, String::new());
                 }
             }
         }
         self.sidebar(ui, jobs, settings);
-        self.main_panel(ui, jobs, settings, save_error, queue.as_ref());
+        self.main_panel(ui, jobs, queues, settings, save_error, queue.as_ref());
         self.show_dialog(&ctx, queue.as_ref());
         if self.closing || self.pending.is_some() {
             ctx.request_repaint_after(Duration::from_millis(220));

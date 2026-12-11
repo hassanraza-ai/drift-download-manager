@@ -53,12 +53,22 @@ impl DesktopEngine {
                         DesktopCommand::Configure(settings) => engine
                             .configure(settings)
                             .map_err(|error| error.to_string()),
+                        DesktopCommand::SaveQueue {
+                            name,
+                            folder,
+                            active,
+                        } => engine
+                            .save_queue(&name, folder.as_deref(), active)
+                            .map(|_| ())
+                            .map_err(|error| error.to_string()),
                         DesktopCommand::Add {
                             links,
                             folder,
+                            queue,
                             checksum,
                         } => engine
-                            .add_with_checksum(&links, &folder, checksum)
+                            .enqueue(&links, Some(&folder), queue.as_deref(), checksum, false)
+                            .map(|_| ())
                             .map_err(|error| error.to_string()),
                         DesktopCommand::Act { ids, action } => engine
                             .action(&ids, action)

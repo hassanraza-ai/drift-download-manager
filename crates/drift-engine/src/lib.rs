@@ -3,8 +3,8 @@ mod segments;
 mod transfer;
 
 use drift_core::{
-    Action, CancellationToken, EngineSnapshot, Error, Job, MAX_CONNECTIONS_PER_FILE, Settings,
-    SourceInfo, Status, clipboard_default, validate_url,
+    Action, CancellationToken, DownloadQueue, EngineSnapshot, Error, Job, MAIN_QUEUE_ID,
+    MAX_CONNECTIONS_PER_FILE, Settings, SourceInfo, Status, clipboard_default, validate_url,
 };
 use drift_core::{checksum::Checksum, youtube};
 use drift_http::{HttpClient, filename};
@@ -24,6 +24,7 @@ use uuid::Uuid;
 
 struct Worker {
     id: String,
+    queue_id: String,
     stop: CancellationToken,
     sample: Instant,
     bytes: u64,
@@ -52,6 +53,7 @@ impl Inner {
     fn publish(&mut self) {
         self.progress_pending = false;
         self.updates.send_replace(Arc::new(EngineSnapshot {
+            queues: self.state.queues.clone(),
             jobs: self.state.jobs.clone(),
             settings: self.state.settings.clone(),
             save_error: self.save_error.clone(),
@@ -198,6 +200,7 @@ impl EngineHandle {
             ),
         });
         let (updates, _) = watch::channel(Arc::new(EngineSnapshot {
+            queues: state.queues.clone(),
             jobs: state.jobs.clone(),
             settings: state.settings.clone(),
             save_error: String::new(),
@@ -306,14 +309,15 @@ impl EngineHandle {
         folder: &Path,
         checksum: Option<Checksum>,
     ) -> Result<(), Error> {
-        self.enqueue(text, folder, checksum, false)?;
+        self.enqueue(text, Some(folder), None, checksum, false)?;
         Ok(())
     }
 
     pub fn enqueue(
         &self,
         text: &str,
-        folder: &Path,
+        folder: Option<&Path>,
+        queue: Option<&str>,
         checksum: Option<Checksum>,
         later: bool,
     ) -> Result<Vec<String>, Error> {
@@ -333,13 +337,32 @@ impl EngineHandle {
         } else {
             Status::Queued
         };
-        self.add_jobs(urls, folder, status, checksum)
+        let (queue_id, destination) = {
+            let inner = self.0.lock().unwrap();
+            let queues = &inner.state.queues;
+            let queue = queue.unwrap_or(MAIN_QUEUE_ID);
+            let queue = queues
+                .iter()
+                .find(|item| item.id == queue)
+                .or_else(|| {
+                    queues
+                        .iter()
+                        .find(|item| item.name.eq_ignore_ascii_case(queue))
+                })
+                .ok_or_else(|| Error::Message("Download queue not found.".into()))?;
+            let destination = folder
+                .or(queue.folder.as_deref())
+                .unwrap_or(&inner.state.settings.folder);
+            (queue.id.clone(), destination.to_path_buf())
+        };
+        self.add_jobs(urls, &destination, &queue_id, status, checksum)
     }
 
     fn add_jobs(
         &self,
         urls: Vec<Url>,
         folder: &Path,
+        queue_id: &str,
         status: Status,
         checksum: Option<Checksum>,
     ) -> Result<Vec<String>, Error> {
@@ -358,6 +381,7 @@ impl EngineHandle {
             },
             url: url.to_string(),
             folder: folder.clone(),
+            queue_id: queue_id.to_owned(),
             status,
             received: 0,
             total: None,
@@ -380,10 +404,64 @@ impl EngineHandle {
         Ok(ids)
     }
 
+    pub fn save_queue(
+        &self,
+        name: &str,
+        folder: Option<&Path>,
+        active: Option<usize>,
+    ) -> io::Result<DownloadQueue> {
+        let name = name.trim();
+        if name.is_empty() || name.len() > 80 || name.chars().any(char::is_control) {
+            return Err(io::Error::other(
+                "Use a queue name between 1 and 80 bytes without control characters.",
+            ));
+        }
+        if active.is_some_and(|count| !(1..=5).contains(&count)) {
+            return Err(io::Error::other(
+                "Choose 1–5 simultaneous downloads per queue.",
+            ));
+        }
+        let folder = folder.map(create_folder).transpose()?;
+        let mut inner = self.0.lock().unwrap();
+        if inner.closing {
+            return Err(io::Error::other("Drift is closing."));
+        }
+        let previous = inner.state.queues.clone();
+        let queue = match inner
+            .state
+            .queues
+            .iter_mut()
+            .find(|queue| queue.name.eq_ignore_ascii_case(name))
+        {
+            Some(queue) => {
+                queue.folder = folder;
+                queue.active = active;
+                queue.clone()
+            }
+            None => {
+                let queue = DownloadQueue {
+                    id: Uuid::new_v4().simple().to_string(),
+                    name: name.to_owned(),
+                    folder,
+                    active,
+                };
+                inner.state.queues.push(queue.clone());
+                queue
+            }
+        };
+        if let Err(error) = inner.save() {
+            inner.state.queues = previous;
+            return Err(error);
+        }
+        drop(inner);
+        self.dispatch();
+        Ok(queue)
+    }
+
     #[cfg(target_os = "linux")]
     pub fn reserve_browser_download(&self, url: Url) -> Result<String, Error> {
-        let folder = self.0.lock().unwrap().state.settings.folder.clone();
-        self.add_jobs(vec![url], &folder, Status::Paused, None)
+        let folder = self.main_folder();
+        self.add_jobs(vec![url], &folder, MAIN_QUEUE_ID, Status::Paused, None)
             .map(|mut ids| ids.remove(0))
     }
 
@@ -392,9 +470,21 @@ impl EngineHandle {
         let url = youtube::youtube_url(&url)
             .ok_or_else(|| Error::Message("Expected a single YouTube video URL.".into()))?;
         video::tool()?;
-        let folder = self.0.lock().unwrap().state.settings.folder.clone();
-        self.add_jobs(vec![url], &folder, Status::Queued, None)?;
+        let folder = self.main_folder();
+        self.add_jobs(vec![url], &folder, MAIN_QUEUE_ID, Status::Queued, None)?;
         Ok(())
+    }
+
+    #[cfg(target_os = "linux")]
+    fn main_folder(&self) -> PathBuf {
+        let inner = self.0.lock().unwrap();
+        inner
+            .state
+            .queues
+            .iter()
+            .find(|queue| queue.id == MAIN_QUEUE_ID)
+            .and_then(|queue| queue.folder.clone())
+            .unwrap_or_else(|| inner.state.settings.folder.clone())
     }
 
     pub fn action(&self, ids: &[String], action: Action) -> io::Result<()> {
@@ -475,14 +565,28 @@ impl EngineHandle {
             .saturating_sub(inner.workers.len());
         let connections = inner.state.settings.connections;
         while slots > 0 {
-            let Some(job) = inner
-                .state
-                .jobs
-                .iter_mut()
-                .find(|job| job.status == Status::Queued)
-            else {
+            let Some(index) = inner.state.jobs.iter().position(|job| {
+                if job.status != Status::Queued {
+                    return false;
+                }
+                let limit = inner
+                    .state
+                    .queues
+                    .iter()
+                    .find(|queue| queue.id == job.queue_id)
+                    .and_then(|queue| queue.active);
+                limit.is_none_or(|limit| {
+                    inner
+                        .workers
+                        .iter()
+                        .filter(|worker| worker.queue_id == job.queue_id)
+                        .count()
+                        < limit
+                })
+            }) else {
                 break;
             };
+            let job = &mut inner.state.jobs[index];
             job.status = Status::Downloading;
             let job = job.clone();
             if let Err(error) = inner.save() {
@@ -496,6 +600,7 @@ impl EngineHandle {
             let stop = CancellationToken::new();
             inner.workers.push(Worker {
                 id: job.id.clone(),
+                queue_id: job.queue_id.clone(),
                 stop: stop.clone(),
                 bytes: 0,
                 sample: Instant::now(),

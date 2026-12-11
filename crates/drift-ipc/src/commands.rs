@@ -15,8 +15,14 @@ pub enum Command {
     Add {
         links: Vec<String>,
         folder: Option<PathBuf>,
+        queue: Option<String>,
         later: bool,
         checksum: Option<String>,
+    },
+    SaveQueue {
+        name: String,
+        folder: Option<PathBuf>,
+        active: Option<usize>,
     },
     Act {
         ids: Vec<String>,

@@ -15,10 +15,11 @@ use std::{
 
 pub const HELP: &str = "Usage: drift [COMMAND]
 
-  add URL... [--folder DIR] [--later] [--checksum ALGORITHM:HEX]
-  batch PATTERN [--from N] [--to N] [--padding N] [--folder DIR] [--later] [--dry-run]
-  list [--status STATUS] [--json]
+  add URL... [--folder DIR] [--queue NAME] [--later] [--checksum ALGORITHM:HEX]
+  batch PATTERN [--from N] [--to N] [--padding N] [--folder DIR] [--queue NAME] [--later] [--dry-run]
+  list [--status STATUS] [--queue NAME] [--json]
   show ID [--json]
+  queue list | queue save NAME [--folder DIR] [--active N]
   import FILE [--format auto|json|text] [--folder DIR] [--later] [--dry-run]
   export FILE [--format auto|json|text] [--status STATUS]
   pause|resume|remove ID...
@@ -64,6 +65,7 @@ pub fn run(
     };
     match command.to_str() {
         Some("list" | "show") => display(directory, command == "show", args),
+        Some("queue") => queues(directory, args, execute),
         Some("import" | "export") => {
             queue_files::run(directory, command == "import", args, execute)
         }
@@ -87,6 +89,7 @@ pub fn run(
                 Command::Add {
                     links,
                     folder: arguments.folder,
+                    queue: arguments.queue,
                     later: arguments.later,
                     checksum: arguments.checksum.map(|checksum| checksum.to_string()),
                 },
@@ -135,6 +138,7 @@ fn apply(
 struct DownloadArgs {
     links: Vec<String>,
     folder: Option<PathBuf>,
+    queue: Option<String>,
     checksum: Option<Checksum>,
     wildcard: Wildcard,
     later: bool,
@@ -148,6 +152,7 @@ fn download_args(
     let mut parsed = DownloadArgs {
         links: Vec::new(),
         folder: None,
+        queue: None,
         checksum: None,
         wildcard: Wildcard {
             from: 1,
@@ -161,6 +166,9 @@ fn download_args(
         match argument.to_str() {
             Some("--folder") => {
                 parsed.folder = Some(PathBuf::from(required(&mut args, "--folder")?))
+            }
+            Some("--queue") => {
+                parsed.queue = Some(utf8(required(&mut args, "--queue")?, "queue name")?)
             }
             Some("--later") => parsed.later = true,
             Some("--dry-run") if batch => parsed.dry_run = true,
@@ -231,10 +239,14 @@ fn display(
 ) -> Result<(), Failure> {
     let mut id = None;
     let mut status = None;
+    let mut queue = None;
     let mut json = false;
     while let Some(argument) = args.next() {
         match argument.to_str() {
             Some("--json") => json = true,
+            Some("--queue") if !show => {
+                queue = Some(utf8(required(&mut args, "--queue")?, "queue name")?)
+            }
             Some("--status") if !show => {
                 let status_name = utf8(required(&mut args, "--status")?, "status")?;
                 status = Some(parse_status(&status_name)?);
@@ -257,17 +269,34 @@ fn display(
 
     let snapshot = drift_store::read_queue_snapshot(directory);
     let jobs = match snapshot {
-        Ok(state) => state.jobs,
+        Ok(state) => {
+            let queue_id = queue
+                .as_deref()
+                .map(|name| {
+                    state
+                        .queues
+                        .iter()
+                        .find(|queue| queue.id == name || queue.name.eq_ignore_ascii_case(name))
+                        .map(|queue| queue.id.as_str())
+                        .ok_or_else(|| Failure {
+                            code: 3,
+                            message: "Download queue not found.".into(),
+                        })
+                })
+                .transpose()?;
+            state
+                .jobs
+                .into_iter()
+                .filter(|job| {
+                    id.as_ref().is_none_or(|id| job.id == *id)
+                        && status.is_none_or(|status| job.status == status)
+                        && queue_id.is_none_or(|id| job.queue_id == id)
+                })
+                .collect::<Vec<_>>()
+        }
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Vec::new(),
         Err(error) => return Err(Failure::unavailable(error.to_string())),
     };
-    let jobs: Vec<_> = jobs
-        .into_iter()
-        .filter(|job| {
-            id.as_ref().is_none_or(|id| job.id == *id)
-                && status.is_none_or(|status| job.status == status)
-        })
-        .collect();
     if show && jobs.is_empty() {
         return Err(Failure {
             code: 3,
@@ -297,6 +326,64 @@ fn redact(mut job: Job) -> Job {
         },
     );
     job
+}
+
+fn queues(
+    directory: &Path,
+    mut args: impl Iterator<Item = OsString>,
+    execute: impl FnOnce(Command) -> Result<Reply, Failure>,
+) -> Result<(), Failure> {
+    match args.next().as_deref().and_then(std::ffi::OsStr::to_str) {
+        Some("list") if args.next().is_none() => {
+            let queues = match drift_store::read_queue_snapshot(directory) {
+                Ok(state) => state.queues,
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                    vec![drift_core::DownloadQueue::main()]
+                }
+                Err(error) => return Err(Failure::unavailable(error.to_string())),
+            };
+            for queue in queues {
+                let folder = queue.folder.as_deref().map_or_else(
+                    || "default folder".into(),
+                    |path| path.display().to_string(),
+                );
+                let active = queue
+                    .active
+                    .map_or_else(|| "global limit".into(), |count| format!("{count} active"));
+                println!("{}  {}  {}  {}", queue.id, queue.name, active, folder);
+            }
+            Ok(())
+        }
+        Some("save") => {
+            let name = utf8(required(&mut args, "queue name")?, "queue name")?;
+            let mut folder = None;
+            let mut active = None;
+            while let Some(argument) = args.next() {
+                match argument.to_str() {
+                    Some("--folder") => {
+                        folder = Some(PathBuf::from(required(&mut args, "--folder")?))
+                    }
+                    Some("--active") => active = Some(number(&mut args, "--active")?),
+                    _ => {
+                        return Err(Failure::usage(
+                            "Use --folder or --active after the queue name.",
+                        ));
+                    }
+                }
+            }
+            apply(
+                execute,
+                Command::SaveQueue {
+                    name,
+                    folder,
+                    active,
+                },
+            )
+        }
+        _ => Err(Failure::usage(
+            "Usage: drift queue list | drift queue save NAME [--folder DIR] [--active N]",
+        )),
+    }
 }
 
 fn parse_status(input: &str) -> Result<Status, Failure> {

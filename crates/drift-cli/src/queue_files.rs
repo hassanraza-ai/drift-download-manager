@@ -93,6 +93,7 @@ pub(crate) fn run(
             Command::Add {
                 links: urls,
                 folder,
+                queue: None,
                 later,
                 checksum: None,
             },
@@ -207,6 +208,7 @@ mod tests {
             id: String::new(),
             url: url.into(),
             folder: PathBuf::new(),
+            queue_id: drift_core::main_queue_id(),
             name: "file".into(),
             status,
             received: 0,

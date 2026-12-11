@@ -14,7 +14,10 @@ pub(crate) fn client(directory: &Path, command: Command) -> Result<Reply, Failur
         }
     }
 
-    if let Command::Add { later: true, .. } = command {
+    if matches!(
+        command,
+        Command::Add { later: true, .. } | Command::SaveQueue { .. }
+    ) {
         let engine = EngineHandle::open_idle(directory)
             .map_err(|error| Failure::unavailable(error.to_string()))?;
         return Ok(execute(&engine, command));
@@ -29,6 +32,7 @@ fn execute(engine: &EngineHandle, command: Command) -> Reply {
         Command::Add {
             links,
             folder,
+            queue,
             later,
             checksum,
         } => {
@@ -39,8 +43,13 @@ fn execute(engine: &EngineHandle, command: Command) -> Reply {
                 Ok(expected) => expected,
                 Err(error) => return Reply::error(2, error.to_string()),
             };
-            let folder = folder.unwrap_or_else(|| engine.snapshot().1.folder);
-            match engine.enqueue(&links.join("\n"), &folder, expected, later) {
+            match engine.enqueue(
+                &links.join("\n"),
+                folder.as_deref(),
+                queue.as_deref(),
+                expected,
+                later,
+            ) {
                 Ok(ids) => Reply {
                     ids,
                     ..Reply::default()
@@ -48,6 +57,17 @@ fn execute(engine: &EngineHandle, command: Command) -> Reply {
                 Err(error) => Reply::error(4, error.to_string()),
             }
         }
+        Command::SaveQueue {
+            name,
+            folder,
+            active,
+        } => match engine.save_queue(&name, folder.as_deref(), active) {
+            Ok(queue) => Reply {
+                ids: vec![queue.id],
+                ..Reply::default()
+            },
+            Err(error) => Reply::error(4, error.to_string()),
+        },
         Command::Act {
             mut ids,
             action,
@@ -249,6 +269,7 @@ mod tests {
             Command::Add {
                 links: vec!["https://example.test/file.zip".into()],
                 folder: Some(directory.join("files")),
+                queue: None,
                 later: true,
                 checksum: None,
             },

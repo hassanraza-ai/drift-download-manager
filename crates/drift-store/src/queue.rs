@@ -1,4 +1,7 @@
-use drift_core::{Job, MAX_CONNECTIONS_PER_FILE, Settings, Status, checksum::Checksum};
+use drift_core::{
+    DownloadQueue, Job, MAIN_QUEUE_ID, MAX_CONNECTIONS_PER_FILE, Settings, Status,
+    checksum::Checksum, main_queue_id,
+};
 use rusqlite::{Connection, OpenFlags, Row, Transaction, params, types::Type};
 use serde::Deserialize;
 use std::{
@@ -10,7 +13,7 @@ use std::{
 use uuid::Uuid;
 
 const DATABASE: &str = "drift.sqlite3";
-const VERSION: u32 = 2;
+const VERSION: u32 = 3;
 const SCHEMA: &str = "
     CREATE TABLE settings (
         key TEXT PRIMARY KEY,
@@ -37,10 +40,29 @@ const SCHEMA: &str = "
     CREATE INDEX jobs_order ON jobs (sort_order);
 ";
 
+const QUEUES_SCHEMA: &str = "
+    CREATE TABLE queues (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL COLLATE NOCASE UNIQUE,
+        folder TEXT,
+        active INTEGER CHECK (active BETWEEN 1 AND 5)
+    ) STRICT;
+    INSERT INTO queues (id, name) VALUES ('main', 'Main');
+    ALTER TABLE jobs ADD COLUMN queue_id TEXT REFERENCES queues (id);
+    UPDATE jobs SET queue_id = 'main';
+    CREATE INDEX jobs_queue ON jobs (queue_id, status, sort_order);
+";
+
 #[derive(Clone, Deserialize)]
 pub struct QueueState {
     pub settings: Settings,
     pub jobs: Vec<Job>,
+    #[serde(default = "default_queues")]
+    pub queues: Vec<DownloadQueue>,
+}
+
+fn default_queues() -> Vec<DownloadQueue> {
+    vec![DownloadQueue::main()]
 }
 
 pub struct QueueStore {
@@ -62,8 +84,8 @@ impl QueueStore {
             .map_err(io::Error::other)?;
         let state = match version {
             0 => initialize(&mut connection, directory, defaults)?,
-            1 => {
-                migrate_v1(&mut connection, directory)?;
+            1..=2 => {
+                migrate(&mut connection, directory, version)?;
                 read_state(&connection)?
             }
             VERSION => read_state(&connection)?,
@@ -87,6 +109,9 @@ impl QueueStore {
         let transaction = self.connection.transaction().map_err(io::Error::other)?;
         if state.settings != self.saved.settings {
             save_settings(&transaction, &state.settings)?;
+        }
+        if state.queues != self.saved.queues {
+            save_queues(&transaction, &state.queues)?;
         }
         let previous: HashMap<_, _> = self
             .saved
@@ -138,6 +163,7 @@ fn initialize(
         Err(error) if error.kind() == io::ErrorKind::NotFound => QueueState {
             settings: defaults,
             jobs: Vec::new(),
+            queues: default_queues(),
         },
         Err(error) => return Err(error),
     };
@@ -145,6 +171,10 @@ fn initialize(
     transaction
         .execute_batch(SCHEMA)
         .map_err(io::Error::other)?;
+    transaction
+        .execute_batch(QUEUES_SCHEMA)
+        .map_err(io::Error::other)?;
+    save_queues(&transaction, &state.queues)?;
     save_settings(&transaction, &state.settings)?;
     save_jobs(&transaction, state.jobs.iter().enumerate())?;
     transaction
@@ -154,10 +184,10 @@ fn initialize(
     Ok(state)
 }
 
-fn migrate_v1(connection: &mut Connection, directory: &Path) -> io::Result<()> {
-    let backup = directory.join("drift.sqlite3.v1.bak");
+fn migrate(connection: &mut Connection, directory: &Path, version: u32) -> io::Result<()> {
+    let backup = directory.join(format!("drift.sqlite3.v{version}.bak"));
     if !backup.try_exists()? {
-        let temporary = directory.join("drift.sqlite3.v1.bak.tmp");
+        let temporary = backup.with_extension("bak.tmp");
         connection
             .backup(rusqlite::MAIN_DB, &temporary, rusqlite::backup::NO_PROGRESS)
             .map_err(io::Error::other)?;
@@ -169,11 +199,16 @@ fn migrate_v1(connection: &mut Connection, directory: &Path) -> io::Result<()> {
         crate::sync_directory(directory)?;
     }
     let transaction = connection.transaction().map_err(io::Error::other)?;
+    if version == 1 {
+        transaction
+            .execute_batch(
+                "ALTER TABLE jobs ADD COLUMN checksum_expected TEXT;
+             ALTER TABLE jobs ADD COLUMN checksum_actual TEXT;",
+            )
+            .map_err(io::Error::other)?;
+    }
     transaction
-        .execute_batch(
-            "ALTER TABLE jobs ADD COLUMN checksum_expected TEXT;
-         ALTER TABLE jobs ADD COLUMN checksum_actual TEXT;",
-        )
+        .execute_batch(QUEUES_SCHEMA)
         .map_err(io::Error::other)?;
     transaction
         .pragma_update(None, "user_version", VERSION)
@@ -206,11 +241,21 @@ fn backup_json(directory: &Path, bytes: &[u8]) -> io::Result<()> {
 
 fn validate_state(state: &QueueState) -> io::Result<()> {
     let mut ids = HashSet::new();
-    if !state.settings.connection_limits.is_valid()
+    let queue_ids: HashSet<_> = state.queues.iter().map(|queue| queue.id.as_str()).collect();
+    if !queue_ids.contains(MAIN_QUEUE_ID)
+        || state.queues.len() != queue_ids.len()
+        || state.queues.iter().any(|queue| {
+            queue
+                .folder
+                .as_ref()
+                .is_some_and(|folder| !folder.is_absolute())
+        })
+        || !state.settings.connection_limits.is_valid()
         || !(1..=5).contains(&state.settings.active)
         || !(1..=MAX_CONNECTIONS_PER_FILE).contains(&state.settings.connections)
         || state.jobs.iter().any(|job| {
-            !job.folder.is_absolute()
+            !queue_ids.contains(job.queue_id.as_str())
+                || !job.folder.is_absolute()
                 || job.id.len() != 32
                 || Uuid::parse_str(&job.id).is_err()
                 || !ids.insert(job.id.as_str())
@@ -239,18 +284,47 @@ fn save_settings(transaction: &Transaction<'_>, settings: &Settings) -> io::Resu
     Ok(())
 }
 
+fn save_queues(transaction: &Transaction<'_>, queues: &[DownloadQueue]) -> io::Result<()> {
+    let mut save = transaction.prepare(
+        "INSERT INTO queues (id, name, folder, active) VALUES (?1, ?2, ?3, ?4)
+         ON CONFLICT (id) DO UPDATE SET name = excluded.name, folder = excluded.folder, active = excluded.active"
+    ).map_err(io::Error::other)?;
+    for queue in queues {
+        let folder = queue
+            .folder
+            .as_ref()
+            .map(|path| {
+                path.to_str().ok_or_else(|| {
+                    io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        "Queue folder cannot be stored as UTF-8.",
+                    )
+                })
+            })
+            .transpose()?;
+        let active = queue
+            .active
+            .map(i64::try_from)
+            .transpose()
+            .map_err(io::Error::other)?;
+        save.execute(params![queue.id, queue.name, folder, active])
+            .map_err(io::Error::other)?;
+    }
+    Ok(())
+}
+
 fn save_jobs<'a>(
     transaction: &Transaction<'_>,
     jobs: impl Iterator<Item = (usize, &'a Job)>,
 ) -> io::Result<()> {
     let mut insert = transaction.prepare(
-        "INSERT INTO jobs (id, url, folder, name, status, received, total, path, error, sort_order, checksum_expected, checksum_actual)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
+        "INSERT INTO jobs (id, url, folder, name, status, received, total, path, error, sort_order, checksum_expected, checksum_actual, queue_id)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
          ON CONFLICT (id) DO UPDATE SET
             url = excluded.url, folder = excluded.folder, name = excluded.name, status = excluded.status,
             received = excluded.received, total = excluded.total, path = excluded.path, error = excluded.error,
             sort_order = excluded.sort_order,
-            checksum_expected = excluded.checksum_expected, checksum_actual = excluded.checksum_actual",
+            checksum_expected = excluded.checksum_expected, checksum_actual = excluded.checksum_actual, queue_id = excluded.queue_id",
     ).map_err(io::Error::other)?;
 
     for (index, job) in jobs {
@@ -281,6 +355,7 @@ fn save_jobs<'a>(
                 index,
                 job.checksum_expected,
                 job.checksum_actual,
+                job.queue_id,
             ])
             .map_err(io::Error::other)?;
     }
@@ -325,18 +400,54 @@ fn read_settings_from(connection: &Connection) -> io::Result<Settings> {
 
 fn read_state(connection: &Connection) -> io::Result<QueueState> {
     let settings = read_settings_from(connection)?;
+    let version: u32 = connection
+        .pragma_query_value(None, "user_version", |row| row.get(0))
+        .map_err(io::Error::other)?;
+    let queues = if version < 3 {
+        default_queues()
+    } else {
+        let mut statement = connection
+            .prepare("SELECT id, name, folder, active FROM queues ORDER BY id != 'main', name")
+            .map_err(io::Error::other)?;
+        statement
+            .query_map([], |row| {
+                Ok(DownloadQueue {
+                    id: row.get(0)?,
+                    name: row.get(1)?,
+                    folder: row.get::<_, Option<String>>(2)?.map(PathBuf::from),
+                    active: row.get::<_, Option<u32>>(3)?.map(|count| count as usize),
+                })
+            })
+            .map_err(io::Error::other)?
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .map_err(io::Error::other)?
+    };
+    let columns = match version {
+        1 => "NULL, NULL, NULL",
+        2 => "checksum_expected, checksum_actual, NULL",
+        VERSION => "checksum_expected, checksum_actual, queue_id",
+        _ => {
+            return Err(io::Error::other(format!(
+                "Unsupported download database version {version}."
+            )));
+        }
+    };
     let mut statement = connection
-        .prepare(
-            "SELECT id, url, folder, name, status, received, total, path, error, checksum_expected, checksum_actual
-         FROM jobs ORDER BY sort_order, id",
-        )
+        .prepare(&format!(
+            "SELECT id, url, folder, name, status, received, total, path, error, {columns}
+             FROM jobs ORDER BY sort_order, id",
+        ))
         .map_err(io::Error::other)?;
     let jobs = statement
         .query_map([], decode_job)
         .map_err(io::Error::other)?
         .collect::<rusqlite::Result<Vec<_>>>()
         .map_err(io::Error::other)?;
-    Ok(QueueState { settings, jobs })
+    Ok(QueueState {
+        settings,
+        jobs,
+        queues,
+    })
 }
 
 fn decode_job(row: &Row<'_>) -> rusqlite::Result<Job> {
@@ -361,6 +472,9 @@ fn decode_job(row: &Row<'_>) -> rusqlite::Result<Job> {
         id: row.get(0)?,
         url: row.get(1)?,
         folder: PathBuf::from(row.get::<_, String>(2)?),
+        queue_id: row
+            .get::<_, Option<String>>(11)?
+            .unwrap_or_else(main_queue_id),
         name: row.get(3)?,
         status,
         received: u64::try_from(row.get::<_, i64>(5)?)
@@ -394,6 +508,7 @@ fn storage_status(status: Status) -> &'static str {
 
 fn same_job(left: &Job, right: &Job) -> bool {
     left.url == right.url
+        && left.queue_id == right.queue_id
         && left.folder == right.folder
         && left.name == right.name
         && left.status == right.status
@@ -448,6 +563,9 @@ mod tests {
         ).unwrap();
         tx.commit().unwrap();
         drop(v1);
+        let before = read_queue_snapshot(&directory.0).unwrap();
+        assert_eq!(before.queues, [DownloadQueue::main()]);
+        assert_eq!(before.jobs[0].queue_id, MAIN_QUEUE_ID);
 
         let (mut store, mut state) = QueueStore::open(&directory.0, settings.clone()).unwrap();
         assert_eq!(state.settings, settings);

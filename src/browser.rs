@@ -353,7 +353,7 @@ mod tests {
         let id = reply.id.unwrap();
         let saved = drift_store::read_queue_snapshot(&root).unwrap();
         assert_eq!(saved.jobs[0].url, url.as_str());
-        assert_eq!(saved.jobs[0].folder, download_folder);
+        assert_eq!(saved.jobs[0].folder, download_folder.canonicalize().unwrap());
         assert_eq!(saved.jobs[0].status, drift_core::Status::Paused);
         let unwanted = send_to_desktop(&root, &reserve).unwrap().id.unwrap();
         assert!(

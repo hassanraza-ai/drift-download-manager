@@ -1,4 +1,4 @@
-use drift_core::{Action, EngineSnapshot, Job, Settings, Status};
+use drift_core::{Action, EngineSnapshot, Job, MAX_CONNECTIONS_PER_FILE, Settings, Status};
 use drift_engine::EngineHandle as Queue;
 use drift_store::{data_dir, home};
 use eframe::egui::{self, Color32, RichText};
@@ -761,7 +761,9 @@ impl Drift {
                     });
                     ui.horizontal(|ui| {
                         ui.label("Connections per file");
-                        ui.add(egui::DragValue::new(connections).range(1..=8));
+                        ui.add(
+                            egui::DragValue::new(connections).range(1..=MAX_CONNECTIONS_PER_FILE),
+                        );
                     });
                     ui.checkbox(watch_clipboard, "Detect links on the clipboard");
                     error_text(ui, &self.form_error);

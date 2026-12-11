@@ -3,6 +3,8 @@ use std::{io, path::PathBuf};
 pub use tokio_util::sync::CancellationToken;
 use url::Url;
 
+pub const MAX_CONNECTIONS_PER_FILE: usize = 32;
+
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub enum Status {
     Queued,

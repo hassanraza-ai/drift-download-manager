@@ -1,8 +1,8 @@
 mod transfer;
 
 use drift_core::{
-    Action, CancellationToken, EngineSnapshot, Error, Job, Settings, SourceInfo, Status,
-    clipboard_default, validate_url,
+    Action, CancellationToken, EngineSnapshot, Error, Job, MAX_CONNECTIONS_PER_FILE, Settings,
+    SourceInfo, Status, clipboard_default, validate_url,
 };
 use drift_http::{HttpClient, filename};
 use drift_media as video;
@@ -237,10 +237,10 @@ impl EngineHandle {
         connections: usize,
         watch_clipboard: bool,
     ) -> io::Result<()> {
-        if !(1..=5).contains(&active) || !(1..=8).contains(&connections) {
-            return Err(io::Error::other(
-                "Choose 1–5 simultaneous downloads and 1–8 connections.",
-            ));
+        if !(1..=5).contains(&active) || !(1..=MAX_CONNECTIONS_PER_FILE).contains(&connections) {
+            return Err(io::Error::other(format!(
+                "Choose 1–5 simultaneous downloads and 1–{MAX_CONNECTIONS_PER_FILE} connections."
+            )));
         }
         let folder = create_folder(folder)?;
         let mut inner = self.0.lock().unwrap();

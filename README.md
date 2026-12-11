@@ -2,7 +2,7 @@
 
 Drift is a Rust desktop app for downloading files from direct HTTP and HTTPS links and individual YouTube video addresses. Paste several links, choose where to save them, and manage their progress from one window.
 
-- Run up to five downloads at once and use up to eight connections per file when the server supports validated byte ranges.
+- Run up to five downloads at once. Choose up to 32 connections per file when the server supports validated byte ranges. The engine currently allows 16 simultaneous HTTP requests in total and eight per host.
 - Pause, resume, cancel, and retry transfers. Drift saves the queue and compatible partial downloads locally.
 - See transfer speed, progress, and time remaining. Filter the queue and open completed files or their folders.
 - Keep existing files. Drift adds a numbered suffix when a filename is already taken.
@@ -56,6 +56,14 @@ Requires Rust 1.95 or later and a desktop environment with OpenGL support.
 cargo run --locked -j 1
 cargo test --workspace --locked -j 1 -- --test-threads=1
 ```
+
+Run the rate-limited loopback benchmark with:
+
+```sh
+cargo test --locked -p drift-engine --lib -j 1 segmented_http_throughput -- --ignored --test-threads=1 --nocapture
+```
+
+The benchmark requests 1, 2, 4, 8, and 16 connections against the same origin. Set `DRIFT_BENCH_MIB` to change the generated file size and `DRIFT_BENCH_CHUNK_DELAY_MS` to change the per-stream delay between 64 KiB chunks.
 
 To build a DEB on Debian or Ubuntu, install `dpkg-dev` and `python3`. The packaging script uses Python to collect third-party license notices at build time.
 

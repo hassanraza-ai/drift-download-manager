@@ -188,7 +188,7 @@ async fn ranged(
     .map_err(worker_error)??;
     check(stop)?;
     report(source, sparse.received());
-    let partitions = (connections as u64).min((total / MIN_SEGMENT).clamp(1, 8));
+    let partitions = (connections as u64).min((total / MIN_SEGMENT).max(1));
     let segments = sparse.missing(partitions);
     let mut transfers = stream::iter(
         segments

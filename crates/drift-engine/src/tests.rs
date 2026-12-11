@@ -546,3 +546,65 @@ fn subscribers_receive_queue_changes_and_live_progress() {
     });
     assert!(updates.borrow().jobs[0].received < payload().len() as u64);
 }
+
+#[test]
+#[ignore = "rate-limited loopback benchmark"]
+fn segmented_http_throughput() {
+    use std::io::{Read, Seek, SeekFrom};
+
+    let size_mib: usize = std::env::var("DRIFT_BENCH_MIB").map_or(32, |value| {
+        value.parse().expect("DRIFT_BENCH_MIB must be a number")
+    });
+    let delay_ms: u64 = std::env::var("DRIFT_BENCH_CHUNK_DELAY_MS").map_or(5, |value| {
+        value
+            .parse()
+            .expect("DRIFT_BENCH_CHUNK_DELAY_MS must be a number")
+    });
+    assert!((32..=4096).contains(&size_mib));
+    let size = size_mib * 1024 * 1024;
+    let mut sample = [0; 4096];
+
+    for connections in [1, 2, 4, 8, 16] {
+        let (_tmp, queue, folder) = setup();
+        queue.configure(&folder, 1, connections, false).unwrap();
+        let server = Server::new(Mode::Generated(size), Duration::from_millis(delay_ms));
+
+        let started = Instant::now();
+        queue.add(&server.url, &folder).unwrap();
+        let deadline = started + Duration::from_secs(1800);
+        let job = loop {
+            let update = queue.snapshot();
+            let job = &update.0[0];
+            assert_ne!(job.status, Status::Failed, "{}", job.error);
+            if job.status == Status::Completed {
+                break job.clone();
+            }
+            assert!(Instant::now() < deadline, "benchmark transfer timed out");
+            thread::sleep(Duration::from_millis(25));
+        };
+        let seconds = started.elapsed().as_secs_f64();
+        let megabits_per_second = (size as f64 * 8.0 / 1_000_000.0) / seconds;
+        assert_eq!(job.total, Some(size as u64));
+        assert_eq!(job.received, size as u64);
+
+        let mut output = fs::File::open(&job.path).unwrap();
+        assert_eq!(output.metadata().unwrap().len(), size as u64);
+        for offset in [0, size / 3, size - sample.len()] {
+            output.seek(SeekFrom::Start(offset as u64)).unwrap();
+            output.read_exact(&mut sample).unwrap();
+            assert!(
+                sample
+                    .iter()
+                    .enumerate()
+                    .all(|(index, byte)| { *byte == drift_testkit::payload_byte(offset + index) })
+            );
+        }
+        println!(
+            "{connections:>2} requested connections, {size_mib} MiB, {seconds:.2} s, {megabits_per_second:.1} Mbps"
+        );
+        // Close the output before the temporary directory is cleaned up on Windows.
+        drop(output);
+        queue.begin_close();
+        assert!(queue.finish_close().unwrap());
+    }
+}

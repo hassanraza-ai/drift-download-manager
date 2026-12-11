@@ -1,4 +1,4 @@
-use drift_core::{Job, Settings, Status};
+use drift_core::{Job, MAX_CONNECTIONS_PER_FILE, Settings, Status};
 use rusqlite::{Connection, OpenFlags, Row, Transaction, params, types::Type};
 use serde::Deserialize;
 use std::{
@@ -174,7 +174,7 @@ fn backup_json(directory: &Path, bytes: &[u8]) -> io::Result<()> {
 fn validate_state(state: &QueueState) -> io::Result<()> {
     let mut ids = HashSet::new();
     if !(1..=5).contains(&state.settings.active)
-        || !(1..=8).contains(&state.settings.connections)
+        || !(1..=MAX_CONNECTIONS_PER_FILE).contains(&state.settings.connections)
         || state.jobs.iter().any(|job| {
             !job.folder.is_absolute()
                 || job.id.len() != 32

@@ -23,14 +23,12 @@ use tokio::sync::oneshot;
 
 pub fn payload() -> Arc<Vec<u8>> {
     static DATA: OnceLock<Arc<Vec<u8>>> = OnceLock::new();
-    DATA.get_or_init(|| {
-        Arc::new(
-            (0..6 * 1024 * 1024 + 71usize)
-                .map(|index| ((index ^ (index >> 7)).wrapping_mul(131) & 0xff) as u8)
-                .collect(),
-        )
-    })
-    .clone()
+    DATA.get_or_init(|| Arc::new((0..6 * 1024 * 1024 + 71usize).map(payload_byte).collect()))
+        .clone()
+}
+
+pub fn payload_byte(index: usize) -> u8 {
+    ((index ^ (index >> 7)).wrapping_mul(131) & 0xff) as u8
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -41,6 +39,7 @@ pub enum Mode {
     Unknown,
     Truncated,
     ResetOnce,
+    Generated(usize),
     EncodedRanges,
     StatusOnce(StatusCode, Option<&'static str>),
     Status(StatusCode, Option<&'static str>),
@@ -70,7 +69,10 @@ impl Server {
         let url = format!("http://{}", listener.local_addr().unwrap());
         listener.set_nonblocking(true).unwrap();
         let state = Arc::new(Mutex::new(Source {
-            data: payload(),
+            data: match mode {
+                Mode::Generated(_) => Arc::default(),
+                _ => payload(),
+            },
             mode,
             etag: "\"a\"",
             delay,
@@ -173,10 +175,14 @@ fn respond(
         }
         return reply.body(empty()).unwrap();
     }
-    let mut body = 0..source.data.len();
+    let total = match source.mode {
+        Mode::Generated(total) => total,
+        _ => source.data.len(),
+    };
+    let mut body = 0..total;
     let ranges = matches!(
         source.mode,
-        Mode::Ranges | Mode::Broken | Mode::ResetOnce | Mode::EncodedRanges
+        Mode::Ranges | Mode::Broken | Mode::ResetOnce | Mode::EncodedRanges | Mode::Generated(_)
     ) && validator
         .as_deref()
         .is_none_or(|value| value == source.etag);
@@ -234,20 +240,27 @@ fn payload_body(source: Source, body: Range<usize>, reset: Option<usize>) -> Res
     let end = reset_at.unwrap_or(body.end);
 
     let body = stream::unfold(
-        (Some(body.start), source.data),
-        move |(offset, data)| async move {
+        (Some(body.start), source),
+        move |(offset, source)| async move {
             let offset = offset?;
             if offset == end {
                 return reset_at.map(|_| {
                     let error =
                         io::Error::new(io::ErrorKind::ConnectionReset, "Injected body reset");
-                    (Err(error), (None, data))
+                    (Err(error), (None, source))
                 });
             }
             let next = (offset + 64 * 1024).min(end);
-            tokio::time::sleep(delay).await;
-            let chunk = Frame::data(Bytes::copy_from_slice(&data[offset..next]));
-            Some((Ok(chunk), (Some(next), data)))
+            if !delay.is_zero() {
+                tokio::time::sleep(delay).await;
+            }
+            let bytes = match source.mode {
+                Mode::Generated(_) => {
+                    Bytes::from((offset..next).map(payload_byte).collect::<Vec<_>>())
+                }
+                _ => Bytes::copy_from_slice(&source.data[offset..next]),
+            };
+            Some((Ok(Frame::data(bytes)), (Some(next), source)))
         },
     );
     StreamBody::new(body).boxed_unsync()

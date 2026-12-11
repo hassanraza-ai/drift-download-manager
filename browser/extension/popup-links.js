@@ -103,6 +103,7 @@ queueLinks.addEventListener("click", async () => {
   renderLinks();
   try {
     const message = linkBatch([...selected]);
+    requireLinkBatchSupport(await driftConnection);
     const reply = await sendToDrift(message);
     if (reply?.ok !== true) throw new Error(reply?.error || "Could not reach Drift.");
     linkMessage.textContent = `Added ${message.urls.length} links to Drift.`;

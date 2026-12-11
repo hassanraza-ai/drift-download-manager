@@ -25,6 +25,8 @@ pub struct BrowserReply {
     pub ok: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub version: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub capabilities: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -106,5 +108,12 @@ mod tests {
                 .kind(),
             io::ErrorKind::InvalidData,
         );
+    }
+
+    #[test]
+    fn native_ping_accepts_a_legacy_reply_without_capabilities() {
+        let reply: BrowserReply = serde_json::from_str(r#"{"ok":true,"version":"0.4.0"}"#).unwrap();
+        assert!(reply.ok);
+        assert!(reply.capabilities.is_empty());
     }
 }

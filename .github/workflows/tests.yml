@@ -58,7 +58,9 @@ jobs:
           )
           length, = struct.unpack("=I", result[:4])
           assert len(result[4:]) == length
-          assert json.loads(result[4:]) == {"ok": True, "version": "0.4.0"}
+          reply = json.loads(result[4:])
+          assert reply["ok"] is True and reply["version"] == "0.4.0"
+          assert "batch" in reply["capabilities"]
           PY
           xvfb-run -a bash -euc '
             export XDG_DATA_HOME=$(mktemp -d)
@@ -122,7 +124,8 @@ jobs:
           request = b'{"action":"ping"}'
           reply = subprocess.check_output([host], input=struct.pack("=I", len(request)) + request)
           assert struct.unpack("=I", reply[:4])[0] == len(reply[4:])
-          assert json.loads(reply[4:])["ok"] is True
+          ping = json.loads(reply[4:])
+          assert ping["ok"] is True and "batch" in ping["capabilities"]
           PY
 
   large-recovery:

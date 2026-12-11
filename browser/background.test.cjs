@@ -203,3 +203,10 @@ test("page review limits selections and encoded native messages", () => {
   assert.throws(() => linkBatch(Array(101).fill(url)), /at most 100/);
   assert.throws(() => linkBatch(Array(40).fill(url + "€".repeat(200))), /too large/);
 });
+
+test("page review checks batch support on older and current native hosts", () => {
+  const { requireLinkBatchSupport } = linkReview([]);
+  assert.throws(() => requireLinkBatchSupport(null), /Could not reach Drift/);
+  assert.throws(() => requireLinkBatchSupport({ ok: true, version: "0.4.0" }), /Update the Drift desktop app/);
+  assert.doesNotThrow(() => requireLinkBatchSupport({ ok: true, capabilities: ["batch"] }));
+});

@@ -34,3 +34,10 @@ function linkBatch(urls) {
   if (size > 16 * 1024) throw new Error("The link list is too large. Select fewer links.");
   return message;
 }
+
+function requireLinkBatchSupport(reply) {
+  if (reply?.ok !== true) throw new Error("Could not reach Drift.");
+  if (!Array.isArray(reply.capabilities) || !reply.capabilities.includes("batch")) {
+    throw new Error("Update the Drift desktop app to add links from this page.");
+  }
+}

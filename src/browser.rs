@@ -38,6 +38,7 @@ pub fn run_host() -> io::Result<()> {
         Ok(Request::Ping) => Reply {
             ok: true,
             version: Some(env!("CARGO_PKG_VERSION").into()),
+            capabilities: vec!["batch".into()],
             ..Reply::default()
         },
         Ok(Request::Check { url, size }) => Reply {

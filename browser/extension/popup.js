@@ -2,6 +2,7 @@
 
 const toggle = document.querySelector("#enabled");
 const status = document.querySelector("#status");
+const driftConnection = sendToDrift({ action: "ping" }).catch(() => null);
 
 document.querySelector("#open-settings").addEventListener("click", () => {
   driftBrowser.runtime.openOptionsPage().catch(() => {
@@ -22,12 +23,8 @@ async function initialize() {
     }
   });
   const unavailable = "Drift’s browser integration is unavailable.";
-  try {
-    const reply = await sendToDrift({ action: "ping" });
-    status.textContent = reply?.ok ? `Drift ${reply.version} is available.` : unavailable;
-  } catch {
-    status.textContent = unavailable;
-  }
+  const reply = await driftConnection;
+  status.textContent = reply?.ok ? `Drift ${reply.version} is available.` : unavailable;
 }
 
 initialize().catch(() => {

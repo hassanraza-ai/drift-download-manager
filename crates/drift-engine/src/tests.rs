@@ -1,4 +1,4 @@
-use crate::EngineHandle as Queue;
+use crate::{AddOptions, EngineHandle as Queue};
 use drift_core::{Action, ConnectionLimits, Job, Settings, Status, validate_url};
 use drift_http::filename;
 use drift_store::{publish, read_queue_snapshot, write_json};
@@ -1110,10 +1110,10 @@ fn queue_limits_leave_room_for_other_queues_and_survive_reopen() {
     let ids = queue
         .enqueue(
             &format!("{0}/one\n{0}/two", server.url),
-            None,
-            Some("Archives"),
-            None,
-            false,
+            AddOptions {
+                queue: Some("Archives"),
+                ..AddOptions::default()
+            },
         )
         .unwrap();
     queue.add(&format!("{}/main", server.url), &folder).unwrap();
@@ -1138,4 +1138,48 @@ fn queue_limits_leave_room_for_other_queues_and_survive_reopen() {
     let updates = reopened.subscribe();
     assert!(updates.borrow().queues.contains(&named));
     assert_eq!(reopened.snapshot().0[1].queue_id, named.id);
+}
+
+#[test]
+fn switches_to_a_mirror_after_transient_errors_and_verifies_the_file() {
+    let (tmp, queue, folder) = setup();
+    let primary = Server::new(
+        Mode::Status(http::StatusCode::SERVICE_UNAVAILABLE, Some("0")),
+        Duration::ZERO,
+    );
+    let mirror = Server::new(Mode::Ignore, Duration::ZERO);
+    mirror.state.lock().unwrap().data = Arc::new(b"hello".to_vec());
+    let mirrors = [mirror.url.clone(), primary.url.clone(), mirror.url.clone()];
+    assert!(
+        queue
+            .enqueue(
+                &primary.url,
+                AddOptions {
+                    folder: Some(&folder),
+                    mirrors: &mirrors,
+                    ..AddOptions::default()
+                },
+            )
+            .is_err()
+    );
+
+    queue
+        .enqueue(
+            &primary.url,
+            AddOptions {
+                folder: Some(&folder),
+                checksum: Some("crc32:3610a686".parse().unwrap()),
+                mirrors: &mirrors,
+                ..AddOptions::default()
+            },
+        )
+        .unwrap();
+    let job = wait(&queue, 0, Status::Completed);
+    verify(&job, b"hello");
+    assert_eq!(job.url, format!("{}/", primary.url));
+    assert_eq!(job.checksum_actual.as_deref(), Some("3610a686"));
+    assert_eq!(primary.requests.lock().unwrap().len(), 4);
+    assert_eq!(mirror.requests.lock().unwrap().len(), 1);
+    let saved = read_queue_snapshot(&tmp.0.join("state")).unwrap();
+    assert_eq!(saved.jobs[0].mirrors, [format!("{}/", mirror.url)]);
 }

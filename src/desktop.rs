@@ -1,4 +1,4 @@
-use drift_engine::EngineHandle;
+use drift_engine::{AddOptions, EngineHandle};
 use drift_ipc::desktop::{CommandReply, DesktopCommand, DesktopConnection, EngineUpdates};
 use std::{
     sync::{
@@ -65,9 +65,19 @@ impl DesktopEngine {
                             links,
                             folder,
                             queue,
+                            mirrors,
                             checksum,
                         } => engine
-                            .enqueue(&links, Some(&folder), queue.as_deref(), checksum, false)
+                            .enqueue(
+                                &links,
+                                AddOptions {
+                                    folder: Some(&folder),
+                                    queue: queue.as_deref(),
+                                    checksum,
+                                    mirrors: &mirrors,
+                                    ..AddOptions::default()
+                                },
+                            )
                             .map(|_| ())
                             .map_err(|error| error.to_string()),
                         DesktopCommand::Act { ids, action } => engine

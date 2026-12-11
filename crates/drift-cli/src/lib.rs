@@ -15,7 +15,7 @@ use std::{
 
 pub const HELP: &str = "Usage: drift [COMMAND]
 
-  add URL... [--folder DIR] [--queue NAME] [--later] [--checksum ALGORITHM:HEX]
+  add URL... [--folder DIR] [--queue NAME] [--later] [--checksum ALGORITHM:HEX] [--mirror URL]...
   batch PATTERN [--from N] [--to N] [--padding N] [--folder DIR] [--queue NAME] [--later] [--dry-run]
   list [--status STATUS] [--queue NAME] [--json]
   show ID [--json]
@@ -90,6 +90,7 @@ pub fn run(
                     links,
                     folder: arguments.folder,
                     queue: arguments.queue,
+                    mirrors: arguments.mirrors,
                     later: arguments.later,
                     checksum: arguments.checksum.map(|checksum| checksum.to_string()),
                 },
@@ -140,6 +141,7 @@ struct DownloadArgs {
     folder: Option<PathBuf>,
     queue: Option<String>,
     checksum: Option<Checksum>,
+    mirrors: Vec<String>,
     wildcard: Wildcard,
     later: bool,
     dry_run: bool,
@@ -154,6 +156,7 @@ fn download_args(
         folder: None,
         queue: None,
         checksum: None,
+        mirrors: Vec::new(),
         wildcard: Wildcard {
             from: 1,
             to: 10,
@@ -172,6 +175,10 @@ fn download_args(
             }
             Some("--later") => parsed.later = true,
             Some("--dry-run") if batch => parsed.dry_run = true,
+            Some("--mirror") if !batch => {
+                let mirror = utf8(required(&mut args, "--mirror")?, "mirror URL")?;
+                parsed.mirrors.push(mirror);
+            }
             Some("--checksum") if !batch => {
                 let value = utf8(required(&mut args, "--checksum")?, "checksum")?;
                 parsed.checksum = Some(
@@ -317,14 +324,18 @@ fn display(
 }
 
 fn redact(mut job: Job) -> Job {
-    job.url = validate_url(&job.url).map_or_else(
-        |_| String::new(),
-        |mut url| {
-            url.set_query(None);
-            url.set_fragment(None);
-            url.to_string()
-        },
-    );
+    let strip = |address: &str| {
+        validate_url(address).map_or_else(
+            |_| String::new(),
+            |mut url| {
+                url.set_query(None);
+                url.set_fragment(None);
+                url.to_string()
+            },
+        )
+    };
+    job.url = strip(&job.url);
+    job.mirrors = job.mirrors.iter().map(|mirror| strip(mirror)).collect();
     job
 }
 

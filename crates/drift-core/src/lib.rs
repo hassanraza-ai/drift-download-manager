@@ -116,6 +116,8 @@ impl DownloadQueue {
 pub struct Job {
     pub id: String,
     pub url: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub mirrors: Vec<String>,
     pub folder: PathBuf,
     #[serde(default = "main_queue_id")]
     pub queue_id: String,
@@ -162,6 +164,7 @@ pub enum Action {
 pub enum Error {
     Paused,
     RangeMismatch,
+    HttpStatus(u16),
     Transient(String),
     Message(String),
 }
@@ -179,6 +182,7 @@ impl std::fmt::Display for Error {
             Self::RangeMismatch => {
                 formatter.write_str("The server returned an unexpected byte range.")
             }
+            Self::HttpStatus(status) => write!(formatter, "Server returned HTTP {status}."),
             Self::Transient(message) | Self::Message(message) => formatter.write_str(message),
         }
     }

@@ -76,6 +76,15 @@ impl Inner {
     }
 }
 
+#[derive(Default)]
+pub struct AddOptions<'a> {
+    pub folder: Option<&'a Path>,
+    pub queue: Option<&'a str>,
+    pub checksum: Option<Checksum>,
+    pub later: bool,
+    pub mirrors: &'a [String],
+}
+
 #[derive(Clone)]
 pub struct EngineHandle(Arc<Mutex<Inner>>, Arc<HttpRuntime>);
 
@@ -309,18 +318,25 @@ impl EngineHandle {
         folder: &Path,
         checksum: Option<Checksum>,
     ) -> Result<(), Error> {
-        self.enqueue(text, Some(folder), None, checksum, false)?;
+        self.enqueue(
+            text,
+            AddOptions {
+                folder: Some(folder),
+                checksum,
+                ..AddOptions::default()
+            },
+        )?;
         Ok(())
     }
 
-    pub fn enqueue(
-        &self,
-        text: &str,
-        folder: Option<&Path>,
-        queue: Option<&str>,
-        checksum: Option<Checksum>,
-        later: bool,
-    ) -> Result<Vec<String>, Error> {
+    pub fn enqueue(&self, text: &str, options: AddOptions<'_>) -> Result<Vec<String>, Error> {
+        let AddOptions {
+            folder,
+            queue,
+            checksum,
+            later,
+            mirrors,
+        } = options;
         let urls: Vec<_> = text
             .lines()
             .filter(|line| !line.trim().is_empty())
@@ -332,6 +348,7 @@ impl EngineHandle {
         if checksum.is_some() && urls.len() != 1 {
             return Err(Error::Message("A checksum applies to one download.".into()));
         }
+        let mirrors = validate_mirrors(&urls, checksum.as_ref(), mirrors)?;
         let status = if later {
             Status::Paused
         } else {
@@ -355,7 +372,7 @@ impl EngineHandle {
                 .unwrap_or(&inner.state.settings.folder);
             (queue.id.clone(), destination.to_path_buf())
         };
-        self.add_jobs(urls, &destination, &queue_id, status, checksum)
+        self.add_jobs(urls, &destination, &queue_id, status, checksum, &mirrors)
     }
 
     fn add_jobs(
@@ -365,6 +382,7 @@ impl EngineHandle {
         queue_id: &str,
         status: Status,
         checksum: Option<Checksum>,
+        mirrors: &[String],
     ) -> Result<Vec<String>, Error> {
         let folder = create_folder(folder)?;
         let mut inner = self.0.lock().unwrap();
@@ -380,6 +398,7 @@ impl EngineHandle {
                 filename(&url, None)
             },
             url: url.to_string(),
+            mirrors: mirrors.to_vec(),
             folder: folder.clone(),
             queue_id: queue_id.to_owned(),
             status,
@@ -461,7 +480,7 @@ impl EngineHandle {
     #[cfg(target_os = "linux")]
     pub fn reserve_browser_download(&self, url: Url) -> Result<String, Error> {
         let folder = self.main_folder();
-        self.add_jobs(vec![url], &folder, MAIN_QUEUE_ID, Status::Paused, None)
+        self.add_jobs(vec![url], &folder, MAIN_QUEUE_ID, Status::Paused, None, &[])
             .map(|mut ids| ids.remove(0))
     }
 
@@ -471,7 +490,7 @@ impl EngineHandle {
             .ok_or_else(|| Error::Message("Expected a single YouTube video URL.".into()))?;
         video::tool()?;
         let folder = self.main_folder();
-        self.add_jobs(vec![url], &folder, MAIN_QUEUE_ID, Status::Queued, None)?;
+        self.add_jobs(vec![url], &folder, MAIN_QUEUE_ID, Status::Queued, None, &[])?;
         Ok(())
     }
 
@@ -674,16 +693,25 @@ impl EngineHandle {
                         video::download(&url, &stage, &stop, report, advance)
                     })
                 } else {
-                    transfer::download(
-                        &self.1.client,
-                        &job.url,
-                        &stage,
-                        connections,
-                        &stop,
-                        |source: &SourceInfo, bytes| report(&source.name, source.size, bytes),
-                        advance,
-                    )
-                    .await
+                    let download = |source| {
+                        transfer::download(
+                            &self.1.client,
+                            source,
+                            &stage,
+                            connections,
+                            &stop,
+                            |source: &SourceInfo, bytes| report(&source.name, source.size, bytes),
+                            advance,
+                        )
+                    };
+                    let mut result = download(job.url.as_str()).await;
+                    for mirror in &job.mirrors {
+                        if !result.as_ref().err().is_some_and(can_try_mirror) {
+                            break;
+                        }
+                        result = download(mirror.as_str()).await;
+                    }
+                    result
                 }
             }
             Err(error) => Err(error),
@@ -799,6 +827,45 @@ impl EngineHandle {
         inner.lock.take();
         Ok(true)
     }
+}
+
+fn validate_mirrors(
+    urls: &[Url],
+    checksum: Option<&Checksum>,
+    mirrors: &[String],
+) -> Result<Vec<String>, Error> {
+    if mirrors.is_empty() {
+        return Ok(Vec::new());
+    }
+    if urls.len() != 1 || checksum.is_none() || youtube::youtube_host(&urls[0]) {
+        return Err(Error::Message(
+            "Mirrors require one direct download URL and its expected checksum.".into(),
+        ));
+    }
+    if mirrors.len() > 16 {
+        return Err(Error::Message("Use at most 16 mirror URLs.".into()));
+    }
+    let mut sources = Vec::with_capacity(mirrors.len());
+    for mirror in mirrors {
+        let url = validate_url(mirror)?;
+        if youtube::youtube_host(&url) {
+            return Err(Error::Message(
+                "A mirror must be a direct download URL.".into(),
+            ));
+        }
+        let address = url.to_string();
+        if url != urls[0] && !sources.contains(&address) {
+            sources.push(address);
+        }
+    }
+    Ok(sources)
+}
+
+fn can_try_mirror(error: &Error) -> bool {
+    matches!(
+        error,
+        Error::Transient(_) | Error::HttpStatus(403 | 404 | 408 | 410 | 425 | 429 | 500..=599)
+    )
 }
 
 fn create_folder(path: &Path) -> io::Result<PathBuf> {

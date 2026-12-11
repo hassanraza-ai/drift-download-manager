@@ -94,6 +94,7 @@ pub(crate) fn run(
                 links: urls,
                 folder,
                 queue: None,
+                mirrors: Vec::new(),
                 later,
                 checksum: None,
             },
@@ -207,6 +208,7 @@ mod tests {
         let job = |url: &str, status| Job {
             id: String::new(),
             url: url.into(),
+            mirrors: Vec::new(),
             folder: PathBuf::new(),
             queue_id: drift_core::main_queue_id(),
             name: "file".into(),

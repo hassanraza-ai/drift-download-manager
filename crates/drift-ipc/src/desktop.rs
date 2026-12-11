@@ -19,6 +19,7 @@ pub enum DesktopCommand {
         links: String,
         folder: PathBuf,
         queue: Option<String>,
+        mirrors: Vec<String>,
         checksum: Option<Checksum>,
     },
     Act {

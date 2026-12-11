@@ -13,7 +13,7 @@ use std::{
 use uuid::Uuid;
 
 const DATABASE: &str = "drift.sqlite3";
-const VERSION: u32 = 3;
+const VERSION: u32 = 4;
 const SCHEMA: &str = "
     CREATE TABLE settings (
         key TEXT PRIMARY KEY,
@@ -53,6 +53,16 @@ const QUEUES_SCHEMA: &str = "
     CREATE INDEX jobs_queue ON jobs (queue_id, status, sort_order);
 ";
 
+const SOURCES_SCHEMA: &str = "
+    CREATE TABLE job_sources (
+        job_id TEXT NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,
+        url TEXT NOT NULL,
+        rank INTEGER NOT NULL,
+        PRIMARY KEY (job_id, url),
+        UNIQUE (job_id, rank)
+    ) STRICT;
+";
+
 #[derive(Clone, Deserialize)]
 pub struct QueueState {
     pub settings: Settings,
@@ -84,7 +94,7 @@ impl QueueStore {
             .map_err(io::Error::other)?;
         let state = match version {
             0 => initialize(&mut connection, directory, defaults)?,
-            1..=2 => {
+            1..=3 => {
                 migrate(&mut connection, directory, version)?;
                 read_state(&connection)?
             }
@@ -174,6 +184,9 @@ fn initialize(
     transaction
         .execute_batch(QUEUES_SCHEMA)
         .map_err(io::Error::other)?;
+    transaction
+        .execute_batch(SOURCES_SCHEMA)
+        .map_err(io::Error::other)?;
     save_queues(&transaction, &state.queues)?;
     save_settings(&transaction, &state.settings)?;
     save_jobs(&transaction, state.jobs.iter().enumerate())?;
@@ -207,8 +220,13 @@ fn migrate(connection: &mut Connection, directory: &Path, version: u32) -> io::R
             )
             .map_err(io::Error::other)?;
     }
+    if version < 3 {
+        transaction
+            .execute_batch(QUEUES_SCHEMA)
+            .map_err(io::Error::other)?;
+    }
     transaction
-        .execute_batch(QUEUES_SCHEMA)
+        .execute_batch(SOURCES_SCHEMA)
         .map_err(io::Error::other)?;
     transaction
         .pragma_update(None, "user_version", VERSION)
@@ -255,6 +273,10 @@ fn validate_state(state: &QueueState) -> io::Result<()> {
         || !(1..=MAX_CONNECTIONS_PER_FILE).contains(&state.settings.connections)
         || state.jobs.iter().any(|job| {
             !queue_ids.contains(job.queue_id.as_str())
+                || job
+                    .mirrors
+                    .iter()
+                    .any(|url| drift_core::validate_url(url).is_err())
                 || !job.folder.is_absolute()
                 || job.id.len() != 32
                 || Uuid::parse_str(&job.id).is_err()
@@ -327,6 +349,13 @@ fn save_jobs<'a>(
             checksum_expected = excluded.checksum_expected, checksum_actual = excluded.checksum_actual, queue_id = excluded.queue_id",
     ).map_err(io::Error::other)?;
 
+    let mut clear_mirrors = transaction
+        .prepare("DELETE FROM job_sources WHERE job_id = ?1")
+        .map_err(io::Error::other)?;
+    let mut save_mirror = transaction
+        .prepare("INSERT INTO job_sources (job_id, url, rank) VALUES (?1, ?2, ?3)")
+        .map_err(io::Error::other)?;
+
     for (index, job) in jobs {
         let folder = job.folder.to_str().ok_or_else(|| {
             io::Error::new(
@@ -358,6 +387,13 @@ fn save_jobs<'a>(
                 job.queue_id,
             ])
             .map_err(io::Error::other)?;
+        clear_mirrors.execute([&job.id]).map_err(io::Error::other)?;
+        for (rank, mirror) in job.mirrors.iter().enumerate() {
+            let rank = i64::try_from(rank).map_err(io::Error::other)?;
+            save_mirror
+                .execute(params![job.id, mirror, rank])
+                .map_err(io::Error::other)?;
+        }
     }
     Ok(())
 }
@@ -425,7 +461,7 @@ fn read_state(connection: &Connection) -> io::Result<QueueState> {
     let columns = match version {
         1 => "NULL, NULL, NULL",
         2 => "checksum_expected, checksum_actual, NULL",
-        VERSION => "checksum_expected, checksum_actual, queue_id",
+        3 | VERSION => "checksum_expected, checksum_actual, queue_id",
         _ => {
             return Err(io::Error::other(format!(
                 "Unsupported download database version {version}."
@@ -438,11 +474,27 @@ fn read_state(connection: &Connection) -> io::Result<QueueState> {
              FROM jobs ORDER BY sort_order, id",
         ))
         .map_err(io::Error::other)?;
-    let jobs = statement
+    let mut jobs = statement
         .query_map([], decode_job)
         .map_err(io::Error::other)?
         .collect::<rusqlite::Result<Vec<_>>>()
         .map_err(io::Error::other)?;
+    if version >= 4 {
+        let mut statement = connection
+            .prepare("SELECT job_id, url FROM job_sources ORDER BY job_id, rank")
+            .map_err(io::Error::other)?;
+        let mut mirrors = HashMap::<String, Vec<String>>::new();
+        let rows = statement
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+            .map_err(io::Error::other)?;
+        for row in rows {
+            let (id, url) = row.map_err(io::Error::other)?;
+            mirrors.entry(id).or_default().push(url);
+        }
+        for job in &mut jobs {
+            job.mirrors = mirrors.remove(&job.id).unwrap_or_default();
+        }
+    }
     Ok(QueueState {
         settings,
         jobs,
@@ -471,6 +523,7 @@ fn decode_job(row: &Row<'_>) -> rusqlite::Result<Job> {
     Ok(Job {
         id: row.get(0)?,
         url: row.get(1)?,
+        mirrors: Vec::new(),
         folder: PathBuf::from(row.get::<_, String>(2)?),
         queue_id: row
             .get::<_, Option<String>>(11)?
@@ -508,6 +561,7 @@ fn storage_status(status: Status) -> &'static str {
 
 fn same_job(left: &Job, right: &Job) -> bool {
     left.url == right.url
+        && left.mirrors == right.mirrors
         && left.queue_id == right.queue_id
         && left.folder == right.folder
         && left.name == right.name

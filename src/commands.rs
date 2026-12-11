@@ -1,6 +1,6 @@
 use drift_cli::Failure;
 use drift_core::checksum::Checksum;
-use drift_engine::EngineHandle;
+use drift_engine::{AddOptions, EngineHandle};
 use drift_ipc::commands::{Command, Reply};
 use std::path::Path;
 
@@ -33,6 +33,7 @@ fn execute(engine: &EngineHandle, command: Command) -> Reply {
             links,
             folder,
             queue,
+            mirrors,
             later,
             checksum,
         } => {
@@ -45,10 +46,13 @@ fn execute(engine: &EngineHandle, command: Command) -> Reply {
             };
             match engine.enqueue(
                 &links.join("\n"),
-                folder.as_deref(),
-                queue.as_deref(),
-                expected,
-                later,
+                AddOptions {
+                    folder: folder.as_deref(),
+                    queue: queue.as_deref(),
+                    checksum: expected,
+                    later,
+                    mirrors: &mirrors,
+                },
             ) {
                 Ok(ids) => Reply {
                     ids,
@@ -272,6 +276,7 @@ mod tests {
                 links: vec!["https://example.test/file.zip".into()],
                 folder: Some(directory.join("files")),
                 queue: None,
+                mirrors: Vec::new(),
                 later: true,
                 checksum: None,
             },

@@ -16,6 +16,8 @@ pub enum Command {
         links: Vec<String>,
         folder: Option<PathBuf>,
         queue: Option<String>,
+        #[serde(default)]
+        mirrors: Vec<String>,
         later: bool,
         checksum: Option<String>,
     },

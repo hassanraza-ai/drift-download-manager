@@ -79,6 +79,7 @@ enum Dialog {
         links: String,
         queue: Option<String>,
         checksum: String,
+        mirrors: String,
         folder: FolderField,
     },
     Batch {
@@ -289,6 +290,7 @@ impl Drift {
             links,
             queue,
             checksum: String::new(),
+            mirrors: String::new(),
             folder: FolderField::new(folder),
         });
         self.form_error.clear();
@@ -934,6 +936,7 @@ impl Drift {
                 Dialog::Add {
                     links,
                     checksum,
+                    mirrors,
                     folder,
                     queue: target_queue,
                 } => {
@@ -962,6 +965,14 @@ impl Drift {
                                 .desired_width(305.0),
                         );
                     });
+                    if !checksum.trim().is_empty() {
+                        ui.label("Mirrors (optional, one URL per line)");
+                        ui.add(
+                            egui::TextEdit::multiline(mirrors)
+                                .desired_rows(2)
+                                .desired_width(490.0),
+                        );
+                    }
                     ui.add_space(9.0);
                     folder.render(ui, &self.home);
                     error_text(ui, &self.form_error);
@@ -977,6 +988,12 @@ impl Drift {
                                         links: links.clone(),
                                         folder: PathBuf::from(folder.path.trim()),
                                         queue: target_queue.clone(),
+                                        mirrors: mirrors
+                                            .lines()
+                                            .map(str::trim)
+                                            .filter(|url| !url.is_empty())
+                                            .map(str::to_owned)
+                                            .collect(),
                                         checksum,
                                     },
                                     PendingAction::Add,
@@ -1057,6 +1074,7 @@ impl Drift {
                             let command = DesktopCommand::Add {
                                 links: preview.join("\n"),
                                 checksum: None,
+                                mirrors: Vec::new(),
                                 queue: target_queue.clone(),
                                 folder: PathBuf::from(folder.path.trim()),
                             };

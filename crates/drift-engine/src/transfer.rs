@@ -57,10 +57,7 @@ async fn full(
     for attempt in 0..=MAX_BODY_RETRIES {
         let status = response.status();
         if !status.is_success() {
-            return Err(Error::Message(format!(
-                "Server returned HTTP {}.",
-                status.as_u16()
-            )));
+            return Err(Error::HttpStatus(status.as_u16()));
         }
         if status.as_u16() != 200 || !identity_encoding(response.headers()) {
             return Err(Error::Message(
@@ -154,10 +151,7 @@ impl<Progress: Fn(u64)> SegmentTransfer<'_, Progress> {
                 return Err(Error::RangeMismatch);
             }
             if response.status().as_u16() != 206 {
-                return Err(Error::Message(format!(
-                    "Server returned HTTP {}.",
-                    response.status().as_u16()
-                )));
+                return Err(Error::HttpStatus(response.status().as_u16()));
             }
             if url != source.url
                 || bounds(headers) != Some((start, end, total))
@@ -349,7 +343,7 @@ pub async fn download(
         .await;
     }
     if !matches!(status, 206 | 400 | 416 | 501) {
-        return Err(Error::Message(format!("Server returned HTTP {status}.")));
+        return Err(Error::HttpStatus(status));
     }
     let headers = probe.headers();
     let source = if status == 206

@@ -8,8 +8,11 @@ repository.workspace = true
 publish = false
 
 [dependencies]
+bytes.workspace = true
+http.workspace = true
+reqwest.workspace = true
+tokio = { workspace = true, features = ["macros", "net", "rt", "sync", "time"] }
 drift-core.workspace = true
 percent-encoding.workspace = true
 httpdate.workspace = true
-ureq.workspace = true
 url.workspace = true

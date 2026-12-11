@@ -1,9 +1,6 @@
 use serde::{Deserialize, Serialize};
-use std::{
-    io,
-    path::PathBuf,
-    sync::atomic::{AtomicBool, Ordering::Relaxed},
-};
+use std::{io, path::PathBuf};
+pub use tokio_util::sync::CancellationToken;
 use url::Url;
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -88,6 +85,7 @@ pub enum Action {
 pub enum Error {
     Paused,
     RangeMismatch,
+    Transient(String),
     Message(String),
 }
 
@@ -104,7 +102,7 @@ impl std::fmt::Display for Error {
             Self::RangeMismatch => {
                 formatter.write_str("The server returned an unexpected byte range.")
             }
-            Self::Message(message) => formatter.write_str(message),
+            Self::Transient(message) | Self::Message(message) => formatter.write_str(message),
         }
     }
 }
@@ -191,8 +189,8 @@ pub fn safe_name(value: &str) -> String {
     }
 }
 
-pub fn check(stop: &AtomicBool) -> Result<()> {
-    if stop.load(Relaxed) {
+pub fn check(stop: &CancellationToken) -> Result<()> {
+    if stop.is_cancelled() {
         Err(Error::Paused)
     } else {
         Ok(())

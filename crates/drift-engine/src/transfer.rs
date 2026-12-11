@@ -1,243 +1,281 @@
-use drift_core::{Error, Result, SourceInfo, check, validate_url};
+use drift_core::{CancellationToken, Error, Result, SourceInfo, check, validate_url};
 use drift_http::{
-    bounds, filename, header_text, identity_encoding, length, request, strong_validator,
+    HttpClient, HttpResponse, bounds, filename, header_text, identity_encoding, length, retry_wait,
+    strong_validator,
 };
-use drift_store::{SparseFile, prepare_stage};
+use drift_store::{BLOCK_SIZE, SparseFile, prepare_stage};
+use futures_util::{StreamExt, stream};
 use std::{
     fs::File,
-    io::{self, Read, Write},
+    io::{self, Write},
+    ops::Range,
     path::{Path, PathBuf},
-    sync::atomic::{AtomicBool, Ordering::Relaxed},
-    thread,
-    time::Duration,
 };
-use ureq::http::Response;
 use url::Url;
 
-const CHUNK: usize = 128 * 1024;
 const MIN_SEGMENT: u64 = 2 * 1024 * 1024;
-const TIMEOUT: Duration = Duration::from_secs(10);
+const MAX_BODY_RETRIES: u32 = 3;
 
-fn stream(
-    response: &mut Response<ureq::Body>,
-    mut write: impl FnMut(&[u8]) -> io::Result<()>,
+async fn stream_body(
+    response: &mut HttpResponse,
     mut remaining: Option<u64>,
-    stopped: impl Fn() -> Result<()>,
-    advance: impl Fn(u64),
+    stop: &CancellationToken,
+    mut write: impl FnMut(&[u8]) -> io::Result<()>,
 ) -> Result<()> {
-    let mut reader = response.body_mut().as_reader();
-    let mut buffer = vec![0; CHUNK];
-    while remaining != Some(0) {
-        stopped()?;
-        let limit = remaining.unwrap_or(CHUNK as u64).min(CHUNK as u64) as usize;
-        let read = reader
-            .read(&mut buffer[..limit])
-            .map_err(|error| Error::Message(format!("The connection was interrupted. {error}")))?;
-        if read == 0 {
-            if remaining.is_some() {
-                return Err(Error::Message(
-                    "The connection closed before the file was complete.".into(),
-                ));
-            }
-            break;
-        }
-        write(&buffer[..read])?;
-        advance(read as u64);
+    while let Some(chunk) = response.chunk(stop).await? {
+        let count = chunk.len() as u64;
         if let Some(bytes) = &mut remaining {
-            *bytes -= read as u64;
+            *bytes = bytes.checked_sub(count).ok_or(Error::RangeMismatch)?;
         }
+        write(&chunk)?;
+    }
+    if remaining.is_some_and(|remaining| remaining != 0) {
+        return Err(Error::Transient(
+            "The connection closed before the file was complete.".into(),
+        ));
     }
     Ok(())
 }
 
-fn full(
-    url: Url,
-    mut response: Response<ureq::Body>,
+async fn full(
+    client: &HttpClient,
+    original: Url,
+    response: (Url, HttpResponse),
     stage: &Path,
-    stop: &AtomicBool,
-    report: impl Fn(&SourceInfo, u64),
-    advance: impl Fn(u64),
+    stop: &CancellationToken,
+    report: &impl Fn(&SourceInfo, u64),
+    advance: &impl Fn(u64),
 ) -> Result<PathBuf> {
-    let status = response.status();
-    if !status.is_success() {
-        return Err(Error::Message(format!(
-            "Server returned HTTP {}.",
-            status.as_u16()
-        )));
-    }
-    if status.as_u16() != 200 || !identity_encoding(response.headers()) {
-        return Err(Error::Message(
-            "The server returned an unsupported file response.".into(),
-        ));
-    }
-    let headers = response.headers();
-    let source = SourceInfo {
-        name: filename(&url, Some(headers)),
-        size: length(headers),
-        url,
-        validator: None,
-    };
-    report(&source, 0);
+    let (mut url, mut response) = response;
     let target = stage.join("full");
-    let mut file = File::create(&target)?;
-    stream(
-        &mut response,
-        |chunk| file.write_all(chunk),
-        source.size,
-        || check(stop),
-        advance,
-    )?;
-    file.sync_data()?;
-    Ok(target)
+    for attempt in 0..=MAX_BODY_RETRIES {
+        let status = response.status();
+        if !status.is_success() {
+            return Err(Error::Message(format!(
+                "Server returned HTTP {}.",
+                status.as_u16()
+            )));
+        }
+        if status.as_u16() != 200 || !identity_encoding(response.headers()) {
+            return Err(Error::Message(
+                "The server returned an unsupported file response.".into(),
+            ));
+        }
+        let headers = response.headers();
+        let source = SourceInfo {
+            name: filename(&url, Some(headers)),
+            size: length(headers),
+            url,
+            validator: None,
+        };
+        report(&source, 0);
+        let mut file = File::create(&target)?;
+        match stream_body(&mut response, source.size, stop, |chunk| {
+            file.write_all(chunk)?;
+            advance(chunk.len() as u64);
+            Ok(())
+        })
+        .await
+        {
+            Ok(()) => {
+                file.sync_data()?;
+                return Ok(target);
+            }
+            Err(Error::Transient(_)) if attempt < MAX_BODY_RETRIES => {
+                drop(file);
+                drop(response);
+                retry_wait(stop, attempt, None).await?;
+                (url, response) = client.request(original.clone(), None, None, stop).await?;
+            }
+            Err(Error::RangeMismatch) => {
+                return Err(Error::Message(
+                    "The server returned more data than expected.".into(),
+                ));
+            }
+            Err(error) => return Err(error),
+        }
+    }
+    unreachable!()
 }
 
-fn ranged(
-    agent: &ureq::Agent,
+async fn fetch_segment(
+    client: &HttpClient,
+    sparse: &SparseFile,
+    source: &SourceInfo,
+    segment: Range<u64>,
+    stop: &CancellationToken,
+    advance: &impl Fn(u64),
+) -> Result<()> {
+    let total = source.size.expect("validated range size");
+    let validator = source.validator.as_ref().expect("validated range header");
+    let end = segment.end - 1;
+    let mut start = segment.start;
+    let mut accounted = start;
+    for attempt in 0..=MAX_BODY_RETRIES {
+        let (url, mut response) = client
+            .request(
+                source.url.clone(),
+                Some((start, end)),
+                Some(validator),
+                stop,
+            )
+            .await?;
+        let headers = response.headers();
+        let expected = end - start + 1;
+        if matches!(response.status().as_u16(), 200 | 416) {
+            return Err(Error::RangeMismatch);
+        }
+        if response.status().as_u16() != 206 {
+            return Err(Error::Message(format!(
+                "Server returned HTTP {}.",
+                response.status().as_u16()
+            )));
+        }
+        if url != source.url
+            || bounds(headers) != Some((start, end, total))
+            || !identity_encoding(headers)
+            || length(headers).is_some_and(|bytes| bytes != expected)
+            || header_text(headers, &validator.0).is_some_and(|value| value != validator.1)
+        {
+            return Err(Error::RangeMismatch);
+        }
+        let mut sink = sparse.sink(start..segment.end)?;
+        let mut received = start;
+        let result = stream_body(&mut response, Some(expected), stop, |chunk| {
+            sink.write(chunk)?;
+            received += chunk.len() as u64;
+            if received > accounted {
+                advance(received - accounted);
+                accounted = received;
+            }
+            Ok(())
+        })
+        .await;
+        match result {
+            Err(Error::Transient(_)) if attempt < MAX_BODY_RETRIES => {
+                drop(sink);
+                drop(response);
+                // Restart at a block boundary without counting already-written bytes again.
+                start = received.min(end) / BLOCK_SIZE * BLOCK_SIZE;
+                retry_wait(stop, attempt, None).await?;
+            }
+            result => return result,
+        }
+    }
+    unreachable!()
+}
+
+async fn ranged(
+    client: &HttpClient,
     source: &SourceInfo,
     stage: &Path,
     connections: usize,
-    stop: &AtomicBool,
-    report: impl Fn(&SourceInfo, u64),
-    advance: &(impl Fn(u64) + Sync),
+    stop: &CancellationToken,
+    report: &impl Fn(&SourceInfo, u64),
+    advance: &impl Fn(u64),
 ) -> Result<PathBuf> {
     let total = source.size.expect("validated range size");
     let validator = source.validator.as_ref().expect("validated range header");
-    let sparse = SparseFile::open(stage, (source.url.to_string(), total, validator.clone()))?;
-    sparse.import_legacy_parts(stop)?;
+    let path = stage.to_owned();
+    let identity = (source.url.to_string(), total, validator.clone());
+    let import_stop = stop.clone();
+    let sparse = tokio::task::spawn_blocking(move || {
+        let sparse = SparseFile::open(&path, identity)?;
+        sparse.import_legacy_parts(&import_stop)?;
+        Ok::<_, Error>(sparse)
+    })
+    .await
+    .map_err(worker_error)??;
+    check(stop)?;
     report(source, sparse.received());
     let partitions = (connections as u64).min((total / MIN_SEGMENT).clamp(1, 8));
     let segments = sparse.missing(partitions);
-    let peer_stop = AtomicBool::new(false);
-
-    let result = segments.chunks(connections).try_for_each(|group| {
-        thread::scope(|scope| {
-            let workers: Vec<_> = group
-                .iter()
-                .map(|segment| {
-                    scope.spawn(|| {
-                        let stopped = || {
-                            check(stop)?;
-                            check(&peer_stop)
-                        };
-                        let fetch = || {
-                            stopped()?;
-                            let start = segment.start;
-                            let end = segment.end - 1;
-                            let (url, mut response) = request(
-                                agent,
-                                source.url.clone(),
-                                Some((start, end)),
-                                Some(validator),
-                                stop,
-                            )?;
-                            let headers = response.headers();
-                            let expected = end - start + 1;
-                            if url != source.url
-                                || response.status().as_u16() != 206
-                                || bounds(headers) != Some((start, end, total))
-                                || !identity_encoding(headers)
-                                || length(headers).is_some_and(|bytes| bytes != expected)
-                                || header_text(headers, &validator.0)
-                                    .is_some_and(|value| value != validator.1)
-                            {
-                                return Err(Error::RangeMismatch);
-                            }
-                            let mut sink = sparse.sink(segment.clone())?;
-                            stream(
-                                &mut response,
-                                |chunk| sink.write(chunk),
-                                Some(expected),
-                                stopped,
-                                advance,
-                            )
-                        };
-                        let result = fetch();
-                        if result.is_err() {
-                            peer_stop.store(true, Relaxed);
-                        }
-                        result
-                    })
-                })
-                .collect();
-            let mut error = None;
-            for worker in workers {
-                if let Err(failure) = worker.join().unwrap_or_else(|_| {
-                    Err(Error::Message(
-                        "A transfer worker stopped unexpectedly.".into(),
-                    ))
-                }) && (error.is_none()
-                    || matches!(error, Some(Error::Paused))
-                    || matches!(failure, Error::RangeMismatch))
-                {
-                    error = Some(failure);
-                }
-            }
-            check(stop)?;
-            error.map_or(Ok(()), Err)
-        })
-    });
-    sparse.checkpoint()?;
-    result?;
-    if sparse.received() != total {
-        return Err(Error::Message(
-            "The segmented transfer is incomplete.".into(),
-        ));
+    let mut transfers = stream::iter(
+        segments
+            .into_iter()
+            .map(|segment| fetch_segment(client, &sparse, source, segment, stop, advance)),
+    )
+    .buffer_unordered(connections);
+    let mut result = Ok(());
+    while let Some(transfer) = transfers.next().await {
+        if transfer.is_err() {
+            result = transfer;
+            break;
+        }
     }
-    Ok(sparse.path())
+    drop(transfers);
+    tokio::task::spawn_blocking(move || {
+        sparse.checkpoint()?;
+        result?;
+        if sparse.received() != total {
+            return Err(Error::Message(
+                "The segmented transfer is incomplete.".into(),
+            ));
+        }
+        Ok(sparse.path())
+    })
+    .await
+    .map_err(worker_error)?
 }
 
-pub fn download(
+fn worker_error(error: tokio::task::JoinError) -> Error {
+    Error::Message(format!("Could not finish writing download data. {error}"))
+}
+
+pub async fn download(
+    client: &HttpClient,
     url: &str,
     stage: &Path,
     connections: usize,
-    stop: &AtomicBool,
+    stop: &CancellationToken,
     report: impl Fn(&SourceInfo, u64),
-    advance: impl Fn(u64) + Sync,
+    advance: impl Fn(u64),
 ) -> Result<PathBuf> {
     check(stop)?;
     prepare_stage(stage)?;
-    let agent: ureq::Agent = ureq::Agent::config_builder()
-        .http_status_as_error(false)
-        .max_redirects(0)
-        .timeout_resolve(Some(TIMEOUT))
-        .timeout_connect(Some(TIMEOUT))
-        .timeout_recv_response(Some(TIMEOUT))
-        .timeout_per_read(Some(TIMEOUT))
-        .tls_config(
-            ureq::tls::TlsConfig::builder()
-                .root_certs(ureq::tls::RootCerts::PlatformVerifier)
-                .build(),
-        )
-        .build()
-        .into();
     let original = validate_url(url)?;
-    let (url, probe) = request(&agent, original.clone(), Some((0, 0)), None, stop)?;
+    let (url, probe) = client
+        .request(original.clone(), Some((0, 0)), None, stop)
+        .await?;
     let status = probe.status().as_u16();
     if status == 200 {
-        return full(url, probe, stage, stop, report, advance);
+        return full(
+            client,
+            original,
+            (url, probe),
+            stage,
+            stop,
+            &report,
+            &advance,
+        )
+        .await;
     }
-    if status == 206 {
-        let headers = probe.headers();
-        if let Some((0, 0, size)) = bounds(headers)
-            && size > 0
-            && identity_encoding(headers)
-            && let Some(validator) = strong_validator(headers)
-        {
-            let source = SourceInfo {
-                name: filename(&url, Some(headers)),
-                url,
-                size: Some(size),
-                validator: Some(validator),
-            };
-            drop(probe);
-            match ranged(&agent, &source, stage, connections, stop, &report, &advance) {
-                Err(Error::RangeMismatch) => (),
-                result => return result,
-            }
-        }
-    } else if !matches!(status, 400 | 416 | 501) {
+    if !matches!(status, 206 | 400 | 416 | 501) {
         return Err(Error::Message(format!("Server returned HTTP {status}.")));
     }
-    let (url, response) = request(&agent, original, None, None, stop)?;
-    full(url, response, stage, stop, report, advance)
+    let headers = probe.headers();
+    let source = if status == 206
+        && let Some((0, 0, size)) = bounds(headers)
+        && size > 0
+        && identity_encoding(headers)
+        && let Some(validator) = strong_validator(headers)
+    {
+        Some(SourceInfo {
+            name: filename(&url, Some(headers)),
+            url,
+            size: Some(size),
+            validator: Some(validator),
+        })
+    } else {
+        None
+    };
+    drop(probe);
+    if let Some(source) = source {
+        match ranged(client, &source, stage, connections, stop, &report, &advance).await {
+            Err(Error::RangeMismatch) => (),
+            result => return result,
+        }
+    }
+    let response = client.request(original.clone(), None, None, stop).await?;
+    full(client, original, response, stage, stop, &report, &advance).await
 }

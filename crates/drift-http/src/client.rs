@@ -1,0 +1,276 @@
+use crate::header_text;
+use drift_core::{CancellationToken, Error, Result, Validator, check, validate_url};
+use http::{HeaderMap, StatusCode, header};
+use reqwest::{Client, redirect::Policy};
+use std::{
+    collections::HashMap,
+    sync::{Arc, Mutex, Weak},
+    time::{Duration, SystemTime},
+};
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
+use url::{Origin, Url};
+
+const TIMEOUT: Duration = Duration::from_secs(10);
+const HOST_CONNECTIONS: usize = 8;
+const TOTAL_CONNECTIONS: usize = 16;
+const MAX_RETRIES: u32 = 3;
+const MAX_RETRY_WAIT: Duration = Duration::from_secs(30);
+
+pub struct HttpClient {
+    client: Client,
+    connections: Arc<Semaphore>,
+    hosts: Mutex<HashMap<Origin, Weak<Semaphore>>>,
+}
+
+impl HttpClient {
+    pub fn new() -> Result<Self> {
+        let client = Client::builder()
+            .redirect(Policy::none())
+            .referer(false)
+            .retry(reqwest::retry::never())
+            .connect_timeout(TIMEOUT)
+            .read_timeout(TIMEOUT)
+            .build()
+            .map_err(|error| Error::Message(format!("Could not initialize HTTP. {error}")))?;
+        Ok(Self {
+            client,
+            connections: Arc::new(Semaphore::new(TOTAL_CONNECTIONS)),
+            hosts: Mutex::new(HashMap::new()),
+        })
+    }
+
+    pub async fn request(
+        &self,
+        mut url: Url,
+        range: Option<(u64, u64)>,
+        mut validator: Option<&Validator>,
+        stop: &CancellationToken,
+    ) -> Result<(Url, HttpResponse)> {
+        for _ in 0..=10 {
+            let response = self
+                .request_with_retry(&url, range, validator, stop)
+                .await?;
+            if !matches!(response.status().as_u16(), 301 | 302 | 303 | 307 | 308) {
+                return Ok((url, response));
+            }
+            let target = header_text(response.headers(), "location")
+                .and_then(|target| url.join(target).ok())
+                .and_then(|target| validate_url(target.as_str()).ok())
+                .ok_or_else(|| {
+                    Error::Message("The server redirected to an unsupported URL.".into())
+                })?;
+            if target.origin() != url.origin() {
+                validator = None;
+            }
+            url = target;
+        }
+        Err(Error::Message(
+            "The server redirected too many times.".into(),
+        ))
+    }
+
+    async fn request_with_retry(
+        &self,
+        url: &Url,
+        range: Option<(u64, u64)>,
+        validator: Option<&Validator>,
+        stop: &CancellationToken,
+    ) -> Result<HttpResponse> {
+        for attempt in 0.. {
+            match self.send(url, range, validator, stop).await {
+                Ok(response) if retryable_status(response.status()) && attempt < MAX_RETRIES => {
+                    let delay = retry_after(response.headers());
+                    drop(response);
+                    retry_wait(stop, attempt, delay).await?;
+                }
+                Err(Error::Transient(_)) if attempt < MAX_RETRIES => {
+                    retry_wait(stop, attempt, None).await?;
+                }
+                result => return result,
+            }
+        }
+        unreachable!()
+    }
+
+    async fn send(
+        &self,
+        url: &Url,
+        range: Option<(u64, u64)>,
+        validator: Option<&Validator>,
+        stop: &CancellationToken,
+    ) -> Result<HttpResponse> {
+        check(stop)?;
+        let limit = {
+            let mut hosts = self.hosts.lock().unwrap();
+            hosts.retain(|_, entry| entry.strong_count() != 0);
+            let entry = hosts.entry(url.origin()).or_default();
+            entry.upgrade().unwrap_or_else(|| {
+                let limit = Arc::new(Semaphore::new(HOST_CONNECTIONS));
+                *entry = Arc::downgrade(&limit);
+                limit
+            })
+        };
+        let host = permit(limit, stop).await?;
+        let connection = permit(self.connections.clone(), stop).await?;
+        let mut request = self
+            .client
+            .get(url.clone())
+            .header(header::ACCEPT_ENCODING, "identity")
+            .header(
+                header::USER_AGENT,
+                concat!("Drift/", env!("CARGO_PKG_VERSION")),
+            );
+        if let Some((start, end)) = range {
+            request = request.header(header::RANGE, format!("bytes={start}-{end}"));
+        }
+        if let Some(Validator(_, value)) = validator {
+            request = request.header(header::IF_RANGE, value);
+        }
+        let response = tokio::select! {
+            biased;
+            _ = stop.cancelled() => return Err(Error::Paused),
+            result = request.send() => result.map_err(classify_request_error)?,
+        };
+        Ok(HttpResponse {
+            response,
+            _host: host,
+            _connection: connection,
+        })
+    }
+}
+
+pub struct HttpResponse {
+    response: reqwest::Response,
+    _host: OwnedSemaphorePermit,
+    _connection: OwnedSemaphorePermit,
+}
+
+impl HttpResponse {
+    pub fn status(&self) -> StatusCode {
+        self.response.status()
+    }
+
+    pub fn headers(&self) -> &HeaderMap {
+        self.response.headers()
+    }
+
+    pub async fn chunk(&mut self, stop: &CancellationToken) -> Result<Option<bytes::Bytes>> {
+        tokio::select! {
+            biased;
+            _ = stop.cancelled() => Err(Error::Paused),
+            result = self.response.chunk() => result.map_err(|error| {
+                Error::Transient(format!("The connection was interrupted. {}", error.without_url()))
+            }),
+        }
+    }
+}
+
+async fn permit(limit: Arc<Semaphore>, stop: &CancellationToken) -> Result<OwnedSemaphorePermit> {
+    tokio::select! {
+        biased;
+        _ = stop.cancelled() => Err(Error::Paused),
+        result = limit.acquire_owned() => result.map_err(|_| Error::Message("The HTTP client is closing.".into())),
+    }
+}
+
+fn classify_request_error(error: reqwest::Error) -> Error {
+    let permanent = error.is_builder() || error.is_redirect();
+    let message = format!("HTTP request failed. {}", error.without_url());
+    if permanent {
+        Error::Message(message)
+    } else {
+        Error::Transient(message)
+    }
+}
+
+fn retryable_status(status: StatusCode) -> bool {
+    matches!(status.as_u16(), 408 | 425 | 429 | 500 | 502 | 503 | 504)
+}
+
+fn retry_after(headers: &HeaderMap) -> Option<Duration> {
+    let value = header_text(headers, "retry-after")?;
+    value
+        .parse::<u64>()
+        .ok()
+        .map(Duration::from_secs)
+        .or_else(|| {
+            let date = httpdate::parse_http_date(value).ok()?;
+            Some(date.duration_since(SystemTime::now()).unwrap_or_default())
+        })
+}
+
+pub async fn retry_wait(
+    stop: &CancellationToken,
+    attempt: u32,
+    server: Option<Duration>,
+) -> Result<()> {
+    let jitter = SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .unwrap_or_default()
+        .subsec_nanos()
+        % 89;
+    let backoff = Duration::from_millis(125 * (1_u64 << attempt.min(7)) + u64::from(jitter));
+    let delay = server.unwrap_or(backoff).min(MAX_RETRY_WAIT);
+    tokio::select! {
+        biased;
+        _ = stop.cancelled() => Err(Error::Paused),
+        _ = tokio::time::sleep(delay) => Ok(()),
+    }
+}
+
+// The native host handles a single message in its own process, so its
+// availability check gets a standalone runtime and a short total deadline.
+pub fn anonymous_download_available(url: &Url, expected_size: Option<u64>) -> bool {
+    let Ok(runtime) = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+    else {
+        return false;
+    };
+    runtime.block_on(async {
+        let Ok(client) = Client::builder()
+            .timeout(Duration::from_secs(4))
+            .redirect(Policy::custom(|attempt| {
+                if attempt.previous().len() > 5 || validate_url(attempt.url().as_str()).is_err() {
+                    attempt.stop()
+                } else {
+                    attempt.follow()
+                }
+            }))
+            .referer(false)
+            .build()
+        else {
+            return false;
+        };
+        let Ok(response) = client
+            .head(url.clone())
+            .header(header::ACCEPT_ENCODING, "identity")
+            .send()
+            .await
+        else {
+            return false;
+        };
+        if response.status() != 200 {
+            return false;
+        }
+        let headers = response.headers();
+        let media_type = headers
+            .get("content-type")
+            .and_then(|value| value.to_str().ok())
+            .and_then(|value| value.split(';').next())
+            .map(str::trim);
+        if media_type.is_some_and(|value| {
+            value.eq_ignore_ascii_case("text/html")
+                || value.eq_ignore_ascii_case("application/xhtml+xml")
+        }) {
+            return false;
+        }
+        let size = headers
+            .get("content-length")
+            .and_then(|value| value.to_str().ok())
+            .and_then(|value| value.parse::<u64>().ok());
+        expected_size
+            .zip(size)
+            .is_none_or(|(expected, actual)| expected == actual)
+    })
+}

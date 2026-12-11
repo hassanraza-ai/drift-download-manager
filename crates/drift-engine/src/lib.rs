@@ -1,9 +1,10 @@
 mod transfer;
 
 use drift_core::{
-    Action, Error, Job, Settings, SourceInfo, Status, clipboard_default, validate_url,
+    Action, CancellationToken, Error, Job, Settings, SourceInfo, Status, clipboard_default,
+    validate_url,
 };
-use drift_http::filename;
+use drift_http::{HttpClient, filename};
 use drift_media as video;
 use drift_store::{QueueState, QueueStore, home, publish, recover_published};
 use std::{
@@ -11,11 +12,7 @@ use std::{
     fs::{File, OpenOptions},
     io,
     path::{Path, PathBuf},
-    sync::{
-        Arc, Mutex,
-        atomic::{AtomicBool, Ordering::Relaxed},
-    },
-    thread,
+    sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
 use url::Url;
@@ -23,7 +20,7 @@ use uuid::Uuid;
 
 struct Worker {
     id: String,
-    stop: Arc<AtomicBool>,
+    stop: CancellationToken,
     sample: Instant,
     bytes: u64,
 }
@@ -46,7 +43,20 @@ impl Inner {
 }
 
 #[derive(Clone)]
-pub struct EngineHandle(Arc<Mutex<Inner>>);
+pub struct EngineHandle(Arc<Mutex<Inner>>, Arc<HttpRuntime>);
+
+struct HttpRuntime {
+    client: HttpClient,
+    runtime: Option<tokio::runtime::Runtime>,
+}
+
+impl Drop for HttpRuntime {
+    fn drop(&mut self) {
+        // A transfer task can own the last handle. Tokio must never block
+        // inside that task while shutting down its own runtime.
+        self.runtime.take().unwrap().shutdown_background();
+    }
+}
 
 impl EngineHandle {
     pub fn open(directory: &Path) -> io::Result<Self> {
@@ -67,6 +77,18 @@ impl EngineHandle {
             io::Error::other(format!("Could not lock the download queue. {error}"))
         })?;
 
+        let http = Arc::new(HttpRuntime {
+            client: HttpClient::new().map_err(io::Error::other)?,
+            runtime: Some(
+                tokio::runtime::Builder::new_multi_thread()
+                    .worker_threads(
+                        std::thread::available_parallelism().map_or(1, |cores| cores.get().min(8)),
+                    )
+                    .max_blocking_threads(8)
+                    .enable_all()
+                    .build()?,
+            ),
+        });
         let defaults = Settings {
             folder: home().join("Downloads"),
             active: 2,
@@ -111,14 +133,17 @@ impl EngineHandle {
         for stage in cleanup {
             let _ = fs::remove_dir_all(stage);
         }
-        let queue = Self(Arc::new(Mutex::new(Inner {
-            store,
-            lock,
-            state,
-            workers: Vec::new(),
-            save_error: String::new(),
-            closing: false,
-        })));
+        let queue = Self(
+            Arc::new(Mutex::new(Inner {
+                store,
+                lock,
+                state,
+                workers: Vec::new(),
+                save_error: String::new(),
+                closing: false,
+            })),
+            http,
+        );
         queue.dispatch();
         Ok(queue)
     }
@@ -287,7 +312,7 @@ impl EngineHandle {
         }
         for worker in &inner.workers {
             if interrupted.contains(&worker.id) {
-                worker.stop.store(true, Relaxed);
+                worker.stop.cancel();
             }
         }
         for stage in cleanup {
@@ -327,37 +352,24 @@ impl EngineHandle {
                 inner.save_error = format!("Could not save the queue. {error}");
                 break;
             }
-            let stop = Arc::new(AtomicBool::new(false));
+            let stop = CancellationToken::new();
             inner.workers.push(Worker {
                 id: job.id.clone(),
-                stop: Arc::clone(&stop),
+                stop: stop.clone(),
                 bytes: 0,
                 sample: Instant::now(),
             });
             let queue = self.clone();
-            let id = job.id.clone();
-            if let Err(error) =
-                thread::Builder::new()
-                    .name("drift-download".into())
-                    .spawn(move || {
-                        queue.run(job, connections, stop);
-                    })
-            {
-                inner.workers.retain(|worker| worker.id != id);
-                if let Some(job) = inner.state.jobs.iter_mut().find(|job| job.id == id) {
-                    job.status = Status::Failed;
-                    job.error = format!("Could not start the transfer. {error}");
-                }
-                if let Err(error) = inner.save() {
-                    inner.save_error = format!("Could not save the queue. {error}");
-                    break;
-                }
-            }
+            self.1
+                .runtime
+                .as_ref()
+                .unwrap()
+                .spawn(queue.run(job, connections, stop));
             slots -= 1;
         }
     }
 
-    fn run(&self, job: Job, connections: usize, stop: Arc<AtomicBool>) {
+    async fn run(self, job: Job, connections: usize, stop: CancellationToken) {
         let report = |name: &str, size, received| {
             let mut inner = self.0.lock().unwrap();
             if let Some(current) = inner
@@ -407,20 +419,27 @@ impl EngineHandle {
             }
         };
         let stage = job.stage();
-        let result = validate_url(&job.url).and_then(|url| {
-            if let Some(url) = video::youtube_url(&url) {
-                video::download(&url, &stage, &stop, report, advance)
-            } else {
-                transfer::download(
-                    &job.url,
-                    &stage,
-                    connections,
-                    &stop,
-                    |source: &SourceInfo, bytes| report(&source.name, source.size, bytes),
-                    advance,
-                )
+        let result = match validate_url(&job.url) {
+            Ok(url) => {
+                if let Some(url) = video::youtube_url(&url) {
+                    tokio::task::block_in_place(|| {
+                        video::download(&url, &stage, &stop, report, advance)
+                    })
+                } else {
+                    transfer::download(
+                        &self.1.client,
+                        &job.url,
+                        &stage,
+                        connections,
+                        &stop,
+                        |source: &SourceInfo, bytes| report(&source.name, source.size, bytes),
+                        advance,
+                    )
+                    .await
+                }
             }
-        });
+            Err(error) => Err(error),
+        };
         let mut inner = self.0.lock().unwrap();
         let mut clean = false;
         if let Some(current) = inner
@@ -433,7 +452,7 @@ impl EngineHandle {
                 current.status = Status::Cancelled;
                 current.received = 0;
                 clean = true;
-            } else if stop.load(Relaxed) || matches!(result, Err(Error::Paused)) {
+            } else if stop.is_cancelled() || matches!(result, Err(Error::Paused)) {
                 current.status = Status::Paused;
             } else {
                 match result.and_then(|file| publish(&stage, &file, &job.folder, &current.name)) {
@@ -475,7 +494,7 @@ impl EngineHandle {
             }
         }
         for worker in &inner.workers {
-            worker.stop.store(true, Relaxed);
+            worker.stop.cancel();
         }
     }
 

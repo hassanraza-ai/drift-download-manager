@@ -42,6 +42,7 @@ pub enum Mode {
     Truncated,
     ResetOnce,
     EncodedRanges,
+    StatusOnce(StatusCode, Option<&'static str>),
     Status(StatusCode, Option<&'static str>),
 }
 
@@ -160,9 +161,12 @@ fn respond(
         if source.mode == Mode::ResetOnce && validator.is_some() {
             active.mode = Mode::Ranges;
         }
+        if matches!(source.mode, Mode::StatusOnce(_, _)) {
+            active.mode = Mode::Ranges;
+        }
         source
     };
-    if let Mode::Status(status, retry_after) = source.mode {
+    if let Mode::Status(status, retry_after) | Mode::StatusOnce(status, retry_after) = source.mode {
         reply = reply.status(status);
         if let Some(retry_after) = retry_after {
             reply = reply.header(header::RETRY_AFTER, retry_after);

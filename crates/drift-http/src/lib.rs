@@ -1,7 +1,11 @@
-use drift_core::{Error, Result, Validator, check, safe_name, validate_url};
+mod client;
+
+pub use client::{HttpClient, HttpResponse, anonymous_download_available, retry_wait};
+
+use drift_core::{Validator, safe_name};
+use http::{HeaderMap, header};
 use percent_encoding::percent_decode_str;
-use std::{sync::atomic::AtomicBool, time::Duration};
-use ureq::http::{HeaderMap, Response, header};
+use std::time::Duration;
 use url::Url;
 
 fn disposition_filename(value: &str) -> Option<String> {
@@ -79,45 +83,6 @@ pub fn strong_validator(headers: &HeaderMap) -> Option<Validator> {
     } else {
         None
     }
-}
-
-pub fn request(
-    agent: &ureq::Agent,
-    mut url: Url,
-    range: Option<(u64, u64)>,
-    validator: Option<&Validator>,
-    stop: &AtomicBool,
-) -> Result<(Url, Response<ureq::Body>)> {
-    for _ in 0..=10 {
-        check(stop)?;
-        let mut request = agent
-            .get(url.as_str())
-            .header(header::ACCEPT_ENCODING, "identity")
-            .header(
-                header::USER_AGENT,
-                concat!("Drift/", env!("CARGO_PKG_VERSION")),
-            );
-        if let Some((start, end)) = range {
-            request = request.header(header::RANGE, format!("bytes={start}-{end}"));
-        }
-        if let Some(Validator(_, value)) = validator {
-            request = request.header(header::IF_RANGE, value);
-        }
-        let response = request
-            .call()
-            .map_err(|error| Error::Message(format!("HTTP request failed. {error}")))?;
-        if !matches!(response.status().as_u16(), 301 | 302 | 303 | 307 | 308) {
-            return Ok((url, response));
-        }
-        let target =
-            header_text(response.headers(), "location").and_then(|value| url.join(value).ok());
-        url = target
-            .and_then(|value| validate_url(value.as_str()).ok())
-            .ok_or_else(|| Error::Message("The server redirected to an unsupported URL.".into()))?;
-    }
-    Err(Error::Message(
-        "The server redirected too many times.".into(),
-    ))
 }
 
 pub fn bounds(headers: &HeaderMap) -> Option<(u64, u64, u64)> {

@@ -343,7 +343,7 @@ fn paths_and_protocols_are_validated() {
     }
     let url = validate_url("https://example.test/CON.txt").unwrap();
     assert_eq!(filename(&url, None), "_CON.txt");
-    let mut headers = ureq::http::HeaderMap::new();
+    let mut headers = http::HeaderMap::new();
     headers.insert(
         "content-disposition",
         "attachment; filename=legacy.zip; filename*=UTF-8''caf%C3%A9.zip"
@@ -433,4 +433,88 @@ fn crash_fixture_process() {
     queue.configure(&folder, 1, 4, false).unwrap();
     queue.add(&url, &folder).unwrap();
     thread::sleep(Duration::from_secs(30));
+}
+
+#[test]
+fn retries_a_reset_range_and_publishes_only_matching_bytes() {
+    let (_tmp, queue, folder) = setup();
+    let server = Server::new(Mode::ResetOnce, Duration::from_millis(2));
+    queue.add(&server.url, &folder).unwrap();
+
+    verify(&wait(&queue, 0, Status::Completed), &payload());
+    let requests = server.requests.lock().unwrap();
+    let ranges = requests
+        .iter()
+        .filter_map(|(range, validator)| validator.as_ref().and(*range))
+        .collect::<Vec<_>>();
+    assert!(ranges.len() >= 4, "{ranges:?}");
+    assert!(
+        ranges.iter().enumerate().any(|(index, (start, end))| {
+            ranges[index + 1..]
+                .iter()
+                .any(|(other_start, other_end)| end == other_end && other_start >= start)
+        }),
+        "{ranges:?}"
+    );
+}
+
+#[test]
+fn retries_a_throttled_probe_and_rejects_auth_prompt() {
+    let (_tmp, queue, folder) = setup();
+    let server = Server::new(
+        Mode::StatusOnce(http::StatusCode::TOO_MANY_REQUESTS, Some("0")),
+        Duration::ZERO,
+    );
+    queue.add(&server.url, &folder).unwrap();
+    verify(&wait(&queue, 0, Status::Completed), &payload());
+    let requests = server.requests.lock().unwrap();
+    assert_eq!(
+        requests
+            .iter()
+            .filter(|(range, _)| *range == Some((0, 0)))
+            .count(),
+        2
+    );
+    drop(requests);
+
+    server.state.lock().unwrap().mode = Mode::Status(http::StatusCode::UNAUTHORIZED, None);
+    queue.add(&server.url, &folder).unwrap();
+    assert!(wait(&queue, 1, Status::Failed).error.contains("HTTP 401"));
+}
+
+#[test]
+fn pause_interrupts_an_idle_response_body() {
+    let (_tmp, queue, folder) = setup();
+    let server = Server::new(Mode::Ranges, Duration::from_secs(6));
+    queue.add(&server.url, &folder).unwrap();
+    let id = eventually(|| {
+        let segment_requested = server
+            .requests
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|(_, if_range)| if_range.is_some());
+        segment_requested.then(|| queue.snapshot().0[0].id.clone())
+    });
+
+    let started = Instant::now();
+    queue.action(&[id], Action::Pause).unwrap();
+    assert_eq!(wait(&queue, 0, Status::Paused).received, 0);
+    assert!(started.elapsed() < Duration::from_secs(3));
+}
+
+#[test]
+fn encoded_ranges_fall_back_to_an_identity_response() {
+    let (_tmp, queue, folder) = setup();
+    let server = Server::new(Mode::EncodedRanges, Duration::ZERO);
+    queue.add(&server.url, &folder).unwrap();
+    verify(&wait(&queue, 0, Status::Completed), &payload());
+    assert!(
+        server
+            .requests
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|(range, _)| range.is_none())
+    );
 }

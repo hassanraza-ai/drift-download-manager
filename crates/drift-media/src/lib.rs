@@ -1,10 +1,9 @@
-use drift_core::{Error, check, safe_name};
+use drift_core::{CancellationToken, Error, check, safe_name};
 use drift_store::{home, prepare_stage, read_json};
 use std::{
     env, fs, io,
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
-    sync::atomic::AtomicBool,
     thread,
     time::Duration,
 };
@@ -105,7 +104,7 @@ fn stop_child(child: &mut Child) {
 pub fn download(
     url: &Url,
     stage: &Path,
-    stop: &AtomicBool,
+    stop: &CancellationToken,
     report: impl Fn(&str, Option<u64>, u64),
     advance: impl Fn(u64),
 ) -> Result<PathBuf, Error> {
@@ -119,7 +118,7 @@ fn run_provider(
     provider: &Path,
     url: &Url,
     stage: &Path,
-    stop: &AtomicBool,
+    stop: &CancellationToken,
     report: impl Fn(&str, Option<u64>, u64),
     advance: impl Fn(u64),
 ) -> Result<PathBuf, Error> {
@@ -309,7 +308,7 @@ printf '"A title / with a slash"\n' > video-title.json
             &provider,
             &url,
             &root,
-            &AtomicBool::new(false),
+            &CancellationToken::new(),
             |name, size, bytes| {
                 report.replace((name.into(), size, bytes));
             },

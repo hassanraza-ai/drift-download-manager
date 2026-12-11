@@ -12,11 +12,12 @@ drift-core.workspace = true
 drift-http.workspace = true
 drift-media.workspace = true
 drift-store.workspace = true
-serde.workspace = true
-ureq.workspace = true
+futures-util.workspace = true
+tokio = { workspace = true, features = ["net", "rt-multi-thread", "time"] }
 url.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
 drift-testkit = { path = "../drift-testkit" }
+http.workspace = true
 serde_json.workspace = true

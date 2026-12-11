@@ -24,12 +24,17 @@ drift-http = { path = "crates/drift-http" }
 drift-ipc = { path = "crates/drift-ipc" }
 drift-media = { path = "crates/drift-media" }
 drift-store = { path = "crates/drift-store" }
+bytes = "1"
+futures-util = { version = "0.3", default-features = false }
+http = "1"
 httpdate = "1"
+reqwest = { version = "0.13", default-features = false, features = ["http2", "rustls", "system-proxy"] }
+tokio = "1"
+tokio-util = "0.7"
 libc = "0.2"
 percent-encoding = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-ureq = { version = "3.4.1", default-features = false, features = ["rustls", "platform-verifier"] }
 url = "2"
 uuid = { version = "1", features = ["v4"] }
 
@@ -52,8 +57,8 @@ eframe = { version = "0.37", default-features = false, features = ["clipboard", 
 url.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
+drift-http.workspace = true
 drift-ipc.workspace = true
-ureq.workspace = true
 
 [dev-dependencies]
 uuid.workspace = true

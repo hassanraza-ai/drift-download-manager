@@ -1,5 +1,5 @@
 use crate::{read_json, sync_directory, write_atomic, write_json};
-use drift_core::{Result, Validator, check};
+use drift_core::{CancellationToken, Result, Validator, check};
 use roaring::RoaringTreemap;
 use serde::{Deserialize, Serialize};
 use std::{
@@ -7,7 +7,7 @@ use std::{
     io::{self, Read, Seek, SeekFrom, Write},
     ops::Range,
     path::{Path, PathBuf},
-    sync::{Mutex, atomic::AtomicBool},
+    sync::Mutex,
     time::{Duration, Instant},
 };
 use uuid::Uuid;
@@ -187,7 +187,7 @@ impl SparseFile {
         Ok(())
     }
 
-    pub fn import_legacy_parts(&self, stop: &AtomicBool) -> Result<()> {
+    pub fn import_legacy_parts(&self, stop: &CancellationToken) -> Result<()> {
         let legacy = read_json::<LegacyManifest>(&self.stage.join("parts.json"));
         let Ok(legacy) = legacy else {
             return Ok(());

@@ -2,6 +2,7 @@
 
 use drift_core::{Action, validate_url};
 use drift_engine::EngineHandle as Queue;
+use drift_http::anonymous_download_available as can_download;
 use drift_ipc::{
     BrowserReply as Reply, BrowserRequest as Request, read_browser_frame as read_frame,
     write_browser_frame as write_frame,
@@ -25,7 +26,6 @@ use std::{
     thread::{self, JoinHandle},
     time::{Duration, Instant},
 };
-use url::Url;
 
 const IPC_TIMEOUT: Duration = Duration::from_secs(2);
 const START_TIMEOUT: Duration = Duration::from_secs(6);
@@ -46,48 +46,6 @@ pub fn run_host() -> io::Result<()> {
         Err(_) => Reply::default(),
     };
     write_frame(io::stdout().lock(), &reply)
-}
-
-fn can_download(url: &Url, expected_size: Option<u64>) -> bool {
-    let agent: ureq::Agent = ureq::Agent::config_builder()
-        .timeout_global(Some(Duration::from_secs(4)))
-        .max_redirects(5)
-        .tls_config(
-            ureq::tls::TlsConfig::builder()
-                .root_certs(ureq::tls::RootCerts::PlatformVerifier)
-                .build(),
-        )
-        .build()
-        .into();
-    let Ok(response) = agent
-        .head(url.as_str())
-        .header("accept-encoding", "identity")
-        .call()
-    else {
-        return false;
-    };
-    if response.status() != 200 {
-        return false;
-    }
-    let headers = response.headers();
-    let media_type = headers
-        .get("content-type")
-        .and_then(|value| value.to_str().ok())
-        .and_then(|value| value.split(';').next())
-        .map(str::trim);
-    if media_type.is_some_and(|value| {
-        value.eq_ignore_ascii_case("text/html")
-            || value.eq_ignore_ascii_case("application/xhtml+xml")
-    }) {
-        return false;
-    }
-    let size = headers
-        .get("content-length")
-        .and_then(|value| value.to_str().ok())
-        .and_then(|value| value.parse::<u64>().ok());
-    expected_size
-        .zip(size)
-        .is_none_or(|(expected, actual)| expected == actual)
 }
 
 fn lock_file(path: PathBuf) -> io::Result<File> {
@@ -270,6 +228,7 @@ mod tests {
     use super::*;
     use std::io::{Read, Write};
     use std::net::TcpListener;
+    use url::Url;
     use uuid::Uuid;
 
     #[test]

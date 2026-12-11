@@ -9,4 +9,5 @@ publish = false
 
 [dependencies]
 serde.workspace = true
+tokio-util.workspace = true
 url.workspace = true

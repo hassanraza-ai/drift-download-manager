@@ -1249,3 +1249,49 @@ fn full_download_disk_pauses_active_and_waiting_jobs() {
     verify(&wait(&queue, 2, Status::Completed), b"overflow");
     assert!(updates.borrow().storage_error.is_none());
 }
+
+#[test]
+fn priorities_allow_overtakes_and_give_the_oldest_job_a_turn() {
+    use drift_core::Priority;
+    let (tmp, queue, folder) = setup();
+    let server = Server::new(Mode::Ignore, Duration::from_secs(6));
+    let ids = queue
+        .enqueue(
+            &format!("{0}/old\n{0}/a\n{0}/b\n{0}/c\n{0}/d", server.url),
+            AddOptions {
+                folder: Some(&folder),
+                later: true,
+                ..AddOptions::default()
+            },
+        )
+        .unwrap();
+    queue
+        .action(&ids[..1], Action::SetPriority(Priority::Low))
+        .unwrap();
+    queue
+        .action(&ids[1..], Action::SetPriority(Priority::High))
+        .unwrap();
+    let saved = read_queue_snapshot(&tmp.0.join("state")).unwrap();
+    assert_eq!(saved.jobs[0].priority, Priority::Low);
+    assert!(
+        saved.jobs[1..]
+            .iter()
+            .all(|job| job.priority == Priority::High)
+    );
+
+    queue.action(&ids, Action::Resume).unwrap();
+    for index in [1, 2, 3, 0, 4] {
+        wait(&queue, index, Status::Downloading);
+        assert_eq!(
+            queue
+                .snapshot()
+                .0
+                .iter()
+                .filter(|job| job.status == Status::Downloading)
+                .count(),
+            1
+        );
+        queue.action(&ids[index..=index], Action::Cancel).unwrap();
+        wait(&queue, index, Status::Cancelled);
+    }
+}

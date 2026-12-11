@@ -211,6 +211,7 @@ mod tests {
             mirrors: Vec::new(),
             folder: PathBuf::new(),
             queue_id: drift_core::main_queue_id(),
+            priority: Default::default(),
             name: "file".into(),
             status,
             received: 0,

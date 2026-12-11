@@ -754,6 +754,17 @@ impl Drift {
                     {
                         self.act(queue, &ids(), Action::Resume);
                     }
+                    ui.add_enabled_ui(stable && !selected.is_empty(), |ui| {
+                        ui.menu_button("Priority", |ui| {
+                            for priority in drift_core::Priority::VALUES {
+                                let current = selected.iter().all(|job| job.priority == priority);
+                                if ui.selectable_label(current, priority.label()).clicked() {
+                                    self.act(queue, &ids(), Action::SetPriority(priority));
+                                    ui.close();
+                                }
+                            }
+                        });
+                    });
                     let cancellable = [
                         Status::Queued,
                         Status::Downloading,

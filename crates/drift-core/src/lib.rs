@@ -112,6 +112,27 @@ impl DownloadQueue {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Priority {
+    Low,
+    #[default]
+    Normal,
+    High,
+}
+
+impl Priority {
+    pub const VALUES: [Self; 3] = [Self::Low, Self::Normal, Self::High];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Low => "Low",
+            Self::Normal => "Normal",
+            Self::High => "High",
+        }
+    }
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct Job {
     pub id: String,
@@ -121,6 +142,8 @@ pub struct Job {
     pub folder: PathBuf,
     #[serde(default = "main_queue_id")]
     pub queue_id: String,
+    #[serde(default)]
+    pub priority: Priority,
     pub name: String,
     pub status: Status,
     pub received: u64,
@@ -159,6 +182,7 @@ pub enum Action {
     Resume,
     Cancel,
     Remove,
+    SetPriority(Priority),
 }
 
 #[derive(Debug)]

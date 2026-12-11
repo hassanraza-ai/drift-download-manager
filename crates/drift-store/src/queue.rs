@@ -1,5 +1,5 @@
 use drift_core::{
-    DownloadQueue, Job, MAIN_QUEUE_ID, MAX_CONNECTIONS_PER_FILE, Settings, Status,
+    DownloadQueue, Job, MAIN_QUEUE_ID, MAX_CONNECTIONS_PER_FILE, Priority, Settings, Status,
     checksum::Checksum, main_queue_id,
 };
 use rusqlite::{Connection, OpenFlags, Row, Transaction, params, types::Type};
@@ -13,7 +13,7 @@ use std::{
 use uuid::Uuid;
 
 const DATABASE: &str = "drift.sqlite3";
-const VERSION: u32 = 4;
+const VERSION: u32 = 5;
 const SCHEMA: &str = "
     CREATE TABLE settings (
         key TEXT PRIMARY KEY,
@@ -52,6 +52,8 @@ const QUEUES_SCHEMA: &str = "
     UPDATE jobs SET queue_id = 'main';
     CREATE INDEX jobs_queue ON jobs (queue_id, status, sort_order);
 ";
+
+const PRIORITY_SCHEMA: &str = "ALTER TABLE jobs ADD COLUMN priority INTEGER NOT NULL DEFAULT 0 CHECK (priority BETWEEN -1 AND 1);";
 
 const SOURCES_SCHEMA: &str = "
     CREATE TABLE job_sources (
@@ -94,7 +96,7 @@ impl QueueStore {
             .map_err(io::Error::other)?;
         let state = match version {
             0 => initialize(&mut connection, directory, defaults)?,
-            1..=3 => {
+            1..=4 => {
                 migrate(&mut connection, directory, version)?;
                 read_state(&connection)?
             }
@@ -187,6 +189,9 @@ fn initialize(
     transaction
         .execute_batch(SOURCES_SCHEMA)
         .map_err(io::Error::other)?;
+    transaction
+        .execute_batch(PRIORITY_SCHEMA)
+        .map_err(io::Error::other)?;
     save_queues(&transaction, &state.queues)?;
     save_settings(&transaction, &state.settings)?;
     save_jobs(&transaction, state.jobs.iter().enumerate())?;
@@ -225,8 +230,13 @@ fn migrate(connection: &mut Connection, directory: &Path, version: u32) -> io::R
             .execute_batch(QUEUES_SCHEMA)
             .map_err(io::Error::other)?;
     }
+    if version < 4 {
+        transaction
+            .execute_batch(SOURCES_SCHEMA)
+            .map_err(io::Error::other)?;
+    }
     transaction
-        .execute_batch(SOURCES_SCHEMA)
+        .execute_batch(PRIORITY_SCHEMA)
         .map_err(io::Error::other)?;
     transaction
         .pragma_update(None, "user_version", VERSION)
@@ -340,13 +350,13 @@ fn save_jobs<'a>(
     jobs: impl Iterator<Item = (usize, &'a Job)>,
 ) -> io::Result<()> {
     let mut insert = transaction.prepare(
-        "INSERT INTO jobs (id, url, folder, name, status, received, total, path, error, sort_order, checksum_expected, checksum_actual, queue_id)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
+        "INSERT INTO jobs (id, url, folder, name, status, received, total, path, error, sort_order, checksum_expected, checksum_actual, queue_id, priority)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)
          ON CONFLICT (id) DO UPDATE SET
             url = excluded.url, folder = excluded.folder, name = excluded.name, status = excluded.status,
             received = excluded.received, total = excluded.total, path = excluded.path, error = excluded.error,
             sort_order = excluded.sort_order,
-            checksum_expected = excluded.checksum_expected, checksum_actual = excluded.checksum_actual, queue_id = excluded.queue_id",
+            checksum_expected = excluded.checksum_expected, checksum_actual = excluded.checksum_actual, queue_id = excluded.queue_id, priority = excluded.priority",
     ).map_err(io::Error::other)?;
 
     let mut clear_mirrors = transaction
@@ -385,6 +395,11 @@ fn save_jobs<'a>(
                 job.checksum_expected,
                 job.checksum_actual,
                 job.queue_id,
+                match job.priority {
+                    Priority::Low => -1,
+                    Priority::Normal => 0,
+                    Priority::High => 1,
+                },
             ])
             .map_err(io::Error::other)?;
         clear_mirrors.execute([&job.id]).map_err(io::Error::other)?;
@@ -459,9 +474,10 @@ fn read_state(connection: &Connection) -> io::Result<QueueState> {
             .map_err(io::Error::other)?
     };
     let columns = match version {
-        1 => "NULL, NULL, NULL",
-        2 => "checksum_expected, checksum_actual, NULL",
-        3 | VERSION => "checksum_expected, checksum_actual, queue_id",
+        1 => "NULL, NULL, NULL, 0",
+        2 => "checksum_expected, checksum_actual, NULL, 0",
+        3 | 4 => "checksum_expected, checksum_actual, queue_id, 0",
+        VERSION => "checksum_expected, checksum_actual, queue_id, priority",
         _ => {
             return Err(io::Error::other(format!(
                 "Unsupported download database version {version}."
@@ -528,6 +544,17 @@ fn decode_job(row: &Row<'_>) -> rusqlite::Result<Job> {
         queue_id: row
             .get::<_, Option<String>>(11)?
             .unwrap_or_else(main_queue_id),
+        priority: match row.get::<_, i32>(12)? {
+            -1 => Priority::Low,
+            0 => Priority::Normal,
+            1 => Priority::High,
+            value => {
+                return Err(rusqlite::Error::IntegralValueOutOfRange(
+                    12,
+                    i64::from(value),
+                ));
+            }
+        },
         name: row.get(3)?,
         status,
         received: u64::try_from(row.get::<_, i64>(5)?)
@@ -563,6 +590,7 @@ fn same_job(left: &Job, right: &Job) -> bool {
     left.url == right.url
         && left.mirrors == right.mirrors
         && left.queue_id == right.queue_id
+        && left.priority == right.priority
         && left.folder == right.folder
         && left.name == right.name
         && left.status == right.status

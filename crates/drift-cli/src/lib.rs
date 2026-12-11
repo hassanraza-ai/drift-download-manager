@@ -24,6 +24,7 @@ pub const HELP: &str = "Usage: drift [COMMAND]
   export FILE [--format auto|json|text] [--status STATUS]
   pause|resume|remove ID...
   pause-all | resume-all
+  priority low|normal|high ID...
   --help | --version
 ";
 
@@ -93,6 +94,27 @@ pub fn run(
                     mirrors: arguments.mirrors,
                     later: arguments.later,
                     checksum: arguments.checksum.map(|checksum| checksum.to_string()),
+                },
+            )
+        }
+        Some("priority") => {
+            let name = utf8(required(&mut args, "priority")?, "priority")?;
+            let priority = drift_core::Priority::VALUES
+                .into_iter()
+                .find(|priority| priority.label().eq_ignore_ascii_case(&name))
+                .ok_or_else(|| Failure::usage("Choose low, normal, or high priority."))?;
+            let ids = args
+                .map(|id| utf8(id, "job ID"))
+                .collect::<Result<Vec<_>, _>>()?;
+            if ids.is_empty() {
+                return Err(Failure::usage("Supply one or more job IDs."));
+            }
+            apply(
+                execute,
+                Command::Act {
+                    ids,
+                    action: Action::SetPriority(priority),
+                    all: false,
                 },
             )
         }

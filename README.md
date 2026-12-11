@@ -46,7 +46,7 @@ Drift downloads one video per link and uses an available format with audio and v
 
 Use **Batch download** to preview numbered and lettered links before adding them to the queue. The dialog supports patterns such as `file[001-100].zip`, `[a-z]/index.html`, `img/{1..12}.jpg`, and numeric `*` wildcards.
 
-Use **New queue** to give a group of downloads its own folder and concurrent download limit. Select a queue from the dropdown before adding links, or pass `--queue NAME` on the command line.
+Use **New queue** to give a group of downloads its own folder and concurrent download limit. Select a queue from the dropdown before adding links, or pass `--queue NAME` on the command line. Select **Priority** to give urgent downloads an earlier turn while older downloads continue to advance.
 
 When adding a single file, you can enter an expected SHA-256, SHA-1, MD5, or CRC32 checksum. Drift checks the completed data before publishing the file. On a mismatch, the queue entry shows both values and the data stays in the staging folder. For one direct download with a checksum, add mirror URLs in the dialog or repeat `--mirror URL` on the command line. Drift tries those URLs in order after the primary source fails.
 

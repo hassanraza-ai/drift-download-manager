@@ -41,6 +41,7 @@ struct Inner {
     progress_pending: bool,
     closing: bool,
     dispatch_enabled: bool,
+    priority_overtakes: u8,
 }
 
 impl Inner {
@@ -245,6 +246,7 @@ impl EngineHandle {
                 progress_pending: false,
                 closing: false,
                 dispatch_enabled,
+                priority_overtakes: 0,
             })),
             http,
         );
@@ -421,6 +423,7 @@ impl EngineHandle {
             mirrors: mirrors.to_vec(),
             folder: folder.clone(),
             queue_id: queue_id.to_owned(),
+            priority: Default::default(),
             status,
             received: 0,
             total: None,
@@ -569,6 +572,7 @@ impl EngineHandle {
                     cleanup.push(job.stage());
                     job.checksum_actual = None;
                 }
+                Action::SetPriority(priority) => job.priority = priority,
                 Action::Remove if !job.status.busy() => {
                     cleanup.push(job.stage());
                     return false;
@@ -618,7 +622,7 @@ impl EngineHandle {
             .saturating_sub(inner.workers.len());
         let connections = inner.state.settings.connections;
         while slots > 0 {
-            let Some(index) = inner.state.jobs.iter().position(|job| {
+            let mut eligible = inner.state.jobs.iter().enumerate().filter(|(_, job)| {
                 if job.status != Status::Queued {
                     return false;
                 }
@@ -636,9 +640,20 @@ impl EngineHandle {
                         .count()
                         < limit
                 })
-            }) else {
+            });
+            let Some((oldest, first)) = eligible.next() else {
                 break;
             };
+            let mut index = oldest;
+            if inner.priority_overtakes < 3 {
+                let mut priority = first.priority;
+                for (candidate, job) in eligible {
+                    if job.priority > priority {
+                        index = candidate;
+                        priority = job.priority;
+                    }
+                }
+            }
             let job = &mut inner.state.jobs[index];
             job.status = Status::Downloading;
             let job = job.clone();
@@ -649,6 +664,12 @@ impl EngineHandle {
                 inner.save_error = format!("Could not save the queue. {error}");
                 inner.publish();
                 break;
+            }
+            // Three priority overtakes are followed by a turn for the oldest eligible job.
+            if index == oldest {
+                inner.priority_overtakes = 0;
+            } else {
+                inner.priority_overtakes += 1;
             }
             let stop = CancellationToken::new();
             inner.workers.push(Worker {

@@ -2110,3 +2110,57 @@ fn dash_static_manifest_queues_inherited_timeline_segments() {
     verify(&job, b"initfirstsecondthird");
     server.join().unwrap();
 }
+
+#[test]
+fn hls_live_appends_each_new_sequence_once_and_finishes_at_endlist() {
+    use std::io::{BufRead, BufReader, Write};
+    use std::net::TcpListener;
+
+    let (_tmp, queue, folder) = setup();
+    let mut settings = queue.snapshot().1;
+    settings.proxy = drift_core::proxy::ProxySettings::Direct;
+    queue.configure(settings).unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    let server = thread::spawn(move || {
+        let first =
+            b"#EXTM3U\n#EXT-X-TARGETDURATION:1\n#EXT-X-MEDIA-SEQUENCE:19\n#EXTINF:1,\nfirst.ts\n";
+        let next = b"#EXTM3U\n#EXT-X-TARGETDURATION:1\n#EXT-X-MEDIA-SEQUENCE:19\n#EXTINF:1,\nfirst.ts\n#EXTINF:1,\nnext.ts\n#EXT-X-ENDLIST\n";
+        for (path, body) in [
+            ("/live.m3u8", first.as_slice()),
+            ("/first.ts", b"first"),
+            ("/live.m3u8", next.as_slice()),
+            ("/next.ts", b"second"),
+        ] {
+            let (stream, _) = listener.accept().unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(3)))
+                .unwrap();
+            let mut stream = BufReader::new(stream);
+            let mut request = String::new();
+            stream.read_line(&mut request).unwrap();
+            assert_eq!(request, format!("GET {path} HTTP/1.1\r\n"));
+            loop {
+                request.clear();
+                assert_ne!(stream.read_line(&mut request).unwrap(), 0);
+                if request == "\r\n" {
+                    break;
+                }
+            }
+            write!(
+                stream.get_mut(),
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                body.len()
+            )
+            .unwrap();
+            stream.get_mut().write_all(body).unwrap();
+        }
+    });
+    queue
+        .add(&format!("http://{address}/live.m3u8"), &folder)
+        .unwrap();
+    let job = wait(&queue, 0, Status::Completed);
+    assert_eq!(job.name, "live.ts");
+    verify(&job, b"firstsecond");
+    server.join().unwrap();
+}

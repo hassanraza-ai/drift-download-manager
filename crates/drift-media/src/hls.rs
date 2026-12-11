@@ -1,3 +1,5 @@
+mod live;
+
 use crate::segments::{self, Encryption, Manifest, Part, same_origin_link};
 use drift_core::{CancellationToken, Error, Result};
 use drift_http::{HttpClient, filename};
@@ -16,7 +18,7 @@ pub fn is_playlist(url: &Url) -> bool {
 }
 
 pub fn checkpointed_bytes(stage: &Path) -> std::io::Result<u64> {
-    segments::checkpointed_bytes(stage, "hls")
+    live::checkpointed_bytes(stage).or_else(|_| segments::checkpointed_bytes(stage, "hls"))
 }
 
 pub async fn download(
@@ -61,12 +63,24 @@ pub async fn download(
         (base, text) = segments::fetch_manifest(client, variant, stop).await?;
         reject_protection(&text)?;
     }
-    let (parts, extension) = media_parts(&base, &text)?;
+    let playlist = parse_playlist(&text)?;
     let original_name = filename(url, None);
     let stem = original_name
         .rsplit_once('.')
         .map_or(original_name.as_str(), |(name, _)| name);
+    if !playlist.has_end_list || live::has_capture(stage, &base) {
+        drop(playlist);
+        return live::capture(client, (base, text), stage, stop, stem, (report, advance)).await;
+    }
+    let MediaParts {
+        init,
+        mut parts,
+        extension,
+    } = media_parts(&base, &text, &playlist)?;
     let name = format!("{stem}.{extension}");
+    if let Some(init) = init {
+        parts.insert(0, init);
+    }
     Manifest {
         kind: "hls",
         url: &base,
@@ -147,14 +161,18 @@ fn validate_byte_range(range: &str) -> Result<()> {
     Ok(())
 }
 
-fn media_parts(base: &Url, text: &str) -> Result<(Vec<Part>, &'static str)> {
+fn parse_playlist(text: &str) -> Result<MediaPlaylist<'_>> {
     validate_playlist_bounds(text)?;
-    let playlist = MediaPlaylist::try_from(text).map_err(|_| invalid_playlist())?;
-    if !playlist.has_end_list {
-        return Err(Error::Message(
-            "Open a completed HLS playlist with an end marker.".into(),
-        ));
-    }
+    MediaPlaylist::try_from(text).map_err(|_| invalid_playlist())
+}
+
+struct MediaParts {
+    init: Option<Part>,
+    parts: Vec<Part>,
+    extension: &'static str,
+}
+
+fn media_parts(base: &Url, text: &str, playlist: &MediaPlaylist<'_>) -> Result<MediaParts> {
     if playlist.has_i_frames_only
         || playlist.segments.is_empty()
         || playlist.segments.num_elements() > MAX_SEGMENTS
@@ -220,7 +238,7 @@ fn media_parts(base: &Url, text: &str) -> Result<(Vec<Part>, &'static str)> {
     if ranges.next().is_some() {
         return Err(Error::RangeMismatch);
     }
-    let extension = if let Some(init) = init {
+    let extension = if init.is_some() {
         if text
             .lines()
             .map(str::trim)
@@ -230,7 +248,6 @@ fn media_parts(base: &Url, text: &str) -> Result<(Vec<Part>, &'static str)> {
                 "This HLS playlist uses encrypted fragmented MP4.".into(),
             ));
         }
-        segments.insert(0, init);
         "mp4"
     } else if segments
         .iter()
@@ -242,7 +259,11 @@ fn media_parts(base: &Url, text: &str) -> Result<(Vec<Part>, &'static str)> {
             "This HLS playlist uses an unsupported segment format.".into(),
         ));
     };
-    Ok((segments, extension))
+    Ok(MediaParts {
+        init,
+        parts: segments,
+        extension,
+    })
 }
 
 fn make_part(base: &Url, uri: &str, range: Option<ByteRange>) -> Result<Part> {

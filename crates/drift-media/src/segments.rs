@@ -36,6 +36,18 @@ struct Checkpoint {
     bytes: u64,
 }
 
+pub(crate) fn identity(url: &Url, text: &str) -> [u8; 32] {
+    let mut digest = Context::new(&SHA256);
+    digest.update(url.as_str().as_bytes());
+    digest.update(b"\0");
+    digest.update(text.as_bytes());
+    digest
+        .finish()
+        .as_ref()
+        .try_into()
+        .expect("SHA-256 digest length")
+}
+
 fn open_output(
     stage: &Path,
     url: &Url,
@@ -43,15 +55,7 @@ fn open_output(
     parts: usize,
     kind: &str,
 ) -> Result<(File, Checkpoint)> {
-    let mut digest = Context::new(&SHA256);
-    digest.update(url.as_str().as_bytes());
-    digest.update(b"\0");
-    digest.update(text.as_bytes());
-    let playlist = digest
-        .finish()
-        .as_ref()
-        .try_into()
-        .expect("SHA-256 digest length");
+    let playlist = identity(url, text);
     let output = stage.join(format!("{kind}-output"));
     let saved = read_json::<Checkpoint>(&stage.join(format!("{kind}-checkpoint.json"))).ok();
     if let Some(checkpoint) = saved
@@ -118,87 +122,10 @@ impl Manifest<'_> {
             total.checked_add(end - start + 1)
         });
         report(name, total, checkpoint.bytes);
-        let mut keys = HashMap::<Url, [u8; 16]>::new();
-        let mut output = Vec::new();
+        let mut writer = SegmentWriter::new(client, stop);
         for part in parts.into_iter().skip(checkpoint.parts) {
-            let mut decrypt = match part.encryption {
-                Some(Encryption { uri, iv }) => {
-                    let key = match keys.entry(uri) {
-                        std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
-                        std::collections::hash_map::Entry::Vacant(entry) => {
-                            let key = fetch_key(client, entry.key().clone(), stop).await?;
-                            entry.insert(key)
-                        }
-                    };
-                    let key =
-                        UnboundCipherKey::new(&AES_128, key).map_err(|_| invalid_encryption())?;
-                    let iv = DecryptionContext::Iv128(FixedLength::from(&iv));
-                    Some(
-                        StreamingDecryptingKey::cbc_pkcs7(key, iv)
-                            .map_err(|_| invalid_encryption())?,
-                    )
-                }
-                None => None,
-            };
-            let (_, mut response) = client
-                .request_same_origin(part.url, part.range, stop)
-                .await?;
-            let status = response.status().as_u16();
-            let headers = response.headers();
-            if !identity_encoding(headers) || !matches!(status, 200 | 206) {
-                return Err(Error::Message(format!(
-                    "The media segment returned an unsupported response (HTTP {status})."
-                )));
-            }
-            let mut remaining = if let Some((start, end)) = part.range {
-                if status != 206
-                    || !bounds(headers).is_some_and(|(first, last, total)| {
-                        first == start && last == end && end < total
-                    })
-                {
-                    return Err(Error::RangeMismatch);
-                }
-                Some(end - start + 1)
-            } else {
-                if status != 200 {
-                    return Err(Error::RangeMismatch);
-                }
-                length(headers)
-            };
-            let mut wrote = false;
-            while let Some(chunk) = response.chunk(stop).await? {
-                if let Some(bytes) = &mut remaining {
-                    *bytes = bytes
-                        .checked_sub(chunk.len() as u64)
-                        .ok_or(Error::RangeMismatch)?;
-                }
-                let bytes = if let Some(decrypt) = decrypt.as_mut() {
-                    output.resize(chunk.len() + AES_128.block_len(), 0);
-                    let written = decrypt
-                        .update(&chunk, &mut output)
-                        .map_err(|_| invalid_encryption())?
-                        .written()
-                        .len();
-                    &output[..written]
-                } else {
-                    &chunk
-                };
-                file.write_all(bytes)?;
-                advance(bytes.len() as u64);
-                wrote |= !bytes.is_empty();
-            }
-            if let Some(decrypt) = decrypt {
-                output.resize(AES_128.block_len(), 0);
-                let update = decrypt
-                    .finish(&mut output)
-                    .map_err(|_| invalid_encryption())?;
-                let bytes = update.written();
-                file.write_all(bytes)?;
-                advance(bytes.len() as u64);
-                wrote |= !bytes.is_empty();
-            }
-            if !wrote || remaining.is_some_and(|bytes| bytes != 0) {
-                return Err(Error::Transient("A media segment was incomplete.".into()));
+            if !writer.write(part, &mut file, u64::MAX, &advance).await? {
+                return Err(Error::RangeMismatch);
             }
             file.sync_data()?;
             checkpoint.parts += 1;
@@ -207,6 +134,127 @@ impl Manifest<'_> {
         }
         Ok(path)
     }
+}
+
+pub(crate) struct SegmentWriter<'a> {
+    client: &'a HttpClient,
+    stop: &'a CancellationToken,
+    keys: HashMap<Url, [u8; 16]>,
+    output: Vec<u8>,
+}
+
+impl<'a> SegmentWriter<'a> {
+    pub fn new(client: &'a HttpClient, stop: &'a CancellationToken) -> Self {
+        Self {
+            client,
+            stop,
+            keys: HashMap::new(),
+            output: Vec::new(),
+        }
+    }
+
+    pub async fn write(
+        &mut self,
+        part: Part,
+        file: &mut File,
+        budget: u64,
+        advance: &impl Fn(u64),
+    ) -> Result<bool> {
+        let mut decrypt = match part.encryption {
+            Some(Encryption { uri, iv }) => {
+                let key = match self.keys.entry(uri) {
+                    std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
+                    std::collections::hash_map::Entry::Vacant(entry) => {
+                        let key = fetch_key(self.client, entry.key().clone(), self.stop).await?;
+                        entry.insert(key)
+                    }
+                };
+                let key = UnboundCipherKey::new(&AES_128, key).map_err(|_| invalid_encryption())?;
+                let iv = DecryptionContext::Iv128(FixedLength::from(&iv));
+                Some(StreamingDecryptingKey::cbc_pkcs7(key, iv).map_err(|_| invalid_encryption())?)
+            }
+            None => None,
+        };
+        let (_, mut response) = self
+            .client
+            .request_same_origin(part.url, part.range, self.stop)
+            .await?;
+        let status = response.status().as_u16();
+        let headers = response.headers();
+        if !identity_encoding(headers) || !matches!(status, 200 | 206) {
+            return Err(Error::Message(format!(
+                "The media segment returned an unsupported response (HTTP {status})."
+            )));
+        }
+        let mut remaining = if let Some((start, end)) = part.range {
+            if status != 206
+                || !bounds(headers).is_some_and(|(first, last, total)| {
+                    first == start && last == end && end < total
+                })
+            {
+                return Err(Error::RangeMismatch);
+            }
+            Some(end - start + 1)
+        } else {
+            if status != 200 {
+                return Err(Error::RangeMismatch);
+            }
+            length(headers)
+        };
+        let mut wrote = 0_u64;
+        while let Some(chunk) = response.chunk(self.stop).await? {
+            if let Some(bytes) = &mut remaining {
+                *bytes = bytes
+                    .checked_sub(chunk.len() as u64)
+                    .ok_or(Error::RangeMismatch)?;
+            }
+            let bytes = if let Some(decrypt) = decrypt.as_mut() {
+                self.output.resize(chunk.len() + AES_128.block_len(), 0);
+                let written = decrypt
+                    .update(&chunk, &mut self.output)
+                    .map_err(|_| invalid_encryption())?
+                    .written()
+                    .len();
+                &self.output[..written]
+            } else {
+                &chunk
+            };
+            if !append(file, bytes, budget, &mut wrote, advance)? {
+                return Ok(false);
+            }
+        }
+        if let Some(decrypt) = decrypt {
+            self.output.resize(AES_128.block_len(), 0);
+            let update = decrypt
+                .finish(&mut self.output)
+                .map_err(|_| invalid_encryption())?;
+            let bytes = update.written();
+            if !append(file, bytes, budget, &mut wrote, advance)? {
+                return Ok(false);
+            }
+        }
+        if wrote == 0 || remaining.is_some_and(|bytes| bytes != 0) {
+            return Err(Error::Transient("A media segment was incomplete.".into()));
+        }
+        Ok(true)
+    }
+}
+
+fn append(
+    file: &mut File,
+    bytes: &[u8],
+    budget: u64,
+    wrote: &mut u64,
+    advance: &impl Fn(u64),
+) -> Result<bool> {
+    let length = bytes.len() as u64;
+    if budget.saturating_sub(*wrote) < length {
+        return Ok(false);
+    }
+    file.write_all(bytes)?;
+    *wrote += length;
+    advance(length);
+    Ok(true)
 }
 
 async fn fetch_key(client: &HttpClient, url: Url, stop: &CancellationToken) -> Result<[u8; 16]> {

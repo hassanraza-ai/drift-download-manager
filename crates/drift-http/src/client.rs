@@ -137,13 +137,11 @@ impl HttpClient {
         unreachable!()
     }
 
-    async fn send(
+    pub async fn reserve_connection(
         &self,
         url: &Url,
-        range: Option<(u64, u64)>,
-        validator: Option<&Validator>,
         stop: &CancellationToken,
-    ) -> Result<HttpResponse> {
+    ) -> Result<ConnectionPermits> {
         check(stop)?;
         let limit = {
             let mut hosts = self.hosts.lock().unwrap();
@@ -158,6 +156,24 @@ impl HttpClient {
         };
         let host = limit.acquire(stop).await?;
         let connection = self.connections.acquire(stop).await?;
+        Ok(ConnectionPermits {
+            _host: host,
+            _connection: connection,
+        })
+    }
+
+    pub async fn limit_chunk(&self, bytes: usize, stop: &CancellationToken) -> Result<usize> {
+        self.bandwidth.take(bytes, stop).await
+    }
+
+    async fn send(
+        &self,
+        url: &Url,
+        range: Option<(u64, u64)>,
+        validator: Option<&Validator>,
+        stop: &CancellationToken,
+    ) -> Result<HttpResponse> {
+        let permits = self.reserve_connection(url, stop).await?;
         let mut request = self
             .client
             .read()
@@ -183,18 +199,21 @@ impl HttpClient {
             response,
             buffered: bytes::Bytes::new(),
             bandwidth: self.bandwidth.clone(),
-            _host: host,
-            _connection: connection,
+            _permits: permits,
         })
     }
+}
+
+pub struct ConnectionPermits {
+    _host: Permit,
+    _connection: Permit,
 }
 
 pub struct HttpResponse {
     response: reqwest::Response,
     buffered: bytes::Bytes,
     bandwidth: Arc<Bandwidth>,
-    _host: Permit,
-    _connection: Permit,
+    _permits: ConnectionPermits,
 }
 
 impl HttpResponse {

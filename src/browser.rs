@@ -230,7 +230,9 @@ fn handle_request(
                     "A selected link is invalid.".into(),
                 ))
             } else {
-                queue.enqueue(&urls.join("\n"), AddOptions::default())
+                urls.iter()
+                    .try_for_each(|url| validate_url(url).map(|_| ()))
+                    .and_then(|()| queue.enqueue(&urls.join("\n"), AddOptions::default()))
             };
             match result {
                 Ok(_) => Reply {

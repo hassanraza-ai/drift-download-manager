@@ -296,23 +296,72 @@ pub struct SourceInfo {
 }
 
 pub fn validate_url(value: &str) -> Result<Url> {
+    parsed_url(value)
+        .filter(|url| matches!(url.scheme(), "http" | "https"))
+        .ok_or_else(|| {
+            Error::Message(
+                "Enter a direct HTTP or HTTPS URL with spaces and Unicode percent-encoded.".into(),
+            )
+        })
+}
+
+pub fn validate_download_url(value: &str) -> Result<Url> {
+    let url = parsed_url(value)
+        .ok_or_else(|| Error::Message("Enter a direct HTTP, HTTPS, or anonymous FTP URL with spaces and Unicode percent-encoded.".into()))?;
+    if url.scheme() == "ftp" {
+        ftp_path(&url)?;
+    }
+    Ok(url)
+}
+
+pub fn ftp_path(url: &Url) -> Result<std::borrow::Cow<'_, str>> {
+    if url.scheme() == "ftp"
+        && url.query().is_none()
+        && let Some(path) = url.path().strip_prefix('/')
+        && let Ok(path) = percent_encoding::percent_decode_str(path).decode_utf8()
+        && !path.is_empty()
+        && !path.ends_with('/')
+        && !path.chars().any(char::is_control)
+    {
+        return Ok(path);
+    }
+    Err(Error::Message(
+        "Enter an anonymous FTP URL to a file.".into(),
+    ))
+}
+
+#[cfg(test)]
+#[test]
+fn ftp_urls_require_a_file_and_reject_control_characters_and_credentials() {
+    let url = validate_download_url("ftp://example.test/pub/file%20name.zip").unwrap();
+    assert_eq!(ftp_path(&url).unwrap(), "pub/file name.zip");
+    assert!(validate_url(url.as_str()).is_err());
+    for bad in [
+        "ftp://someone:secret@example.test/pub/file.zip",
+        "ftp://example.test/pub/",
+        "ftp://example.test/pub/file%0d%0aNOOP.zip",
+        "ftp://example.test/pub/file.zip?token=secret",
+    ] {
+        assert!(validate_download_url(bad).is_err(), "{bad}");
+    }
+}
+
+fn parsed_url(value: &str) -> Option<Url> {
     let value = value.trim();
     if value.is_ascii()
         && !value
             .bytes()
             .any(|byte| byte.is_ascii_whitespace() || byte.is_ascii_control())
         && let Ok(url) = Url::parse(value)
-        && matches!(url.scheme(), "http" | "https")
+        && matches!(url.scheme(), "http" | "https" | "ftp")
         && url.has_host()
         && url.username().is_empty()
         && url.password().is_none()
         && url.port() != Some(0)
     {
-        return Ok(url);
+        return Some(url);
     }
-    Err(Error::Message(
-        "Enter a direct HTTP or HTTPS URL with spaces and Unicode percent-encoded.".into(),
-    ))
+    None
 }
 
 fn truncate(value: &str, limit: usize) -> &str {

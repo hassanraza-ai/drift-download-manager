@@ -107,6 +107,85 @@ fn redirect_parallel_download_and_collision() {
 }
 
 #[test]
+fn anonymous_ftp_downloads_use_binary_mode_and_confirm_completion() {
+    use std::io::{BufRead, BufReader, Write};
+    use std::net::TcpListener;
+
+    let (_tmp, queue, folder) = setup();
+    let (_, mut settings, _) = queue.snapshot();
+    settings.proxy = drift_core::proxy::ProxySettings::Direct;
+    queue.configure(settings).unwrap();
+    let payload = b"binary\x00data\r\nfor download";
+    for (index, (passive_fallback, completion)) in [(false, 226), (true, 226), (false, 550)]
+        .into_iter()
+        .enumerate()
+    {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = format!(
+            "ftp://{}/archive%20copy.bin",
+            listener.local_addr().unwrap()
+        );
+        let server = thread::spawn(move || {
+            let (mut control, _) = listener.accept().unwrap();
+            control
+                .set_read_timeout(Some(Duration::from_secs(5)))
+                .unwrap();
+            control.write_all(b"220 ready\r\n").unwrap();
+            let mut input = BufReader::new(control.try_clone().unwrap());
+            let mut data = None;
+            let mut command = String::new();
+            while input.read_line(&mut command).unwrap() != 0 {
+                let response = match command.trim_end() {
+                    "USER anonymous" => "331 password needed".into(),
+                    "PASS anonymous@" => "230 logged in".into(),
+                    "TYPE I" => "200 binary mode".into(),
+                    "SIZE archive copy.bin" => format!("213 {}", payload.len()),
+                    "EPSV" if passive_fallback => "500 use PASV".into(),
+                    "EPSV" | "PASV" => {
+                        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+                        let port = listener.local_addr().unwrap().port();
+                        data = Some(listener);
+                        if command.starts_with("EPSV") {
+                            format!("229 Entering Extended Passive Mode (|||{port}|)")
+                        } else {
+                            format!(
+                                "227 Entering Passive Mode (192,0,2,1,{},{})",
+                                port / 256,
+                                port % 256
+                            )
+                        }
+                    }
+                    "RETR archive copy.bin" => {
+                        control
+                            .write_all(b"150 opening data connection\r\n")
+                            .unwrap();
+                        let (mut stream, _) = data.take().unwrap().accept().unwrap();
+                        stream.write_all(payload).unwrap();
+                        drop(stream);
+                        format!("{completion} transfer result")
+                    }
+                    _ => panic!("Unexpected FTP command {command:?}"),
+                };
+                write!(control, "{response}\r\n").unwrap();
+                command.clear();
+            }
+        });
+        queue.add(&address, &folder).unwrap();
+        if completion == 226 {
+            verify(&wait(&queue, index, Status::Completed), payload);
+        } else {
+            let job = wait(&queue, index, Status::Failed);
+            assert!(
+                job.error
+                    .contains("FTP transfer completion returned status 550")
+            );
+            assert!(job.path.is_empty());
+        }
+        server.join().unwrap();
+    }
+}
+
+#[test]
 fn an_existing_file_can_be_skipped_and_then_replaced() {
     use drift_core::CollisionPolicy;
 

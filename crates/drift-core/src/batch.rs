@@ -1,6 +1,6 @@
 //! Expansion for the batch download preview.
 
-use crate::{Error, Result, validate_url, youtube};
+use crate::{Error, Result, validate_download_url, youtube};
 
 pub const MAX_BATCH_URLS: usize = 10_000;
 
@@ -80,7 +80,7 @@ pub fn expand(pattern: &str, wildcard: Wildcard) -> Result<Vec<String>> {
             values.append(index, &mut url);
         }
         url.push_str(&pattern[literal_start..]);
-        urls.push(youtube::normalize(validate_url(&url)?)?.into());
+        urls.push(youtube::normalize(validate_download_url(&url)?)?.into());
     }
     Ok(urls)
 }

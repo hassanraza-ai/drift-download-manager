@@ -1,5 +1,9 @@
-use chrono::{DateTime, Datelike, Days, NaiveTime, TimeZone, Weekday};
-use chrono_tz::Tz;
+use jiff::{
+    Timestamp, ToSpan,
+    civil::Time,
+    fmt::strtime::BrokenDownTime,
+    tz::{self, AmbiguousOffset},
+};
 use serde::{Deserialize, Serialize};
 use std::time::SystemTime;
 
@@ -89,12 +93,10 @@ impl CalendarSchedule {
     }
 
     fn occurrence(&self, now: u64, past: bool) -> Result<u64, String> {
-        let time = NaiveTime::parse_from_str(self.time.trim(), "%H:%M")
+        let time = Time::strptime("%H:%M", self.time.trim())
             .map_err(|_| "Enter a local time in 24-hour HH:MM format.")?;
-        let timezone = self
-            .timezone
-            .trim()
-            .parse::<Tz>()
+        let timezone = tz::db()
+            .get(self.timezone.trim())
             .map_err(|_| "Enter an IANA time zone such as Europe/London or UTC.")?;
         if self.weekdays.len() > 128 {
             return Err("Enter a list of weekdays up to 128 bytes.".into());
@@ -103,30 +105,33 @@ impl CalendarSchedule {
             .weekdays
             .split(|character: char| character == ',' || character.is_ascii_whitespace())
             .filter(|part| !part.is_empty())
-            .map(|part| part.parse::<Weekday>())
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(
-                |_| "Enter weekdays such as Mon, Wed, Fri, or leave them blank for every day.",
-            )?;
-        let date = DateTime::from_timestamp(i64::try_from(now).unwrap_or(i64::MAX), 0)
-            .map(|date| date.with_timezone(&timezone).date_naive())
-            .ok_or("The schedule time is out of range.")?;
+            .map(|part| {
+                BrokenDownTime::parse("%a", part)
+                    .or_else(|_| BrokenDownTime::parse("%A", part))
+                    .ok()?
+                    .weekday()
+            })
+            .collect::<Option<Vec<_>>>()
+            .ok_or("Enter weekdays such as Mon, Wed, Fri, or leave them blank for every day.")?;
+        let date = i64::try_from(now)
+            .ok()
+            .and_then(|seconds| Timestamp::from_second(seconds).ok())
+            .ok_or("The schedule time is out of range.")?
+            .to_zoned_datetime(timezone.clone())
+            .date();
         for offset in 0..=14 {
-            let offset = Days::new(offset);
-            let day = if past {
-                date.checked_sub_days(offset)
-            } else {
-                date.checked_add_days(offset)
-            };
-            let Some(day) = day else {
+            let days = if past { -offset } else { offset };
+            let Ok(day) = date.checked_add(days.days()) else {
                 break;
             };
             if !weekdays.is_empty() && !weekdays.contains(&day.weekday()) {
                 continue;
             }
             // A gap has no occurrence. A repeated clock time runs at its first occurrence.
-            if let Some(occurred) = timezone.from_local_datetime(&day.and_time(time)).earliest()
-                && let Ok(timestamp) = u64::try_from(occurred.timestamp())
+            let occurrence = timezone.to_ambiguous_timestamp(day.to_datetime(time));
+            if !matches!(occurrence.offset(), AmbiguousOffset::Gap { .. })
+                && let Ok(occurred) = occurrence.earlier()
+                && let Ok(timestamp) = u64::try_from(occurred.as_second())
                 && (timestamp <= now) == past
             {
                 return Ok(timestamp);
@@ -169,13 +174,13 @@ impl Schedule {
             return "Finished".into();
         };
         if let Some(calendar) = &self.calendar
-            && let Ok(zone) = calendar.timezone.trim().parse::<Tz>()
+            && let Ok(zone) = tz::db().get(calendar.timezone.trim())
             && let Ok(seconds) = i64::try_from(next)
-            && let Some(date) = DateTime::from_timestamp(seconds, 0)
+            && let Ok(date) = Timestamp::from_second(seconds)
         {
             return date
-                .with_timezone(&zone)
-                .format("%Y-%m-%d %H:%M %Z")
+                .to_zoned_datetime(zone)
+                .strftime("%Y-%m-%d %H:%M %Z")
                 .to_string();
         }
         format!("In {} min", next.saturating_sub(now).div_ceil(60))
@@ -204,7 +209,7 @@ mod tests {
     use super::*;
 
     fn timestamp(value: &str) -> u64 {
-        DateTime::parse_from_rfc3339(value).unwrap().timestamp() as u64
+        value.parse::<Timestamp>().unwrap().as_second() as u64
     }
 
     #[test]

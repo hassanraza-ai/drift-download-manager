@@ -1,4 +1,4 @@
-use drift_core::validate_url;
+use drift_core::validate_download_url;
 use std::{
     sync::{
         Arc, Mutex,
@@ -72,7 +72,7 @@ pub fn links_in(text: &str) -> Option<String> {
         .map(str::trim)
         .filter(|line| !line.is_empty())
         .map(|line| {
-            validate_url(line)
+            validate_download_url(line)
                 .and_then(drift_core::youtube::normalize)
                 .map(|url| url.to_string())
         })

@@ -1,4 +1,5 @@
 mod checksum;
+mod ftp;
 mod schedules;
 mod segments;
 mod transfer;
@@ -6,7 +7,7 @@ mod transfer;
 use drift_core::{
     Action, CancellationToken, CategoryRule, DownloadQueue, EngineSnapshot, Error, Job,
     MAIN_QUEUE_ID, MAX_CONNECTIONS_PER_FILE, Settings, SourceInfo, Status, clipboard_default,
-    validate_url,
+    validate_download_url, validate_url,
 };
 use drift_core::{checksum::Checksum, youtube};
 use drift_http::{HttpClient, filename};
@@ -393,7 +394,7 @@ impl EngineHandle {
         let urls: Vec<_> = text
             .lines()
             .filter(|line| !line.trim().is_empty())
-            .map(|link| validate_url(link).and_then(youtube::normalize))
+            .map(|link| validate_download_url(link).and_then(youtube::normalize))
             .collect::<Result<_, _>>()?;
         if urls.is_empty() {
             return Err(Error::Message("Enter at least one URL.".into()));
@@ -849,9 +850,13 @@ impl EngineHandle {
             inner.progress_pending = true;
         };
         let stage = job.stage();
-        let result = match validate_url(&job.url) {
+        let result = match validate_download_url(&job.url) {
             Ok(url) => {
-                if let Some(url) = youtube::youtube_url(&url) {
+                if url.scheme() == "ftp" {
+                    let proxy = self.0.lock().unwrap().state.settings.proxy.clone();
+                    ftp::download(&self.1.client, &url, &stage, &proxy, &stop, report, advance)
+                        .await
+                } else if let Some(url) = youtube::youtube_url(&url) {
                     tokio::task::block_in_place(|| {
                         video::download(&url, &stage, &stop, report, advance)
                     })
@@ -1036,7 +1041,11 @@ fn validate_mirrors(
     if mirrors.is_empty() {
         return Ok(Vec::new());
     }
-    if urls.len() != 1 || checksum.is_none() || youtube::youtube_host(&urls[0]) {
+    if urls.len() != 1
+        || checksum.is_none()
+        || urls[0].scheme() == "ftp"
+        || youtube::youtube_host(&urls[0])
+    {
         return Err(Error::Message(
             "Mirrors require one direct download URL and its expected checksum.".into(),
         ));

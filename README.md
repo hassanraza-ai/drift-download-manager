@@ -1,6 +1,6 @@
 # Drift Download Manager
 
-Drift is a Rust desktop app for downloading files from direct HTTP and HTTPS links and individual YouTube video addresses. Paste several links, choose where to save them, and manage their progress from one window.
+Drift is a Rust desktop app for downloading files from direct HTTP, HTTPS, and anonymous FTP links and individual YouTube video addresses. Paste several links, choose where to save them, and manage their progress from one window.
 
 - Run up to five downloads at once. Choose up to 32 connections per file when the server supports validated byte ranges. The defaults allow 16 simultaneous HTTP requests in total and eight per host. Both limits are adjustable in Settings. Choose the system proxy, a direct connection, or a manual HTTP, HTTPS, or SOCKS proxy with a bypass list.
 - Pause, resume, cancel, and retry transfers. Drift saves the queue and compatible partial downloads locally.
@@ -67,6 +67,8 @@ Drift shows a **Review links** prompt when it detects copied links while running
 
 The destination filesystem needs hard-link support so Drift can publish finished files atomically. Segmented downloads write directly into a sparse staging file and periodically checkpoint completed blocks. Servers with limited range support may require starting over when you resume. Signed URLs can be used as direct links, and those URLs are saved in the local queue file.
 
+Anonymous FTP links use a direct passive connection and transfer files in binary mode. Use **Direct** in proxy settings when a manual proxy or an FTP proxy is configured. A paused FTP download starts over when you resume it.
+
 In **Settings**, choose what Drift does when a download finishes with a filename that already exists. **Keep both** adds a numbered suffix. **Replace existing file** publishes the new file in its place. **Skip download** records the job as skipped and keeps the original file.
 
 ## Command line
@@ -75,7 +77,7 @@ Use `drift list [--status STATUS] [--json]` to read saved queue entries and `dri
 
 On Linux, macOS, and Windows, the open desktop app accepts `drift add URL`, `drift pause ID`, `drift resume ID`, and `drift remove ID` from the same local user. Use `--later` to save links in a paused state while the app is closed. Add `--dry-run` to `drift batch 'https://example.test/file[01-04].zip'` to print the expanded URLs.
 
-Use `drift import FILE --dry-run` to validate a URL list. Remove `--dry-run` to enqueue the links, or add `--later` to save them paused. `drift export FILE --status completed` writes the matching links to a new file. Drift recognizes `.json`, `.csv`, `.html`, and `.htm` extensions and uses plain text by default. CSV files need a `url` column. HTML import reads absolute HTTP and HTTPS links from anchor elements.
+Use `drift import FILE --dry-run` to validate a URL list. Remove `--dry-run` to enqueue the links, or add `--later` to save them paused. `drift export FILE --status completed` writes the matching links to a new file. Drift recognizes `.json`, `.csv`, `.html`, and `.htm` extensions and uses plain text by default. CSV files need a `url` column. HTML import reads absolute HTTP, HTTPS, and anonymous FTP links from anchor elements.
 
 ## Build from source
 

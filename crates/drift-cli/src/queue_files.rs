@@ -1,7 +1,7 @@
 //! Portable queue links. Signed query strings remain private on export.
 
 use crate::{Failure, parse_status, required, utf8};
-use drift_core::{Job, Status, validate_url, youtube};
+use drift_core::{Job, Status, validate_download_url, youtube};
 use drift_ipc::commands::{Command, Reply};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -148,7 +148,7 @@ fn load(path: &Path, format: Format) -> Result<Vec<String>, Failure> {
             document
                 .select(&anchor)
                 .filter_map(|element| element.attr("href"))
-                .filter(|url| validate_url(url).is_ok())
+                .filter(|url| validate_download_url(url).is_ok())
                 .map(str::to_owned)
                 .collect()
         }
@@ -167,7 +167,7 @@ fn load(path: &Path, format: Format) -> Result<Vec<String>, Failure> {
     raw.into_iter()
         .enumerate()
         .map(|(index, link)| {
-            validate_url(&link)
+            validate_download_url(&link)
                 .and_then(youtube::normalize)
                 .map(Into::into)
                 .map_err(|error| Failure::usage(format!("URL {}. {error}", index + 1)))

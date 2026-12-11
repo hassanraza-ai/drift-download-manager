@@ -16,7 +16,8 @@ drift-http.workspace = true
 drift-media.workspace = true
 drift-store.workspace = true
 futures-util.workspace = true
-tokio = { workspace = true, features = ["net", "rt-multi-thread", "time"] }
+suppaftp = { version = "13.1", default-features = false, features = ["tokio"] }
+tokio = { workspace = true, features = ["io-util", "net", "rt-multi-thread", "time"] }
 url.workspace = true
 uuid.workspace = true
 

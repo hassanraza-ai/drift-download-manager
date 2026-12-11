@@ -2,12 +2,17 @@ use crate::Error;
 use url::Url;
 
 pub fn youtube_host(url: &Url) -> bool {
-    matches!(
-        url.host_str(),
-        Some(
-            "youtube.com" | "www.youtube.com" | "m.youtube.com" | "youtu.be" | "music.youtube.com"
+    matches!(url.scheme(), "http" | "https")
+        && matches!(
+            url.host_str(),
+            Some(
+                "youtube.com"
+                    | "www.youtube.com"
+                    | "m.youtube.com"
+                    | "youtu.be"
+                    | "music.youtube.com"
+            )
         )
-    )
 }
 
 pub fn youtube_url(url: &Url) -> Option<Url> {

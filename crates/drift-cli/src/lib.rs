@@ -5,7 +5,7 @@ use drift_core::{
     Action, Job, Status,
     batch::{self, Wildcard},
     checksum::Checksum,
-    validate_url,
+    validate_download_url,
 };
 use drift_ipc::commands::{Command, Reply};
 use std::{
@@ -243,7 +243,7 @@ fn download_args(
                     "Pass each download URL as a separate argument.",
                 ));
             }
-            validate_url(link).map_err(|error| Failure::usage(error.to_string()))?;
+            validate_download_url(link).map_err(|error| Failure::usage(error.to_string()))?;
         }
     }
     Ok(parsed)
@@ -355,7 +355,7 @@ fn display(
 
 fn redact(mut job: Job) -> Job {
     let strip = |address: &str| {
-        validate_url(address).map_or_else(
+        validate_download_url(address).map_or_else(
             |_| String::new(),
             |mut url| {
                 if let Some(canonical) = drift_core::youtube::youtube_url(&url) {

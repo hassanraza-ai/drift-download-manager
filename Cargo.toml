@@ -47,7 +47,7 @@ name = "drift"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-description = "Desktop download manager for direct HTTP and HTTPS links"
+description = "Desktop download manager for HTTP, HTTPS, and anonymous FTP"
 license.workspace = true
 repository.workspace = true
 

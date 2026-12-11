@@ -1,7 +1,7 @@
 "use strict";
 
 if (typeof importScripts === "function") {
-  importScripts("common.js");
+  importScripts("common.js", "capture-rules.js");
 }
 
 function downloadUrl(item) {
@@ -27,10 +27,12 @@ async function capture(item) {
   if (!url || item.paused) {
     return;
   }
-  const { enabled = true } = await driftBrowser.storage.local.get("enabled");
+  const { enabled = true, captureFilters = {} } = await driftBrowser.storage.local.get(["enabled", "captureFilters"]);
   if (!enabled) {
     return;
   }
+  const filters = parseCaptureRules(captureFilters);
+  if (!matchesCaptureRules(filters, url, item)) return;
 
   const size = Number.isSafeInteger(item.totalBytes) && item.totalBytes > 0 ? item.totalBytes : null;
   const check = await sendToDrift({ action: "check", url, size });
@@ -38,7 +40,7 @@ async function capture(item) {
     return;
   }
   const [current] = await driftBrowser.downloads.search({ id: item.id });
-  if (downloadUrl(current) !== url || current.paused) {
+  if (downloadUrl(current) !== url || current.paused || !matchesCaptureRules(filters, url, current)) {
     return;
   }
   const reservation = await sendToDrift({ action: "reserve", url });
@@ -48,7 +50,7 @@ async function capture(item) {
   let start = false;
   try {
     const [latest] = await driftBrowser.downloads.search({ id: item.id });
-    if (downloadUrl(latest) === url && !latest.paused) {
+    if (downloadUrl(latest) === url && !latest.paused && matchesCaptureRules(filters, url, latest)) {
       await driftBrowser.downloads.cancel(item.id);
       start = true;
     }

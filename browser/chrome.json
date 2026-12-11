@@ -15,6 +15,10 @@
     "default_popup": "popup.html"
   },
   "incognito": "not_allowed",
+  "options_ui": {
+    "page": "options.html",
+    "open_in_tab": true
+  },
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAnoJv/w3Q9RmJOveeqgDZb4yi3rkN9D8BZsKVgZNKlG2nTbeXJbWHHLMzbtzoYK8Gr3jA7es3SpgU/hjC1CrYkp2aVOUh8r+HepE0dl97rPaytFC4VeJnScTenS4Xu2xq1EmTFFUgN5USqnrF1gBB6Km1HiqosAT8bULRMqPjbsI2eIA7E6WD4eqMNc7SFzfiEJPtmPNmp+VivgHq8GLpEMYPFHC9ps06/rqowDWRXx2myVe8YUadJtK8AACx0SbzzXzICrmcCm9YY9PkewAYd59wy05SGkvEGvVSMdsfjwkdwdEDX4PjgULz5XmB2ZjCWYJuq0s+E6bCqH67uoL3IQIDAQAB",
   "minimum_chrome_version": "109",
   "background": {

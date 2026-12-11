@@ -23,7 +23,10 @@ function browserFixture(browser, options = {}) {
   let receiver;
   let searches = 0;
   const api = {
-    storage: { local: { get: async () => ({ enabled: options.enabled }) } },
+    storage: { local: { get: async () => ({
+      enabled: options.enabled,
+      captureFilters: options.filters,
+    }) } },
     runtime: {
       onMessage: { addListener(callback) { receiver = callback; } },
       async sendNativeMessage(name, message) {
@@ -66,9 +69,10 @@ function browserFixture(browser, options = {}) {
   const context = vm.createContext({ [browser]: api, URL });
   const load = (file) => vm.runInContext(fs.readFileSync(path.join(sources, file), "utf8"), context);
   if (browser === "chrome") {
-    context.importScripts = load;
+    context.importScripts = (...files) => files.forEach(load);
   } else {
     load("common.js");
+    load("capture-rules.js");
   }
   load("background.js");
   const run = async () => {
@@ -131,6 +135,36 @@ for (const browser of ["chrome", "browser"]) {
     ]) {
       assert.deepEqual(await browserFixture(browser, options)(), []);
     }
+  });
+
+  test(`${browser} filters automatic capture by site, file extension, and size`, async () => {
+    const filters = { includeHosts: "EXAMPLE.test", extensions: ".zip, tar.gz", minimumKiB: "1" };
+    assert.deepEqual(await browserFixture(browser, { filters })(), ["check", "reserve", "cancel", "start"]);
+    for (const options of [
+      { filters: { ...filters, excludeHosts: "example.test" } },
+      { filters: { ...filters, includeHosts: "*.example.test" } },
+      { filters: { ...filters, includeHosts: "*.unrelated.test" } },
+      { filters: { ...filters, extensions: "pdf" } },
+      { filters, item: { totalBytes: -1 } },
+      { filters, item: { totalBytes: 1023 } },
+      { filters: { ...filters, includeHosts: "example.test\\other" } },
+      { filters: { ...filters, excludeHosts: "example.test" }, item: { finalUrl: "https://other.test/file.zip" } },
+    ]) {
+      assert.deepEqual(await browserFixture(browser, options)(), []);
+    }
+    assert.deepEqual(
+      await browserFixture(browser, { filters, updated: { totalBytes: 1023 } })(),
+      ["check"],
+    );
+    assert.deepEqual(
+      await browserFixture(browser, { filters, afterReservation: { totalBytes: 1023 } })(),
+      ["check", "reserve", "discard"],
+    );
+    const subdomain = { item: { url: "https://files.example.test/FILE.ZIP" } };
+    assert.deepEqual(
+      await browserFixture(browser, { ...subdomain, filters: { ...filters, includeHosts: "*.example.test" } })(),
+      ["check", "reserve", "cancel", "start"],
+    );
   });
 }
 

@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Drift capture settings</title>
+    <link rel="stylesheet" href="popup.css">
+    <script src="common.js" defer></script>
+    <script src="capture-rules.js" defer></script>
+    <script src="options.js" defer></script>
+  </head>
+  <body>
+    <main class="capture-settings">
+      <h1>Capture settings</h1>
+      <p>Separate entries with commas or spaces. Use <code>*.example.com</code> to match subdomains. Blocked sites take precedence.</p>
+      <form>
+        <fieldset disabled>
+          <label>Allowed sites <textarea name="includeHosts" rows="2" maxlength="4096" placeholder="Any site"></textarea></label>
+          <label>Blocked sites <textarea name="excludeHosts" rows="2" maxlength="4096"></textarea></label>
+          <label>File extensions <input name="extensions" type="text" maxlength="4096" placeholder="Any file extension"></label>
+          <label>Minimum size (KiB) <input name="minimumKiB" type="number" min="0" step="1" value="0" required></label>
+          <button type="submit">Save settings</button>
+        </fieldset>
+      </form>
+      <p id="options-status" role="status"></p>
+    </main>
+  </body>
+</html>

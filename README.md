@@ -33,6 +33,8 @@ python3 browser/package.py macos-hosts "$HOME/Library/Application Support" --app
 
 Capture starts enabled. Use the extension popup to turn it off. Eligible downloads open Drift if needed and go to its configured download folder. Drift checks direct HTTP and HTTPS links with an anonymous request before taking over. The browser handles private, flagged, session-dependent, unsupported, and already finished downloads. The browser continues until Drift has saved a queue entry. If the browser finishes first or blocks cancellation, the extension discards the reserved entry. If Drift closes before it can start an accepted transfer, resume the saved entry when you reopen it.
 
+Open **Settings** in the extension popup to allow or block specific hosts, filter file extensions, or set a minimum size. Use `*.example.com` to match subdomains. Blocked hosts take precedence. With a minimum size configured, downloads whose size is unknown stay in the browser. The filters apply to automatic capture.
+
 Firefox packaged as a Snap or Flatpak needs a working native-messaging portal or proxy. If Firefox prompts for permission to connect to Drift, allow it to use the integration. [Firefox native messaging on confined installations](https://firefox-source-docs.mozilla.org/toolkit/components/extensions/webextensions/native-messaging-portal-design.html)
 
 Open the extension popup and select **Review page links** to see links on the current page. Filter by text or file extensions, select the links you want, then choose **Add to Drift**. Drift accepts up to 100 selected links per batch and uses the configured categories and queues.

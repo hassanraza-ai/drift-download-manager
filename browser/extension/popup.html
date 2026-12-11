@@ -14,7 +14,10 @@
     <h1>Drift</h1>
     <label><input type="checkbox" id="enabled" disabled> Capture downloads</label>
     <p id="status" role="status">Checking the connection…</p>
-    <button type="button" id="review-links">Review page links</button>
+    <div class="link-actions popup-actions">
+      <button type="button" id="review-links">Review page links</button>
+      <button type="button" id="open-settings">Settings</button>
+    </div>
     <section id="page-links" aria-label="Page links" hidden>
       <div class="filters">
         <label>Search links <input type="search" id="link-search"></label>

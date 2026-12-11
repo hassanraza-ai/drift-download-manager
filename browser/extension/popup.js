@@ -3,6 +3,12 @@
 const toggle = document.querySelector("#enabled");
 const status = document.querySelector("#status");
 
+document.querySelector("#open-settings").addEventListener("click", () => {
+  driftBrowser.runtime.openOptionsPage().catch(() => {
+    status.textContent = "Could not open capture settings.";
+  });
+});
+
 async function initialize() {
   const { enabled = true } = await driftBrowser.storage.local.get("enabled");
   toggle.checked = enabled;

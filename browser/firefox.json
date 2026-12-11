@@ -15,9 +15,14 @@
     "default_popup": "popup.html"
   },
   "incognito": "not_allowed",
+  "options_ui": {
+    "page": "options.html",
+    "open_in_tab": true
+  },
   "background": {
     "scripts": [
       "common.js",
+      "capture-rules.js",
       "background.js"
     ]
   },

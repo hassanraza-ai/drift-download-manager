@@ -38,7 +38,7 @@ button {
 button:disabled {
   opacity: 0.55;
 }
-#review-links {
+.popup-actions {
   margin-top: 12px;
 }
 #page-links {
@@ -71,4 +71,28 @@ button:disabled {
 }
 #link-message:empty {
   display: none;
+}
+.capture-settings {
+  max-width: 560px;
+  margin: 28px auto;
+}
+.capture-settings fieldset {
+  display: grid;
+  gap: 14px;
+  border: 0;
+  margin: 20px 0 0;
+  padding: 0;
+}
+.capture-settings label {
+  display: grid;
+}
+.capture-settings input, .capture-settings textarea {
+  padding: 6px;
+  font: inherit;
+}
+.capture-settings textarea {
+  resize: vertical;
+}
+.capture-settings button {
+  justify-self: start;
 }

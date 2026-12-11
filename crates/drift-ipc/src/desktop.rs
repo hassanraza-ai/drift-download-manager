@@ -36,10 +36,12 @@ pub enum SiteOperation {
     Start(Project),
     Resume,
     Status,
+    Export(PathBuf),
 }
 
 pub enum SiteEvent {
     Progress(Report),
+    Exported(PathBuf),
     Finished(Result<Report, String>),
 }
 

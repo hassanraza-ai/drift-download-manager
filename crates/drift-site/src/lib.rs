@@ -1,7 +1,9 @@
+mod archive;
 mod css;
 mod frontier;
 mod links;
 
+pub use archive::export_zip;
 pub use drift_core::site::{Project, Report};
 
 use drift_core::{CancellationToken, Error, Result, check, site::normalize_url};
@@ -74,6 +76,40 @@ pub fn run_project(
             "The site project's files directory is unavailable.".into(),
         ));
     }
+    let _lock = project_lock(&directory)?;
+    let filters = Filters::new(&project)?;
+    let mut database = frontier::open(&directory)?;
+    let transaction = database.transaction().map_err(frontier::database)?;
+    frontier::insert(&transaction, start.as_str(), 0, project.max_pages)?;
+    transaction.commit().map_err(frontier::database)?;
+    frontier::retry_failed(&database)?;
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?;
+    let outcome = runtime.block_on(
+        Crawl {
+            client: SiteClient::new(
+                &start,
+                project.allow_local,
+                Duration::from_millis(project.delay_ms),
+            )?,
+            project: &project,
+            filters,
+            start: &start,
+            files: &files,
+            stop,
+        }
+        .run(&mut database, progress),
+    );
+    let report = frontier::report(&database)?;
+    write_json(&directory.join("report.json"), &report)?;
+    match outcome {
+        Ok(()) | Err(Error::Paused) => Ok(report),
+        Err(error) => Err(error),
+    }
+}
+
+fn project_lock(directory: &Path) -> Result<File> {
     for name in [
         "project.lock",
         "report.tmp",
@@ -97,33 +133,32 @@ pub fn run_project(
         .open(directory.join("project.lock"))?;
     lock.try_lock()
         .map_err(|_| Error::Message("The site project is already open.".into()))?;
-    let mut database = frontier::open(&directory)?;
-    let transaction = database.transaction().map_err(frontier::database)?;
-    frontier::insert(&transaction, start.as_str(), 0, project.max_pages)?;
-    transaction.commit().map_err(frontier::database)?;
-    frontier::retry_failed(&database)?;
-    let runtime = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()?;
-    let outcome = runtime.block_on(
-        Crawl {
-            client: SiteClient::new(
-                &start,
-                project.allow_local,
-                Duration::from_millis(project.delay_ms),
-            )?,
-            project: &project,
-            start: &start,
-            files: &files,
-            stop,
-        }
-        .run(&mut database, progress),
-    );
-    let report = frontier::report(&database)?;
-    write_json(&directory.join("report.json"), &report)?;
-    match outcome {
-        Ok(()) | Err(Error::Paused) => Ok(report),
-        Err(error) => Err(error),
+    Ok(lock)
+}
+
+struct Filters {
+    include: regex::RegexSet,
+    exclude: regex::RegexSet,
+}
+
+impl Filters {
+    fn new(project: &Project) -> Result<Self> {
+        let compile = |patterns| {
+            regex::RegexSetBuilder::new(patterns)
+                .size_limit(1024 * 1024)
+                .build()
+                .map_err(|error| Error::Message(format!("Invalid site URL filter. {error}")))
+        };
+        Ok(Self {
+            include: compile(&project.include)?,
+            exclude: compile(&project.exclude)?,
+        })
+    }
+
+    fn matches(&self, url: &Url) -> bool {
+        let address = &url[Position::BeforePath..Position::AfterQuery];
+        (self.include.is_empty() || self.include.is_match(address))
+            && !self.exclude.is_match(address)
     }
 }
 
@@ -134,6 +169,7 @@ fn load(directory: &Path) -> Result<Project> {
 struct Crawl<'a> {
     client: SiteClient,
     project: &'a Project,
+    filters: Filters,
     start: &'a Url,
     files: &'a Path,
     stop: &'a CancellationToken,
@@ -152,8 +188,11 @@ impl Crawl<'_> {
         if let Some(delay) = robots.crawl_delay() {
             self.client.increase_delay(delay);
         }
-        let allowed =
-            |url: &Url| robots.is_allowed(&url[Position::BeforePath..Position::AfterQuery]);
+        let allowed = |url: &Url| {
+            self.project.includes(self.start, url)
+                && (url == self.start || self.filters.matches(url))
+                && robots.is_allowed(&url[Position::BeforePath..Position::AfterQuery])
+        };
         let report = frontier::report(database)?;
         let mut available = self.project.max_bytes.saturating_sub(report.bytes);
         progress(report);
@@ -167,7 +206,7 @@ impl Crawl<'_> {
                 last_report = Instant::now();
             }
             let url = normalize_url(&page.address)?;
-            if !allowed(&url) || !self.project.includes(self.start, &url) {
+            if !allowed(&url) {
                 frontier::finish(
                     database,
                     &page,
@@ -178,9 +217,7 @@ impl Crawl<'_> {
                 continue;
             }
             let result = self
-                .fetch(database, &page, url, available.min(MAX_FILE), |target| {
-                    self.project.includes(self.start, target) && allowed(target)
-                })
+                .fetch(database, &page, url, available.min(MAX_FILE), allowed)
                 .await;
             match result {
                 Ok(bytes) => available -= bytes,
@@ -237,19 +274,41 @@ impl Crawl<'_> {
             ));
         }
 
+        let mime = response
+            .headers()
+            .get("content-type")
+            .and_then(|value| value.to_str().ok())
+            .and_then(|value| value.split(';').next())
+            .map(str::trim);
+        let html = mime.is_some_and(|value| value.eq_ignore_ascii_case("text/html"));
+        let css = mime.is_some_and(|value| value.eq_ignore_ascii_case("text/css"));
+        if original != *self.start && !self.project.mime_allow.is_empty() {
+            let allowed = mime.is_some_and(|mime| {
+                self.project.mime_allow.iter().any(|rule| {
+                    rule.eq_ignore_ascii_case(mime)
+                        || rule.strip_suffix("/*").is_some_and(|family| {
+                            mime.split_once('/')
+                                .is_some_and(|(actual, _)| family.eq_ignore_ascii_case(actual))
+                        })
+                        || rule == "*/*"
+                })
+            });
+            if !allowed {
+                frontier::finish(
+                    database,
+                    page,
+                    SKIPPED,
+                    0,
+                    Some("Outside the MIME filters."),
+                )?;
+                return Ok(0);
+            }
+        }
         let destination = self.files.join(links::local_name(&original, self.start));
         let temporary = destination.with_extension("part");
         let result = async {
             let mut destination_file = temp_file(&temporary)?;
             let transaction = database.transaction().map_err(frontier::database)?;
-            let mime = response
-                .headers()
-                .get("content-type")
-                .and_then(|value| value.to_str().ok())
-                .and_then(|value| value.split(';').next())
-                .map(str::trim);
-            let html = mime.is_some_and(|value| value.eq_ignore_ascii_case("text/html"));
-            let css = mime.is_some_and(|value| value.eq_ignore_ascii_case("text/css"));
             if original == *self.start && !html {
                 return Err(Error::Message(
                     "Start the site project with an HTML page.".into(),
@@ -424,6 +483,19 @@ mod tests {
         assert!(fs::read_to_string(saved.join(&css)).unwrap().contains(&dot));
         assert_eq!(fs::read(saved.join(dot)).unwrap(), b"pixels");
         assert_eq!(resume(&dir).unwrap().saved, report.saved);
+        let zip = dir.join("offline.zip");
+        export_zip(&dir, &zip, &CancellationToken::new()).unwrap();
+        let mut archive = zip::ZipArchive::new(File::open(&zip).unwrap()).unwrap();
+        assert_eq!(archive.len(), 4);
+        let mut packed_index = String::new();
+        use std::io::Read;
+        archive
+            .by_name("index.html")
+            .unwrap()
+            .read_to_string(&mut packed_index)
+            .unwrap();
+        assert_eq!(packed_index, html);
+        drop(archive);
         fs::remove_dir_all(dir).unwrap();
     }
 }

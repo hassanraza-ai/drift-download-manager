@@ -2,7 +2,7 @@ use crate::{Error, Result, validate_url};
 use serde::{Deserialize, Serialize};
 use url::Url;
 
-#[derive(Deserialize, Serialize)]
+#[derive(Clone, Deserialize, Serialize)]
 pub struct Project {
     pub start: String,
     pub levels: u8,
@@ -10,6 +10,12 @@ pub struct Project {
     pub max_bytes: u64,
     pub delay_ms: u64,
     pub prefix: String,
+    #[serde(default)]
+    pub include: Vec<String>,
+    #[serde(default)]
+    pub exclude: Vec<String>,
+    #[serde(default)]
+    pub mime_allow: Vec<String>,
     pub allow_local: bool,
 }
 
@@ -22,6 +28,9 @@ impl Project {
             max_bytes: 2_000_000_000,
             delay_ms: 200,
             prefix: "/".into(),
+            include: Vec::new(),
+            exclude: Vec::new(),
+            mime_allow: Vec::new(),
             allow_local: false,
         }
     }
@@ -33,6 +42,20 @@ impl Project {
             || self.levels > 16
             || !(100..=60_000).contains(&self.delay_ms)
             || !self.prefix.starts_with('/')
+            || [&self.include, &self.exclude, &self.mime_allow]
+                .into_iter()
+                .any(|items| {
+                    items.len() > 32 || items.iter().any(|item| item.is_empty() || item.len() > 256)
+                })
+            || self.mime_allow.iter().any(|mime| {
+                !mime.split_once('/').is_some_and(|(family, subtype)| {
+                    !family.is_empty()
+                        && !subtype.is_empty()
+                        && mime
+                            .bytes()
+                            .all(|byte| byte.is_ascii_alphanumeric() || b"*/+.-".contains(&byte))
+                })
+            })
             || !self.includes(&start, &start)
         {
             return Err(Error::Message(

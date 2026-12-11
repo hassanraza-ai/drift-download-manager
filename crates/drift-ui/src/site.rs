@@ -15,6 +15,10 @@ pub(super) struct SiteDialog {
     path: FolderField,
     existing: bool,
     report: Option<Report>,
+    exported: Option<PathBuf>,
+    include: String,
+    exclude: String,
+    mime: String,
     work: Option<Work>,
     error: String,
 }
@@ -43,6 +47,10 @@ impl SiteDialog {
             path: FolderField::new(&folder.join("Website copy")),
             existing: false,
             report: None,
+            exported: None,
+            include: String::new(),
+            exclude: String::new(),
+            mime: String::new(),
             work: None,
             error: String::new(),
         }
@@ -92,6 +100,28 @@ impl SiteDialog {
                     ui.checkbox(&mut self.project.allow_local, "Allow local address");
                 });
             }
+            if !self.existing {
+                ui.collapsing("Filters", |ui| {
+                    ui.label("Include URL patterns (one regex per line)");
+                    ui.add(
+                        egui::TextEdit::multiline(&mut self.include)
+                            .desired_rows(2)
+                            .desired_width(470.0),
+                    );
+                    ui.label("Exclude URL patterns (one regex per line)");
+                    ui.add(
+                        egui::TextEdit::multiline(&mut self.exclude)
+                            .desired_rows(2)
+                            .desired_width(470.0),
+                    );
+                    ui.label("Allowed MIME types");
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.mime)
+                            .hint_text("text/html, image/*")
+                            .desired_width(470.0),
+                    );
+                });
+            }
             self.path.render(ui, home);
             ui.horizontal(|ui| {
                 if self.existing {
@@ -108,6 +138,22 @@ impl SiteDialog {
                     )
                     .clicked()
                 {
+                    let patterns = |text: &str| {
+                        text.lines()
+                            .map(str::trim)
+                            .filter(|s| !s.is_empty())
+                            .map(str::to_owned)
+                            .collect()
+                    };
+                    self.project.include = patterns(&self.include);
+                    self.project.exclude = patterns(&self.exclude);
+                    self.project.mime_allow = self
+                        .mime
+                        .split(',')
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_owned)
+                        .collect();
                     start = Some(SiteOperation::Start(self.project.clone()));
                 }
             });
@@ -125,6 +171,9 @@ impl SiteDialog {
                 bytes(report.bytes as f64),
             ));
         }
+        if let Some(path) = &self.exported {
+            ui.label(format!("Saved {}", path.display()));
+        }
         if !self.error.is_empty() {
             ui.colored_label(super::RED, &self.error);
         }
@@ -141,11 +190,19 @@ impl SiteDialog {
         }
         let mut action = SiteAction::Keep;
         ui.horizontal(|ui| {
-            if let Some(path) = folder_path(&self.path).map(|path| path.join("files/index.html"))
-                && path.is_file()
-                && ui.button("Open offline copy").clicked()
-            {
-                action = SiteAction::Open(path);
+            if let Some(directory) = folder_path(&self.path) {
+                let page = directory.join("files/index.html");
+                if page.is_file() {
+                    if ui.button("Open offline copy").clicked() {
+                        action = SiteAction::Open(page);
+                    }
+                    if ui
+                        .add_enabled(!busy, egui::Button::new("Export ZIP"))
+                        .clicked()
+                    {
+                        self.submit(queue, SiteOperation::Export(directory.join("offline.zip")));
+                    }
+                }
             }
             if ui.button("Close").clicked() {
                 action = SiteAction::Close;
@@ -160,7 +217,10 @@ impl SiteDialog {
             return;
         };
         self.error.clear();
-        self.report = None;
+        self.exported = None;
+        if !matches!(operation, SiteOperation::Export(_)) {
+            self.report = None;
+        }
         let (updates, events) = mpsc::channel();
         let stop = CancellationToken::new();
         let command = DesktopCommand::CrawlSite {
@@ -179,6 +239,10 @@ impl SiteDialog {
         while let Some(work) = &self.work {
             match work.events.try_recv() {
                 Ok(SiteEvent::Progress(report)) => self.report = Some(report),
+                Ok(SiteEvent::Exported(path)) => {
+                    self.work = None;
+                    self.exported = Some(path);
+                }
                 Ok(SiteEvent::Finished(result)) => {
                     self.work = None;
                     match result {

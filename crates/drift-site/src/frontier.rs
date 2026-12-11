@@ -110,6 +110,18 @@ pub(crate) fn finish(
     Ok(())
 }
 
+pub(crate) fn saved_addresses(connection: &Connection) -> Result<Vec<String>> {
+    let mut query = connection
+        .prepare("SELECT address FROM pages WHERE state = ?1 ORDER BY rowid")
+        .map_err(database)?;
+    let saved = query
+        .query_map([DONE], |row| row.get(0))
+        .map_err(database)?;
+    saved
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .map_err(database)
+}
+
 pub(crate) fn report(connection: &Connection) -> Result<Report> {
     connection
         .query_row(

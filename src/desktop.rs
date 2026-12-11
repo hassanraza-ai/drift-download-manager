@@ -123,6 +123,21 @@ impl DesktopEngine {
                                             &directory, None, &stop, progress,
                                         ),
                                         SiteOperation::Status => drift_site::status(&directory),
+                                        SiteOperation::Export(destination) => {
+                                            let event = match drift_site::export_zip(
+                                                &directory,
+                                                &destination,
+                                                &stop,
+                                            ) {
+                                                Ok(()) => SiteEvent::Exported(destination),
+                                                Err(error) => {
+                                                    SiteEvent::Finished(Err(error.to_string()))
+                                                }
+                                            };
+                                            let _ = updates.send(event);
+                                            repaint();
+                                            return;
+                                        }
                                     };
                                     let _ = updates.send(SiteEvent::Finished(
                                         outcome.map_err(|error| error.to_string()),

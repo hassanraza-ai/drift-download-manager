@@ -86,7 +86,7 @@ Select **Browse WebDAV** to open an HTTP or HTTPS WebDAV collection. Browse its 
 
 Use **Site login** or `drift site-login save HTTPS_URL USERNAME` to save credentials in the operating system’s credential store. Drift uses the login for downloads and WebDAV only when that HTTPS origin issues a Basic authentication challenge. Use **Forget login** or `drift site-login forget HTTPS_URL` to remove it.
 
-Open **Site grabber** or use `drift site start URL NEW_PROJECT_DIR` to mirror an HTML site into `NEW_PROJECT_DIR/files`. Open `files/index.html` to browse the saved copy. The crawler follows robots.txt, stays on the starting origin, rewrites supported HTML and CSS links, and records progress in the project directory. Use `drift site status PROJECT_DIR` to view that progress and `drift site resume PROJECT_DIR` to continue.
+Open **Site grabber** or use `drift site start URL NEW_PROJECT_DIR` to mirror an HTML site into `NEW_PROJECT_DIR/files`. Open `files/index.html` to browse the saved copy. The crawler follows robots.txt, stays on the starting origin, rewrites supported HTML and CSS links, and records progress in the project directory. Use `drift site status PROJECT_DIR` to view that progress and `drift site resume PROJECT_DIR` to continue. Use `drift site export PROJECT_DIR OUTPUT.zip` for a shareable offline copy.
 
 In **Settings**, choose what Drift does when a download finishes with a filename that already exists. **Keep both** adds a numbered suffix. **Replace existing file** publishes the new file in its place. **Skip download** records the job as skipped and keeps the original file.
 

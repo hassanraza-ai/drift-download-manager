@@ -28,7 +28,8 @@ pub const HELP: &str = "Usage: drift [COMMAND]
   webdav list URL [--files]
   site start URL NEW_PROJECT_DIR [--levels N] [--max-pages N] [--max-mib N]
              [--path-prefix PREFIX] [--delay-ms MS] [--allow-local]
-  site resume PROJECT_DIR | site status PROJECT_DIR
+             [--include REGEX]... [--exclude REGEX]... [--mime TYPE]...
+  site resume PROJECT_DIR | site status PROJECT_DIR | site export PROJECT_DIR OUTPUT.zip
   site-login save HTTPS_URL USERNAME | site-login forget HTTPS_URL
   pause|resume|remove ID...
   pause-all | resume-all

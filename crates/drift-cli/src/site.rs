@@ -1,9 +1,23 @@
 use super::{Failure, required, utf8};
+use drift_core::CancellationToken;
 use drift_site::{Project, Report};
 use std::{ffi::OsString, path::PathBuf};
 
 pub(super) fn run(mut args: impl Iterator<Item = OsString>) -> Result<(), Failure> {
     let operation = utf8(required(&mut args, "site project operation")?, "operation")?;
+    if operation == "export" {
+        let directory = PathBuf::from(required(&mut args, "project directory")?);
+        let destination = PathBuf::from(required(&mut args, "ZIP file")?);
+        if args.next().is_some() {
+            return Err(Failure::usage(
+                "Use drift site export PROJECT_DIR OUTPUT.zip.",
+            ));
+        }
+        drift_site::export_zip(&directory, &destination, &CancellationToken::new())
+            .map_err(|error| Failure::unavailable(error.to_string()))?;
+        println!("{}", destination.display());
+        return Ok(());
+    }
     let (report, path) = match operation.as_str() {
         "start" => start(args)?,
         "resume" | "status" => {
@@ -19,7 +33,11 @@ pub(super) fn run(mut args: impl Iterator<Item = OsString>) -> Result<(), Failur
             .map_err(|error| Failure::unavailable(error.to_string()))?;
             (report, path)
         }
-        _ => return Err(Failure::usage("Use drift site start, resume, or status.")),
+        _ => {
+            return Err(Failure::usage(
+                "Use drift site start, resume, status, or export.",
+            ));
+        }
     };
     println!(
         "{} saved, {} pending, {} skipped, {} failed, {} bytes",
@@ -49,6 +67,17 @@ fn start(mut args: impl Iterator<Item = OsString>) -> Result<(Report, PathBuf), 
             Some("--path-prefix") => {
                 project.prefix = utf8(required(&mut args, "path prefix")?, "path prefix")?
             }
+            Some("--include") => project.include.push(utf8(
+                required(&mut args, "include pattern")?,
+                "include pattern",
+            )?),
+            Some("--exclude") => project.exclude.push(utf8(
+                required(&mut args, "exclude pattern")?,
+                "exclude pattern",
+            )?),
+            Some("--mime") => project
+                .mime_allow
+                .push(utf8(required(&mut args, "MIME filter")?, "MIME filter")?),
             Some("--allow-local") => project.allow_local = true,
             _ => return Err(Failure::usage("Unknown site project option.")),
         }

@@ -1,7 +1,7 @@
 //! Linux native messaging host and same-user queue endpoint.
 
 use drift_core::{Action, validate_url};
-use drift_engine::EngineHandle as Queue;
+use drift_engine::{AddOptions, EngineHandle as Queue};
 use drift_http::anonymous_download_available as can_download;
 use drift_ipc::{
     BrowserReply as Reply, BrowserRequest as Request, read_browser_frame as read_frame,
@@ -30,6 +30,7 @@ use std::{
 const IPC_TIMEOUT: Duration = Duration::from_secs(2);
 const START_TIMEOUT: Duration = Duration::from_secs(6);
 const POLL_INTERVAL: Duration = Duration::from_millis(50);
+const MAX_BATCH_LINKS: usize = 100;
 
 pub fn run_host() -> io::Result<()> {
     let reply = match read_frame(io::stdin().lock()) {
@@ -68,7 +69,12 @@ fn send_to_desktop(directory: &Path, request: &Request) -> io::Result<Reply> {
     let socket = directory.join("browser.sock");
     match UnixStream::connect(&socket) {
         Ok(stream) => return exchange(stream, request),
-        Err(error) if !matches!(request, Request::Reserve { .. } | Request::Video { .. }) => {
+        Err(error)
+            if !matches!(
+                request,
+                Request::Reserve { .. } | Request::Batch { .. } | Request::Video { .. }
+            ) =>
+        {
             return Err(error);
         }
         Err(_) => (),
@@ -181,6 +187,7 @@ fn handle_request(
     queue: &Queue,
     reservations: &mut HashSet<String>,
 ) -> io::Result<bool> {
+    stream.set_nonblocking(false)?;
     stream.set_read_timeout(Some(IPC_TIMEOUT))?;
     stream.set_write_timeout(Some(IPC_TIMEOUT))?;
     let reply = match read_frame(&mut stream) {
@@ -207,6 +214,29 @@ fn handle_request(
                 ok: id.is_some(),
                 id,
                 ..Reply::default()
+            }
+        }
+        Ok(Request::Batch { urls }) => {
+            let result = if urls.is_empty() || urls.len() > MAX_BATCH_LINKS {
+                Err(drift_core::Error::Message(
+                    "Select between 1 and 100 links.".into(),
+                ))
+            } else if urls.iter().any(|url| url.contains(['\r', '\n'])) {
+                Err(drift_core::Error::Message(
+                    "A selected link is invalid.".into(),
+                ))
+            } else {
+                queue.enqueue(&urls.join("\n"), AddOptions::default())
+            };
+            match result {
+                Ok(_) => Reply {
+                    ok: true,
+                    ..Reply::default()
+                },
+                Err(error) => Reply {
+                    error: Some(error.to_string()),
+                    ..Reply::default()
+                },
             }
         }
         Ok(Request::Finish { id, start }) if reservations.contains(&id) => {
@@ -352,6 +382,46 @@ mod tests {
         assert!(!send_to_desktop(&root, &reserve).unwrap().ok);
         drop(bridge);
         assert!(queue.finish_close().unwrap());
+        drop(queue);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn page_batch_validates_every_link_before_saving_jobs() {
+        let root = std::env::temp_dir().join(Uuid::new_v4().simple().to_string());
+        let queue = Queue::open_idle(&root).unwrap();
+        let (_, mut settings, _) = queue.snapshot();
+        settings.folder = root.join("files");
+        queue.configure(settings).unwrap();
+        let bridge = Bridge::start(&root, queue.clone(), || {}).unwrap();
+        let first = "https://example.test/first.zip";
+        let second = "https://example.test/second.zip";
+        for invalid in [
+            vec![String::from(first), "file:///etc/passwd".into()],
+            vec![format!("{first}\n{second}")],
+            vec![String::from(first); MAX_BATCH_LINKS + 1],
+        ] {
+            assert!(
+                !send_to_desktop(&root, &Request::Batch { urls: invalid })
+                    .unwrap()
+                    .ok
+            );
+        }
+        assert!(queue.snapshot().0.is_empty());
+        let request = Request::Batch {
+            urls: vec![first.into(), second.into()],
+        };
+        assert!(send_to_desktop(&root, &request).unwrap().ok);
+        let saved = drift_store::read_queue_snapshot(&root).unwrap();
+        assert_eq!(
+            saved
+                .jobs
+                .iter()
+                .map(|job| job.url.as_str())
+                .collect::<Vec<_>>(),
+            [first, second]
+        );
+        drop(bridge);
         drop(queue);
         fs::remove_dir_all(root).unwrap();
     }

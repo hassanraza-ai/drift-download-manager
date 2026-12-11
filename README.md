@@ -30,6 +30,8 @@ Capture starts enabled. Use the extension popup to turn it off. Eligible downloa
 
 Firefox packaged as a Snap or Flatpak needs a working native-messaging portal or proxy. If Firefox prompts for permission to connect to Drift, allow it to use the integration. [Firefox native messaging on confined installations](https://firefox-source-docs.mozilla.org/toolkit/components/extensions/webextensions/native-messaging-portal-design.html)
 
+Open the extension popup and select **Review page links** to see links on the current page. Filter by text or file extensions, select the links you want, then choose **Add to Drift**. Drift accepts up to 100 selected links per batch and uses the configured categories and queues.
+
 ## Download a YouTube video
 
 1. Install a current [yt-dlp standalone executable](https://github.com/yt-dlp/yt-dlp/releases/latest) on your PATH, for example at `~/.local/bin/yt-dlp` on Linux. Make it executable. Drift’s DEB runs without Python, and the standalone yt-dlp executable also needs no system Python.

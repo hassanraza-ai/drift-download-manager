@@ -15,6 +15,7 @@ pub enum BrowserRequest {
     Ping,
     Check { url: String, size: Option<u64> },
     Reserve { url: String },
+    Batch { urls: Vec<String> },
     Finish { id: String, start: bool },
     Video { url: String },
 }

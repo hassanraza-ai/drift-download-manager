@@ -7,10 +7,26 @@
     <link rel="stylesheet" href="popup.css">
     <script src="common.js" defer></script>
     <script src="popup.js" defer></script>
+    <script src="links.js" defer></script>
+    <script src="popup-links.js" defer></script>
   </head>
   <body>
     <h1>Drift</h1>
     <label><input type="checkbox" id="enabled" disabled> Capture downloads</label>
     <p id="status" role="status">Checking the connection…</p>
+    <button type="button" id="review-links">Review page links</button>
+    <section id="page-links" aria-label="Page links" hidden>
+      <div class="filters">
+        <label>Search links <input type="search" id="link-search"></label>
+        <label>File extensions <input type="text" id="link-extensions" placeholder="zip, pdf"></label>
+      </div>
+      <p id="link-count" aria-live="polite"></p>
+      <div id="link-list"></div>
+      <div class="link-actions">
+        <button type="button" id="select-links" disabled>Select shown</button>
+        <button type="button" id="queue-links" disabled>Add to Drift</button>
+      </div>
+      <p id="link-message" role="status"></p>
+    </section>
   </body>
 </html>

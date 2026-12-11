@@ -133,3 +133,39 @@ for (const browser of ["chrome", "browser"]) {
     }
   });
 }
+
+function linkReview(hrefs) {
+  const context = vm.createContext({ URL, TextEncoder, document: {
+    links: hrefs.map((href) => ({ href })),
+  } });
+  const source = fs.readFileSync(path.join(sources, "links.js"), "utf8");
+  vm.runInContext(source, context);
+  return context;
+}
+
+test("page review keeps distinct HTTP links and filters by path extension", () => {
+  const context = linkReview([
+    "https://example.test/FILE.ZIP?part=1#download",
+    "https://example.test/FILE.ZIP?part=1",
+    "https://example.test/notes?name=file.zip",
+    "https://user:secret@example.test/private.zip",
+    "mailto:someone@example.test",
+    "javascript:void(0)",
+  ]);
+  const urls = Array.from(context.collectPageLinks(500));
+  assert.deepEqual(urls, [
+    "https://example.test/FILE.ZIP?part=1",
+    "https://example.test/notes?name=file.zip",
+  ]);
+  assert.deepEqual(Array.from(context.collectPageLinks(1)), urls.slice(0, 1));
+  assert.deepEqual(urls.filter((url) => context.matchesLink(url, "example", ["zip"])), [urls[0]]);
+});
+
+test("page review limits selections and encoded native messages", () => {
+  const { linkBatch } = linkReview([]);
+  const url = "https://example.test/file.zip";
+  assert.equal(linkBatch([url]).urls[0], url);
+  assert.throws(() => linkBatch([]), /at least one/);
+  assert.throws(() => linkBatch(Array(101).fill(url)), /at most 100/);
+  assert.throws(() => linkBatch(Array(40).fill(url + "€".repeat(200))), /too large/);
+});

@@ -1,8 +1,8 @@
 mod transfer;
 
 use drift_core::{
-    Action, CancellationToken, Error, Job, Settings, SourceInfo, Status, clipboard_default,
-    validate_url,
+    Action, CancellationToken, EngineSnapshot, Error, Job, Settings, SourceInfo, Status,
+    clipboard_default, validate_url,
 };
 use drift_http::{HttpClient, filename};
 use drift_media as video;
@@ -15,6 +15,7 @@ use std::{
     sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
+use tokio::sync::watch;
 use url::Url;
 use uuid::Uuid;
 
@@ -31,6 +32,8 @@ struct Inner {
     state: QueueState,
     workers: Vec<Worker>,
     save_error: String,
+    updates: watch::Sender<Arc<EngineSnapshot>>,
+    progress_pending: bool,
     closing: bool,
 }
 
@@ -38,7 +41,32 @@ impl Inner {
     fn save(&mut self) -> io::Result<()> {
         self.store.save(&self.state)?;
         self.save_error.clear();
+        self.publish();
         Ok(())
+    }
+
+    fn publish(&mut self) {
+        self.progress_pending = false;
+        self.updates.send_replace(Arc::new(EngineSnapshot {
+            jobs: self.state.jobs.clone(),
+            settings: self.state.settings.clone(),
+            save_error: self.save_error.clone(),
+        }));
+    }
+
+    fn flush_progress(&mut self) {
+        for worker in &self.workers {
+            if worker.sample.elapsed() > Duration::from_secs(2)
+                && let Some(job) = self.state.jobs.iter_mut().find(|job| job.id == worker.id)
+                && job.rate != 0.0
+            {
+                job.rate = 0.0;
+                self.progress_pending = true;
+            }
+        }
+        if self.progress_pending {
+            self.publish();
+        }
     }
 }
 
@@ -133,6 +161,11 @@ impl EngineHandle {
         for stage in cleanup {
             let _ = fs::remove_dir_all(stage);
         }
+        let (updates, _) = watch::channel(Arc::new(EngineSnapshot {
+            jobs: state.jobs.clone(),
+            settings: state.settings.clone(),
+            save_error: String::new(),
+        }));
         let queue = Self(
             Arc::new(Mutex::new(Inner {
                 store,
@@ -140,25 +173,50 @@ impl EngineHandle {
                 state,
                 workers: Vec::new(),
                 save_error: String::new(),
+                updates,
+                progress_pending: false,
                 closing: false,
             })),
             http,
         );
+        queue.start_progress_updates();
         queue.dispatch();
         Ok(queue)
     }
 
+    pub fn subscribe(&self) -> watch::Receiver<Arc<EngineSnapshot>> {
+        self.0.lock().unwrap().updates.subscribe()
+    }
+
+    pub fn on_update(&self, notify: impl Fn() + Send + 'static) {
+        let mut updates = self.subscribe();
+        self.1.runtime.as_ref().unwrap().spawn(async move {
+            while updates.changed().await.is_ok() {
+                notify();
+            }
+        });
+    }
+
     pub fn snapshot(&self) -> (Vec<Job>, Settings, String) {
         let inner = self.0.lock().unwrap();
-        let mut jobs = inner.state.jobs.clone();
-        for worker in &inner.workers {
-            if worker.sample.elapsed() > Duration::from_secs(2)
-                && let Some(job) = jobs.iter_mut().find(|job| job.id == worker.id)
-            {
-                job.rate = 0.0;
+        (
+            inner.state.jobs.clone(),
+            inner.state.settings.clone(),
+            inner.save_error.clone(),
+        )
+    }
+
+    fn start_progress_updates(&self) {
+        let inner = Arc::downgrade(&self.0);
+        self.1.runtime.as_ref().unwrap().spawn(async move {
+            let mut interval = tokio::time::interval(Duration::from_millis(100));
+            interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+            loop {
+                interval.tick().await;
+                let Some(inner) = inner.upgrade() else { break };
+                inner.lock().unwrap().flush_progress();
             }
-        }
-        (jobs, inner.state.settings.clone(), inner.save_error.clone())
+        });
     }
 
     pub fn configure(
@@ -350,6 +408,7 @@ impl EngineHandle {
                     job.status = Status::Queued;
                 }
                 inner.save_error = format!("Could not save the queue. {error}");
+                inner.publish();
                 break;
             }
             let stop = CancellationToken::new();
@@ -387,6 +446,7 @@ impl EngineHandle {
                 worker.sample = Instant::now();
                 worker.bytes = 0;
             }
+            inner.progress_pending = true;
         };
         let advance = |bytes| {
             let mut inner = self.0.lock().unwrap();
@@ -417,6 +477,7 @@ impl EngineHandle {
                     current.rate * 0.4 + rate * 0.6
                 };
             }
+            inner.progress_pending = true;
         };
         let stage = job.stage();
         let result = match validate_url(&job.url) {
@@ -478,6 +539,7 @@ impl EngineHandle {
         inner.workers.retain(|worker| worker.id != job.id);
         if let Err(error) = inner.save() {
             inner.save_error = format!("Could not save the queue. {error}");
+            inner.publish();
         } else if clean {
             let _ = fs::remove_dir_all(stage);
         }
@@ -496,6 +558,7 @@ impl EngineHandle {
         for worker in &inner.workers {
             worker.stop.cancel();
         }
+        inner.publish();
     }
 
     pub fn finish_close(&self) -> io::Result<bool> {

@@ -54,6 +54,7 @@ drift-engine.workspace = true
 drift-media.workspace = true
 drift-store.workspace = true
 eframe = { version = "0.37", default-features = false, features = ["clipboard", "default_fonts", "glow", "wayland", "x11"] }
+tokio = { workspace = true, features = ["sync"] }
 url.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]

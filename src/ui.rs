@@ -1,4 +1,4 @@
-use drift_core::{Action, Job, Settings, Status};
+use drift_core::{Action, EngineSnapshot, Job, Settings, Status};
 use drift_engine::EngineHandle as Queue;
 use drift_store::{data_dir, home};
 use eframe::egui::{self, Color32, RichText};
@@ -7,6 +7,7 @@ use std::{
     fs,
     path::{Path, PathBuf},
     process::Command,
+    sync::Arc,
     time::Duration,
 };
 use url::Url;
@@ -169,7 +170,7 @@ pub struct Drift {
     #[cfg(target_os = "linux")]
     browser: Option<crate::browser::Bridge>,
     clipboard: crate::clipboard::Clipboard,
-    queue: Result<Queue, String>,
+    queue: Result<(Queue, tokio::sync::watch::Receiver<Arc<EngineSnapshot>>), String>,
     filter: Filter,
     selection: HashSet<String>,
     dialog: Option<Dialog>,
@@ -193,16 +194,23 @@ impl Drift {
         visuals.selection.bg_fill = HOVER;
         ctx.set_visuals(visuals);
         let directory = data_dir();
-        let queue = Queue::open(&directory).map_err(|error| error.to_string());
+        let queue = Queue::open(&directory)
+            .map(|queue| {
+                let repaint = ctx.clone();
+                queue.on_update(move || repaint.request_repaint());
+                let updates = queue.subscribe();
+                (queue, updates)
+            })
+            .map_err(|error| error.to_string());
         let watch_clipboard = queue
             .as_ref()
-            .is_ok_and(|queue| queue.snapshot().1.watch_clipboard);
+            .is_ok_and(|(_, updates)| updates.borrow().settings.watch_clipboard);
         let clipboard_ctx = ctx.clone();
         let clipboard = crate::clipboard::Clipboard::start(watch_clipboard, move || {
             clipboard_ctx.request_repaint()
         });
         #[cfg(target_os = "linux")]
-        let browser = queue.as_ref().ok().and_then(|queue| {
+        let browser = queue.as_ref().ok().and_then(|(queue, _)| {
             let ctx = ctx.clone();
             match crate::browser::Bridge::start(&directory, queue.clone(), move || {
                 ctx.request_repaint()
@@ -822,8 +830,8 @@ impl Drift {
 impl eframe::App for Drift {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
-        let queue = match &self.queue {
-            Ok(queue) => queue.clone(),
+        let (queue, snapshot) = match &self.queue {
+            Ok((queue, updates)) => (queue.clone(), Arc::clone(&updates.borrow())),
             Err(error) => {
                 egui::CentralPanel::default().show(ui, |ui| {
                     ui.heading("Could not open Drift");
@@ -832,7 +840,11 @@ impl eframe::App for Drift {
                 return;
             }
         };
-        let (jobs, settings, save_error) = queue.snapshot();
+        let EngineSnapshot {
+            jobs,
+            settings,
+            save_error,
+        } = snapshot.as_ref();
         if ctx.input(|input| input.viewport().close_requested()) && !self.ready_to_close {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             if !self.closing {
@@ -868,18 +880,18 @@ impl eframe::App for Drift {
                     && let Some(links) = crate::clipboard::links_in(&text)
                 {
                     self.clipboard.dismiss();
-                    self.add_dialog(&settings, links);
+                    self.add_dialog(settings, links);
                 } else if ctx
                     .input_mut(|input| input.consume_key(egui::Modifiers::COMMAND, egui::Key::L))
                 {
-                    self.add_dialog(&settings, String::new());
+                    self.add_dialog(settings, String::new());
                 }
             }
         }
-        self.sidebar(ui, &jobs, &settings);
-        self.main_panel(ui, &jobs, &settings, &save_error, &queue);
+        self.sidebar(ui, jobs, settings);
+        self.main_panel(ui, jobs, settings, save_error, &queue);
         self.show_dialog(&ctx, &queue);
-        if self.closing || jobs.iter().any(|job| job.status.busy()) {
+        if self.closing {
             ctx.request_repaint_after(Duration::from_millis(220));
         }
     }

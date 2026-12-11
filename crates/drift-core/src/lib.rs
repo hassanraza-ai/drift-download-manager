@@ -73,6 +73,13 @@ impl Job {
     }
 }
 
+#[derive(Clone, Debug)]
+pub struct EngineSnapshot {
+    pub jobs: Vec<Job>,
+    pub settings: Settings,
+    pub save_error: String,
+}
+
 #[derive(Clone, Copy)]
 pub enum Action {
     Pause,

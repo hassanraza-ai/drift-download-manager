@@ -518,3 +518,24 @@ fn encoded_ranges_fall_back_to_an_identity_response() {
             .any(|(range, _)| range.is_none())
     );
 }
+
+#[test]
+fn subscribers_receive_queue_changes_and_live_progress() {
+    let (_tmp, queue, folder) = setup();
+    let server = Server::new(Mode::Ranges, Duration::from_millis(40));
+    let updates = queue.subscribe();
+    assert!(updates.borrow().jobs.is_empty());
+
+    queue.add(&server.url, &folder).unwrap();
+    let id = eventually(|| {
+        let update = updates.borrow();
+        let job = update.jobs.first()?;
+        (job.status == Status::Downloading && job.received > 0).then(|| job.id.clone())
+    });
+    queue.action(&[id], Action::Pause).unwrap();
+    eventually(|| {
+        let update = updates.borrow();
+        (update.jobs[0].status == Status::Paused).then_some(())
+    });
+    assert!(updates.borrow().jobs[0].received < payload().len() as u64);
+}

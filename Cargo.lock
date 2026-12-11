@@ -523,6 +523,7 @@ dependencies = [
  "drift-media",
  "drift-store",
  "eframe",
+ "tokio",
  "url",
  "uuid",
 ]

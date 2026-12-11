@@ -715,3 +715,38 @@ fn active_jobs_follow_global_and_per_host_connection_limits() {
         settings.connection_limits
     );
 }
+
+#[test]
+fn idle_connection_splits_an_in_flight_range_at_a_block_boundary() {
+    let (_tmp, queue, folder) = setup();
+    let mut settings = queue.snapshot().1;
+    settings.connections = 2;
+    queue.configure(settings).unwrap();
+    let server = Server::new(Mode::SlowFirstRange, Duration::from_millis(210));
+    queue.add(&server.url, &folder).unwrap();
+
+    verify(&wait(&queue, 0, Status::Completed), &payload());
+    let requests = server.requests.lock().unwrap();
+    let ranges = requests
+        .iter()
+        .filter_map(|(range, validator)| validator.as_ref().and(*range))
+        .collect::<Vec<_>>();
+    let total_blocks = (payload().len() as u64).div_ceil(drift_store::BLOCK_SIZE);
+    let first_end = (total_blocks / 2 * drift_store::BLOCK_SIZE - 1) as usize;
+    assert!(ranges.contains(&(0, first_end)), "{ranges:?}");
+    let right_piece = ranges
+        .iter()
+        .find(|(start, end)| *start > 0 && *end == first_end)
+        .expect("an existing connection should split the unfinished range");
+    let midpoint = right_piece.0;
+    assert!(
+        midpoint.is_multiple_of(drift_store::BLOCK_SIZE as usize),
+        "{ranges:?}"
+    );
+    assert!(
+        ranges
+            .iter()
+            .any(|(start, end)| *start > 0 && *end + 1 == midpoint),
+        "{ranges:?}"
+    );
+}

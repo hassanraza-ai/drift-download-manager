@@ -39,6 +39,7 @@ pub enum Mode {
     Unknown,
     Truncated,
     ResetOnce,
+    SlowFirstRange,
     Generated(usize),
     EncodedRanges,
     StatusOnce(StatusCode, Option<&'static str>),
@@ -157,7 +158,7 @@ fn respond(
             .unwrap();
     }
 
-    let source = {
+    let mut source = {
         let mut active = state.lock().unwrap();
         let source = active.clone();
         if source.mode == Mode::ResetOnce && validator.is_some() {
@@ -168,6 +169,11 @@ fn respond(
         }
         source
     };
+    if source.mode == Mode::SlowFirstRange
+        && !(range.is_some_and(|(start, _)| start == 0) && validator.is_some())
+    {
+        source.delay = Duration::ZERO;
+    }
     if let Mode::Status(status, retry_after) | Mode::StatusOnce(status, retry_after) = source.mode {
         reply = reply.status(status);
         if let Some(retry_after) = retry_after {
@@ -182,7 +188,12 @@ fn respond(
     let mut body = 0..total;
     let ranges = matches!(
         source.mode,
-        Mode::Ranges | Mode::Broken | Mode::ResetOnce | Mode::EncodedRanges | Mode::Generated(_)
+        Mode::Ranges
+            | Mode::Broken
+            | Mode::ResetOnce
+            | Mode::SlowFirstRange
+            | Mode::EncodedRanges
+            | Mode::Generated(_)
     ) && validator
         .as_deref()
         .is_none_or(|value| value == source.etag);

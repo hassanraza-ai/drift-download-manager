@@ -1,3 +1,4 @@
+mod segments;
 mod transfer;
 
 use drift_core::{

@@ -4,6 +4,14 @@ use crate::{Error, Result, validate_download_url, youtube};
 
 pub const MAX_BATCH_URLS: usize = 10_000;
 
+#[derive(Debug)]
+pub struct ProbeResult {
+    pub status: Option<u16>,
+    pub size: Option<u64>,
+    pub conflict: bool,
+    pub message: Option<String>,
+}
+
 #[derive(Clone, Copy)]
 pub struct Wildcard {
     pub from: u64,

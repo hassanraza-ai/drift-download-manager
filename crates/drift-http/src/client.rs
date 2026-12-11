@@ -7,7 +7,7 @@ use drift_core::{
     CancellationToken, ConnectionLimits, Error, Result, Validator, check, proxy::ProxySettings,
     validate_url,
 };
-use http::{HeaderMap, StatusCode, header};
+use http::{HeaderMap, Method, StatusCode, header};
 use reqwest::{Client, ClientBuilder, NoProxy, Proxy, redirect::Policy};
 use std::{
     collections::HashMap,
@@ -98,16 +98,28 @@ impl HttpClient {
             if !matches!(response.status().as_u16(), 301 | 302 | 303 | 307 | 308) {
                 return Ok((url, response));
             }
-            let target = header_text(response.headers(), "location")
-                .and_then(|target| url.join(target).ok())
-                .and_then(|target| validate_url(target.as_str()).ok())
-                .ok_or_else(|| {
-                    Error::Message("The server redirected to an unsupported URL.".into())
-                })?;
+            let target = redirect_target(&url, response.headers())?;
             if target.origin() != url.origin() {
                 validator = None;
             }
             url = target;
+        }
+        Err(Error::Message(
+            "The server redirected too many times.".into(),
+        ))
+    }
+
+    pub async fn head(
+        &self,
+        mut url: Url,
+        stop: &CancellationToken,
+    ) -> Result<(Url, HttpResponse)> {
+        for _ in 0..=10 {
+            let response = self.send(Method::HEAD, &url, None, None, stop).await?;
+            if !matches!(response.status().as_u16(), 301 | 302 | 303 | 307 | 308) {
+                return Ok((url, response));
+            }
+            url = redirect_target(&url, response.headers())?;
         }
         Err(Error::Message(
             "The server redirected too many times.".into(),
@@ -122,7 +134,7 @@ impl HttpClient {
         stop: &CancellationToken,
     ) -> Result<HttpResponse> {
         for attempt in 0.. {
-            match self.send(url, range, validator, stop).await {
+            match self.send(Method::GET, url, range, validator, stop).await {
                 Ok(response) if retryable_status(response.status()) && attempt < MAX_RETRIES => {
                     let delay = retry_after(response.headers());
                     drop(response);
@@ -168,6 +180,7 @@ impl HttpClient {
 
     async fn send(
         &self,
+        method: Method,
         url: &Url,
         range: Option<(u64, u64)>,
         validator: Option<&Validator>,
@@ -178,7 +191,7 @@ impl HttpClient {
             .client
             .read()
             .unwrap()
-            .get(url.clone())
+            .request(method, url.clone())
             .header(header::ACCEPT_ENCODING, "identity")
             .header(
                 header::USER_AGENT,
@@ -252,6 +265,13 @@ fn classify_request_error(error: reqwest::Error) -> Error {
     } else {
         Error::Transient(message)
     }
+}
+
+fn redirect_target(url: &Url, headers: &HeaderMap) -> Result<Url> {
+    header_text(headers, "location")
+        .and_then(|target| url.join(target).ok())
+        .and_then(|target| validate_url(target.as_str()).ok())
+        .ok_or_else(|| Error::Message("The server redirected to an unsupported URL.".into()))
 }
 
 fn retryable_status(status: StatusCode) -> bool {

@@ -53,7 +53,7 @@ Drift downloads one video per link and uses an available format with audio and v
 2. Enter one file or YouTube video URL per line, choose a folder, and select **Start downloads**.
 3. Select a filename to pause, resume, cancel, or open its download. Hold **Ctrl** (**⌘** on macOS) to select multiple items. **Remove** clears history entries and any partial data while keeping completed files.
 
-Use **Batch download** to preview numbered and lettered links before adding them to the queue. The dialog supports patterns such as `file[001-100].zip`, `[a-z]/index.html`, `img/{1..12}.jpg`, and numeric `*` wildcards.
+Use **Batch download** to preview numbered and lettered links before adding them to the queue. The dialog supports patterns such as `file[001-100].zip`, `[a-z]/index.html`, `img/{1..12}.jpg`, and numeric `*` wildcards. Select **Check URLs** to see HTTP status, reported size, and existing filenames as results arrive. You can skip or stop checks and start downloads at any time.
 
 Use **New queue** to give a group of downloads its own folder and concurrent download limit. Select a queue from the dropdown before adding links, or pass `--queue NAME` on the command line. Select **Priority** to give urgent downloads an earlier turn while older downloads continue to advance.
 

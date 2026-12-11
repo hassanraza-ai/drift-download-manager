@@ -1,3 +1,4 @@
+mod batch_probe;
 mod checksum;
 mod ftp;
 mod schedules;
@@ -412,36 +413,13 @@ impl EngineHandle {
             let inner = self.0.lock().unwrap();
             (inner.state.settings.clone(), inner.state.queues.clone())
         };
-        let find_queue = |name: &str| {
-            queues
-                .iter()
-                .find(|queue| queue.id == name)
-                .or_else(|| {
-                    queues
-                        .iter()
-                        .find(|queue| queue.name.eq_ignore_ascii_case(name))
-                })
-                .ok_or_else(|| Error::Message("Download queue not found.".into()))
-        };
-        let requested_queue = queue.map(find_queue).transpose()?;
-        let default_queue = find_queue(MAIN_QUEUE_ID)?;
+        let requested_queue = queue.map(|name| find_queue(&queues, name)).transpose()?;
         let mut destinations = HashMap::new();
         let mut jobs = Vec::with_capacity(urls.len());
         for url in urls {
             let filename = filename(&url, None);
-            let category = settings.categories.iter().find(|rule| {
-                requested_queue.is_none_or(|queue| queue.id == rule.queue_id)
-                    && rule.matches_filename(&filename)
-            });
-            let queue = match (requested_queue, category) {
-                (Some(queue), _) => queue,
-                (None, Some(rule)) => find_queue(&rule.queue_id)?,
-                (None, None) => default_queue,
-            };
-            let destination = folder
-                .or_else(|| category.and_then(|rule| rule.folder.as_deref()))
-                .or(queue.folder.as_deref())
-                .unwrap_or(&settings.folder);
+            let (queue, category, destination) =
+                download_destination(&settings, &queues, requested_queue, folder, &filename)?;
             let folder = match destinations.get(destination) {
                 Some(folder) => PathBuf::clone(folder),
                 None => {
@@ -1084,13 +1062,50 @@ fn can_try_mirror(error: &Error) -> bool {
     )
 }
 
+fn find_queue<'a>(queues: &'a [DownloadQueue], name: &str) -> Result<&'a DownloadQueue, Error> {
+    queues
+        .iter()
+        .find(|queue| queue.id == name)
+        .or_else(|| {
+            queues
+                .iter()
+                .find(|queue| queue.name.eq_ignore_ascii_case(name))
+        })
+        .ok_or_else(|| Error::Message("Download queue not found.".into()))
+}
+
+fn download_destination<'a>(
+    settings: &'a Settings,
+    queues: &'a [DownloadQueue],
+    requested_queue: Option<&'a DownloadQueue>,
+    folder: Option<&'a Path>,
+    name: &str,
+) -> Result<(&'a DownloadQueue, Option<&'a CategoryRule>, &'a Path), Error> {
+    let category = settings.categories.iter().find(|rule| {
+        requested_queue.is_none_or(|queue| queue.id == rule.queue_id) && rule.matches_filename(name)
+    });
+    let queue = match (requested_queue, category) {
+        (Some(queue), _) => queue,
+        (None, Some(rule)) => find_queue(queues, &rule.queue_id)?,
+        (None, None) => find_queue(queues, MAIN_QUEUE_ID)?,
+    };
+    let path = folder
+        .or_else(|| category.and_then(|rule| rule.folder.as_deref()))
+        .or(queue.folder.as_deref())
+        .unwrap_or(&settings.folder);
+    Ok((queue, category, path))
+}
+
+fn expand_home(path: &Path) -> PathBuf {
+    path.strip_prefix("~")
+        .map_or_else(|_| path.to_owned(), |suffix| home().join(suffix))
+}
+
 fn create_folder(path: &Path) -> io::Result<PathBuf> {
     if path.as_os_str().is_empty() {
         return Err(io::Error::other("Choose a download folder."));
     }
-    let path = path
-        .strip_prefix("~")
-        .map_or_else(|_| path.to_path_buf(), |suffix| home().join(suffix));
+    let path = expand_home(path);
     fs::create_dir_all(&path)?;
     path.canonicalize()
 }

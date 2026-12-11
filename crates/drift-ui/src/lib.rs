@@ -8,10 +8,13 @@ use drift_core::{
     MAX_CONNECTIONS_PER_FILE, MAX_CONNECTIONS_PER_HOST, MAX_GLOBAL_CONNECTIONS, Settings, Status,
 };
 use drift_core::{
-    batch::{self, Wildcard},
+    batch::{self, ProbeResult, Wildcard},
     proxy::ProxySettings,
 };
-use drift_ipc::desktop::{CommandReply, DesktopCommand, DesktopConnection, EngineUpdates};
+use drift_ipc::desktop::{
+    BatchProbeUpdates, CommandReply, DesktopCommand, DesktopConnection, EngineUpdates,
+    batch_probe_channel,
+};
 use eframe::egui::{self, Color32, RichText};
 use std::{
     collections::HashSet,
@@ -94,6 +97,8 @@ enum Dialog {
         queue: Option<String>,
         wildcard: Wildcard,
         preview: Vec<String>,
+        results: Vec<Option<ProbeResult>>,
+        probing: Option<(BatchProbeUpdates, CommandReply)>,
         folder: FolderField,
     },
     Settings {
@@ -488,6 +493,8 @@ impl Drift {
                                     padding: 0,
                                 },
                                 preview: Vec::new(),
+                                results: Vec::new(),
+                                probing: None,
                                 folder: FolderField::new(folder),
                             });
                         }
@@ -1115,6 +1122,8 @@ impl Drift {
                     pattern,
                     wildcard,
                     preview,
+                    results,
+                    probing,
                     folder,
                     queue: target_queue,
                 } => {
@@ -1144,31 +1153,97 @@ impl Drift {
                     }
                     if changed {
                         preview.clear();
+                        results.clear();
+                        *probing = None;
                         self.form_error.clear();
                     }
                     if ui.button("Preview URLs").clicked() {
                         match batch::expand(pattern, *wildcard) {
                             Ok(urls) => {
                                 *preview = urls;
+                                results.clear();
+                                *probing = None;
                                 self.form_error.clear();
                             }
                             Err(error) => self.form_error = error.to_string(),
                         }
                     }
+                    let previous_folder = folder.path.clone();
+                    folder.render(ui, &self.home);
+                    if folder.path != previous_folder {
+                        results.clear();
+                        *probing = None;
+                    }
+                    if let Some((updates, reply)) = probing.as_mut() {
+                        while let Ok((index, result)) = updates.try_recv() {
+                            results[index] = Some(result);
+                        }
+                        if let Ok(Err(error)) = reply.try_recv() {
+                            self.form_error = error;
+                            *probing = None;
+                        } else if updates.is_closed() && updates.is_empty() {
+                            *probing = None;
+                        } else {
+                            ctx.request_repaint_after(Duration::from_millis(125));
+                        }
+                    }
                     if !preview.is_empty() {
                         ui.label(format!("{} URLs", preview.len()));
+                        ui.horizontal(|ui| {
+                            if ui
+                                .add_enabled(probing.is_none(), egui::Button::new("Check URLs"))
+                                .clicked()
+                            {
+                                let (updates, receiver) = batch_probe_channel();
+                                let request = DesktopCommand::ProbeBatch {
+                                    urls: preview.clone(),
+                                    folder: folder_path(folder),
+                                    queue: target_queue.clone(),
+                                    updates,
+                                };
+                                match queue.submit(request) {
+                                    Ok(reply) => {
+                                        results.resize_with(preview.len(), || None);
+                                        results.fill_with(|| None);
+                                        *probing = Some((receiver, reply));
+                                        self.form_error.clear();
+                                        ctx.request_repaint_after(Duration::from_millis(125));
+                                    }
+                                    Err(error) => self.form_error = error,
+                                }
+                            }
+                            if probing.is_some() && ui.button("Stop checking").clicked() {
+                                *probing = None;
+                            }
+                        });
                         egui::ScrollArea::vertical().max_height(135.0).show_rows(
                             ui,
                             20.0,
                             preview.len(),
                             |ui, rows| {
-                                for url in &preview[rows] {
-                                    ui.add(egui::Label::new(url).truncate()).on_hover_text(url);
+                                for index in rows {
+                                    let url = &preview[index];
+                                    ui.horizontal(|ui| {
+                                        if let Some(Some(result)) = results.get(index) {
+                                            if let Some(status) = result.status {
+                                                ui.label(format!("HTTP {status}"));
+                                            }
+                                            if let Some(size) = result.size {
+                                                ui.label(bytes(size as f64));
+                                            }
+                                            if result.conflict {
+                                                ui.label("File exists");
+                                            }
+                                            if let Some(message) = &result.message {
+                                                ui.label("Unavailable").on_hover_text(message);
+                                            }
+                                        }
+                                        ui.add(egui::Label::new(url).truncate()).on_hover_text(url);
+                                    });
                                 }
                             },
                         );
                     }
-                    folder.render(ui, &self.home);
                     error_text(ui, &self.form_error);
                     ui.horizontal(|ui| {
                         if ui

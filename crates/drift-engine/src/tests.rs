@@ -27,7 +27,7 @@ impl Drop for Scratch {
     }
 }
 
-fn eventually<T>(condition: impl Fn() -> Option<T>) -> T {
+fn eventually<T>(mut condition: impl FnMut() -> Option<T>) -> T {
     let deadline = Instant::now() + Duration::from_secs(20);
     loop {
         if let Some(result) = condition() {
@@ -104,6 +104,108 @@ fn redirect_parallel_download_and_collision() {
         3
     );
     verify(&job, &payload());
+}
+
+#[test]
+fn batch_head_preview_reports_size_and_collision_without_queuing_jobs() {
+    use std::io::{BufRead, BufReader, Write};
+    use std::net::TcpListener;
+    use tokio::sync::mpsc;
+
+    let (_tmp, queue, folder) = setup();
+    let mut settings = queue.snapshot().1;
+    settings.proxy = drift_core::proxy::ProxySettings::Direct;
+    queue.configure(settings).unwrap();
+    fs::write(folder.join("renamed.zip"), b"original").unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    let server = thread::spawn(move || {
+        for _ in 0..2 {
+            let (stream, _) = listener.accept().unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(3)))
+                .unwrap();
+            let mut stream = BufReader::new(stream);
+            let mut line = String::new();
+            stream.read_line(&mut line).unwrap();
+            let response = match line.as_str() {
+                "HEAD /file HTTP/1.1\r\n" => {
+                    "HTTP/1.1 200 OK\r\nContent-Length: 1234\r\nContent-Disposition: attachment; filename=renamed.zip\r\nConnection: close\r\n\r\n"
+                }
+                "HEAD /missing HTTP/1.1\r\n" => {
+                    "HTTP/1.1 404 Not Found\r\nContent-Length: 99\r\nConnection: close\r\n\r\n"
+                }
+                line => panic!("Unexpected request {line:?}"),
+            };
+            while line != "\r\n" {
+                line.clear();
+                assert_ne!(stream.read_line(&mut line).unwrap(), 0);
+            }
+            stream.get_mut().write_all(response.as_bytes()).unwrap();
+        }
+    });
+    let (updates, mut results) = mpsc::unbounded_channel();
+    queue
+        .probe_batch(
+            vec![
+                format!("http://{address}/file"),
+                format!("http://{address}/missing"),
+            ],
+            None,
+            None,
+            updates,
+        )
+        .unwrap();
+    let mut rows = Vec::new();
+    for _ in 0..2 {
+        rows.push(eventually(|| results.try_recv().ok()));
+    }
+    rows.sort_unstable_by_key(|(index, _)| *index);
+    assert_eq!(rows[0].1.status, Some(200));
+    assert_eq!(rows[0].1.size, Some(1234));
+    assert!(rows[0].1.conflict);
+    assert_eq!(rows[1].1.status, Some(404));
+    assert_eq!(rows[1].1.size, None);
+    assert!(!rows[1].1.conflict);
+    assert!(queue.snapshot().0.is_empty());
+    server.join().unwrap();
+}
+
+#[test]
+fn a_full_batch_of_ten_thousand_jobs_survives_reopen() {
+    use drift_core::batch::{self, Wildcard};
+
+    let scratch = Scratch::new();
+    let directory = scratch.0.join("state");
+    let folder = scratch.0.join("downloads");
+    let urls = batch::expand(
+        "https://example.test/file[00001-10000].zip",
+        Wildcard {
+            from: 0,
+            to: 0,
+            padding: 0,
+        },
+    )
+    .unwrap();
+    let queue = Queue::open_idle(&directory).unwrap();
+    let ids = queue
+        .enqueue(
+            &urls.join("\n"),
+            AddOptions {
+                folder: Some(&folder),
+                later: true,
+                ..AddOptions::default()
+            },
+        )
+        .unwrap();
+    assert_eq!(ids.len(), batch::MAX_BATCH_URLS);
+    drop(queue);
+    let reopened = Queue::open_idle(&directory).unwrap();
+    let jobs = reopened.snapshot().0;
+    assert_eq!(jobs.len(), urls.len());
+    assert!(jobs.iter().zip(&urls).zip(&ids).all(|((job, url), id)| {
+        job.status == Status::Paused && job.url == *url && job.id == *id
+    }));
 }
 
 #[test]

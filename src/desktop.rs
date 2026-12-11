@@ -89,6 +89,12 @@ impl DesktopEngine {
                             )
                             .map(|_| ())
                             .map_err(|error| error.to_string()),
+                        DesktopCommand::ProbeBatch {
+                            urls,
+                            folder,
+                            queue,
+                            updates,
+                        } => engine.probe_batch(urls, folder, queue, updates),
                         DesktopCommand::Act { ids, action } => engine
                             .action(&ids, action)
                             .map_err(|error| error.to_string()),

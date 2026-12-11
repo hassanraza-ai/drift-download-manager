@@ -541,3 +541,75 @@ fn paths_and_protocols_are_validated() {
             .contains("unsupported URL")
     );
 }
+
+#[cfg(unix)]
+#[test]
+fn resumes_byte_identically_after_sigkill() {
+    use std::process::{Child, Command};
+
+    struct TransferProcess(Child);
+    impl Drop for TransferProcess {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+
+    let tmp = Scratch::new();
+    let state = tmp.0.join("state");
+    let folder = tmp.0.join("Downloads");
+    let server = Server::new(Mode::Ranges, Duration::from_millis(160));
+    let child = Command::new(std::env::current_exe().unwrap())
+        .args(["--ignored", "--exact", "tests::crash_fixture_process"])
+        .env("DRIFT_CRASH_TEST_STATE", &state)
+        .env("DRIFT_CRASH_TEST_FOLDER", &folder)
+        .env("DRIFT_CRASH_TEST_URL", &server.url)
+        .spawn()
+        .unwrap();
+    let mut process = TransferProcess(child);
+    let id = eventually(|| {
+        let snapshot = read_queue_snapshot(&state).ok()?;
+        let job = snapshot.jobs.first()?;
+        job.stage()
+            .join("ranges.bin")
+            .is_file()
+            .then(|| job.id.clone())
+    });
+    process.0.kill().unwrap();
+    let status = process.0.wait().unwrap();
+    use std::os::unix::process::ExitStatusExt;
+    assert_eq!(status.signal(), Some(9));
+
+    server.state.lock().unwrap().delay = Duration::ZERO;
+    server.requests.lock().unwrap().clear();
+    let queue = Queue::open(&state).unwrap();
+    assert_eq!(queue.snapshot().0[0].status, Status::Paused);
+    queue.action(&[id], Action::Resume).unwrap();
+    verify(&wait(&queue, 0, Status::Completed), &payload());
+
+    let validated_bytes: usize = server
+        .requests
+        .lock()
+        .unwrap()
+        .iter()
+        .filter_map(|(range, validator)| {
+            validator.as_ref()?;
+            range.map(|(start, end)| end - start + 1)
+        })
+        .sum();
+    assert!(validated_bytes > 0 && validated_bytes < payload().len());
+}
+
+#[cfg(unix)]
+#[test]
+#[ignore = "run in a subprocess by resumes_byte_identically_after_sigkill"]
+fn crash_fixture_process() {
+    let state = std::env::var_os("DRIFT_CRASH_TEST_STATE").unwrap();
+    let folder = std::env::var_os("DRIFT_CRASH_TEST_FOLDER").unwrap();
+    let url = std::env::var("DRIFT_CRASH_TEST_URL").unwrap();
+    let queue = Queue::open(PathBuf::from(state).as_path()).unwrap();
+    let folder = PathBuf::from(folder);
+    queue.configure(&folder, 1, 4, false).unwrap();
+    queue.add(&url, &folder).unwrap();
+    thread::sleep(Duration::from_secs(30));
+}

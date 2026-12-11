@@ -1,6 +1,8 @@
 mod queue;
+mod sparse;
 
 pub use queue::{QueueState, QueueStore, read_queue_snapshot};
+pub use sparse::{SegmentSink, SparseFile};
 
 use drift_core::{Error, Result};
 use serde::{Deserialize, Serialize};
@@ -42,11 +44,33 @@ pub fn read_json<T: for<'de> Deserialize<'de>>(path: &Path) -> io::Result<T> {
 }
 
 pub fn write_json<T: Serialize>(path: &Path, value: &T) -> io::Result<()> {
+    write_atomic(path, |file| {
+        serde_json::to_writer(file, value).map_err(io::Error::other)
+    })
+}
+
+fn write_atomic(path: &Path, write: impl FnOnce(&mut File) -> io::Result<()>) -> io::Result<()> {
     let temporary = path.with_extension("tmp");
     let mut file = File::create(&temporary)?;
-    serde_json::to_writer(&mut file, value).map_err(io::Error::other)?;
+    write(&mut file)?;
     file.sync_all()?;
-    fs::rename(temporary, path)
+    drop(file);
+    fs::rename(temporary, path)?;
+    if let Some(directory) = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+    {
+        sync_directory(directory)?;
+    }
+    Ok(())
+}
+
+fn sync_directory(directory: &Path) -> io::Result<()> {
+    #[cfg(unix)]
+    File::open(directory)?.sync_all()?;
+    #[cfg(not(unix))]
+    let _ = directory;
+    Ok(())
 }
 
 pub fn prepare_stage(stage: &Path) -> Result<()> {

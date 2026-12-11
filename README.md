@@ -46,7 +46,7 @@ Drift downloads one video per link and uses an available format with audio and v
 
 Drift shows a **Review links** prompt when it detects copied links while running. You can turn detection off in **Settings**. The prompt does not start a download until you confirm it.
 
-The destination filesystem needs hard-link support so Drift can publish finished files atomically. Segmented downloads temporarily need space for both the parts and the assembled file. Servers with limited range support may require starting over when you resume. Signed URLs can be used as direct links, and those URLs are saved in the local queue file.
+The destination filesystem needs hard-link support so Drift can publish finished files atomically. Segmented downloads write directly into a sparse staging file and periodically checkpoint completed blocks. Servers with limited range support may require starting over when you resume. Signed URLs can be used as direct links, and those URLs are saved in the local queue file.
 
 ## Build from source
 

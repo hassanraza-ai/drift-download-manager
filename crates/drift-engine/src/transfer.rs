@@ -1,11 +1,10 @@
-use drift_core::{Error, Result, SourceInfo, Validator, check, validate_url};
+use drift_core::{Error, Result, SourceInfo, check, validate_url};
 use drift_http::{
     bounds, filename, header_text, identity_encoding, length, request, strong_validator,
 };
-use drift_store::{prepare_stage, read_json, write_json};
-use serde::{Deserialize, Serialize};
+use drift_store::{SparseFile, prepare_stage};
 use std::{
-    fs::{self, File, OpenOptions},
+    fs::File,
     io::{self, Read, Write},
     path::{Path, PathBuf},
     sync::atomic::{AtomicBool, Ordering::Relaxed},
@@ -19,32 +18,9 @@ const CHUNK: usize = 128 * 1024;
 const MIN_SEGMENT: u64 = 2 * 1024 * 1024;
 const TIMEOUT: Duration = Duration::from_secs(10);
 
-#[derive(Debug, Deserialize, Serialize)]
-struct Manifest {
-    identity: (String, u64, Validator),
-    count: usize,
-}
-
-fn remove_if_exists(path: &Path) -> io::Result<()> {
-    match fs::remove_file(path) {
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
-        result => result,
-    }
-}
-
-fn discard_parts(stage: &Path) -> io::Result<()> {
-    for entry in stage.read_dir()? {
-        let entry = entry?;
-        if entry.file_name().to_string_lossy().starts_with("part-") {
-            fs::remove_file(entry.path())?;
-        }
-    }
-    remove_if_exists(&stage.join("parts.json"))
-}
-
 fn stream(
     response: &mut Response<ureq::Body>,
-    target: &mut File,
+    mut write: impl FnMut(&[u8]) -> io::Result<()>,
     mut remaining: Option<u64>,
     stopped: impl Fn() -> Result<()>,
     advance: impl Fn(u64),
@@ -65,13 +41,12 @@ fn stream(
             }
             break;
         }
-        target.write_all(&buffer[..read])?;
+        write(&buffer[..read])?;
         advance(read as u64);
         if let Some(bytes) = &mut remaining {
             *bytes -= read as u64;
         }
     }
-    target.sync_data()?;
     Ok(())
 }
 
@@ -102,24 +77,18 @@ fn full(
         url,
         validator: None,
     };
-    discard_parts(stage)?;
     report(&source, 0);
     let target = stage.join("full");
+    let mut file = File::create(&target)?;
     stream(
         &mut response,
-        &mut File::create(&target)?,
+        |chunk| file.write_all(chunk),
         source.size,
         || check(stop),
         advance,
     )?;
+    file.sync_data()?;
     Ok(target)
-}
-
-struct Segment {
-    part: PathBuf,
-    start: u64,
-    end: u64,
-    size: u64,
 }
 
 fn ranged(
@@ -133,44 +102,14 @@ fn ranged(
 ) -> Result<PathBuf> {
     let total = source.size.expect("validated range size");
     let validator = source.validator.as_ref().expect("validated range header");
-    let manifest_path = stage.join("parts.json");
-    let identity = (source.url.to_string(), total, validator.clone());
-    let count = match read_json::<Manifest>(&manifest_path) {
-        Ok(old) if old.identity == identity && (1..=8).contains(&old.count) => old.count,
-        _ => {
-            discard_parts(stage)?;
-            let count = connections.min((total / MIN_SEGMENT).clamp(1, 8) as usize);
-            write_json(&manifest_path, &Manifest { identity, count })?;
-            count
-        }
-    };
-    let width = total / count as u64;
-    let remainder = total % count as u64;
-    let boundary = |i: u64| width * i + remainder * i / count as u64;
-    let mut segments = Vec::with_capacity(count);
-    for index in 0..count as u64 {
-        let (start, end) = (boundary(index), boundary(index + 1) - 1);
-        let part = stage.join(format!("part-{index}"));
-        let mut size = match part.metadata() {
-            Ok(metadata) => metadata.len(),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => 0,
-            Err(error) => return Err(error.into()),
-        };
-        if size > end - start + 1 {
-            fs::remove_file(&part)?;
-            size = 0;
-        }
-        segments.push(Segment {
-            part,
-            start,
-            end,
-            size,
-        });
-    }
-    report(source, segments.iter().map(|segment| segment.size).sum());
-
+    let sparse = SparseFile::open(stage, (source.url.to_string(), total, validator.clone()))?;
+    sparse.import_legacy_parts(stop)?;
+    report(source, sparse.received());
+    let partitions = (connections as u64).min((total / MIN_SEGMENT).clamp(1, 8));
+    let segments = sparse.missing(partitions);
     let peer_stop = AtomicBool::new(false);
-    for group in segments.chunks(connections) {
+
+    let result = segments.chunks(connections).try_for_each(|group| {
         thread::scope(|scope| {
             let workers: Vec<_> = group
                 .iter()
@@ -182,11 +121,8 @@ fn ranged(
                         };
                         let fetch = || {
                             stopped()?;
-                            if segment.size == segment.end - segment.start + 1 {
-                                return Ok(());
-                            }
-                            let start = segment.start + segment.size;
-                            let end = segment.end;
+                            let start = segment.start;
+                            let end = segment.end - 1;
                             let (url, mut response) = request(
                                 agent,
                                 source.url.clone(),
@@ -206,11 +142,14 @@ fn ranged(
                             {
                                 return Err(Error::RangeMismatch);
                             }
-                            let mut file = OpenOptions::new()
-                                .create(true)
-                                .append(true)
-                                .open(&segment.part)?;
-                            stream(&mut response, &mut file, Some(expected), stopped, advance)
+                            let mut sink = sparse.sink(segment.clone())?;
+                            stream(
+                                &mut response,
+                                |chunk| sink.write(chunk),
+                                Some(expected),
+                                stopped,
+                                advance,
+                            )
                         };
                         let result = fetch();
                         if result.is_err() {
@@ -235,28 +174,16 @@ fn ranged(
             }
             check(stop)?;
             error.map_or(Ok(()), Err)
-        })?;
+        })
+    });
+    sparse.checkpoint()?;
+    result?;
+    if sparse.received() != total {
+        return Err(Error::Message(
+            "The segmented transfer is incomplete.".into(),
+        ));
     }
-    if count == 1 {
-        return Ok(segments.remove(0).part);
-    }
-
-    let staged = stage.join("assembled");
-    let mut target = File::create(&staged)?;
-    let mut buffer = vec![0; CHUNK];
-    for segment in segments {
-        let mut file = File::open(segment.part)?;
-        loop {
-            check(stop)?;
-            let size = file.read(&mut buffer)?;
-            if size == 0 {
-                break;
-            }
-            target.write_all(&buffer[..size])?;
-        }
-    }
-    target.sync_all()?;
-    Ok(staged)
+    Ok(sparse.path())
 }
 
 pub fn download(
@@ -303,7 +230,6 @@ pub fn download(
                 validator: Some(validator),
             };
             drop(probe);
-            remove_if_exists(&stage.join("full"))?;
             match ranged(&agent, &source, stage, connections, stop, &report, &advance) {
                 Err(Error::RangeMismatch) => (),
                 result => return result,

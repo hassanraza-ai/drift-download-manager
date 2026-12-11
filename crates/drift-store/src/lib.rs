@@ -1,7 +1,7 @@
 mod queue;
 mod sparse;
 
-pub use queue::{QueueState, QueueStore, read_queue_snapshot};
+pub use queue::{QueueState, QueueStore, read_queue_snapshot, read_settings};
 pub use sparse::{BLOCK_SIZE, SegmentSink, SparseFile};
 
 use drift_core::{Error, Result};

@@ -1,5 +1,6 @@
 pub mod batch;
 pub mod checksum;
+pub mod proxy;
 pub mod youtube;
 
 use serde::{Deserialize, Serialize};
@@ -74,6 +75,8 @@ pub struct Settings {
     pub connections: usize,
     #[serde(default)]
     pub connection_limits: ConnectionLimits,
+    #[serde(default)]
+    pub proxy: proxy::ProxySettings,
     #[serde(default = "clipboard_default")]
     pub watch_clipboard: bool,
 }

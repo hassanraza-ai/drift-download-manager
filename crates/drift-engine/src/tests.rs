@@ -63,6 +63,7 @@ fn setup() -> (Scratch, Queue, PathBuf) {
             active: 1,
             connections: 4,
             connection_limits: ConnectionLimits::default(),
+            proxy: Default::default(),
             watch_clipboard: true,
         })
         .unwrap();
@@ -124,6 +125,7 @@ fn pause_reopen_and_resume_with_fewer_connections() {
             active: 1,
             connections: 1,
             connection_limits: ConnectionLimits::default(),
+            proxy: Default::default(),
             watch_clipboard: true,
         })
         .unwrap();
@@ -484,6 +486,7 @@ fn crash_fixture_process() {
                 active: 1,
                 connections: 4,
                 connection_limits: ConnectionLimits::default(),
+                proxy: Default::default(),
                 watch_clipboard: false,
             })
             .unwrap();
@@ -625,6 +628,7 @@ fn segmented_http_throughput() {
                     global: 16,
                     per_host: 16,
                 },
+                proxy: Default::default(),
                 watch_clipboard: false,
             })
             .unwrap();
@@ -681,6 +685,7 @@ fn active_jobs_follow_global_and_per_host_connection_limits() {
             global: 1,
             per_host: 1,
         },
+        proxy: Default::default(),
         watch_clipboard: false,
     };
     queue.configure(settings.clone()).unwrap();
@@ -935,4 +940,104 @@ fn checksum_mismatch_keeps_staged_bytes_and_records_both_values() {
     let saved = read_queue_snapshot(&tmp.0.join("state")).unwrap();
     assert_eq!(saved.jobs[0].checksum_expected.as_deref(), Some(invalid));
     assert_eq!(saved.jobs[0].checksum_actual.as_deref(), Some("3610a686"));
+}
+
+#[test]
+fn manual_http_proxy_and_bypass_route_downloads_separately() {
+    use drift_core::proxy::ProxySettings;
+    let (tmp, queue, _) = setup();
+    let proxy = Server::new(Mode::Ignore, Duration::ZERO);
+    proxy.state.lock().unwrap().data = Arc::new(b"proxied data".to_vec());
+    let direct = Server::new(Mode::Ignore, Duration::ZERO);
+    direct.state.lock().unwrap().data = Arc::new(b"direct data".to_vec());
+    let mut settings = queue.snapshot().1;
+
+    settings.proxy = ProxySettings::Manual {
+        address: proxy.url.clone(),
+        bypass: "127.0.0.1".into(),
+    };
+    queue.configure(settings.clone()).unwrap();
+    queue
+        .add("http://does-not-exist.invalid/file", &settings.folder)
+        .unwrap();
+    queue.add(&direct.url, &settings.folder).unwrap();
+    verify(&wait(&queue, 0, Status::Completed), b"proxied data");
+    verify(&wait(&queue, 1, Status::Completed), b"direct data");
+
+    let mut erroneous = settings.clone();
+    erroneous.proxy = ProxySettings::Manual {
+        address: "http://user:secret@127.0.0.1:8080".into(),
+        bypass: String::new(),
+    };
+    assert!(queue.configure(erroneous).is_err());
+    assert_eq!(
+        read_queue_snapshot(&tmp.0.join("state"))
+            .unwrap()
+            .settings
+            .proxy,
+        settings.proxy
+    );
+}
+
+#[test]
+fn socks5_proxy_can_resolve_the_download_host() {
+    use drift_core::proxy::ProxySettings;
+    use std::{
+        io::{BufRead, BufReader, Read, Write},
+        net::TcpListener,
+    };
+    let (_tmp, queue, _) = setup();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let proxy_port = listener.local_addr().unwrap().port();
+    let proxy = thread::spawn(move || {
+        let (mut connection, _) = listener.accept().unwrap();
+        connection
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+
+        let mut header = [0; 2];
+        connection.read_exact(&mut header).unwrap();
+        assert_eq!(header[0], 5);
+        let mut methods = vec![0; usize::from(header[1])];
+        connection.read_exact(&mut methods).unwrap();
+        assert!(methods.contains(&0));
+        connection.write_all(&[5, 0]).unwrap();
+
+        let mut request_header = [0; 5];
+        connection.read_exact(&mut request_header).unwrap();
+        assert_eq!(request_header[..4], [5, 1, 0, 3]);
+        let mut destination = vec![0; usize::from(request_header[4])];
+        connection.read_exact(&mut destination).unwrap();
+        assert_eq!(destination, b"download.test");
+        connection.read_exact(&mut header).unwrap();
+        assert_eq!(u16::from_be_bytes(header), 80);
+        connection
+            .write_all(&[5, 0, 0, 1, 127, 0, 0, 1, 0, 80])
+            .unwrap();
+
+        let mut reader = BufReader::new(&connection);
+        let mut line = String::new();
+        reader.read_line(&mut line).unwrap();
+        assert_eq!(line, "GET /file HTTP/1.1\r\n");
+        while line != "\r\n" {
+            line.clear();
+            assert_ne!(reader.read_line(&mut line).unwrap(), 0);
+        }
+        connection
+            .write_all(
+                b"HTTP/1.1 200 OK\r\nContent-Length: 10\r\nConnection: close\r\n\r\nsocks data",
+            )
+            .unwrap();
+    });
+    let mut settings = queue.snapshot().1;
+    settings.proxy = ProxySettings::Manual {
+        address: format!("socks5h://127.0.0.1:{proxy_port}"),
+        bypass: String::new(),
+    };
+    queue.configure(settings.clone()).unwrap();
+    queue
+        .add("http://download.test/file", &settings.folder)
+        .unwrap();
+    verify(&wait(&queue, 0, Status::Completed), b"socks data");
+    proxy.join().unwrap();
 }

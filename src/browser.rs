@@ -39,7 +39,14 @@ pub fn run_host() -> io::Result<()> {
             ..Reply::default()
         },
         Ok(Request::Check { url, size }) => Reply {
-            ok: validate_url(&url).is_ok_and(|url| can_download(&url, size)),
+            ok: validate_url(&url).is_ok_and(|url| {
+                let proxy = match drift_store::read_settings(&data_dir()) {
+                    Ok(settings) => settings.proxy,
+                    Err(error) if error.kind() == io::ErrorKind::NotFound => Default::default(),
+                    Err(_) => return false,
+                };
+                can_download(&url, size, &proxy)
+            }),
             ..Reply::default()
         },
         Ok(request) => send_to_desktop(&data_dir(), &request).unwrap_or_default(),
@@ -256,7 +263,10 @@ mod tests {
                     "HTTP/1.1 {status}\r\nContent-Type: {mime}\r\nContent-Length: {size}\r\nConnection: close\r\n\r\n"
                 ).unwrap();
             });
-            assert_eq!(can_download(&url, Some(12)), expected);
+            assert_eq!(
+                can_download(&url, Some(12), &drift_core::proxy::ProxySettings::Direct),
+                expected
+            );
             worker.join().unwrap();
         }
     }
@@ -272,6 +282,7 @@ mod tests {
                 active: 1,
                 connections: 1,
                 connection_limits: Default::default(),
+                proxy: Default::default(),
                 watch_clipboard: true,
             })
             .unwrap();

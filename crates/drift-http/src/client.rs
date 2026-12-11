@@ -3,13 +3,14 @@ use crate::{
     header_text,
 };
 use drift_core::{
-    CancellationToken, ConnectionLimits, Error, Result, Validator, check, validate_url,
+    CancellationToken, ConnectionLimits, Error, Result, Validator, check, proxy::ProxySettings,
+    validate_url,
 };
 use http::{HeaderMap, StatusCode, header};
-use reqwest::{Client, redirect::Policy};
+use reqwest::{Client, ClientBuilder, NoProxy, Proxy, redirect::Policy};
 use std::{
     collections::HashMap,
-    sync::{Arc, Mutex, Weak},
+    sync::{Arc, Mutex, RwLock, Weak},
     time::{Duration, SystemTime},
 };
 use url::{Origin, Url};
@@ -19,7 +20,7 @@ const MAX_RETRIES: u32 = 3;
 const MAX_RETRY_WAIT: Duration = Duration::from_secs(30);
 
 pub struct HttpClient {
-    client: Client,
+    client: RwLock<Client>,
     connections: Arc<ConnectionLimit>,
     hosts: Mutex<Hosts>,
 }
@@ -30,23 +31,36 @@ struct Hosts {
 }
 
 impl HttpClient {
-    pub fn new(limits: ConnectionLimits) -> Result<Self> {
-        let client = Client::builder()
-            .redirect(Policy::none())
-            .referer(false)
-            .retry(reqwest::retry::never())
-            .connect_timeout(TIMEOUT)
-            .read_timeout(TIMEOUT)
-            .build()
-            .map_err(|error| Error::Message(format!("Could not initialize HTTP. {error}")))?;
+    pub fn new(limits: ConnectionLimits, settings: &ProxySettings) -> Result<Self> {
+        let client = Self::build_client(settings)?;
         Ok(Self {
-            client,
+            client: RwLock::new(client),
             connections: Arc::new(ConnectionLimit::new(limits.global)),
             hosts: Mutex::new(Hosts {
                 limit: limits.per_host,
                 active: HashMap::new(),
             }),
         })
+    }
+
+    pub fn build_client(settings: &ProxySettings) -> Result<Client> {
+        configure_proxy(Client::builder(), settings)?
+            .redirect(Policy::none())
+            .referer(false)
+            .retry(reqwest::retry::never())
+            .connect_timeout(TIMEOUT)
+            .read_timeout(TIMEOUT)
+            .build()
+            .map_err(|error| {
+                Error::Message(format!(
+                    "Could not initialize HTTP. {}",
+                    error.without_url()
+                ))
+            })
+    }
+
+    pub fn replace_client(&self, client: Client) {
+        *self.client.write().unwrap() = client;
     }
 
     pub fn set_connection_limits(&self, limits: ConnectionLimits) {
@@ -134,6 +148,8 @@ impl HttpClient {
         let connection = self.connections.acquire(stop).await?;
         let mut request = self
             .client
+            .read()
+            .unwrap()
             .get(url.clone())
             .header(header::ACCEPT_ENCODING, "identity")
             .header(
@@ -230,9 +246,32 @@ pub async fn retry_wait(
     }
 }
 
+fn configure_proxy(builder: ClientBuilder, settings: &ProxySettings) -> Result<ClientBuilder> {
+    settings.validate()?;
+    match settings {
+        ProxySettings::System => Ok(builder),
+        ProxySettings::Direct => Ok(builder.no_proxy()),
+        ProxySettings::Manual { address, bypass } => {
+            let proxy = Proxy::all(address.trim())
+                .map_err(|error| {
+                    Error::Message(format!(
+                        "Could not configure the proxy. {}",
+                        error.without_url()
+                    ))
+                })?
+                .no_proxy(NoProxy::from_string(bypass));
+            Ok(builder.proxy(proxy))
+        }
+    }
+}
+
 // The native host handles a single message in its own process, so its
 // availability check gets a standalone runtime and a short total deadline.
-pub fn anonymous_download_available(url: &Url, expected_size: Option<u64>) -> bool {
+pub fn anonymous_download_available(
+    url: &Url,
+    expected_size: Option<u64>,
+    settings: &ProxySettings,
+) -> bool {
     let Ok(runtime) = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -240,7 +279,10 @@ pub fn anonymous_download_available(url: &Url, expected_size: Option<u64>) -> bo
         return false;
     };
     runtime.block_on(async {
-        let Ok(client) = Client::builder()
+        let Ok(builder) = configure_proxy(Client::builder(), settings) else {
+            return false;
+        };
+        let Ok(client) = builder
             .timeout(Duration::from_secs(4))
             .redirect(Policy::custom(|attempt| {
                 if attempt.previous().len() > 5 || validate_url(attempt.url().as_str()).is_err() {

@@ -1,3 +1,5 @@
+mod queue_files;
+
 use drift_core::{
     Action, Job, Status,
     batch::{self, Wildcard},
@@ -17,6 +19,8 @@ pub const HELP: &str = "Usage: drift [COMMAND]
   batch PATTERN [--from N] [--to N] [--padding N] [--folder DIR] [--later] [--dry-run]
   list [--status STATUS] [--json]
   show ID [--json]
+  import FILE [--format auto|json|text] [--folder DIR] [--later] [--dry-run]
+  export FILE [--format auto|json|text] [--status STATUS]
   pause|resume|remove ID...
   pause-all | resume-all
   --help | --version
@@ -60,6 +64,9 @@ pub fn run(
     };
     match command.to_str() {
         Some("list" | "show") => display(directory, command == "show", args),
+        Some("import" | "export") => {
+            queue_files::run(directory, command == "import", args, execute)
+        }
         Some("add" | "batch") => {
             let batch = command == "batch";
             let arguments = download_args(args, batch)?;

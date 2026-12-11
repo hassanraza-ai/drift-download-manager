@@ -562,7 +562,9 @@ dependencies = [
  "drift-core",
  "drift-ipc",
  "drift-store",
+ "serde",
  "serde_json",
+ "uuid",
 ]
 
 [[package]]

@@ -1,9 +1,12 @@
 mod clipboard;
 
-use drift_core::batch::{self, Wildcard};
 use drift_core::{
     Action, ConnectionLimits, EngineSnapshot, Job, MAX_CONNECTIONS_PER_FILE,
     MAX_CONNECTIONS_PER_HOST, MAX_GLOBAL_CONNECTIONS, Settings, Status,
+};
+use drift_core::{
+    batch::{self, Wildcard},
+    proxy::ProxySettings,
 };
 use drift_ipc::desktop::{CommandReply, DesktopCommand, DesktopConnection, EngineUpdates};
 use eframe::egui::{self, Color32, RichText};
@@ -88,6 +91,7 @@ enum Dialog {
         active: usize,
         connections: usize,
         connection_limits: ConnectionLimits,
+        proxy: ProxySettings,
         watch_clipboard: bool,
     },
     Cancel(Vec<String>),
@@ -354,6 +358,7 @@ impl Drift {
                             active: settings.active,
                             connections: settings.connections,
                             connection_limits: settings.connection_limits,
+                            proxy: settings.proxy.clone(),
                             watch_clipboard: settings.watch_clipboard,
                         });
                     }
@@ -961,6 +966,7 @@ impl Drift {
                     active,
                     connections,
                     connection_limits,
+                    proxy,
                     watch_clipboard,
                 } => {
                     ui.heading("Settings");
@@ -990,6 +996,52 @@ impl Drift {
                                 .range(1..=MAX_GLOBAL_CONNECTIONS),
                         );
                     });
+                    ui.horizontal(|ui| {
+                        ui.label("Proxy");
+                        if ui
+                            .selectable_label(matches!(proxy, ProxySettings::System), "System")
+                            .clicked()
+                        {
+                            *proxy = ProxySettings::System;
+                        }
+                        if ui
+                            .selectable_label(matches!(proxy, ProxySettings::Direct), "Direct")
+                            .clicked()
+                        {
+                            *proxy = ProxySettings::Direct;
+                        }
+                        if ui
+                            .selectable_label(
+                                matches!(proxy, ProxySettings::Manual { .. }),
+                                "Manual",
+                            )
+                            .clicked()
+                            && !matches!(proxy, ProxySettings::Manual { .. })
+                        {
+                            *proxy = ProxySettings::Manual {
+                                address: String::new(),
+                                bypass: String::new(),
+                            };
+                        }
+                    });
+                    if let ProxySettings::Manual { address, bypass } = proxy {
+                        ui.horizontal(|ui| {
+                            ui.label("Proxy address");
+                            ui.add(
+                                egui::TextEdit::singleline(address)
+                                    .hint_text("socks5://localhost:1080")
+                                    .desired_width(340.0),
+                            );
+                        });
+                        ui.horizontal(|ui| {
+                            ui.label("Bypass hosts");
+                            ui.add(
+                                egui::TextEdit::singleline(bypass)
+                                    .hint_text("localhost,.example.org")
+                                    .desired_width(340.0),
+                            );
+                        });
+                    }
                     ui.checkbox(watch_clipboard, "Detect links on the clipboard");
                     error_text(ui, &self.form_error);
                     ui.horizontal(|ui| {
@@ -999,6 +1051,7 @@ impl Drift {
                                 active: *active,
                                 connections: *connections,
                                 connection_limits: *connection_limits,
+                                proxy: proxy.clone(),
                                 watch_clipboard: *watch_clipboard,
                             });
                             self.form_error = self

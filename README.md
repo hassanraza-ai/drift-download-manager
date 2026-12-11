@@ -2,7 +2,7 @@
 
 Drift is a Rust desktop app for downloading files from direct HTTP and HTTPS links and individual YouTube video addresses. Paste several links, choose where to save them, and manage their progress from one window.
 
-- Run up to five downloads at once. Choose up to 32 connections per file when the server supports validated byte ranges. The defaults allow 16 simultaneous HTTP requests in total and eight per host. Both limits are adjustable in Settings.
+- Run up to five downloads at once. Choose up to 32 connections per file when the server supports validated byte ranges. The defaults allow 16 simultaneous HTTP requests in total and eight per host. Both limits are adjustable in Settings. Choose the system proxy, a direct connection, or a manual HTTP, HTTPS, or SOCKS proxy with a bypass list.
 - Pause, resume, cancel, and retry transfers. Drift saves the queue and compatible partial downloads locally.
 - See transfer speed, progress, and time remaining. Filter the queue and open completed files or their folders.
 - Keep existing files. Drift adds a numbered suffix when a filename is already taken.
@@ -57,6 +57,8 @@ The destination filesystem needs hard-link support so Drift can publish finished
 Use `drift list [--status STATUS] [--json]` to read saved queue entries and `drift show ID [--json]` to look up a download. JSON output omits query strings and fragments from download URLs.
 
 On Linux and macOS, the open desktop app accepts `drift add URL`, `drift pause ID`, `drift resume ID`, and `drift remove ID` from the same local user. Use `--later` on any platform to save links in a paused state while the app is closed. Add `--dry-run` to `drift batch 'https://example.test/file[01-04].zip'` to print the expanded URLs.
+
+Use `drift import FILE --dry-run` to validate a plain-text or JSON URL list. Remove `--dry-run` to enqueue the links, or add `--later` to save them paused. `drift export FILE --status completed` writes the matching links to a new file. Use a `.json` extension for the versioned JSON format.
 
 ## Build from source
 

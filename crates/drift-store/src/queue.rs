@@ -288,15 +288,7 @@ fn save_jobs<'a>(
 }
 
 pub fn read_queue_snapshot(directory: &Path) -> io::Result<QueueState> {
-    let path = directory.join(DATABASE);
-    if !path.try_exists()? {
-        return Err(io::Error::new(
-            io::ErrorKind::NotFound,
-            "The download queue does not exist.",
-        ));
-    }
-    let connection = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)
-        .map_err(io::Error::other)?;
+    let connection = open_read_only(directory)?;
     let transaction = connection
         .unchecked_transaction()
         .map_err(io::Error::other)?;
@@ -305,7 +297,22 @@ pub fn read_queue_snapshot(directory: &Path) -> io::Result<QueueState> {
     Ok(state)
 }
 
-fn read_state(connection: &Connection) -> io::Result<QueueState> {
+pub fn read_settings(directory: &Path) -> io::Result<Settings> {
+    read_settings_from(&open_read_only(directory)?)
+}
+
+fn open_read_only(directory: &Path) -> io::Result<Connection> {
+    let path = directory.join(DATABASE);
+    if !path.try_exists()? {
+        return Err(io::Error::new(
+            io::ErrorKind::NotFound,
+            "The download queue does not exist.",
+        ));
+    }
+    Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY).map_err(io::Error::other)
+}
+
+fn read_settings_from(connection: &Connection) -> io::Result<Settings> {
     let settings: String = connection
         .query_row(
             "SELECT value FROM settings WHERE key = 'downloads'",
@@ -313,6 +320,11 @@ fn read_state(connection: &Connection) -> io::Result<QueueState> {
             |row| row.get(0),
         )
         .map_err(io::Error::other)?;
+    serde_json::from_str(&settings).map_err(io::Error::other)
+}
+
+fn read_state(connection: &Connection) -> io::Result<QueueState> {
+    let settings = read_settings_from(connection)?;
     let mut statement = connection
         .prepare(
             "SELECT id, url, folder, name, status, received, total, path, error, checksum_expected, checksum_actual
@@ -324,10 +336,7 @@ fn read_state(connection: &Connection) -> io::Result<QueueState> {
         .map_err(io::Error::other)?
         .collect::<rusqlite::Result<Vec<_>>>()
         .map_err(io::Error::other)?;
-    Ok(QueueState {
-        settings: serde_json::from_str(&settings).map_err(io::Error::other)?,
-        jobs,
-    })
+    Ok(QueueState { settings, jobs })
 }
 
 fn decode_job(row: &Row<'_>) -> rusqlite::Result<Job> {
@@ -416,6 +425,7 @@ mod tests {
             active: 3,
             connections: 7,
             connection_limits: Default::default(),
+            proxy: Default::default(),
             watch_clipboard: false,
         };
 

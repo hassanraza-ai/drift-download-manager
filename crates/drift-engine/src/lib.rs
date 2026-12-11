@@ -122,6 +122,7 @@ impl EngineHandle {
             active: 2,
             connections: 4,
             connection_limits: Default::default(),
+            proxy: Default::default(),
             watch_clipboard: clipboard_default(),
         };
         let (mut store, mut state) = QueueStore::open(directory, defaults)?;
@@ -179,7 +180,8 @@ impl EngineHandle {
             let _ = fs::remove_dir_all(stage);
         }
         let http = Arc::new(HttpRuntime {
-            client: HttpClient::new(state.settings.connection_limits).map_err(io::Error::other)?,
+            client: HttpClient::new(state.settings.connection_limits, &state.settings.proxy)
+                .map_err(io::Error::other)?,
             runtime: Some(
                 tokio::runtime::Builder::new_multi_thread()
                     .worker_threads(
@@ -262,18 +264,26 @@ impl EngineHandle {
                 "Choose valid global and per-host connection limits.",
             ));
         }
+        settings.proxy.validate().map_err(io::Error::other)?;
         settings.folder = create_folder(&settings.folder)?;
         let limits = settings.connection_limits;
         let mut inner = self.0.lock().unwrap();
         if inner.closing {
             return Err(io::Error::other("Drift is closing."));
         }
+        let replacement = (settings.proxy != inner.state.settings.proxy)
+            .then(|| HttpClient::build_client(&settings.proxy))
+            .transpose()
+            .map_err(io::Error::other)?;
         let previous = std::mem::replace(&mut inner.state.settings, settings);
         if let Err(error) = inner.save() {
             inner.state.settings = previous;
             return Err(error);
         }
         self.1.client.set_connection_limits(limits);
+        if let Some(client) = replacement {
+            self.1.client.replace_client(client);
+        }
         drop(inner);
         self.dispatch();
         Ok(())

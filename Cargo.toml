@@ -32,7 +32,7 @@ bytes = "1"
 futures-util = { version = "0.3", default-features = false }
 http = "1"
 httpdate = "1"
-reqwest = { version = "0.13", default-features = false, features = ["http2", "rustls", "system-proxy"] }
+reqwest = { version = "0.13", default-features = false, features = ["http2", "rustls", "socks", "system-proxy"] }
 tokio = "1"
 tokio-util = "0.7"
 libc = "0.2"

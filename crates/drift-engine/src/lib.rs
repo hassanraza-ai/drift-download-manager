@@ -30,7 +30,7 @@ struct Worker {
 
 struct Inner {
     store: QueueStore,
-    lock: File,
+    lock: Option<File>,
     state: QueueState,
     workers: Vec<Worker>,
     save_error: String,
@@ -183,7 +183,7 @@ impl EngineHandle {
         let queue = Self(
             Arc::new(Mutex::new(Inner {
                 store,
-                lock,
+                lock: Some(lock),
                 state,
                 workers: Vec::new(),
                 save_error: String::new(),
@@ -336,6 +336,9 @@ impl EngineHandle {
 
     pub fn action(&self, ids: &[String], action: Action) -> io::Result<()> {
         let mut inner = self.0.lock().unwrap();
+        if inner.closing {
+            return Err(io::Error::other("Drift is closing."));
+        }
         let previous = inner.state.jobs.clone();
         let mut interrupted = Vec::new();
         let mut cleanup = Vec::new();
@@ -563,6 +566,9 @@ impl EngineHandle {
 
     pub fn begin_close(&self) {
         let mut inner = self.0.lock().unwrap();
+        if inner.closing {
+            return;
+        }
         inner.closing = true;
         for job in &mut inner.state.jobs {
             if job.status == Status::Downloading {
@@ -577,7 +583,10 @@ impl EngineHandle {
 
     pub fn finish_close(&self) -> io::Result<bool> {
         let mut inner = self.0.lock().unwrap();
-        if !inner.workers.is_empty() {
+        if inner.lock.is_none() {
+            return Ok(true);
+        }
+        if !inner.closing || !inner.workers.is_empty() {
             return Ok(false);
         }
         inner.save()?;
@@ -586,7 +595,8 @@ impl EngineHandle {
                 let _ = fs::remove_dir_all(job.stage());
             }
         }
-        inner.lock.unlock()?;
+        inner.lock.as_ref().unwrap().unlock()?;
+        inner.lock.take();
         Ok(true)
     }
 }

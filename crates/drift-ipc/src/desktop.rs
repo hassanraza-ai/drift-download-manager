@@ -1,14 +1,21 @@
-use drift_core::{Action, EngineSnapshot, Error, Settings};
-use std::{io, path::Path, sync::Arc};
+use drift_core::{Action, EngineSnapshot, Settings};
+use std::{
+    path::PathBuf,
+    sync::{Arc, mpsc::Receiver},
+};
 use tokio::sync::watch;
 
 pub type EngineUpdates = watch::Receiver<Arc<EngineSnapshot>>;
+pub type CommandReply = Receiver<Result<(), String>>;
+
+pub enum DesktopCommand {
+    Configure(Settings),
+    Add { links: String, folder: PathBuf },
+    Act { ids: Vec<String>, action: Action },
+    Close,
+}
 
 pub trait DesktopConnection: Send + Sync {
     fn subscribe(&self) -> EngineUpdates;
-    fn configure(&self, settings: Settings) -> io::Result<()>;
-    fn add(&self, links: &str, folder: &Path) -> Result<(), Error>;
-    fn action(&self, ids: &[String], action: Action) -> io::Result<()>;
-    fn begin_close(&self);
-    fn finish_close(&self) -> io::Result<bool>;
+    fn submit(&self, command: DesktopCommand) -> Result<CommandReply, String>;
 }

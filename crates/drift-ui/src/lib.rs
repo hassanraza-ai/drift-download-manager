@@ -4,14 +4,14 @@ use drift_core::{
     Action, ConnectionLimits, EngineSnapshot, Job, MAX_CONNECTIONS_PER_FILE,
     MAX_CONNECTIONS_PER_HOST, MAX_GLOBAL_CONNECTIONS, Settings, Status,
 };
-use drift_ipc::desktop::{DesktopConnection, EngineUpdates};
+use drift_ipc::desktop::{CommandReply, DesktopCommand, DesktopConnection, EngineUpdates};
 use eframe::egui::{self, Color32, RichText};
 use std::{
     collections::HashSet,
     fs,
     path::{Path, PathBuf},
     process::Command,
-    sync::Arc,
+    sync::{Arc, mpsc::TryRecvError},
     time::Duration,
 };
 use url::Url;
@@ -200,10 +200,18 @@ pub fn run(
 type DesktopQueue = Arc<dyn DesktopConnection>;
 type ConnectedQueue = (DesktopQueue, EngineUpdates);
 
+enum PendingAction {
+    Add,
+    Configure(bool),
+    Act,
+    Close,
+}
+
 struct Drift {
     home: PathBuf,
     clipboard: clipboard::Clipboard,
     queue: Result<ConnectedQueue, String>,
+    pending: Option<(PendingAction, CommandReply)>,
     filter: Filter,
     selection: HashSet<String>,
     dialog: Option<Dialog>,
@@ -240,6 +248,7 @@ impl Drift {
             home,
             clipboard,
             queue,
+            pending: None,
             filter: Filter::All,
             selection: HashSet::new(),
             dialog: None,
@@ -687,9 +696,70 @@ impl Drift {
             });
     }
 
+    fn submit(
+        &mut self,
+        queue: &dyn DesktopConnection,
+        command: DesktopCommand,
+        action: PendingAction,
+    ) -> Result<(), String> {
+        if self.pending.is_some() {
+            return Err("Drift is processing another request.".to_owned());
+        }
+        self.pending = Some((action, queue.submit(command)?));
+        Ok(())
+    }
+
     fn act(&mut self, queue: &dyn DesktopConnection, ids: &[String], action: Action) {
-        if let Err(error) = queue.action(ids, action) {
-            self.dialog = Some(Dialog::Message(error.to_string()));
+        if self.pending.is_some() {
+            return;
+        }
+        let command = DesktopCommand::Act {
+            ids: ids.to_vec(),
+            action,
+        };
+        if let Err(error) = self.submit(queue, command, PendingAction::Act) {
+            self.dialog = Some(Dialog::Message(error));
+        }
+    }
+
+    fn poll_command(&mut self, ctx: &egui::Context) {
+        let Some((action, reply)) = self.pending.take() else {
+            return;
+        };
+        let result = match reply.try_recv() {
+            Ok(result) => result,
+            Err(TryRecvError::Empty) => {
+                self.pending = Some((action, reply));
+                return;
+            }
+            Err(TryRecvError::Disconnected) => {
+                Err("Drift’s command service has stopped.".to_owned())
+            }
+        };
+        if self.closing && !matches!(action, PendingAction::Close) {
+            return;
+        }
+        match (action, result) {
+            (PendingAction::Add, Ok(())) => {
+                self.dialog = None;
+                self.clipboard.dismiss();
+                self.filter = Filter::All;
+                self.selection.clear();
+            }
+            (PendingAction::Configure(watch_clipboard), Ok(())) => {
+                self.clipboard.set_enabled(watch_clipboard);
+                self.dialog = None;
+            }
+            (PendingAction::Act, Ok(())) => {}
+            (PendingAction::Close, Ok(())) => {
+                self.ready_to_close = true;
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            }
+            (PendingAction::Add | PendingAction::Configure(_), Err(error)) => {
+                self.form_error = error
+            }
+            (PendingAction::Act, Err(error)) => self.dialog = Some(Dialog::Message(error)),
+            (PendingAction::Close, Err(error)) => self.dialog = Some(Dialog::CloseError(error)),
         }
     }
 
@@ -721,6 +791,10 @@ impl Drift {
         let is_close_error = matches!(dialog, Dialog::CloseError(_));
         let modal = egui::Modal::new(egui::Id::unique("drift-dialog")).show(ctx, |ui| {
             ui.set_width(510.0);
+            if self.pending.is_some() {
+                ui.label("Saving changes…");
+                return;
+            }
             match &mut dialog {
                 Dialog::Add { links, folder } => {
                     ui.heading("Download links");
@@ -745,15 +819,14 @@ impl Drift {
                     error_text(ui, &self.form_error);
                     ui.horizontal(|ui| {
                         if ui.add(primary("Start downloads")).clicked() {
-                            match queue.add(links, Path::new(folder.path.trim())) {
-                                Ok(()) => {
-                                    keep = false;
-                                    self.clipboard.dismiss();
-                                    self.filter = Filter::All;
-                                    self.selection.clear();
-                                }
-                                Err(error) => self.form_error = error.to_string(),
-                            }
+                            let command = DesktopCommand::Add {
+                                links: links.clone(),
+                                folder: PathBuf::from(folder.path.trim()),
+                            };
+                            self.form_error = self
+                                .submit(queue, command, PendingAction::Add)
+                                .err()
+                                .unwrap_or_default();
                         }
                         if ui.button("Cancel").clicked() {
                             keep = false;
@@ -798,19 +871,17 @@ impl Drift {
                     error_text(ui, &self.form_error);
                     ui.horizontal(|ui| {
                         if ui.add(primary("Save settings")).clicked() {
-                            match queue.configure(Settings {
+                            let command = DesktopCommand::Configure(Settings {
                                 folder: PathBuf::from(folder.path.trim()),
                                 active: *active,
                                 connections: *connections,
                                 connection_limits: *connection_limits,
                                 watch_clipboard: *watch_clipboard,
-                            }) {
-                                Ok(()) => {
-                                    self.clipboard.set_enabled(*watch_clipboard);
-                                    keep = false;
-                                }
-                                Err(error) => self.form_error = error.to_string(),
-                            }
+                            });
+                            self.form_error = self
+                                .submit(queue, command, PendingAction::Configure(*watch_clipboard))
+                                .err()
+                                .unwrap_or_default();
                         }
                         if ui.button("Cancel").clicked() {
                             keep = false;
@@ -853,7 +924,7 @@ impl Drift {
                 }
             }
         });
-        if keep && (is_close_error || !modal.should_close()) {
+        if keep && (is_close_error || self.pending.is_some() || !modal.should_close()) {
             self.dialog = Some(dialog);
         }
     }
@@ -882,18 +953,15 @@ impl eframe::App for Drift {
             if !self.closing {
                 self.closing = true;
                 self.dialog = None;
-                queue.begin_close();
             }
         }
-        if self.dialog.is_none() {
+        self.poll_command(&ctx);
+        if self.dialog.is_none() && self.pending.is_none() {
             if self.closing && !self.ready_to_close {
-                match queue.finish_close() {
-                    Ok(true) => {
-                        self.ready_to_close = true;
-                        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-                    }
-                    Ok(false) => (),
-                    Err(error) => self.dialog = Some(Dialog::CloseError(error.to_string())),
+                if let Err(error) =
+                    self.submit(queue.as_ref(), DesktopCommand::Close, PendingAction::Close)
+                {
+                    self.dialog = Some(Dialog::CloseError(error));
                 }
             } else if !self.closing {
                 let paste = ctx.input_mut(|input| {
@@ -921,7 +989,7 @@ impl eframe::App for Drift {
         self.sidebar(ui, jobs, settings);
         self.main_panel(ui, jobs, settings, save_error, queue.as_ref());
         self.show_dialog(&ctx, queue.as_ref());
-        if self.closing {
+        if self.closing || self.pending.is_some() {
             ctx.request_repaint_after(Duration::from_millis(220));
         }
     }

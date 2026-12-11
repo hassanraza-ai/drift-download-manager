@@ -750,3 +750,18 @@ fn idle_connection_splits_an_in_flight_range_at_a_block_boundary() {
         "{ranges:?}"
     );
 }
+
+#[test]
+fn a_closed_engine_handle_cannot_change_the_reopened_queue() {
+    let (tmp, queue, _) = setup();
+    let mut settings = queue.snapshot().1;
+    queue.begin_close();
+    assert!(queue.finish_close().unwrap());
+    assert!(queue.finish_close().unwrap());
+
+    let reopened = Queue::open(&tmp.0.join("state")).unwrap();
+    settings.active = 3;
+    assert!(queue.configure(settings).is_err());
+    assert!(queue.action(&[], Action::Resume).is_err());
+    assert_eq!(reopened.snapshot().1.active, 1);
+}

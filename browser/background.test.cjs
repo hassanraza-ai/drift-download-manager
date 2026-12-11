@@ -21,19 +21,40 @@ function browserFixture(browser, options = {}) {
   const current = { ...download, ...options.item };
   let listener;
   let receiver;
+  let menu;
+  let install;
   let searches = 0;
   const api = {
     storage: { local: { get: async () => ({
       enabled: options.enabled,
       captureFilters: options.filters,
     }) } },
+    contextMenus: {
+      removeAll: async () => {},
+      create(details, callback) {
+        assert.equal(details.id, "drift-download-link");
+        assert.equal(details.contexts[0], "link");
+        callback();
+      },
+      onClicked: { addListener(callback) { menu = callback; } },
+    },
+    action: {
+      setBadgeText: async ({ text }) => events.push(`badge:${text}`),
+      setTitle: async () => {},
+    },
     runtime: {
+      onInstalled: { addListener(callback) { install = callback; } },
       onMessage: { addListener(callback) { receiver = callback; } },
       async sendNativeMessage(name, message) {
         assert.equal(name, host);
         if (message.action === "video") {
           assert.equal(message.url, "https://www.youtube.com/watch?v=aqz-KE-bpKQ");
           return { ok: true };
+        }
+        if (message.action === "batch") {
+          assert.deepEqual(Array.from(message.urls), [current.url]);
+          events.push("batch");
+          return { ok: options.batch ?? true };
         }
         if (message.action === "finish") {
           assert.equal(message.id, "reservation");
@@ -84,10 +105,21 @@ function browserFixture(browser, options = {}) {
       resolve(false);
     }
   });
+  run.menu = async (url, tab = { id: 1, incognito: false }) => {
+    install();
+    await menu({ menuItemId: "drift-download-link", linkUrl: url }, tab);
+    return events;
+  };
   return run;
 }
 
 for (const browser of ["chrome", "browser"]) {
+  test(`${browser} sends only explicitly selected normal links from the context menu`, async () => {
+    assert.deepEqual(await browserFixture(browser, { enabled: false }).menu(download.url), ["batch", "badge:"]);
+    assert.deepEqual(await browserFixture(browser, { batch: false }).menu(download.url), ["batch", "badge:!"]);
+    assert.deepEqual(await browserFixture(browser).menu(download.url, { id: 1, incognito: true }), []);
+    assert.deepEqual(await browserFixture(browser).menu("ftp://example.test/file"), []);
+  });
   test(`${browser} sends a YouTube video only from a normal top-level YouTube tab`, async () => {
     const run = browserFixture(browser);
     const url = "https://www.youtube.com/watch?v=aqz-KE-bpKQ";

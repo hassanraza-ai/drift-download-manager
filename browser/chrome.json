@@ -5,6 +5,7 @@
   "description": "Send file and YouTube downloads to the Drift desktop app.",
   "permissions": [
     "activeTab",
+    "contextMenus",
     "downloads",
     "nativeMessaging",
     "scripting",

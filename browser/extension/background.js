@@ -11,9 +11,14 @@ function downloadUrl(item) {
   if (/^(text\/html|application\/xhtml\+xml)(;|$)/i.test(item.mime ?? "")) {
     return null;
   }
+  return directLink(item.finalUrl || item.url);
+}
+
+function directLink(address) {
   try {
-    const url = new URL(item.finalUrl || item.url);
+    const url = new URL(address);
     if (["http:", "https:"].includes(url.protocol) && !url.username && !url.password) {
+      url.hash = "";
       return url.href;
     }
   } catch {
@@ -21,6 +26,37 @@ function downloadUrl(item) {
   }
   return null;
 }
+
+const downloadLinkMenu = "drift-download-link";
+const actionTitle = "Drift Download Capture";
+
+driftBrowser.runtime.onInstalled.addListener(() => {
+  driftBrowser.contextMenus.removeAll().then(() => {
+    driftBrowser.contextMenus.create({
+      id: downloadLinkMenu,
+      title: "Download link with Drift",
+      contexts: ["link"],
+      documentUrlPatterns: ["http://*/*", "https://*/*"],
+      targetUrlPatterns: ["http://*/*", "https://*/*"],
+    }, () => { void driftBrowser.runtime.lastError; });
+  }).catch(() => {});
+});
+
+async function sendSelectedLink(info, tab) {
+  if (info.menuItemId !== downloadLinkMenu || tab?.incognito || typeof tab?.id !== "number") return;
+  const url = directLink(info.linkUrl);
+  if (!url || url.length > 8192) return;
+  const tabId = tab.id;
+  const reply = await sendToDrift({ action: "batch", urls: [url] }).catch(() => null);
+  const accepted = reply?.ok === true;
+  await driftBrowser.action.setBadgeText({ tabId, text: accepted ? "" : "!" });
+  await driftBrowser.action.setTitle({
+    tabId,
+    title: accepted ? actionTitle : "Could not add this link. Check Drift’s connection in the popup.",
+  });
+}
+
+driftBrowser.contextMenus.onClicked.addListener((info, tab) => sendSelectedLink(info, tab).catch(() => {}));
 
 async function capture(item) {
   const url = downloadUrl(item);

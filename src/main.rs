@@ -2,12 +2,15 @@
 
 #[cfg(target_os = "linux")]
 mod browser;
+mod commands;
 mod desktop;
 
 use desktop::DesktopEngine;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    match std::env::args().nth(1).as_deref() {
+    let mut args = std::env::args_os().skip(1);
+    let first = args.next();
+    match first.as_deref().and_then(std::ffi::OsStr::to_str) {
         #[cfg(target_os = "linux")]
         Some("--native-messaging") => {
             if let Err(error) = browser::run_host() {
@@ -20,10 +23,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             return Ok(());
         }
         Some("--help" | "-h") => {
-            println!(
-                "Drift {}\n\nUsage: drift [--version | --help]",
-                env!("CARGO_PKG_VERSION")
-            );
+            println!("Drift {}\n\n{}", env!("CARGO_PKG_VERSION"), drift_cli::HELP);
+            return Ok(());
+        }
+        _ if first.is_some() => {
+            let directory = drift_store::data_dir();
+            if let Err(error) =
+                drift_cli::run(&directory, first.into_iter().chain(args), |command| {
+                    commands::client(&directory, command)
+                })
+            {
+                eprintln!("Drift: {error}");
+                std::process::exit(i32::from(error.code));
+            }
             return Ok(());
         }
         _ => {}

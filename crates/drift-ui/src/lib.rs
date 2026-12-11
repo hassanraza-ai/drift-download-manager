@@ -74,6 +74,7 @@ impl Filter {
 enum Dialog {
     Add {
         links: String,
+        checksum: String,
         folder: FolderField,
     },
     Batch {
@@ -269,6 +270,7 @@ impl Drift {
     fn add_dialog(&mut self, settings: &Settings, links: String) {
         self.dialog = Some(Dialog::Add {
             links,
+            checksum: String::new(),
             folder: FolderField::new(&settings.folder),
         });
         self.form_error.clear();
@@ -819,7 +821,11 @@ impl Drift {
                 return;
             }
             match &mut dialog {
-                Dialog::Add { links, folder } => {
+                Dialog::Add {
+                    links,
+                    checksum,
+                    folder,
+                } => {
                     ui.heading("Download links");
                     ui.label(
                         RichText::new("Paste one file or YouTube video link per line.")
@@ -837,19 +843,35 @@ impl Drift {
                         entry.request_focus();
                         ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaste);
                     }
+                    ui.horizontal(|ui| {
+                        ui.label("Checksum (optional)");
+                        ui.add(
+                            egui::TextEdit::singleline(checksum)
+                                .hint_text("sha256:hex")
+                                .desired_width(305.0),
+                        );
+                    });
                     ui.add_space(9.0);
                     folder.render(ui, &self.home);
                     error_text(ui, &self.form_error);
                     ui.horizontal(|ui| {
                         if ui.add(primary("Start downloads")).clicked() {
-                            let command = DesktopCommand::Add {
-                                links: links.clone(),
-                                folder: PathBuf::from(folder.path.trim()),
+                            let expected = (!checksum.trim().is_empty())
+                                .then(|| checksum.parse())
+                                .transpose();
+                            let result = match expected {
+                                Ok(checksum) => self.submit(
+                                    queue,
+                                    DesktopCommand::Add {
+                                        links: links.clone(),
+                                        folder: PathBuf::from(folder.path.trim()),
+                                        checksum,
+                                    },
+                                    PendingAction::Add,
+                                ),
+                                Err(error) => Err(error.to_string()),
                             };
-                            self.form_error = self
-                                .submit(queue, command, PendingAction::Add)
-                                .err()
-                                .unwrap_or_default();
+                            self.form_error = result.err().unwrap_or_default();
                         }
                         if ui.button("Cancel").clicked() {
                             keep = false;
@@ -921,6 +943,7 @@ impl Drift {
                         {
                             let command = DesktopCommand::Add {
                                 links: preview.join("\n"),
+                                checksum: None,
                                 folder: PathBuf::from(folder.path.trim()),
                             };
                             self.form_error = self

@@ -1,5 +1,6 @@
 //! Shared wire types for the browser host and desktop app.
 
+pub mod commands;
 pub mod desktop;
 
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -29,11 +30,19 @@ pub struct BrowserReply {
     pub error: Option<String>,
 }
 
-pub fn read_browser_frame<T: DeserializeOwned>(mut io: impl Read) -> io::Result<T> {
+pub fn read_browser_frame<T: DeserializeOwned>(io: impl Read) -> io::Result<T> {
+    read_frame(io, MAX_MESSAGE, u32::from_ne_bytes)
+}
+
+fn read_frame<T: DeserializeOwned>(
+    mut io: impl Read,
+    max_size: usize,
+    decode: fn([u8; 4]) -> u32,
+) -> io::Result<T> {
     let mut length = [0; 4];
     io.read_exact(&mut length)?;
-    let length = u32::from_ne_bytes(length) as usize;
-    if length > MAX_MESSAGE {
+    let length = decode(length) as usize;
+    if length > max_size {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
             "Message exceeds the size limit",
@@ -44,15 +53,24 @@ pub fn read_browser_frame<T: DeserializeOwned>(mut io: impl Read) -> io::Result<
     serde_json::from_slice(&payload).map_err(io::Error::other)
 }
 
-pub fn write_browser_frame(mut io: impl Write, value: &impl Serialize) -> io::Result<()> {
+pub fn write_browser_frame(io: impl Write, value: &impl Serialize) -> io::Result<()> {
+    write_frame(io, value, MAX_MESSAGE, u32::to_ne_bytes)
+}
+
+fn write_frame(
+    mut io: impl Write,
+    value: &impl Serialize,
+    max_size: usize,
+    encode: fn(u32) -> [u8; 4],
+) -> io::Result<()> {
     let payload = serde_json::to_vec(value).map_err(io::Error::other)?;
-    if payload.len() > MAX_MESSAGE {
+    if payload.len() > max_size {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
             "Message exceeds the size limit",
         ));
     }
-    io.write_all(&(payload.len() as u32).to_ne_bytes())?;
+    io.write_all(&encode(payload.len() as u32))?;
     io.write_all(&payload)?;
     io.flush()
 }

@@ -1,11 +1,12 @@
+mod checksum;
 mod segments;
 mod transfer;
 
-use drift_core::youtube;
 use drift_core::{
     Action, CancellationToken, EngineSnapshot, Error, Job, MAX_CONNECTIONS_PER_FILE, Settings,
     SourceInfo, Status, clipboard_default, validate_url,
 };
+use drift_core::{checksum::Checksum, youtube};
 use drift_http::{HttpClient, filename};
 use drift_media as video;
 use drift_store::{QueueState, QueueStore, SparseFile, home, publish, recover_published};
@@ -37,6 +38,7 @@ struct Inner {
     updates: watch::Sender<Arc<EngineSnapshot>>,
     progress_pending: bool,
     closing: bool,
+    dispatch_enabled: bool,
 }
 
 impl Inner {
@@ -90,6 +92,14 @@ impl Drop for HttpRuntime {
 
 impl EngineHandle {
     pub fn open(directory: &Path) -> io::Result<Self> {
+        Self::open_with_dispatch(directory, true)
+    }
+
+    pub fn open_idle(directory: &Path) -> io::Result<Self> {
+        Self::open_with_dispatch(directory, false)
+    }
+
+    fn open_with_dispatch(directory: &Path, dispatch_enabled: bool) -> io::Result<Self> {
         let mut initialize = fs::DirBuilder::new();
         #[cfg(unix)]
         {
@@ -131,6 +141,11 @@ impl EngineHandle {
                     job.total = Some(path.metadata()?.len());
                     job.received = job.total.unwrap_or_default();
                     job.error.clear();
+                    job.checksum_actual = job
+                        .checksum_expected
+                        .as_deref()
+                        .and_then(|value| value.parse::<Checksum>().ok())
+                        .map(|checksum| checksum.expected().to_owned());
                     changed = true;
                 } else if job.status == Status::Cancelling {
                     job.status = Status::Cancelled;
@@ -190,6 +205,7 @@ impl EngineHandle {
                 updates,
                 progress_pending: false,
                 closing: false,
+                dispatch_enabled,
             })),
             http,
         );
@@ -264,6 +280,26 @@ impl EngineHandle {
     }
 
     pub fn add(&self, text: &str, folder: &Path) -> Result<(), Error> {
+        self.add_with_checksum(text, folder, None)
+    }
+
+    pub fn add_with_checksum(
+        &self,
+        text: &str,
+        folder: &Path,
+        checksum: Option<Checksum>,
+    ) -> Result<(), Error> {
+        self.enqueue(text, folder, checksum, false)?;
+        Ok(())
+    }
+
+    pub fn enqueue(
+        &self,
+        text: &str,
+        folder: &Path,
+        checksum: Option<Checksum>,
+        later: bool,
+    ) -> Result<Vec<String>, Error> {
         let urls: Vec<_> = text
             .lines()
             .filter(|line| !line.trim().is_empty())
@@ -272,8 +308,15 @@ impl EngineHandle {
         if urls.is_empty() {
             return Err(Error::Message("Enter at least one URL.".into()));
         }
-        self.add_jobs(urls, folder, Status::Queued)?;
-        Ok(())
+        if checksum.is_some() && urls.len() != 1 {
+            return Err(Error::Message("A checksum applies to one download.".into()));
+        }
+        let status = if later {
+            Status::Paused
+        } else {
+            Status::Queued
+        };
+        self.add_jobs(urls, folder, status, checksum)
     }
 
     fn add_jobs(
@@ -281,6 +324,7 @@ impl EngineHandle {
         urls: Vec<Url>,
         folder: &Path,
         status: Status,
+        checksum: Option<Checksum>,
     ) -> Result<Vec<String>, Error> {
         let folder = create_folder(folder)?;
         let mut inner = self.0.lock().unwrap();
@@ -302,6 +346,8 @@ impl EngineHandle {
             total: None,
             path: String::new(),
             error: String::new(),
+            checksum_expected: checksum.as_ref().map(ToString::to_string),
+            checksum_actual: None,
             rate: 0.0,
         }));
         if let Err(error) = inner.save() {
@@ -320,7 +366,7 @@ impl EngineHandle {
     #[cfg(target_os = "linux")]
     pub fn reserve_browser_download(&self, url: Url) -> Result<String, Error> {
         let folder = self.0.lock().unwrap().state.settings.folder.clone();
-        self.add_jobs(vec![url], &folder, Status::Paused)
+        self.add_jobs(vec![url], &folder, Status::Paused, None)
             .map(|mut ids| ids.remove(0))
     }
 
@@ -330,7 +376,7 @@ impl EngineHandle {
             .ok_or_else(|| Error::Message("Expected a single YouTube video URL.".into()))?;
         video::tool()?;
         let folder = self.0.lock().unwrap().state.settings.folder.clone();
-        self.add_jobs(vec![url], &folder, Status::Queued)?;
+        self.add_jobs(vec![url], &folder, Status::Queued, None)?;
         Ok(())
     }
 
@@ -360,6 +406,7 @@ impl EngineHandle {
                 {
                     job.status = Status::Queued;
                     job.error.clear();
+                    job.checksum_actual = None;
                 }
                 Action::Cancel if matches!(job.status, Status::Downloading | Status::Pausing) => {
                     job.status = Status::Cancelling;
@@ -372,6 +419,7 @@ impl EngineHandle {
                     job.received = 0;
                     job.error.clear();
                     cleanup.push(job.stage());
+                    job.checksum_actual = None;
                 }
                 Action::Remove if !job.status.busy() => {
                     cleanup.push(job.stage());
@@ -400,7 +448,7 @@ impl EngineHandle {
 
     fn dispatch(&self) {
         let mut inner = self.0.lock().unwrap();
-        if inner.closing || !inner.save_error.is_empty() {
+        if inner.closing || !inner.dispatch_enabled || !inner.save_error.is_empty() {
             return;
         }
         let mut slots = inner
@@ -518,6 +566,35 @@ impl EngineHandle {
             }
             Err(error) => Err(error),
         };
+        let (result, actual_checksum) = match (result, job.checksum_expected.as_deref()) {
+            (Ok(path), Some(expected)) => {
+                let stop = stop.clone();
+                let expected = expected.to_owned();
+                match tokio::task::spawn_blocking(move || {
+                    let checksum: Checksum = expected.parse()?;
+                    let actual = checksum::verify(&path, &checksum, &stop)?;
+                    let result = if actual == checksum.expected() {
+                        Ok(path)
+                    } else {
+                        Err(checksum::mismatch(&checksum, &actual))
+                    };
+                    Ok::<_, Error>((result, Some(actual)))
+                })
+                .await
+                {
+                    Ok(Ok(verification)) => verification,
+                    Ok(Err(error)) => (Err(error), None),
+                    Err(error) => (
+                        Err(Error::Message(format!(
+                            "Could not verify the download. {error}"
+                        ))),
+                        None,
+                    ),
+                }
+            }
+            (result, None) => (result, None),
+            (Err(error), Some(_)) => (Err(error), None),
+        };
         let mut inner = self.0.lock().unwrap();
         let mut clean = false;
         if let Some(current) = inner
@@ -533,6 +610,7 @@ impl EngineHandle {
             } else if stop.is_cancelled() || matches!(result, Err(Error::Paused)) {
                 current.status = Status::Paused;
             } else {
+                current.checksum_actual = actual_checksum;
                 match result.and_then(|file| publish(&stage, &file, &job.folder, &current.name)) {
                     Ok(path) => {
                         current.status = Status::Completed;

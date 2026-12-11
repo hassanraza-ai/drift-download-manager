@@ -8,6 +8,9 @@ repository.workspace = true
 publish = false
 
 [dependencies]
+aws-lc-rs = { version = "1", default-features = false }
+crc32fast = "1.5"
+md-5 = { version = "0.11", default-features = false }
 drift-core.workspace = true
 drift-http.workspace = true
 drift-media.workspace = true
@@ -18,7 +21,6 @@ url.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
-aws-lc-rs = { version = "1", default-features = false }
 drift-testkit = { path = "../drift-testkit" }
 http.workspace = true
 serde_json.workspace = true

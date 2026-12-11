@@ -1,4 +1,4 @@
-use drift_core::{Action, EngineSnapshot, Settings};
+use drift_core::{Action, EngineSnapshot, Settings, checksum::Checksum};
 use std::{
     path::PathBuf,
     sync::{Arc, mpsc::Receiver},
@@ -10,8 +10,15 @@ pub type CommandReply = Receiver<Result<(), String>>;
 
 pub enum DesktopCommand {
     Configure(Settings),
-    Add { links: String, folder: PathBuf },
-    Act { ids: Vec<String>, action: Action },
+    Add {
+        links: String,
+        folder: PathBuf,
+        checksum: Option<Checksum>,
+    },
+    Act {
+        ids: Vec<String>,
+        action: Action,
+    },
     Close,
 }
 

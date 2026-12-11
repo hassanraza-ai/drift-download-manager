@@ -1,4 +1,4 @@
-use drift_core::{Job, MAX_CONNECTIONS_PER_FILE, Settings, Status};
+use drift_core::{Job, MAX_CONNECTIONS_PER_FILE, Settings, Status, checksum::Checksum};
 use rusqlite::{Connection, OpenFlags, Row, Transaction, params, types::Type};
 use serde::Deserialize;
 use std::{
@@ -10,7 +10,7 @@ use std::{
 use uuid::Uuid;
 
 const DATABASE: &str = "drift.sqlite3";
-const VERSION: u32 = 1;
+const VERSION: u32 = 2;
 const SCHEMA: &str = "
     CREATE TABLE settings (
         key TEXT PRIMARY KEY,
@@ -29,7 +29,9 @@ const SCHEMA: &str = "
         total INTEGER CHECK (total >= 0),
         path TEXT NOT NULL,
         error TEXT NOT NULL,
-        sort_order INTEGER NOT NULL
+        sort_order INTEGER NOT NULL,
+        checksum_expected TEXT,
+        checksum_actual TEXT
     ) STRICT;
     CREATE INDEX jobs_status ON jobs (status, sort_order);
     CREATE INDEX jobs_order ON jobs (sort_order);
@@ -60,6 +62,10 @@ impl QueueStore {
             .map_err(io::Error::other)?;
         let state = match version {
             0 => initialize(&mut connection, directory, defaults)?,
+            1 => {
+                migrate_v1(&mut connection, directory)?;
+                read_state(&connection)?
+            }
             VERSION => read_state(&connection)?,
             _ => {
                 return Err(io::Error::other(format!(
@@ -148,6 +154,33 @@ fn initialize(
     Ok(state)
 }
 
+fn migrate_v1(connection: &mut Connection, directory: &Path) -> io::Result<()> {
+    let backup = directory.join("drift.sqlite3.v1.bak");
+    if !backup.try_exists()? {
+        let temporary = directory.join("drift.sqlite3.v1.bak.tmp");
+        connection
+            .backup(rusqlite::MAIN_DB, &temporary, rusqlite::backup::NO_PROGRESS)
+            .map_err(io::Error::other)?;
+        OpenOptions::new()
+            .write(true)
+            .open(&temporary)?
+            .sync_all()?;
+        fs::rename(temporary, backup)?;
+        crate::sync_directory(directory)?;
+    }
+    let transaction = connection.transaction().map_err(io::Error::other)?;
+    transaction
+        .execute_batch(
+            "ALTER TABLE jobs ADD COLUMN checksum_expected TEXT;
+         ALTER TABLE jobs ADD COLUMN checksum_actual TEXT;",
+        )
+        .map_err(io::Error::other)?;
+    transaction
+        .pragma_update(None, "user_version", VERSION)
+        .map_err(io::Error::other)?;
+    transaction.commit().map_err(io::Error::other)
+}
+
 fn backup_json(directory: &Path, bytes: &[u8]) -> io::Result<()> {
     let backup = directory.join("queue.json.bak");
     if backup.try_exists()? {
@@ -181,6 +214,10 @@ fn validate_state(state: &QueueState) -> io::Result<()> {
                 || job.id.len() != 32
                 || Uuid::parse_str(&job.id).is_err()
                 || !ids.insert(job.id.as_str())
+                || job
+                    .checksum_expected
+                    .as_deref()
+                    .is_some_and(|value| value.parse::<Checksum>().is_err())
         })
     {
         return Err(io::Error::other(
@@ -207,12 +244,13 @@ fn save_jobs<'a>(
     jobs: impl Iterator<Item = (usize, &'a Job)>,
 ) -> io::Result<()> {
     let mut insert = transaction.prepare(
-        "INSERT INTO jobs (id, url, folder, name, status, received, total, path, error, sort_order)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
+        "INSERT INTO jobs (id, url, folder, name, status, received, total, path, error, sort_order, checksum_expected, checksum_actual)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
          ON CONFLICT (id) DO UPDATE SET
             url = excluded.url, folder = excluded.folder, name = excluded.name, status = excluded.status,
             received = excluded.received, total = excluded.total, path = excluded.path, error = excluded.error,
-            sort_order = excluded.sort_order",
+            sort_order = excluded.sort_order,
+            checksum_expected = excluded.checksum_expected, checksum_actual = excluded.checksum_actual",
     ).map_err(io::Error::other)?;
 
     for (index, job) in jobs {
@@ -241,6 +279,8 @@ fn save_jobs<'a>(
                 job.path,
                 job.error,
                 index,
+                job.checksum_expected,
+                job.checksum_actual,
             ])
             .map_err(io::Error::other)?;
     }
@@ -248,9 +288,15 @@ fn save_jobs<'a>(
 }
 
 pub fn read_queue_snapshot(directory: &Path) -> io::Result<QueueState> {
-    let connection =
-        Connection::open_with_flags(directory.join(DATABASE), OpenFlags::SQLITE_OPEN_READ_ONLY)
-            .map_err(io::Error::other)?;
+    let path = directory.join(DATABASE);
+    if !path.try_exists()? {
+        return Err(io::Error::new(
+            io::ErrorKind::NotFound,
+            "The download queue does not exist.",
+        ));
+    }
+    let connection = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)
+        .map_err(io::Error::other)?;
     let transaction = connection
         .unchecked_transaction()
         .map_err(io::Error::other)?;
@@ -269,7 +315,7 @@ fn read_state(connection: &Connection) -> io::Result<QueueState> {
         .map_err(io::Error::other)?;
     let mut statement = connection
         .prepare(
-            "SELECT id, url, folder, name, status, received, total, path, error
+            "SELECT id, url, folder, name, status, received, total, path, error, checksum_expected, checksum_actual
          FROM jobs ORDER BY sort_order, id",
         )
         .map_err(io::Error::other)?;
@@ -318,6 +364,8 @@ fn decode_job(row: &Row<'_>) -> rusqlite::Result<Job> {
             .transpose()?,
         path: row.get(7)?,
         error: row.get(8)?,
+        checksum_expected: row.get(9)?,
+        checksum_actual: row.get(10)?,
         rate: 0.0,
     })
 }
@@ -344,4 +392,74 @@ fn same_job(left: &Job, right: &Job) -> bool {
         && left.total == right.total
         && left.path == right.path
         && left.error == right.error
+        && left.checksum_expected == right.checksum_expected
+        && left.checksum_actual == right.checksum_actual
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn version_one_queue_is_backed_up_before_migration() {
+        struct Directory(PathBuf);
+        impl Drop for Directory {
+            fn drop(&mut self) {
+                let _ = fs::remove_dir_all(&self.0);
+            }
+        }
+        let directory =
+            Directory(std::env::temp_dir().join(format!("drift-store-{}", Uuid::new_v4())));
+        fs::create_dir(&directory.0).unwrap();
+        let settings = Settings {
+            folder: directory.0.clone(),
+            active: 3,
+            connections: 7,
+            connection_limits: Default::default(),
+            watch_clipboard: false,
+        };
+
+        let db = directory.0.join(DATABASE);
+        let mut v1 = Connection::open(&db).unwrap();
+        v1.execute_batch(SCHEMA).unwrap();
+        v1.execute_batch(
+            "ALTER TABLE jobs DROP COLUMN checksum_expected;
+             ALTER TABLE jobs DROP COLUMN checksum_actual;
+             PRAGMA user_version = 1;",
+        )
+        .unwrap();
+        let tx = v1.transaction().unwrap();
+        save_settings(&tx, &settings).unwrap();
+        tx.execute(
+            "INSERT INTO jobs (id, url, folder, name, status, received, total, path, error, sort_order)
+             VALUES (?1, 'https://example.test/file', ?2, 'file', 'paused', 1, 5, '', '', 0)",
+            params![Uuid::new_v4().simple().to_string(), settings.folder.to_str().unwrap()],
+        ).unwrap();
+        tx.commit().unwrap();
+        drop(v1);
+
+        let (mut store, mut state) = QueueStore::open(&directory.0, settings.clone()).unwrap();
+        assert_eq!(state.settings, settings);
+        assert_eq!(state.jobs[0].name, "file");
+        assert!(state.jobs[0].checksum_expected.is_none());
+        assert!(state.jobs[0].checksum_actual.is_none());
+        state.jobs[0].checksum_expected = Some("crc32:3610a686".into());
+        store.save(&state).unwrap();
+        assert_eq!(
+            read_queue_snapshot(&directory.0).unwrap().jobs[0]
+                .checksum_expected
+                .as_deref(),
+            Some("crc32:3610a686"),
+        );
+
+        let backup = Connection::open(directory.0.join("drift.sqlite3.v1.bak")).unwrap();
+        let old_version: u32 = backup
+            .pragma_query_value(None, "user_version", |row| row.get(0))
+            .unwrap();
+        let old_name: String = backup
+            .query_row("SELECT name FROM jobs", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(old_version, 1);
+        assert_eq!(old_name, "file");
+    }
 }

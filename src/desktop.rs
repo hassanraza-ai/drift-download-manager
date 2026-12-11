@@ -27,6 +27,14 @@ impl DesktopEngine {
         let engine = EngineHandle::open(&directory).map_err(|error| error.to_string())?;
         engine.on_update(repaint.clone());
         let updates = engine.subscribe();
+        #[cfg(unix)]
+        let mut command_server = match crate::commands::Server::start(&directory, engine.clone()) {
+            Ok(server) => Some(server),
+            Err(error) => {
+                eprintln!("Drift CLI integration: {error}");
+                None
+            }
+        };
         let (commands, inbox) = mpsc::sync_channel::<CommandRequest>(8);
         #[cfg(target_os = "linux")]
         let mut browser =
@@ -45,14 +53,20 @@ impl DesktopEngine {
                         DesktopCommand::Configure(settings) => engine
                             .configure(settings)
                             .map_err(|error| error.to_string()),
-                        DesktopCommand::Add { links, folder } => engine
-                            .add(&links, &folder)
+                        DesktopCommand::Add {
+                            links,
+                            folder,
+                            checksum,
+                        } => engine
+                            .add_with_checksum(&links, &folder, checksum)
                             .map_err(|error| error.to_string()),
                         DesktopCommand::Act { ids, action } => engine
                             .action(&ids, action)
                             .map_err(|error| error.to_string()),
                         DesktopCommand::Close => {
                             engine.begin_close();
+                            #[cfg(unix)]
+                            drop(command_server.take());
                             #[cfg(target_os = "linux")]
                             drop(browser.take());
                             loop {

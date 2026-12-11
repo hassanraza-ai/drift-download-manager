@@ -46,9 +46,17 @@ Drift downloads one video per link and uses an available format with audio and v
 
 Use **Batch download** to preview numbered and lettered links before adding them to the queue. The dialog supports patterns such as `file[001-100].zip`, `[a-z]/index.html`, `img/{1..12}.jpg`, and numeric `*` wildcards.
 
+When adding a single file, you can enter an expected SHA-256, SHA-1, MD5, or CRC32 checksum. Drift checks the completed data before publishing the file. On a mismatch, the queue entry shows both values and the data stays in the staging folder.
+
 Drift shows a **Review links** prompt when it detects copied links while running. You can turn detection off in **Settings**. The prompt does not start a download until you confirm it.
 
 The destination filesystem needs hard-link support so Drift can publish finished files atomically. Segmented downloads write directly into a sparse staging file and periodically checkpoint completed blocks. Servers with limited range support may require starting over when you resume. Signed URLs can be used as direct links, and those URLs are saved in the local queue file.
+
+## Command line
+
+Use `drift list [--status STATUS] [--json]` to read saved queue entries and `drift show ID [--json]` to look up a download. JSON output omits query strings and fragments from download URLs.
+
+On Linux and macOS, the open desktop app accepts `drift add URL`, `drift pause ID`, `drift resume ID`, and `drift remove ID` from the same local user. Use `--later` on any platform to save links in a paused state while the app is closed. Add `--dry-run` to `drift batch 'https://example.test/file[01-04].zip'` to print the expanded URLs.
 
 ## Build from source
 

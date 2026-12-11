@@ -1,4 +1,5 @@
 pub mod batch;
+pub mod checksum;
 pub mod youtube;
 
 use serde::{Deserialize, Serialize};
@@ -94,6 +95,10 @@ pub struct Job {
     pub path: String,
     #[serde(default)]
     pub error: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub checksum_expected: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub checksum_actual: Option<String>,
     #[serde(skip)]
     pub rate: f64,
 }
@@ -111,7 +116,8 @@ pub struct EngineSnapshot {
     pub save_error: String,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Action {
     Pause,
     Resume,

@@ -884,3 +884,55 @@ fn large_file_survives_three_process_kills() {
     );
     println!("Verified SHA-256 for {mib} MiB");
 }
+
+#[test]
+fn verifies_supported_checksums_before_publishing() {
+    let (_tmp, queue, folder) = setup();
+    let server = Server::new(Mode::Ignore, Duration::ZERO);
+    server.state.lock().unwrap().data = Arc::new(b"hello".to_vec());
+
+    let expected_hashes = [
+        "md5:5d41402abc4b2a76b9719d911017c592",
+        "sha1:aaf4c61ddcc5e8a2dabede0f3b482cd9aea9434d",
+        "sha256:2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824",
+        "crc32:3610A686",
+    ];
+    for (index, value) in expected_hashes.into_iter().enumerate() {
+        queue
+            .add_with_checksum(&server.url, &folder, Some(value.parse().unwrap()))
+            .unwrap();
+        let job = wait(&queue, index, Status::Completed);
+        verify(&job, b"hello");
+        assert_eq!(
+            job.checksum_actual.as_deref(),
+            Some(
+                value
+                    .split_once(':')
+                    .unwrap()
+                    .1
+                    .to_ascii_lowercase()
+                    .as_str()
+            )
+        );
+    }
+}
+
+#[test]
+fn checksum_mismatch_keeps_staged_bytes_and_records_both_values() {
+    let (tmp, queue, folder) = setup();
+    let server = Server::new(Mode::Ignore, Duration::ZERO);
+    server.state.lock().unwrap().data = Arc::new(b"hello".to_vec());
+    let invalid = "crc32:00000000";
+    queue
+        .add_with_checksum(&server.url, &folder, Some(invalid.parse().unwrap()))
+        .unwrap();
+
+    let failed = wait(&queue, 0, Status::Failed);
+    assert!(failed.path.is_empty());
+    assert!(failed.error.contains(invalid) && failed.error.contains("3610a686"));
+    assert_eq!(fs::read(failed.stage().join("full")).unwrap(), b"hello");
+    assert!(!folder.join("sample.bin").exists());
+    let saved = read_queue_snapshot(&tmp.0.join("state")).unwrap();
+    assert_eq!(saved.jobs[0].checksum_expected.as_deref(), Some(invalid));
+    assert_eq!(saved.jobs[0].checksum_actual.as_deref(), Some("3610a686"));
+}

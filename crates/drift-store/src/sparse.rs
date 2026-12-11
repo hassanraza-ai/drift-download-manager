@@ -82,9 +82,7 @@ impl SparseFile {
             }
         };
 
-        let blocks = read_bitmap(&stage.join("ranges.bin"), &manifest)
-            .or_else(|_| read_bitmap(&stage.join("ranges.bak"), &manifest))
-            .unwrap_or_default();
+        let blocks = read_checkpoint(stage, &manifest).unwrap_or_default();
         Ok(Self {
             stage: stage.to_owned(),
             file,
@@ -102,15 +100,23 @@ impl SparseFile {
     }
 
     pub fn received(&self) -> u64 {
-        let total = self.manifest.identity.1;
-        let blocks = &self.checkpoint.lock().unwrap().blocks;
-        let final_block_size = total % BLOCK_SIZE;
-        let unused_tail = if final_block_size != 0 && blocks.contains(total / BLOCK_SIZE) {
-            BLOCK_SIZE - final_block_size
-        } else {
-            0
-        };
-        blocks.len() * BLOCK_SIZE - unused_tail
+        received_bytes(
+            &self.checkpoint.lock().unwrap().blocks,
+            self.manifest.identity.1,
+        )
+    }
+
+    pub fn checkpointed_progress(stage: &Path) -> io::Result<(u64, u64)> {
+        let manifest: Manifest = read_json(&stage.join("manifest.json"))?;
+        let total = manifest.identity.1;
+        if manifest.version != FORMAT || fs::metadata(stage.join("file.part"))?.len() != total {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "Staging file does not match its manifest",
+            ));
+        }
+        let blocks = read_checkpoint(stage, &manifest)?;
+        Ok((received_bytes(&blocks, total), total))
     }
 
     pub fn missing(&self, partitions: u64) -> Vec<Range<u64>> {
@@ -284,6 +290,27 @@ fn encode_bitmap(blocks: &RoaringTreemap, manifest: &Manifest) -> io::Result<Vec
     let checksum = crc32fast::hash(&bytes);
     bytes.extend_from_slice(&checksum.to_le_bytes());
     Ok(bytes)
+}
+
+fn received_bytes(blocks: &RoaringTreemap, total: u64) -> u64 {
+    let full_blocks = total / BLOCK_SIZE;
+    let final_block_size = total % BLOCK_SIZE;
+    if final_block_size != 0 && blocks.contains(full_blocks) {
+        (blocks.len() - 1) * BLOCK_SIZE + final_block_size
+    } else {
+        blocks.len() * BLOCK_SIZE
+    }
+}
+
+fn read_checkpoint(stage: &Path, manifest: &Manifest) -> io::Result<RoaringTreemap> {
+    match read_bitmap(&stage.join("ranges.bin"), manifest) {
+        Ok(blocks) => Ok(blocks),
+        Err(current) => match read_bitmap(&stage.join("ranges.bak"), manifest) {
+            Ok(blocks) => Ok(blocks),
+            Err(backup) if backup.kind() != io::ErrorKind::NotFound => Err(backup),
+            Err(_) => Err(current),
+        },
+    }
 }
 
 fn read_bitmap(path: &Path, manifest: &Manifest) -> io::Result<RoaringTreemap> {

@@ -404,7 +404,14 @@ fn resumes_byte_identically_after_sigkill() {
     server.state.lock().unwrap().delay = Duration::ZERO;
     server.requests.lock().unwrap().clear();
     let queue = Queue::open(&state).unwrap();
-    assert_eq!(queue.snapshot().0[0].status, Status::Paused);
+    let recovered = &queue.snapshot().0[0];
+    assert_eq!(recovered.status, Status::Paused);
+    assert_eq!(recovered.total, Some(payload().len() as u64));
+    assert!(recovered.received > 0 && recovered.received < payload().len() as u64);
+    assert_eq!(
+        read_queue_snapshot(&state).unwrap().jobs[0].received,
+        recovered.received
+    );
     queue.action(&[id], Action::Resume).unwrap();
     verify(&wait(&queue, 0, Status::Completed), &payload());
 

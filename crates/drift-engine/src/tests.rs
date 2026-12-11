@@ -140,6 +140,7 @@ fn anonymous_ftp_downloads_use_binary_mode_and_confirm_completion() {
                     "PASS anonymous@" => "230 logged in".into(),
                     "TYPE I" => "200 binary mode".into(),
                     "SIZE archive copy.bin" => format!("213 {}", payload.len()),
+                    "MDTM archive copy.bin" => "502 not available".into(),
                     "EPSV" if passive_fallback => "500 use PASV".into(),
                     "EPSV" | "PASV" => {
                         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -182,6 +183,111 @@ fn anonymous_ftp_downloads_use_binary_mode_and_confirm_completion() {
             assert!(job.path.is_empty());
         }
         server.join().unwrap();
+    }
+}
+
+#[test]
+fn ftp_resume_reopens_saved_blocks_and_checks_server_offsets() {
+    use drift_store::BLOCK_SIZE;
+    use std::io::{BufRead, BufReader, Read, Write};
+    use std::net::TcpListener;
+
+    let block = BLOCK_SIZE as usize;
+    let prefix = block * 2 + 31;
+    for ignores_offset in [false, true] {
+        let (tmp, queue, folder) = setup();
+        let (_, mut settings, _) = queue.snapshot();
+        settings.proxy = drift_core::proxy::ProxySettings::Direct;
+        queue.configure(settings).unwrap();
+        let payload: Arc<Vec<_>> = Arc::new(
+            (0..block * 4 + 421)
+                .map(|index| (index / block) as u8 ^ drift_testkit::payload_byte(index))
+                .collect(),
+        );
+        let expected = Arc::clone(&payload);
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = format!("ftp://{}/file.bin", listener.local_addr().unwrap());
+        let server = thread::spawn(move || {
+            let mut transfers = Vec::new();
+            let attempts = if ignores_offset { 3 } else { 2 };
+            for attempt in 0..attempts {
+                let (mut control, _) = listener.accept().unwrap();
+                control
+                    .set_read_timeout(Some(Duration::from_secs(5)))
+                    .unwrap();
+                control.write_all(b"220 ready\r\n").unwrap();
+                let mut input = BufReader::new(control.try_clone().unwrap());
+                let mut data = None;
+                let mut command = String::new();
+                let mut offset = 0;
+                while input.read_line(&mut command).unwrap() != 0 {
+                    let response = match command.trim_end() {
+                        "USER anonymous" => "230 logged in".into(),
+                        "TYPE I" => "200 binary mode".into(),
+                        "SIZE file.bin" => format!("213 {}", payload.len()),
+                        "MDTM file.bin" => "213 20260102030405".into(),
+                        "EPSV" => {
+                            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+                            let port = listener.local_addr().unwrap().port();
+                            data = Some(listener);
+                            format!("229 Entering Extended Passive Mode (|||{port}|)")
+                        }
+                        command if command.starts_with("REST ") => {
+                            offset = command[5..].parse().unwrap();
+                            "350 offset accepted".into()
+                        }
+                        "RETR file.bin" => {
+                            transfers.push(offset);
+                            control
+                                .write_all(b"150 opening data connection\r\n")
+                                .unwrap();
+                            let (mut stream, _) = data.take().unwrap().accept().unwrap();
+                            if attempt == 0 {
+                                stream.write_all(&payload[..prefix]).unwrap();
+                                stream
+                                    .set_read_timeout(Some(Duration::from_secs(5)))
+                                    .unwrap();
+                                assert_eq!(stream.read(&mut [0]).unwrap(), 0);
+                                break;
+                            }
+                            if attempt == 1 && ignores_offset {
+                                let _ = stream.write_all(&payload);
+                                break;
+                            }
+                            stream.write_all(&payload[offset..]).unwrap();
+                            drop(stream);
+                            "226 transfer complete".into()
+                        }
+                        _ => panic!("Unexpected FTP command {command:?}"),
+                    };
+                    write!(control, "{response}\r\n").unwrap();
+                    command.clear();
+                }
+            }
+            transfers
+        });
+        queue.add(&address, &folder).unwrap();
+        let job = eventually(|| {
+            let job = queue.snapshot().0[0].clone();
+            (job.received >= prefix as u64).then_some(job)
+        });
+        queue
+            .action(std::slice::from_ref(&job.id), Action::Pause)
+            .unwrap();
+        wait(&queue, 0, Status::Paused);
+        queue.begin_close();
+        assert!(queue.finish_close().unwrap());
+        drop(queue);
+
+        let queue = Queue::open(&tmp.0.join("state")).unwrap();
+        assert_eq!(queue.snapshot().0[0].received, BLOCK_SIZE * 2);
+        queue.action(&[job.id], Action::Resume).unwrap();
+        verify(&wait(&queue, 0, Status::Completed), &expected);
+        let offsets = server.join().unwrap();
+        assert_eq!(&offsets[..2], [0, block * 2]);
+        if ignores_offset {
+            assert_eq!(offsets[2..], [0]);
+        }
     }
 }
 

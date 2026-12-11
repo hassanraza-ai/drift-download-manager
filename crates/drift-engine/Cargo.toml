@@ -16,7 +16,8 @@ drift-http.workspace = true
 drift-media.workspace = true
 drift-store.workspace = true
 futures-util.workspace = true
-suppaftp = { version = "13.1", default-features = false, features = ["tokio"] }
+rustls-platform-verifier = "0.7"
+suppaftp = { version = "13.1", default-features = false, features = ["tokio-rustls-aws-lc-rs", "deprecated"] }
 tokio = { workspace = true, features = ["io-util", "net", "rt-multi-thread", "time"] }
 url.workspace = true
 uuid.workspace = true
@@ -24,4 +25,5 @@ uuid.workspace = true
 [dev-dependencies]
 drift-testkit = { path = "../drift-testkit" }
 http.workspace = true
+rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs"] }
 serde_json.workspace = true

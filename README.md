@@ -67,7 +67,7 @@ Drift shows a **Review links** prompt when it detects copied links while running
 
 The destination filesystem needs hard-link support so Drift can publish finished files atomically. Segmented downloads write directly into a sparse staging file and periodically checkpoint completed blocks. Servers with limited range support may require starting over when you resume. Signed URLs can be used as direct links, and those URLs are saved in the local queue file.
 
-Anonymous FTP links use a direct passive connection and transfer files in binary mode. Use **Direct** in proxy settings when a manual proxy or an FTP proxy is configured. Drift resumes from a saved offset when the server reports the same file size and modification time and supports FTP restart. Otherwise it starts the download again from the beginning.
+Anonymous FTP and FTPS links use a direct passive connection and transfer files in binary mode. Use `ftps://` for implicit TLS on port 990 or `ftpes://` for explicit TLS on port 21. Drift verifies the server certificate against the platform trust store. Use **Direct** in proxy settings when a manual proxy or an FTP proxy is configured. Drift resumes from a saved offset when the server reports the same size and modification time and supports FTP restart. Otherwise it starts from the beginning.
 
 In **Settings**, choose what Drift does when a download finishes with a filename that already exists. **Keep both** adds a numbered suffix. **Replace existing file** publishes the new file in its place. **Skip download** records the job as skipped and keeps the original file.
 

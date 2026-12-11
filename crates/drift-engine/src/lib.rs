@@ -5,7 +5,7 @@ mod segments;
 mod transfer;
 
 use drift_core::{
-    Action, CancellationToken, CategoryRule, DownloadQueue, EngineSnapshot, Error, Job,
+    Action, CancellationToken, CategoryRule, DownloadQueue, EngineSnapshot, Error, FtpScheme, Job,
     MAIN_QUEUE_ID, MAX_CONNECTIONS_PER_FILE, Settings, SourceInfo, Status, clipboard_default,
     validate_download_url, validate_url,
 };
@@ -852,10 +852,18 @@ impl EngineHandle {
         let stage = job.stage();
         let result = match validate_download_url(&job.url) {
             Ok(url) => {
-                if url.scheme() == "ftp" {
+                if let Some(scheme) = FtpScheme::from_url(&url) {
                     let proxy = self.0.lock().unwrap().state.settings.proxy.clone();
-                    ftp::download(&self.1.client, &url, &stage, &proxy, &stop, report, advance)
-                        .await
+                    ftp::download(
+                        &self.1.client,
+                        &url,
+                        &stage,
+                        &proxy,
+                        &stop,
+                        (report, advance),
+                        scheme,
+                    )
+                    .await
                 } else if let Some(url) = youtube::youtube_url(&url) {
                     tokio::task::block_in_place(|| {
                         video::download(&url, &stage, &stop, report, advance)
@@ -1043,7 +1051,7 @@ fn validate_mirrors(
     }
     if urls.len() != 1
         || checksum.is_none()
-        || urls[0].scheme() == "ftp"
+        || FtpScheme::from_url(&urls[0]).is_some()
         || youtube::youtube_host(&urls[0])
     {
         return Err(Error::Message(

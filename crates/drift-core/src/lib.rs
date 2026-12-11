@@ -306,16 +306,45 @@ pub fn validate_url(value: &str) -> Result<Url> {
 }
 
 pub fn validate_download_url(value: &str) -> Result<Url> {
-    let url = parsed_url(value)
-        .ok_or_else(|| Error::Message("Enter a direct HTTP, HTTPS, or anonymous FTP URL with spaces and Unicode percent-encoded.".into()))?;
-    if url.scheme() == "ftp" {
+    let url = parsed_url(value).ok_or_else(|| {
+        Error::Message(
+            "Enter a direct HTTP, HTTPS, FTP, or FTPS URL with spaces and Unicode percent-encoded."
+                .into(),
+        )
+    })?;
+    if FtpScheme::from_url(&url).is_some() {
         ftp_path(&url)?;
     }
     Ok(url)
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum FtpScheme {
+    Plain,
+    ImplicitTls,
+    ExplicitTls,
+}
+
+impl FtpScheme {
+    pub fn from_url(url: &Url) -> Option<Self> {
+        match url.scheme() {
+            "ftp" => Some(Self::Plain),
+            "ftps" => Some(Self::ImplicitTls),
+            "ftpes" => Some(Self::ExplicitTls),
+            _ => None,
+        }
+    }
+
+    pub fn default_port(self) -> u16 {
+        match self {
+            Self::ImplicitTls => 990,
+            Self::Plain | Self::ExplicitTls => 21,
+        }
+    }
+}
+
 pub fn ftp_path(url: &Url) -> Result<std::borrow::Cow<'_, str>> {
-    if url.scheme() == "ftp"
+    if FtpScheme::from_url(url).is_some()
         && url.query().is_none()
         && let Some(path) = url.path().strip_prefix('/')
         && let Ok(path) = percent_encoding::percent_decode_str(path).decode_utf8()
@@ -353,7 +382,7 @@ fn parsed_url(value: &str) -> Option<Url> {
             .bytes()
             .any(|byte| byte.is_ascii_whitespace() || byte.is_ascii_control())
         && let Ok(url) = Url::parse(value)
-        && matches!(url.scheme(), "http" | "https" | "ftp")
+        && (matches!(url.scheme(), "http" | "https") || FtpScheme::from_url(&url).is_some())
         && url.has_host()
         && url.username().is_empty()
         && url.password().is_none()

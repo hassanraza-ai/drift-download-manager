@@ -1183,3 +1183,69 @@ fn switches_to_a_mirror_after_transient_errors_and_verifies_the_file() {
     let saved = read_queue_snapshot(&tmp.0.join("state")).unwrap();
     assert_eq!(saved.jobs[0].mirrors, [format!("{}/", mirror.url)]);
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn full_download_disk_pauses_active_and_waiting_jobs() {
+    let (_tmp, queue, folder) = setup();
+    let transfer = Server::new(Mode::Ranges, Duration::from_millis(90));
+    let failing = Server::new(Mode::Ignore, Duration::ZERO);
+    failing.state.lock().unwrap().data = Arc::new(b"overflow".to_vec());
+
+    queue.add(&transfer.url, &folder).unwrap();
+    eventually(|| {
+        let jobs = queue.snapshot().0;
+        (jobs[0].received > 128 * 1024).then_some(())
+    });
+    let failed_ids = queue
+        .enqueue(
+            &failing.url,
+            AddOptions {
+                folder: Some(&folder),
+                later: true,
+                ..AddOptions::default()
+            },
+        )
+        .unwrap();
+    let failed_stage = queue.snapshot().0[1].stage();
+    fs::create_dir(&failed_stage).unwrap();
+    // The kernel returns ENOSPC for every write to this character device.
+    let limited_file = failed_stage.join("full");
+    std::os::unix::fs::symlink("/dev/full", &limited_file).unwrap();
+    queue.action(&failed_ids, Action::Resume).unwrap();
+    queue
+        .add(&format!("{}/pending", failing.url), &folder)
+        .unwrap();
+    let mut settings = queue.snapshot().1;
+    settings.active = 2;
+    queue.configure(settings).unwrap();
+
+    let paused = wait(&queue, 0, Status::Paused);
+    assert!(paused.stage().join("file.part").is_file());
+    wait(&queue, 1, Status::Paused);
+    wait(&queue, 2, Status::Paused);
+    let updates = queue.subscribe();
+    assert!(
+        updates
+            .borrow()
+            .storage_error
+            .as_deref()
+            .unwrap()
+            .contains("disk is full")
+    );
+    assert_eq!(failing.requests.lock().unwrap().len(), 1);
+
+    fs::remove_file(limited_file).unwrap();
+    transfer.state.lock().unwrap().delay = Duration::ZERO;
+    let ids = queue
+        .snapshot()
+        .0
+        .into_iter()
+        .map(|job| job.id)
+        .collect::<Vec<_>>();
+    queue.action(&ids, Action::Resume).unwrap();
+    verify(&wait(&queue, 0, Status::Completed), &payload());
+    verify(&wait(&queue, 1, Status::Completed), b"overflow");
+    verify(&wait(&queue, 2, Status::Completed), b"overflow");
+    assert!(updates.borrow().storage_error.is_none());
+}

@@ -1300,6 +1300,7 @@ impl eframe::App for Drift {
             queues,
             settings,
             save_error,
+            storage_error,
         } = snapshot.as_ref();
         let filtered = self.queue_filter.as_ref().map(|id| {
             jobs.iter()
@@ -1347,7 +1348,12 @@ impl eframe::App for Drift {
             }
         }
         self.sidebar(ui, jobs, settings);
-        self.main_panel(ui, jobs, queues, settings, save_error, queue.as_ref());
+        let notice = if save_error.is_empty() {
+            storage_error.as_deref().unwrap_or_default()
+        } else {
+            save_error
+        };
+        self.main_panel(ui, jobs, queues, settings, notice, queue.as_ref());
         self.show_dialog(&ctx, queue.as_ref());
         if self.closing || self.pending.is_some() {
             ctx.request_repaint_after(Duration::from_millis(220));

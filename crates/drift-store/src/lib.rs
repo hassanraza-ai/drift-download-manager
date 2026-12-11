@@ -113,6 +113,7 @@ pub fn publish(stage: &Path, file: &Path, folder: &Path, name: &str) -> Result<P
         match fs::hard_link(file, &destination) {
             Ok(()) => return Ok(destination),
             Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(error) if error.kind() == io::ErrorKind::StorageFull => return Err(error.into()),
             Err(error) => {
                 return Err(Error::Message(format!(
                     "Could not save the finished file. Choose a folder that supports hard links. {error}"

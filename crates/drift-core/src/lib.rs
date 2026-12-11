@@ -149,6 +149,7 @@ pub struct EngineSnapshot {
     pub jobs: Vec<Job>,
     pub settings: Settings,
     pub save_error: String,
+    pub storage_error: Option<String>,
 }
 
 #[derive(Clone, Copy, Deserialize, Serialize)]
@@ -165,13 +166,18 @@ pub enum Error {
     Paused,
     RangeMismatch,
     HttpStatus(u16),
+    DiskFull,
     Transient(String),
     Message(String),
 }
 
 impl From<io::Error> for Error {
     fn from(error: io::Error) -> Self {
-        Self::Message(error.to_string())
+        if error.kind() == io::ErrorKind::StorageFull {
+            Self::DiskFull
+        } else {
+            Self::Message(error.to_string())
+        }
     }
 }
 
@@ -182,6 +188,9 @@ impl std::fmt::Display for Error {
             Self::RangeMismatch => {
                 formatter.write_str("The server returned an unexpected byte range.")
             }
+            Self::DiskFull => formatter.write_str(
+                "The download disk is full. Free some space, then resume your downloads.",
+            ),
             Self::HttpStatus(status) => write!(formatter, "Server returned HTTP {status}."),
             Self::Transient(message) | Self::Message(message) => formatter.write_str(message),
         }

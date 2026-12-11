@@ -36,6 +36,7 @@ struct Inner {
     state: QueueState,
     workers: Vec<Worker>,
     save_error: String,
+    storage_error: Option<String>,
     updates: watch::Sender<Arc<EngineSnapshot>>,
     progress_pending: bool,
     closing: bool,
@@ -57,7 +58,24 @@ impl Inner {
             jobs: self.state.jobs.clone(),
             settings: self.state.settings.clone(),
             save_error: self.save_error.clone(),
+            storage_error: self.storage_error.clone(),
         }));
+    }
+
+    fn pause_for_storage(&mut self) {
+        let message = Error::DiskFull.to_string();
+        for job in &mut self.state.jobs {
+            job.status = match job.status {
+                Status::Queued => Status::Paused,
+                Status::Downloading | Status::Pausing => Status::Pausing,
+                _ => continue,
+            };
+            job.error.clone_from(&message);
+        }
+        for worker in &self.workers {
+            worker.stop.cancel();
+        }
+        self.storage_error = Some(message);
     }
 
     fn flush_progress(&mut self) {
@@ -213,6 +231,7 @@ impl EngineHandle {
             jobs: state.jobs.clone(),
             settings: state.settings.clone(),
             save_error: String::new(),
+            storage_error: None,
         }));
         let queue = Self(
             Arc::new(Mutex::new(Inner {
@@ -221,6 +240,7 @@ impl EngineHandle {
                 state,
                 workers: Vec::new(),
                 save_error: String::new(),
+                storage_error: None,
                 updates,
                 progress_pending: false,
                 closing: false,
@@ -513,6 +533,7 @@ impl EngineHandle {
         }
         let previous = inner.state.jobs.clone();
         let mut interrupted = Vec::new();
+        let mut resuming = false;
         let mut cleanup = Vec::new();
         inner.state.jobs.retain_mut(|job| {
             if !ids.contains(&job.id) {
@@ -533,6 +554,7 @@ impl EngineHandle {
                     job.status = Status::Queued;
                     job.error.clear();
                     job.checksum_actual = None;
+                    resuming = true;
                 }
                 Action::Cancel if matches!(job.status, Status::Downloading | Status::Pausing) => {
                     job.status = Status::Cancelling;
@@ -555,8 +577,16 @@ impl EngineHandle {
             }
             true
         });
+        let storage_error = if resuming {
+            inner.storage_error.take()
+        } else {
+            None
+        };
         if let Err(error) = inner.save() {
             inner.state.jobs = previous;
+            if resuming {
+                inner.storage_error = storage_error;
+            }
             return Err(error);
         }
         for worker in &inner.workers {
@@ -574,7 +604,11 @@ impl EngineHandle {
 
     fn dispatch(&self) {
         let mut inner = self.0.lock().unwrap();
-        if inner.closing || !inner.dispatch_enabled || !inner.save_error.is_empty() {
+        if inner.closing
+            || !inner.dispatch_enabled
+            || !inner.save_error.is_empty()
+            || inner.storage_error.is_some()
+        {
             return;
         }
         let mut slots = inner
@@ -745,18 +779,34 @@ impl EngineHandle {
             (result, None) => (result, None),
             (Err(error), Some(_)) => (Err(error), None),
         };
+        self.finish_transfer(&job, &stop, result, actual_checksum);
+    }
+
+    fn finish_transfer(
+        &self,
+        job: &Job,
+        stop: &CancellationToken,
+        result: Result<PathBuf, Error>,
+        actual_checksum: Option<String>,
+    ) {
+        let stage = job.stage();
         let mut inner = self.0.lock().unwrap();
         let mut clean = false;
+        let mut disk_full = false;
         if let Some(current) = inner
             .state
             .jobs
             .iter_mut()
             .find(|current| current.id == job.id)
         {
+            disk_full = matches!(result, Err(Error::DiskFull));
             if current.status == Status::Cancelling {
                 current.status = Status::Cancelled;
                 current.received = 0;
                 clean = true;
+            } else if disk_full {
+                current.status = Status::Paused;
+                current.error = Error::DiskFull.to_string();
             } else if stop.is_cancelled() || matches!(result, Err(Error::Paused)) {
                 current.status = Status::Paused;
             } else {
@@ -773,6 +823,11 @@ impl EngineHandle {
                         current.path = path.to_string_lossy().into_owned();
                         clean = true;
                     }
+                    Err(Error::DiskFull) => {
+                        current.status = Status::Paused;
+                        current.error = Error::DiskFull.to_string();
+                        disk_full = true;
+                    }
                     Err(error) => {
                         current.status = Status::Failed;
                         current.error = error.to_string();
@@ -782,6 +837,9 @@ impl EngineHandle {
             current.rate = 0.0;
         }
         inner.workers.retain(|worker| worker.id != job.id);
+        if disk_full {
+            inner.pause_for_storage();
+        }
         if let Err(error) = inner.save() {
             inner.save_error = format!("Could not save the queue. {error}");
             inner.publish();

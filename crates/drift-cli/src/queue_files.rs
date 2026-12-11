@@ -18,6 +18,8 @@ enum Format {
     Auto,
     Text,
     Json,
+    Csv,
+    Html,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -47,7 +49,13 @@ pub(crate) fn run(
                     "auto" => Format::Auto,
                     "text" => Format::Text,
                     "json" => Format::Json,
-                    _ => return Err(Failure::usage("Choose text, json, or auto format.")),
+                    "csv" => Format::Csv,
+                    "html" => Format::Html,
+                    _ => {
+                        return Err(Failure::usage(
+                            "Choose text, json, csv, html, or auto format.",
+                        ));
+                    }
                 };
             }
             Some("--dry-run") if importing => dry_run = true,
@@ -70,13 +78,16 @@ pub(crate) fn run(
     }
     let path = path.ok_or_else(|| Failure::usage("Supply a file path."))?;
     if format == Format::Auto {
-        format = if path
+        format = match path
             .extension()
-            .is_some_and(|extension| extension.eq_ignore_ascii_case("json"))
+            .and_then(std::ffi::OsStr::to_str)
+            .map(str::to_ascii_lowercase)
+            .as_deref()
         {
-            Format::Json
-        } else {
-            Format::Text
+            Some("json") => Format::Json,
+            Some("csv") => Format::Csv,
+            Some("html" | "htm") => Format::Html,
+            _ => Format::Text,
         };
     }
 
@@ -118,23 +129,35 @@ fn load(path: &Path, format: Format) -> Result<Vec<String>, Failure> {
         return Err(Failure::usage("The URL list exceeds 1 MiB."));
     }
     let contents = contents.trim_start_matches('\u{feff}');
-    let raw = if format == Format::Json {
-        let file: QueueFile =
-            serde_json::from_str(contents).map_err(|error| Failure::usage(error.to_string()))?;
-        if file.version != 1 {
-            return Err(Failure::usage(format!(
-                "Unsupported URL list version {}.",
-                file.version
-            )));
+    let raw = match format {
+        Format::Json => {
+            let file: QueueFile = serde_json::from_str(contents)
+                .map_err(|error| Failure::usage(error.to_string()))?;
+            if file.version != 1 {
+                return Err(Failure::usage(format!(
+                    "Unsupported URL list version {}.",
+                    file.version
+                )));
+            }
+            file.urls
         }
-        file.urls
-    } else {
-        contents
+        Format::Csv => csv_urls(contents)?,
+        Format::Html => {
+            let document = scraper::Html::parse_document(contents);
+            let anchor = scraper::Selector::parse("a[href]").expect("static link selector");
+            document
+                .select(&anchor)
+                .filter_map(|element| element.attr("href"))
+                .filter(|url| validate_url(url).is_ok())
+                .map(str::to_owned)
+                .collect()
+        }
+        Format::Text | Format::Auto => contents
             .lines()
             .map(str::trim)
             .filter(|line| !line.is_empty() && !line.starts_with('#'))
             .map(str::to_owned)
-            .collect()
+            .collect(),
     };
     if raw.is_empty() || raw.len() > drift_core::batch::MAX_BATCH_URLS {
         return Err(Failure::usage(
@@ -168,14 +191,47 @@ fn export(
             .filter(|url| !url.is_empty())
             .collect(),
     };
-    let bytes = if format == Format::Json {
-        serde_json::to_vec_pretty(&file).map_err(|error| Failure::usage(error.to_string()))?
-    } else {
-        file.urls
+    let bytes = match format {
+        Format::Json => {
+            serde_json::to_vec_pretty(&file).map_err(|error| Failure::usage(error.to_string()))?
+        }
+        Format::Csv => {
+            let mut writer = csv::Writer::from_writer(Vec::new());
+            writer
+                .write_record(["url"])
+                .map_err(|error| Failure::usage(error.to_string()))?;
+            for url in &file.urls {
+                writer
+                    .write_record([url])
+                    .map_err(|error| Failure::usage(error.to_string()))?;
+            }
+            writer
+                .into_inner()
+                .map_err(|error| Failure::usage(error.to_string()))?
+        }
+        Format::Html => {
+            let mut html = String::from(
+                "<!doctype html>\n<html lang=\"en\"><meta charset=\"utf-8\"><title>Drift downloads</title><ul>\n",
+            );
+            for url in &file.urls {
+                use std::fmt::Write;
+                let escaped = url
+                    .replace('&', "&amp;")
+                    .replace('"', "&quot;")
+                    .replace('<', "&lt;")
+                    .replace('>', "&gt;");
+                writeln!(&mut html, "<li><a href=\"{escaped}\">{escaped}</a></li>")
+                    .expect("writing to a String succeeds");
+            }
+            html.push_str("</ul></html>\n");
+            html.into_bytes()
+        }
+        Format::Text | Format::Auto => file
+            .urls
             .iter()
             .map(|url| format!("{url}\n"))
             .collect::<String>()
-            .into_bytes()
+            .into_bytes(),
     };
     let mut output = OpenOptions::new()
         .write(true)
@@ -191,6 +247,26 @@ fn export(
     Ok(())
 }
 
+fn csv_urls(contents: &str) -> Result<Vec<String>, Failure> {
+    let mut reader = csv::Reader::from_reader(contents.as_bytes());
+    let headers = reader
+        .headers()
+        .map_err(|error| Failure::usage(error.to_string()))?;
+    let column = headers
+        .iter()
+        .position(|header| header.eq_ignore_ascii_case("url"))
+        .ok_or_else(|| Failure::usage("The CSV file needs a URL column."))?;
+    reader
+        .records()
+        .map(|row| {
+            row.map_err(|error| Failure::usage(error.to_string()))?
+                .get(column)
+                .map(str::to_owned)
+                .ok_or_else(|| Failure::usage("A CSV row is missing its URL."))
+        })
+        .collect()
+}
+
 fn file_error(error: io::Error) -> Failure {
     Failure {
         code: 4,
@@ -202,10 +278,8 @@ fn file_error(error: io::Error) -> Failure {
 mod tests {
     use super::*;
 
-    #[test]
-    fn json_export_filters_and_removes_signed_url_query_before_import() {
-        let path = std::env::temp_dir().join(format!("drift-export-{}.json", uuid::Uuid::new_v4()));
-        let job = |url: &str, status| Job {
+    fn job(url: &str, status: Status) -> Job {
+        Job {
             id: String::new(),
             url: url.into(),
             mirrors: Vec::new(),
@@ -223,7 +297,12 @@ mod tests {
             checksum_expected: None,
             checksum_actual: None,
             rate: 0.0,
-        };
+        }
+    }
+
+    #[test]
+    fn json_export_filters_and_removes_signed_url_query_before_import() {
+        let path = std::env::temp_dir().join(format!("drift-export-{}.json", uuid::Uuid::new_v4()));
         export(
             &path,
             Format::Json,
@@ -246,5 +325,35 @@ mod tests {
         );
         assert!(export(&path, Format::Json, Vec::new(), None).is_err());
         std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn csv_and_html_round_trip_quoted_urls_and_video_identity() {
+        let file = "https://example.test/file,part%22a&b.zip";
+        let video = "https://www.youtube.com/watch?v=aqz-KE-bpKQ";
+        for format in [Format::Csv, Format::Html] {
+            let path = std::env::temp_dir().join(format!("drift-export-{}", uuid::Uuid::new_v4()));
+            export(
+                &path,
+                format,
+                vec![
+                    job(&format!("{file}?signature=private"), Status::Completed),
+                    job(&format!("{video}&tracking=private"), Status::Completed),
+                ],
+                None,
+            )
+            .map_err(|error| error.to_string())
+            .unwrap();
+            let exported = std::fs::read_to_string(&path).unwrap();
+            assert!(!exported.contains("private"));
+            if format == Format::Html {
+                assert!(exported.contains("part%22a&amp;b.zip"));
+            }
+            let urls = load(&path, format)
+                .map_err(|error| error.to_string())
+                .unwrap();
+            std::fs::remove_file(path).unwrap();
+            assert_eq!(urls, [file, video]);
+        }
     }
 }

@@ -22,8 +22,8 @@ pub const HELP: &str = "Usage: drift [COMMAND]
   show ID [--json]
   queue list | queue save NAME [--folder DIR] [--active N]
   category list | category save NAME --extensions CSV [--queue NAME] [--folder DIR]
-  import FILE [--format auto|json|text] [--folder DIR] [--later] [--dry-run]
-  export FILE [--format auto|json|text] [--status STATUS]
+  import FILE [--format auto|json|csv|html|text] [--folder DIR] [--later] [--dry-run]
+  export FILE [--format auto|json|csv|html|text] [--status STATUS]
   pause|resume|remove ID...
   pause-all | resume-all
   priority low|normal|high ID...
@@ -356,6 +356,9 @@ fn redact(mut job: Job) -> Job {
         validate_url(address).map_or_else(
             |_| String::new(),
             |mut url| {
+                if let Some(canonical) = drift_core::youtube::youtube_url(&url) {
+                    return canonical.to_string();
+                }
                 url.set_query(None);
                 url.set_fragment(None);
                 url.to_string()

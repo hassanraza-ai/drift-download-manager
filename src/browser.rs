@@ -317,6 +317,7 @@ mod tests {
                 connection_limits: Default::default(),
                 proxy: Default::default(),
                 bandwidth_limit: None,
+                collision_policy: Default::default(),
                 categories: Vec::new(),
                 schedules: Vec::new(),
                 watch_clipboard: true,

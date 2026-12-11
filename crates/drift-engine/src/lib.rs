@@ -157,6 +157,7 @@ impl EngineHandle {
             connection_limits: Default::default(),
             proxy: Default::default(),
             bandwidth_limit: None,
+            collision_policy: Default::default(),
             categories: Vec::new(),
             schedules: Vec::new(),
             watch_clipboard: clipboard_default(),
@@ -166,7 +167,10 @@ impl EngineHandle {
         let mut changed = false;
         let mut cleanup = Vec::new();
         for job in &mut state.jobs {
-            if !matches!(job.status, Status::Completed | Status::Cancelled) {
+            if !matches!(
+                job.status,
+                Status::Completed | Status::Cancelled | Status::Skipped
+            ) {
                 if let Some(path) = recover_published(&job.stage(), &job.folder) {
                     job.status = Status::Completed;
                     job.name = path
@@ -205,7 +209,10 @@ impl EngineHandle {
                     changed = true;
                 }
             }
-            if matches!(job.status, Status::Completed | Status::Cancelled) {
+            if matches!(
+                job.status,
+                Status::Completed | Status::Cancelled | Status::Skipped
+            ) {
                 cleanup.push(job.stage());
             }
         }
@@ -651,7 +658,7 @@ impl EngineHandle {
                 Action::Resume
                     if matches!(
                         job.status,
-                        Status::Paused | Status::Failed | Status::Cancelled
+                        Status::Paused | Status::Failed | Status::Cancelled | Status::Skipped
                     ) =>
                 {
                     job.status = Status::Queued;
@@ -915,6 +922,7 @@ impl EngineHandle {
         let mut inner = self.0.lock().unwrap();
         let mut clean = false;
         let mut disk_full = false;
+        let collision_policy = inner.state.settings.collision_policy;
         if let Some(current) = inner
             .state
             .jobs
@@ -933,8 +941,10 @@ impl EngineHandle {
                 current.status = Status::Paused;
             } else {
                 current.checksum_actual = actual_checksum;
-                match result.and_then(|file| publish(&stage, &file, &job.folder, &current.name)) {
-                    Ok(path) => {
+                match result.and_then(|file| {
+                    publish(&stage, &file, &job.folder, &current.name, collision_policy)
+                }) {
+                    Ok(Some(path)) => {
                         current.status = Status::Completed;
                         current.total = Some(current.received);
                         current.name = path
@@ -943,6 +953,12 @@ impl EngineHandle {
                             .to_string_lossy()
                             .into_owned();
                         current.path = path.to_string_lossy().into_owned();
+                        clean = true;
+                    }
+                    Ok(None) => {
+                        current.status = Status::Skipped;
+                        current.total = Some(current.received);
+                        current.error = "A file with this name already exists.".into();
                         clean = true;
                     }
                     Err(Error::DiskFull) => {
@@ -999,7 +1015,10 @@ impl EngineHandle {
         }
         inner.save()?;
         for job in &inner.state.jobs {
-            if matches!(job.status, Status::Completed | Status::Cancelled) {
+            if matches!(
+                job.status,
+                Status::Completed | Status::Cancelled | Status::Skipped
+            ) {
                 let _ = fs::remove_dir_all(job.stage());
             }
         }

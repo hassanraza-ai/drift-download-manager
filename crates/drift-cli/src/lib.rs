@@ -489,13 +489,14 @@ fn categories(
 }
 
 fn parse_status(input: &str) -> Result<Status, Failure> {
-    const STATUSES: [Status; 8] = [
+    const STATUSES: [Status; 9] = [
         Status::Queued,
         Status::Downloading,
         Status::Pausing,
         Status::Paused,
         Status::Cancelling,
         Status::Cancelled,
+        Status::Skipped,
         Status::Failed,
         Status::Completed,
     ];

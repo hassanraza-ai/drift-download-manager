@@ -2,7 +2,7 @@ use drift_core::schedule::{self, Schedule, ScheduleAction, ScheduleRequest};
 mod clipboard;
 
 use drift_core::{
-    Action, CategoryRule, ConnectionLimits, DownloadQueue, EngineSnapshot, Job,
+    Action, CategoryRule, CollisionPolicy, ConnectionLimits, DownloadQueue, EngineSnapshot, Job,
     MAX_CONNECTIONS_PER_FILE, MAX_CONNECTIONS_PER_HOST, MAX_GLOBAL_CONNECTIONS, Settings, Status,
 };
 use drift_core::{
@@ -40,16 +40,18 @@ enum Filter {
     Completed,
     Failed,
     Cancelled,
+    Skipped,
 }
 
 impl Filter {
-    const ALL: [Self; 6] = [
+    const ALL: [Self; 7] = [
         Self::All,
         Self::Active,
         Self::Paused,
         Self::Completed,
         Self::Failed,
         Self::Cancelled,
+        Self::Skipped,
     ];
 
     fn label(self) -> &'static str {
@@ -60,6 +62,7 @@ impl Filter {
             Self::Completed => "Completed",
             Self::Failed => "Failed",
             Self::Cancelled => "Cancelled",
+            Self::Skipped => "Skipped",
         }
     }
 
@@ -71,6 +74,7 @@ impl Filter {
             Self::Completed => status == Status::Completed,
             Self::Failed => status == Status::Failed,
             Self::Cancelled => status == Status::Cancelled,
+            Self::Skipped => status == Status::Skipped,
         }
     }
 }
@@ -97,6 +101,7 @@ enum Dialog {
         connection_limits: ConnectionLimits,
         proxy: ProxySettings,
         bandwidth_kib: u64,
+        collision_policy: CollisionPolicy,
         watch_clipboard: bool,
     },
     QueueSettings {
@@ -435,6 +440,7 @@ impl Drift {
                             bandwidth_kib: settings
                                 .bandwidth_limit
                                 .map_or(0, |limit| limit.get().div_ceil(1024)),
+                            collision_policy: settings.collision_policy,
                             watch_clipboard: settings.watch_clipboard,
                         });
                     }
@@ -817,6 +823,7 @@ impl Drift {
                             stable
                                 && (statuses(Status::Paused)
                                     || statuses(Status::Failed)
+                                    || statuses(Status::Skipped)
                                     || statuses(Status::Cancelled)),
                             egui::Button::new("Resume / Retry"),
                         )
@@ -1186,6 +1193,7 @@ impl Drift {
                     connection_limits,
                     proxy,
                     bandwidth_kib,
+                    collision_policy,
                     watch_clipboard,
                 } => {
                     ui.heading("Settings");
@@ -1271,6 +1279,16 @@ impl Drift {
                         ui.label("0 is unlimited");
                     });
                     ui.checkbox(watch_clipboard, "Detect links on the clipboard");
+                    ui.horizontal(|ui| {
+                        ui.label("When a filename already exists");
+                        egui::ComboBox::from_id_salt("file-collision-policy")
+                            .selected_text(collision_policy.label())
+                            .show_ui(ui, |ui| {
+                                for policy in CollisionPolicy::VALUES {
+                                    ui.selectable_value(collision_policy, policy, policy.label());
+                                }
+                            });
+                    });
                     error_text(ui, &self.form_error);
                     ui.horizontal(|ui| {
                         if ui.add(primary("Save settings")).clicked() {
@@ -1281,6 +1299,7 @@ impl Drift {
                                 connection_limits: *connection_limits,
                                 proxy: proxy.clone(),
                                 bandwidth_limit: std::num::NonZeroU64::new(*bandwidth_kib * 1024),
+                                collision_policy: *collision_policy,
                                 categories: Vec::new(),
                                 schedules: Vec::new(),
                                 watch_clipboard: *watch_clipboard,

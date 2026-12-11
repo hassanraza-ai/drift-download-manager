@@ -43,6 +43,7 @@ pub enum Status {
     Paused,
     Cancelling,
     Cancelled,
+    Skipped,
     Failed,
     Completed,
 }
@@ -56,6 +57,7 @@ impl Status {
             Self::Paused => "Paused",
             Self::Cancelling => "Cancelling",
             Self::Cancelled => "Cancelled",
+            Self::Skipped => "Skipped",
             Self::Failed => "Failed",
             Self::Completed => "Completed",
         }
@@ -66,6 +68,27 @@ impl Status {
             self,
             Self::Queued | Self::Downloading | Self::Pausing | Self::Cancelling
         )
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CollisionPolicy {
+    #[default]
+    Rename,
+    Overwrite,
+    Skip,
+}
+
+impl CollisionPolicy {
+    pub const VALUES: [Self; 3] = [Self::Rename, Self::Overwrite, Self::Skip];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Rename => "Keep both",
+            Self::Overwrite => "Replace existing file",
+            Self::Skip => "Skip download",
+        }
     }
 }
 
@@ -80,6 +103,8 @@ pub struct Settings {
     pub proxy: proxy::ProxySettings,
     #[serde(default)]
     pub bandwidth_limit: Option<std::num::NonZeroU64>,
+    #[serde(default)]
+    pub collision_policy: CollisionPolicy,
     #[serde(default)]
     pub categories: Vec<CategoryRule>,
     #[serde(default)]

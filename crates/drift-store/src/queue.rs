@@ -13,12 +13,15 @@ use std::{
 use uuid::Uuid;
 
 const DATABASE: &str = "drift.sqlite3";
-const VERSION: u32 = 7;
-const SCHEMA: &str = "
+const VERSION: u32 = 8;
+const SETTINGS_SCHEMA: &str = "
     CREATE TABLE settings (
         key TEXT PRIMARY KEY,
         value TEXT NOT NULL
     ) STRICT;
+";
+
+const JOBS_SCHEMA: &str = "
     CREATE TABLE jobs (
         id TEXT PRIMARY KEY,
         url TEXT NOT NULL,
@@ -26,7 +29,7 @@ const SCHEMA: &str = "
         name TEXT NOT NULL,
         status TEXT NOT NULL CHECK (status IN (
             'queued', 'downloading', 'pausing', 'paused', 'cancelling',
-            'cancelled', 'failed', 'completed'
+            'cancelled', 'skipped', 'failed', 'completed'
         )),
         received INTEGER NOT NULL CHECK (received >= 0),
         total INTEGER CHECK (total >= 0),
@@ -34,10 +37,15 @@ const SCHEMA: &str = "
         error TEXT NOT NULL,
         sort_order INTEGER NOT NULL,
         checksum_expected TEXT,
-        checksum_actual TEXT
+        checksum_actual TEXT,
+        queue_id TEXT REFERENCES queues (id),
+        priority INTEGER NOT NULL DEFAULT 0 CHECK (priority BETWEEN -1 AND 1),
+        category TEXT NOT NULL DEFAULT 'Other',
+        browser_reserved INTEGER NOT NULL DEFAULT 0 CHECK (browser_reserved IN (0, 1))
     ) STRICT;
     CREATE INDEX jobs_status ON jobs (status, sort_order);
     CREATE INDEX jobs_order ON jobs (sort_order);
+    CREATE INDEX jobs_queue ON jobs (queue_id, status, sort_order);
 ";
 
 const QUEUES_SCHEMA: &str = "
@@ -48,9 +56,11 @@ const QUEUES_SCHEMA: &str = "
         active INTEGER CHECK (active BETWEEN 1 AND 5)
     ) STRICT;
     INSERT INTO queues (id, name) VALUES ('main', 'Main');
+";
+
+const ADD_JOB_QUEUE: &str = "
     ALTER TABLE jobs ADD COLUMN queue_id TEXT REFERENCES queues (id);
     UPDATE jobs SET queue_id = 'main';
-    CREATE INDEX jobs_queue ON jobs (queue_id, status, sort_order);
 ";
 
 const RESERVATION_SCHEMA: &str = "ALTER TABLE jobs ADD COLUMN browser_reserved INTEGER NOT NULL DEFAULT 0 CHECK (browser_reserved IN (0, 1));";
@@ -100,7 +110,7 @@ impl QueueStore {
             .map_err(io::Error::other)?;
         let state = match version {
             0 => initialize(&mut connection, directory, defaults)?,
-            1..=6 => {
+            1..=7 => {
                 migrate(&mut connection, directory, version)?;
                 read_state(&connection)?
             }
@@ -185,22 +195,16 @@ fn initialize(
     };
     let transaction = connection.transaction().map_err(io::Error::other)?;
     transaction
-        .execute_batch(SCHEMA)
+        .execute_batch(SETTINGS_SCHEMA)
         .map_err(io::Error::other)?;
     transaction
         .execute_batch(QUEUES_SCHEMA)
         .map_err(io::Error::other)?;
     transaction
+        .execute_batch(JOBS_SCHEMA)
+        .map_err(io::Error::other)?;
+    transaction
         .execute_batch(SOURCES_SCHEMA)
-        .map_err(io::Error::other)?;
-    transaction
-        .execute_batch(PRIORITY_SCHEMA)
-        .map_err(io::Error::other)?;
-    transaction
-        .execute_batch(CATEGORY_SCHEMA)
-        .map_err(io::Error::other)?;
-    transaction
-        .execute_batch(RESERVATION_SCHEMA)
         .map_err(io::Error::other)?;
     save_queues(&transaction, &state.queues)?;
     save_settings(&transaction, &state.settings)?;
@@ -239,6 +243,9 @@ fn migrate(connection: &mut Connection, directory: &Path, version: u32) -> io::R
         transaction
             .execute_batch(QUEUES_SCHEMA)
             .map_err(io::Error::other)?;
+        transaction
+            .execute_batch(ADD_JOB_QUEUE)
+            .map_err(io::Error::other)?;
     }
     if version < 4 {
         transaction
@@ -255,8 +262,36 @@ fn migrate(connection: &mut Connection, directory: &Path, version: u32) -> io::R
             .execute_batch(CATEGORY_SCHEMA)
             .map_err(io::Error::other)?;
     }
+    if version < 7 {
+        transaction
+            .execute_batch(RESERVATION_SCHEMA)
+            .map_err(io::Error::other)?;
+    }
+    // SQLite changes a CHECK constraint by rebuilding the table and its dependents.
     transaction
-        .execute_batch(RESERVATION_SCHEMA)
+        .execute_batch(
+            "DROP INDEX IF EXISTS jobs_queue;
+         DROP INDEX jobs_status;
+         DROP INDEX jobs_order;
+         ALTER TABLE jobs RENAME TO jobs_before_skip;
+         ALTER TABLE job_sources RENAME TO sources_before_skip;",
+        )
+        .map_err(io::Error::other)?;
+    transaction
+        .execute_batch(JOBS_SCHEMA)
+        .map_err(io::Error::other)?;
+    transaction
+        .execute_batch(SOURCES_SCHEMA)
+        .map_err(io::Error::other)?;
+    transaction
+        .execute_batch(
+            "INSERT INTO jobs SELECT id, url, folder, name, status, received, total, path, error,
+                sort_order, checksum_expected, checksum_actual, queue_id, priority, category,
+                browser_reserved FROM jobs_before_skip;
+         INSERT INTO job_sources SELECT job_id, url, rank FROM sources_before_skip;
+         DROP TABLE sources_before_skip;
+         DROP TABLE jobs_before_skip;",
+        )
         .map_err(io::Error::other)?;
     transaction
         .pragma_update(None, "user_version", VERSION)
@@ -511,7 +546,7 @@ fn read_state(connection: &Connection) -> io::Result<QueueState> {
         3 | 4 => "checksum_expected, checksum_actual, queue_id, 0, 'Other', 0",
         5 => "checksum_expected, checksum_actual, queue_id, priority, 'Other', 0",
         6 => "checksum_expected, checksum_actual, queue_id, priority, category, 0",
-        VERSION => {
+        7 | VERSION => {
             "checksum_expected, checksum_actual, queue_id, priority, category, browser_reserved"
         }
         _ => {
@@ -562,6 +597,7 @@ fn decode_job(row: &Row<'_>) -> rusqlite::Result<Job> {
         "paused" => Status::Paused,
         "cancelling" => Status::Cancelling,
         "cancelled" => Status::Cancelled,
+        "skipped" => Status::Skipped,
         "failed" => Status::Failed,
         "completed" => Status::Completed,
         _ => {
@@ -619,6 +655,7 @@ fn storage_status(status: Status) -> &'static str {
         Status::Paused => "paused",
         Status::Cancelling => "cancelling",
         Status::Cancelled => "cancelled",
+        Status::Skipped => "skipped",
         Status::Failed => "failed",
         Status::Completed => "completed",
     }
@@ -646,34 +683,52 @@ fn same_job(left: &Job, right: &Job) -> bool {
 mod tests {
     use super::*;
 
-    #[test]
-    fn version_one_queue_is_backed_up_before_migration() {
-        struct Directory(PathBuf);
-        impl Drop for Directory {
-            fn drop(&mut self) {
-                let _ = fs::remove_dir_all(&self.0);
-            }
+    struct Directory(PathBuf);
+
+    impl Drop for Directory {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
         }
+    }
+
+    fn scratch() -> Directory {
         let directory =
             Directory(std::env::temp_dir().join(format!("drift-store-{}", Uuid::new_v4())));
         fs::create_dir(&directory.0).unwrap();
-        let settings = Settings {
-            folder: directory.0.clone(),
+        directory
+    }
+
+    fn settings(directory: &Path) -> Settings {
+        Settings {
+            folder: directory.to_owned(),
             active: 3,
             connections: 7,
             connection_limits: Default::default(),
             proxy: Default::default(),
             bandwidth_limit: None,
+            collision_policy: Default::default(),
             categories: Vec::new(),
             schedules: Vec::new(),
             watch_clipboard: false,
-        };
+        }
+    }
+
+    #[test]
+    fn version_one_queue_is_backed_up_before_migration() {
+        let directory = scratch();
+        let settings = settings(&directory.0);
 
         let db = directory.0.join(DATABASE);
         let mut v1 = Connection::open(&db).unwrap();
-        v1.execute_batch(SCHEMA).unwrap();
+        v1.execute_batch(SETTINGS_SCHEMA).unwrap();
+        v1.execute_batch(JOBS_SCHEMA).unwrap();
         v1.execute_batch(
-            "ALTER TABLE jobs DROP COLUMN checksum_expected;
+            "DROP INDEX jobs_queue;
+             ALTER TABLE jobs DROP COLUMN queue_id;
+             ALTER TABLE jobs DROP COLUMN priority;
+             ALTER TABLE jobs DROP COLUMN category;
+             ALTER TABLE jobs DROP COLUMN browser_reserved;
+             ALTER TABLE jobs DROP COLUMN checksum_expected;
              ALTER TABLE jobs DROP COLUMN checksum_actual;
              PRAGMA user_version = 1;",
         )
@@ -714,5 +769,46 @@ mod tests {
             .unwrap();
         assert_eq!(old_version, 1);
         assert_eq!(old_name, "file");
+    }
+
+    #[test]
+    fn adding_skipped_status_preserves_old_jobs_and_their_sources() {
+        let directory = scratch();
+        let settings = settings(&directory.0);
+        let mirror = "https://mirror.example.test/file";
+        let mut v7 = Connection::open(directory.0.join(DATABASE)).unwrap();
+        for schema in [SETTINGS_SCHEMA, QUEUES_SCHEMA, SOURCES_SCHEMA] {
+            v7.execute_batch(schema).unwrap();
+        }
+        v7.execute_batch(&JOBS_SCHEMA.replace("'skipped', ", ""))
+            .unwrap();
+        let tx = v7.transaction().unwrap();
+        save_settings(&tx, &settings).unwrap();
+        let id = Uuid::new_v4().simple().to_string();
+        tx.execute(
+            "INSERT INTO jobs (id, url, folder, name, status, received, total, path, error,
+                sort_order, queue_id, priority, category, browser_reserved)
+             VALUES (?1, 'https://example.test/file', ?2, 'file', 'paused', 0, 5, '', '', 0, 'main', 1, 'Other', 1)",
+            params![id, settings.folder.to_str().unwrap()],
+        ).unwrap();
+        tx.execute(
+            "INSERT INTO job_sources (job_id, url, rank) VALUES (?1, ?2, 0)",
+            params![id, mirror],
+        )
+        .unwrap();
+        tx.pragma_update(None, "user_version", 7).unwrap();
+        tx.commit().unwrap();
+        drop(v7);
+
+        let (mut store, mut state) = QueueStore::open(&directory.0, settings).unwrap();
+        assert_eq!(state.jobs[0].status, Status::Paused);
+        assert_eq!(state.jobs[0].mirrors, [mirror]);
+        assert_eq!(state.jobs[0].priority, Priority::High);
+        assert!(state.jobs[0].browser_reserved);
+        state.jobs[0].status = Status::Skipped;
+        store.save(&state).unwrap();
+        let saved = read_queue_snapshot(&directory.0).unwrap();
+        assert_eq!(saved.jobs[0].status, Status::Skipped);
+        assert_eq!(saved.jobs[0].mirrors, [mirror]);
     }
 }

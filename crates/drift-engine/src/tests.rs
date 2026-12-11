@@ -65,6 +65,7 @@ fn setup() -> (Scratch, Queue, PathBuf) {
             connection_limits: ConnectionLimits::default(),
             proxy: Default::default(),
             bandwidth_limit: None,
+            collision_policy: Default::default(),
             categories: Vec::new(),
             schedules: Vec::new(),
             watch_clipboard: true,
@@ -103,6 +104,40 @@ fn redirect_parallel_download_and_collision() {
         3
     );
     verify(&job, &payload());
+}
+
+#[test]
+fn an_existing_file_can_be_skipped_and_then_replaced() {
+    use drift_core::CollisionPolicy;
+
+    let (tmp, queue, folder) = setup();
+    let server = Server::new(Mode::Ignore, Duration::ZERO);
+    let replacement = b"new file contents";
+    server.state.lock().unwrap().data = Arc::new(replacement.to_vec());
+    let existing = folder.join("sample.bin");
+    fs::write(&existing, b"old file contents").unwrap();
+    let (_, mut settings, _) = queue.snapshot();
+    settings.collision_policy = CollisionPolicy::Skip;
+    queue.configure(settings.clone()).unwrap();
+    queue.add(&server.url, &folder).unwrap();
+    let skipped = wait(&queue, 0, Status::Skipped);
+    assert!(skipped.path.is_empty());
+    assert!(!skipped.stage().exists());
+    assert_eq!(fs::read(&existing).unwrap(), b"old file contents");
+    let saved = read_queue_snapshot(&tmp.0.join("state")).unwrap();
+    assert_eq!(saved.jobs[0].status, Status::Skipped);
+    assert_eq!(saved.settings.collision_policy, CollisionPolicy::Skip);
+
+    settings.collision_policy = CollisionPolicy::Overwrite;
+    queue.configure(settings).unwrap();
+    queue.action(&[skipped.id], Action::Resume).unwrap();
+    let finished = wait(&queue, 0, Status::Completed);
+    assert_eq!(
+        PathBuf::from(&finished.path),
+        existing.canonicalize().unwrap()
+    );
+    verify(&finished, replacement);
+    assert!(!folder.join("sample (1).bin").exists());
 }
 
 #[test]
@@ -166,6 +201,7 @@ fn pause_reopen_and_resume_with_fewer_connections() {
             connection_limits: ConnectionLimits::default(),
             proxy: Default::default(),
             bandwidth_limit: None,
+            collision_policy: Default::default(),
             categories: Vec::new(),
             schedules: Vec::new(),
             watch_clipboard: true,
@@ -292,7 +328,14 @@ fn legacy_import_recovers_a_published_file_and_only_runs_once() {
     let stage = folder.join(format!(".drift-{id}.partial"));
     fs::create_dir(&stage).unwrap();
     fs::write(stage.join("full"), b"complete").unwrap();
-    publish(&stage, &stage.join("full"), &folder, "example.bin").unwrap();
+    publish(
+        &stage,
+        &stage.join("full"),
+        &folder,
+        "example.bin",
+        Default::default(),
+    )
+    .unwrap();
     write_json(
         &queue_path,
         &json!({
@@ -530,6 +573,7 @@ fn crash_fixture_process() {
                 connection_limits: ConnectionLimits::default(),
                 proxy: Default::default(),
                 bandwidth_limit: None,
+                collision_policy: Default::default(),
                 categories: Vec::new(),
                 schedules: Vec::new(),
                 watch_clipboard: false,
@@ -688,6 +732,7 @@ fn segmented_http_throughput() {
                 },
                 proxy: Default::default(),
                 bandwidth_limit: None,
+                collision_policy: Default::default(),
                 categories: Vec::new(),
                 schedules: Vec::new(),
                 watch_clipboard: false,
@@ -754,6 +799,7 @@ fn active_jobs_follow_global_and_per_host_connection_limits() {
         },
         proxy: Default::default(),
         bandwidth_limit: None,
+        collision_policy: Default::default(),
         categories: Vec::new(),
         schedules: Vec::new(),
         watch_clipboard: false,

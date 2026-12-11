@@ -4,7 +4,7 @@ mod sparse;
 pub use queue::{QueueState, QueueStore, read_queue_snapshot, read_settings};
 pub use sparse::{BLOCK_SIZE, SegmentSink, SparseFile};
 
-use drift_core::{Error, Result};
+use drift_core::{CollisionPolicy, Error, Result};
 use serde::{Deserialize, Serialize};
 use std::{
     env, fs,
@@ -84,7 +84,13 @@ pub fn prepare_stage(stage: &Path) -> Result<()> {
     Ok(())
 }
 
-pub fn publish(stage: &Path, file: &Path, folder: &Path, name: &str) -> Result<PathBuf> {
+pub fn publish(
+    stage: &Path,
+    file: &Path,
+    folder: &Path,
+    name: &str,
+    policy: CollisionPolicy,
+) -> Result<Option<PathBuf>> {
     let (stem, extension) = name.rsplit_once('.').unwrap_or((name, ""));
     let extension = if extension.is_empty() {
         String::new()
@@ -111,8 +117,23 @@ pub fn publish(stage: &Path, file: &Path, folder: &Path, name: &str) -> Result<P
             },
         )?;
         match fs::hard_link(file, &destination) {
-            Ok(()) => return Ok(destination),
-            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
+            Ok(()) => return Ok(Some(destination)),
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => match policy {
+                CollisionPolicy::Rename => continue,
+                CollisionPolicy::Skip => return Ok(None),
+                CollisionPolicy::Overwrite => {
+                    // Keep the staged inode so the marker can recognize a completed rename after a crash.
+                    let replacement = stage.join("replace-target");
+                    match fs::remove_file(&replacement) {
+                        Ok(()) => (),
+                        Err(error) if error.kind() == io::ErrorKind::NotFound => (),
+                        Err(error) => return Err(error.into()),
+                    }
+                    fs::hard_link(file, &replacement)?;
+                    fs::rename(replacement, &destination)?;
+                    return Ok(Some(destination));
+                }
+            },
             Err(error) if error.kind() == io::ErrorKind::StorageFull => return Err(error.into()),
             Err(error) => {
                 return Err(Error::Message(format!(
@@ -136,12 +157,15 @@ pub fn recover_published(stage: &Path, folder: &Path) -> Option<PathBuf> {
     }
     let destination = folder.join(marker.name);
     let staged = stage.join(marker.staged);
+    let target = destination.symlink_metadata().ok()?;
+    if !target.is_file() {
+        return None;
+    }
     #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt;
-        let left = destination.metadata().ok()?;
         let right = staged.metadata().ok()?;
-        if left.dev() == right.dev() && left.ino() == right.ino() {
+        if target.dev() == right.dev() && target.ino() == right.ino() {
             return Some(destination);
         }
     }

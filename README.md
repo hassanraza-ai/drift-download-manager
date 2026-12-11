@@ -67,6 +67,8 @@ Drift shows a **Review links** prompt when it detects copied links while running
 
 The destination filesystem needs hard-link support so Drift can publish finished files atomically. Segmented downloads write directly into a sparse staging file and periodically checkpoint completed blocks. Servers with limited range support may require starting over when you resume. Signed URLs can be used as direct links, and those URLs are saved in the local queue file.
 
+In **Settings**, choose what Drift does when a download finishes with a filename that already exists. **Keep both** adds a numbered suffix. **Replace existing file** publishes the new file in its place. **Skip download** records the job as skipped and keeps the original file.
+
 ## Command line
 
 Use `drift list [--status STATUS] [--json]` to read saved queue entries and `drift show ID [--json]` to look up a download. JSON output strips query strings and fragments, preserving the video ID for YouTube links.

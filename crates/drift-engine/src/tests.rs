@@ -1122,7 +1122,7 @@ fn queue_limits_leave_room_for_other_queues_and_survive_reopen() {
     assert_eq!(initial[0].status, Status::Downloading);
     assert_eq!(initial[1].status, Status::Queued);
     assert_eq!(initial[2].status, Status::Downloading);
-    assert_eq!(initial[0].folder, archives);
+    assert_eq!(initial[0].folder, archives.canonicalize().unwrap());
     assert_eq!(initial[1].queue_id, named.id);
     assert_eq!(initial[2].queue_id, drift_core::MAIN_QUEUE_ID);
 

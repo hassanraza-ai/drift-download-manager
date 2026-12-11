@@ -11,6 +11,7 @@ publish = false
 bytes.workspace = true
 http.workspace = true
 reqwest.workspace = true
+roxmltree = { version = "0.21", default-features = false, features = ["std"] }
 tokio = { workspace = true, features = ["macros", "net", "rt", "sync", "time"] }
 drift-core.workspace = true
 percent-encoding.workspace = true

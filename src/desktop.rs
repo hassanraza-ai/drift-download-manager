@@ -95,6 +95,10 @@ impl DesktopEngine {
                             queue,
                             updates,
                         } => engine.probe_batch(urls, folder, queue, updates),
+                        DesktopCommand::BrowseWebDav { address, updates } => {
+                            engine.browse_webdav(address, updates);
+                            Ok(())
+                        }
                         DesktopCommand::Act { ids, action } => engine
                             .action(&ids, action)
                             .map_err(|error| error.to_string()),

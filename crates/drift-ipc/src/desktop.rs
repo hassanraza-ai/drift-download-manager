@@ -1,16 +1,24 @@
 use drift_core::schedule::ScheduleRequest;
 use drift_core::{
-    Action, CategoryRule, EngineSnapshot, Settings, batch::ProbeResult, checksum::Checksum,
+    Action, CategoryRule, EngineSnapshot, Settings, WebDavResource, batch::ProbeResult,
+    checksum::Checksum,
 };
 use std::{
     path::PathBuf,
     sync::{Arc, mpsc::Receiver},
 };
-use tokio::sync::{mpsc, watch};
+pub use tokio::sync::oneshot::error::TryRecvError as WebDavReceiveError;
+use tokio::sync::{mpsc, oneshot, watch};
 
 pub type EngineUpdates = watch::Receiver<Arc<EngineSnapshot>>;
 pub type CommandReply = Receiver<Result<(), String>>;
 pub type BatchProbeUpdates = mpsc::UnboundedReceiver<(usize, ProbeResult)>;
+pub type WebDavResult = Result<Vec<WebDavResource>, String>;
+pub type WebDavUpdates = oneshot::Receiver<WebDavResult>;
+
+pub fn webdav_channel() -> (oneshot::Sender<WebDavResult>, WebDavUpdates) {
+    oneshot::channel()
+}
 
 pub fn batch_probe_channel() -> (
     mpsc::UnboundedSender<(usize, ProbeResult)>,
@@ -41,6 +49,10 @@ pub enum DesktopCommand {
         folder: Option<PathBuf>,
         queue: Option<String>,
         updates: mpsc::UnboundedSender<(usize, ProbeResult)>,
+    },
+    BrowseWebDav {
+        address: String,
+        updates: oneshot::Sender<WebDavResult>,
     },
     Act {
         ids: Vec<String>,

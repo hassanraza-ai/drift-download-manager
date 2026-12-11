@@ -304,6 +304,14 @@ pub struct SourceInfo {
     pub validator: Option<Validator>,
 }
 
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct WebDavResource {
+    pub url: String,
+    pub name: String,
+    pub collection: bool,
+    pub size: Option<u64>,
+}
+
 pub fn validate_url(value: &str) -> Result<Url> {
     parsed_url(value)
         .filter(|url| matches!(url.scheme(), "http" | "https"))

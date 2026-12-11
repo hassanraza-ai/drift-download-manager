@@ -24,6 +24,7 @@ pub const HELP: &str = "Usage: drift [COMMAND]
   category list | category save NAME --extensions CSV [--queue NAME] [--folder DIR]
   import FILE [--format auto|json|csv|html|text] [--folder DIR] [--later] [--dry-run]
   export FILE [--format auto|json|csv|html|text] [--status STATUS]
+  webdav list URL [--files]
   pause|resume|remove ID...
   pause-all | resume-all
   priority low|normal|high ID...
@@ -75,6 +76,42 @@ pub fn run(
         Some("queue") => queues(directory, args, execute),
         Some("category") => categories(directory, args, execute),
         Some("schedule") => schedules::run(directory, args, execute),
+        Some("webdav") => {
+            let action = args.next();
+            if action.as_deref().and_then(std::ffi::OsStr::to_str) != Some("list") {
+                return Err(Failure::usage("Use drift webdav list URL [--files]."));
+            }
+            let address = utf8(required(&mut args, "URL")?, "URL")?;
+            let files = match args.next().as_deref().and_then(std::ffi::OsStr::to_str) {
+                None => false,
+                Some("--files") if args.next().is_none() => true,
+                _ => return Err(Failure::usage("Use drift webdav list URL [--files].")),
+            };
+            let reply = execute(Command::ListWebDav { address })?;
+            if let Some(message) = reply.error {
+                return Err(Failure {
+                    code: reply.code,
+                    message,
+                });
+            }
+            for entry in reply.resources {
+                if files {
+                    if !entry.collection {
+                        println!("{}", entry.url);
+                    }
+                } else {
+                    let info = if entry.collection {
+                        "Directory".into()
+                    } else {
+                        entry
+                            .size
+                            .map_or_else(|| "Unknown size".into(), |size| format!("{size} B"))
+                    };
+                    println!("{}\t{info}\t{}", entry.name, entry.url);
+                }
+            }
+            Ok(())
+        }
         Some("import" | "export") => {
             queue_files::run(directory, command == "import", args, execute)
         }

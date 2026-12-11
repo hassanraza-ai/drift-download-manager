@@ -126,6 +126,23 @@ impl Drop for HttpRuntime {
 }
 
 impl EngineHandle {
+    pub fn browse_webdav(
+        &self,
+        address: String,
+        mut updates: tokio::sync::oneshot::Sender<Result<Vec<drift_core::WebDavResource>, String>>,
+    ) {
+        let runtime = self.1.clone();
+        self.1.runtime.as_ref().unwrap().spawn(async move {
+            let stop = CancellationToken::new();
+            tokio::select! {
+                _ = updates.closed() => {},
+                result = drift_http::webdav::list(&runtime.client, &address, &stop) => {
+                    let _ = updates.send(result.map_err(|error| error.to_string()));
+                },
+            }
+        });
+    }
+
     pub fn open(directory: &Path) -> io::Result<Self> {
         Self::open_with_dispatch(directory, true)
     }

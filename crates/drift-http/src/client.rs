@@ -151,6 +151,37 @@ impl HttpClient {
         ))
     }
 
+    pub(crate) async fn propfind(
+        &self,
+        mut url: Url,
+        stop: &CancellationToken,
+    ) -> Result<(Url, HttpResponse)> {
+        for _ in 0..=5 {
+            let response = self
+                .send(
+                    Method::from_bytes(b"PROPFIND").expect("valid WebDAV method"),
+                    &url,
+                    None,
+                    None,
+                    stop,
+                )
+                .await?;
+            if !matches!(response.status().as_u16(), 301 | 302 | 307 | 308) {
+                return Ok((url, response));
+            }
+            let next = redirect_target(&url, response.headers())?;
+            if url.origin() != next.origin() {
+                return Err(Error::Message(
+                    "The WebDAV server redirected to a different origin.".into(),
+                ));
+            }
+            url = next;
+        }
+        Err(Error::Message(
+            "The WebDAV server redirected too many times.".into(),
+        ))
+    }
+
     async fn request_with_retry(
         &self,
         url: &Url,
@@ -212,6 +243,7 @@ impl HttpClient {
         stop: &CancellationToken,
     ) -> Result<HttpResponse> {
         let permits = self.reserve_connection(url, stop).await?;
+        let webdav = method.as_str() == "PROPFIND";
         let mut request = self
             .client
             .read()
@@ -222,6 +254,11 @@ impl HttpClient {
                 header::USER_AGENT,
                 concat!("Drift/", env!("CARGO_PKG_VERSION")),
             );
+        if webdav {
+            request = request.header("Depth", "1")
+                .header(header::CONTENT_TYPE, "application/xml; charset=utf-8")
+                .body("<propfind xmlns=\"DAV:\"><prop><resourcetype/><getcontentlength/></prop></propfind>");
+        }
         if let Some((start, end)) = range {
             request = request.header(header::RANGE, format!("bytes={start}-{end}"));
         }

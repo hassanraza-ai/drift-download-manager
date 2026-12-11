@@ -5,6 +5,20 @@ use drift_ipc::commands::{Command, Reply};
 use std::path::Path;
 
 pub(crate) fn client(directory: &Path, command: Command) -> Result<Reply, Failure> {
+    if let Command::ListWebDav { address } = &command {
+        let proxy = match drift_store::read_settings(directory) {
+            Ok(settings) => settings.proxy,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Default::default(),
+            Err(error) => return Err(Failure::unavailable(error.to_string())),
+        };
+        return Ok(match drift_http::webdav::list_blocking(address, &proxy) {
+            Ok(resources) => Reply {
+                resources,
+                ..Reply::default()
+            },
+            Err(error) => Reply::error(4, error.to_string()),
+        });
+    }
     #[cfg(any(unix, windows))]
     match transport::send(directory, &command) {
         Ok(reply) => return Ok(reply),
@@ -33,6 +47,7 @@ pub(crate) fn client(directory: &Path, command: Command) -> Result<Reply, Failur
 
 fn execute(engine: &EngineHandle, command: Command) -> Reply {
     match command {
+        Command::ListWebDav { .. } => Reply::error(2, "Use the WebDAV listing client."),
         Command::Browser { .. } => Reply::error(2, "Expected a browser endpoint."),
         Command::Add {
             links,

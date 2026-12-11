@@ -80,6 +80,8 @@ The destination filesystem needs hard-link support so Drift can publish finished
 
 Anonymous FTP and FTPS links use a direct passive connection and transfer files in binary mode. Use `ftps://` for implicit TLS on port 990 or `ftpes://` for explicit TLS on port 21. Drift verifies the server certificate against the platform trust store. Use **Direct** in proxy settings when a manual proxy or an FTP proxy is configured. Drift resumes from a saved offset when the server reports the same size and modification time and supports FTP restart. Otherwise it starts from the beginning.
 
+Select **Browse WebDAV** to open an HTTP or HTTPS WebDAV collection that allows anonymous access. Browse its subdirectories, select files, and add them to the queue. `drift webdav list URL --files` prints downloadable file URLs for use with `drift import`.
+
 In **Settings**, choose what Drift does when a download finishes with a filename that already exists. **Keep both** adds a numbered suffix. **Replace existing file** publishes the new file in its place. **Skip download** records the job as skipped and keeps the original file.
 
 ## Command line

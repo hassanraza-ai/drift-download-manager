@@ -6,6 +6,7 @@ mod clipboard;
 use drift_core::{
     Action, CategoryRule, CollisionPolicy, ConnectionLimits, DownloadQueue, EngineSnapshot, Job,
     MAX_CONNECTIONS_PER_FILE, MAX_CONNECTIONS_PER_HOST, MAX_GLOBAL_CONNECTIONS, Settings, Status,
+    WebDavResource,
     bandwidth::{BandwidthProfile, MAX_KIB, MAX_PROFILES},
 };
 use drift_core::{
@@ -14,7 +15,7 @@ use drift_core::{
 };
 use drift_ipc::desktop::{
     BatchProbeUpdates, CommandReply, DesktopCommand, DesktopConnection, EngineUpdates,
-    batch_probe_channel,
+    WebDavReceiveError, WebDavUpdates, batch_probe_channel, webdav_channel,
 };
 use eframe::egui::{self, Color32, RichText};
 use std::{
@@ -101,6 +102,14 @@ enum Dialog {
         results: Vec<Option<ProbeResult>>,
         probing: Option<(BatchProbeUpdates, CommandReply)>,
         folder: FolderField,
+    },
+    WebDav {
+        address: String,
+        resources: Vec<WebDavResource>,
+        selected: HashSet<usize>,
+        loading: Option<WebDavUpdates>,
+        folder: FolderField,
+        queue: Option<String>,
     },
     Settings {
         folder: FolderField,
@@ -499,6 +508,21 @@ impl Drift {
                                 results: Vec::new(),
                                 probing: None,
                                 folder: FolderField::new(folder),
+                            });
+                        }
+                        if ui
+                            .add_enabled(!self.closing, egui::Button::new("Browse WebDAV"))
+                            .clicked()
+                        {
+                            self.form_error.clear();
+                            let (queue, folder) = self.download_target(settings, queues);
+                            self.dialog = Some(Dialog::WebDav {
+                                address: String::new(),
+                                resources: Vec::new(),
+                                selected: HashSet::new(),
+                                loading: None,
+                                folder: FolderField::new(folder),
+                                queue,
                             });
                         }
                     });
@@ -1266,6 +1290,150 @@ impl Drift {
                                 .unwrap_or_default();
                         }
                         if ui.button("Cancel").clicked() {
+                            keep = false;
+                        }
+                    });
+                }
+                Dialog::WebDav {
+                    address,
+                    resources,
+                    selected,
+                    loading,
+                    folder,
+                    queue: target_queue,
+                } => {
+                    ui.heading("Browse WebDAV");
+                    let mut requested = None;
+                    if let Some(result) = loading.as_mut().map(WebDavUpdates::try_recv) {
+                        match result {
+                            Ok(Ok(rows)) => {
+                                *loading = None;
+                                *resources = rows;
+                                if resources.is_empty() {
+                                    self.form_error =
+                                        "This collection has no accessible children.".into();
+                                }
+                            }
+                            Ok(Err(error)) => {
+                                *loading = None;
+                                self.form_error = error;
+                            }
+                            Err(WebDavReceiveError::Closed) => {
+                                *loading = None;
+                                self.form_error = "Could not read the WebDAV collection.".into();
+                            }
+                            Err(WebDavReceiveError::Empty) => {}
+                        }
+                    }
+                    ui.horizontal(|ui| {
+                        let input = ui.add(
+                            egui::TextEdit::singleline(address)
+                                .hint_text("https://server.example/webdav/")
+                                .desired_width(390.0),
+                        );
+                        if input.changed() {
+                            resources.clear();
+                            selected.clear();
+                            *loading = None;
+                            self.form_error.clear();
+                        }
+                        if ui
+                            .add_enabled(
+                                loading.is_none() && !address.trim().is_empty(),
+                                egui::Button::new("Open"),
+                            )
+                            .clicked()
+                        {
+                            requested = Some(address.trim().to_owned());
+                        }
+                    });
+                    if loading.is_some() {
+                        ui.label("Loading collection…");
+                        ctx.request_repaint_after(Duration::from_millis(125));
+                    }
+                    egui::ScrollArea::vertical().max_height(200.0).show_rows(
+                        ui,
+                        24.0,
+                        resources.len(),
+                        |ui, rows| {
+                            for index in rows {
+                                let resource = &resources[index];
+                                ui.push_id(index, |ui| {
+                                    if resource.collection {
+                                        if ui
+                                            .button(format!("Open {}", resource.name))
+                                            .on_hover_text(&resource.url)
+                                            .clicked()
+                                        {
+                                            requested = Some(resource.url.clone());
+                                        }
+                                    } else {
+                                        ui.horizontal(|ui| {
+                                            let mut checked = selected.contains(&index);
+                                            if ui
+                                                .checkbox(&mut checked, &resource.name)
+                                                .on_hover_text(&resource.url)
+                                                .changed()
+                                            {
+                                                if checked {
+                                                    selected.insert(index);
+                                                } else {
+                                                    selected.remove(&index);
+                                                }
+                                            }
+                                            if let Some(size) = resource.size {
+                                                ui.label(bytes(size as f64));
+                                            }
+                                        });
+                                    }
+                                });
+                            }
+                        },
+                    );
+                    if let Some(requested) = requested {
+                        address.clone_from(&requested);
+                        let (updates, receiver) = webdav_channel();
+                        resources.clear();
+                        selected.clear();
+                        match queue.submit(DesktopCommand::BrowseWebDav {
+                            address: requested,
+                            updates,
+                        }) {
+                            Ok(_) => {
+                                self.form_error.clear();
+                                *loading = Some(receiver);
+                                ctx.request_repaint_after(Duration::from_millis(125));
+                            }
+                            Err(error) => self.form_error = error,
+                        }
+                    }
+                    folder.render(ui, &self.home);
+                    error_text(ui, &self.form_error);
+                    ui.horizontal(|ui| {
+                        if ui
+                            .add_enabled(!selected.is_empty(), primary("Start downloads"))
+                            .clicked()
+                        {
+                            let links = resources
+                                .iter()
+                                .enumerate()
+                                .filter(|(index, _)| selected.contains(index))
+                                .map(|(_, entry)| entry.url.as_str())
+                                .collect::<Vec<_>>()
+                                .join("\n");
+                            let command = DesktopCommand::Add {
+                                links,
+                                folder: folder_path(folder),
+                                queue: target_queue.clone(),
+                                mirrors: Vec::new(),
+                                checksum: None,
+                            };
+                            self.form_error = self
+                                .submit(queue, command, PendingAction::Add)
+                                .err()
+                                .unwrap_or_default();
+                        }
+                        if ui.button("Close").clicked() {
                             keep = false;
                         }
                     });

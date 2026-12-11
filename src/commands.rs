@@ -16,7 +16,11 @@ pub(crate) fn client(directory: &Path, command: Command) -> Result<Reply, Failur
 
     if matches!(
         command,
-        Command::Add { later: true, .. } | Command::SaveQueue { .. } | Command::SaveCategory { .. }
+        Command::Add { later: true, .. }
+            | Command::SaveQueue { .. }
+            | Command::SaveCategory { .. }
+            | Command::SaveSchedule { .. }
+            | Command::RemoveSchedule { .. }
     ) {
         let engine = EngineHandle::open_idle(directory)
             .map_err(|error| Failure::unavailable(error.to_string()))?;
@@ -61,6 +65,17 @@ fn execute(engine: &EngineHandle, command: Command) -> Reply {
                 Err(error) => Reply::error(4, error.to_string()),
             }
         }
+        Command::SaveSchedule { request } => match engine.save_schedule(request) {
+            Ok(()) => Reply::default(),
+            Err(error) => Reply::error(4, error.to_string()),
+        },
+        Command::RemoveSchedule { name } => match engine.remove_schedule(&name) {
+            Ok(()) => Reply::default(),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                Reply::error(3, error.to_string())
+            }
+            Err(error) => Reply::error(4, error.to_string()),
+        },
         Command::SaveCategory { rule } => match engine.save_category(rule) {
             Ok(()) => Reply::default(),
             Err(error) => Reply::error(4, error.to_string()),
@@ -83,7 +98,11 @@ fn execute(engine: &EngineHandle, command: Command) -> Reply {
         } => {
             let jobs = engine.snapshot().0;
             if all {
-                ids = jobs.into_iter().map(|job| job.id).collect();
+                ids = jobs
+                    .into_iter()
+                    .filter(|job| !job.browser_reserved)
+                    .map(|job| job.id)
+                    .collect();
             } else if ids.is_empty() || ids.iter().any(|id| !jobs.iter().any(|job| job.id == *id)) {
                 return Reply::error(3, "One or more downloads could not be found.");
             }

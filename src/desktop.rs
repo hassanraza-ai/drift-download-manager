@@ -53,6 +53,12 @@ impl DesktopEngine {
                         DesktopCommand::Configure(settings) => engine
                             .configure(settings)
                             .map_err(|error| error.to_string()),
+                        DesktopCommand::SaveSchedule(request) => engine
+                            .save_schedule(request)
+                            .map_err(|error| error.to_string()),
+                        DesktopCommand::RemoveSchedule(name) => engine
+                            .remove_schedule(&name)
+                            .map_err(|error| error.to_string()),
                         DesktopCommand::SaveCategory(rule) => engine
                             .save_category(rule)
                             .map_err(|error| error.to_string()),

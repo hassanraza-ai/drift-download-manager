@@ -213,6 +213,7 @@ mod tests {
             queue_id: drift_core::main_queue_id(),
             priority: Default::default(),
             category: drift_core::other_category(),
+            browser_reserved: false,
             name: "file".into(),
             status,
             received: 0,

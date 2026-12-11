@@ -1,6 +1,7 @@
 pub mod batch;
 pub mod checksum;
 pub mod proxy;
+pub mod schedule;
 pub mod youtube;
 
 use serde::{Deserialize, Serialize};
@@ -81,6 +82,8 @@ pub struct Settings {
     pub bandwidth_limit: Option<std::num::NonZeroU64>,
     #[serde(default)]
     pub categories: Vec<CategoryRule>,
+    #[serde(default)]
+    pub schedules: Vec<schedule::Schedule>,
     #[serde(default = "clipboard_default")]
     pub watch_clipboard: bool,
 }
@@ -170,6 +173,8 @@ pub struct Job {
     pub priority: Priority,
     #[serde(default = "other_category")]
     pub category: String,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub browser_reserved: bool,
     pub name: String,
     pub status: Status,
     pub received: u64,
@@ -184,6 +189,10 @@ pub struct Job {
     pub checksum_actual: Option<String>,
     #[serde(skip)]
     pub rate: f64,
+}
+
+fn is_false(value: &bool) -> bool {
+    !value
 }
 
 impl Job {

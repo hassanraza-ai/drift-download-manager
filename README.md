@@ -50,6 +50,8 @@ Use **New queue** to give a group of downloads its own folder and concurrent dow
 
 Under **Categories**, assign file extensions to a queue and optionally a folder. Drift uses the first matching rule when you add a URL. You can also manage these rules with `drift category list` and `drift category save`.
 
+Use **Schedules** to start or pause a queue after a delay. Set a repeat interval for recurring runs. Overdue schedules run once when Drift opens or wakes. The CLI accepts the same settings with `drift schedule add`.
+
 When adding a single file, you can enter an expected SHA-256, SHA-1, MD5, or CRC32 checksum. Drift checks the completed data before publishing the file. On a mismatch, the queue entry shows both values and the data stays in the staging folder. For one direct download with a checksum, add mirror URLs in the dialog or repeat `--mirror URL` on the command line. Drift tries those URLs in order after the primary source fails.
 
 Drift shows a **Review links** prompt when it detects copied links while running. You can turn detection off in **Settings**. The prompt does not start a download until you confirm it.

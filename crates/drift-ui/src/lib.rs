@@ -1,3 +1,4 @@
+use drift_core::schedule::{self, Schedule, ScheduleAction, ScheduleRequest};
 mod clipboard;
 
 use drift_core::{
@@ -112,6 +113,15 @@ enum Dialog {
         extensions: String,
         folder: FolderField,
         queue_id: String,
+    },
+    Schedules {
+        queues: Vec<DownloadQueue>,
+        existing: Vec<Schedule>,
+        name: String,
+        queue_id: String,
+        action: ScheduleAction,
+        delay: u64,
+        repeat: u64,
     },
     Cancel(Vec<String>),
     Message(String),
@@ -241,6 +251,7 @@ enum PendingAction {
     Configure(bool),
     SaveQueue,
     SaveCategory,
+    SaveSchedule,
     Act,
     Close,
 }
@@ -504,6 +515,24 @@ impl Drift {
                                 }
                             }
                         });
+                    if ui
+                        .add_enabled(!self.closing, egui::Button::new("Schedules"))
+                        .clicked()
+                    {
+                        self.form_error.clear();
+                        self.dialog = Some(Dialog::Schedules {
+                            queues: queues.to_vec(),
+                            existing: settings.schedules.clone(),
+                            name: String::new(),
+                            queue_id: self
+                                .queue_filter
+                                .clone()
+                                .unwrap_or_else(drift_core::main_queue_id),
+                            action: ScheduleAction::Start,
+                            delay: 10,
+                            repeat: 0,
+                        });
+                    }
                     if ui
                         .add_enabled(!self.closing, egui::Button::new("Categories"))
                         .clicked()
@@ -938,7 +967,12 @@ impl Drift {
                 self.clipboard.set_enabled(watch_clipboard);
                 self.dialog = None;
             }
-            (PendingAction::SaveQueue | PendingAction::SaveCategory, Ok(())) => self.dialog = None,
+            (
+                PendingAction::SaveQueue
+                | PendingAction::SaveCategory
+                | PendingAction::SaveSchedule,
+                Ok(()),
+            ) => self.dialog = None,
             (PendingAction::Act, Ok(())) => {}
             (PendingAction::Close, Ok(())) => {
                 self.ready_to_close = true;
@@ -948,7 +982,8 @@ impl Drift {
                 PendingAction::Add
                 | PendingAction::Configure(_)
                 | PendingAction::SaveQueue
-                | PendingAction::SaveCategory,
+                | PendingAction::SaveCategory
+                | PendingAction::SaveSchedule,
                 Err(error),
             ) => self.form_error = error,
             (PendingAction::Act, Err(error)) => self.dialog = Some(Dialog::Message(error)),
@@ -1247,6 +1282,7 @@ impl Drift {
                                 proxy: proxy.clone(),
                                 bandwidth_limit: std::num::NonZeroU64::new(*bandwidth_kib * 1024),
                                 categories: Vec::new(),
+                                schedules: Vec::new(),
                                 watch_clipboard: *watch_clipboard,
                             });
                             self.form_error = self
@@ -1372,6 +1408,128 @@ impl Drift {
                                     queue,
                                     DesktopCommand::SaveCategory(rule),
                                     PendingAction::SaveCategory,
+                                )
+                                .err()
+                                .unwrap_or_default();
+                        }
+                        if ui.button("Cancel").clicked() {
+                            keep = false;
+                        }
+                    });
+                }
+                Dialog::Schedules {
+                    queues,
+                    existing,
+                    name,
+                    queue_id,
+                    action,
+                    delay,
+                    repeat,
+                } => {
+                    ui.heading("Download schedules");
+                    if !existing.is_empty() {
+                        let now = schedule::unix_seconds();
+                        egui::ScrollArea::vertical()
+                            .max_height(130.0)
+                            .show(ui, |ui| {
+                                for rule in existing {
+                                    ui.horizontal(|ui| {
+                                        let queue_name = queues
+                                            .iter()
+                                            .find(|queue| queue.id == rule.queue_id)
+                                            .map_or("Main", |queue| queue.name.as_str());
+                                        let next = rule.next_run.map_or_else(
+                                            || "Finished".to_owned(),
+                                            |time| {
+                                                format!(
+                                                    "In {} min",
+                                                    time.saturating_sub(now).div_ceil(60)
+                                                )
+                                            },
+                                        );
+                                        ui.label(format!(
+                                            "{} · {} {} · {}",
+                                            rule.name,
+                                            rule.action.label(),
+                                            queue_name,
+                                            next
+                                        ));
+                                        if ui.button("Edit").clicked() {
+                                            name.clone_from(&rule.name);
+                                            queue_id.clone_from(&rule.queue_id);
+                                            *action = rule.action;
+                                            *delay = rule.next_run.map_or(10, |time| {
+                                                time.saturating_sub(now).div_ceil(60).max(1)
+                                            });
+                                            *repeat = rule.interval_minutes.unwrap_or_default();
+                                        }
+                                        if ui.button("Remove").clicked() {
+                                            self.form_error = self
+                                                .submit(
+                                                    queue,
+                                                    DesktopCommand::RemoveSchedule(
+                                                        rule.name.clone(),
+                                                    ),
+                                                    PendingAction::SaveSchedule,
+                                                )
+                                                .err()
+                                                .unwrap_or_default();
+                                        }
+                                    });
+                                }
+                            });
+                        ui.separator();
+                    }
+                    ui.horizontal(|ui| {
+                        ui.label("Schedule name");
+                        ui.text_edit_singleline(name);
+                    });
+                    ui.horizontal(|ui| {
+                        ui.label("Queue");
+                        let current = queues
+                            .iter()
+                            .find(|queue| queue.id == *queue_id)
+                            .map_or("Main", |queue| queue.name.as_str());
+                        egui::ComboBox::from_id_salt("schedule_queue")
+                            .selected_text(current)
+                            .show_ui(ui, |ui| {
+                                for queue in queues {
+                                    ui.selectable_value(queue_id, queue.id.clone(), &queue.name);
+                                }
+                            });
+                        ui.selectable_value(action, ScheduleAction::Start, "Start");
+                        ui.selectable_value(action, ScheduleAction::Pause, "Pause");
+                    });
+                    ui.horizontal(|ui| {
+                        ui.label("Run in");
+                        ui.add(
+                            egui::DragValue::new(delay)
+                                .range(1..=schedule::MAX_MINUTES)
+                                .suffix(" min"),
+                        );
+                        ui.label("Repeat every");
+                        ui.add(
+                            egui::DragValue::new(repeat)
+                                .range(0..=schedule::MAX_MINUTES)
+                                .suffix(" min"),
+                        );
+                        ui.label("0 runs once");
+                    });
+                    error_text(ui, &self.form_error);
+                    ui.horizontal(|ui| {
+                        if ui.add(primary("Save schedule")).clicked() {
+                            let request = ScheduleRequest {
+                                name: name.clone(),
+                                queue: queue_id.clone(),
+                                action: *action,
+                                delay_minutes: *delay,
+                                interval_minutes: (*repeat != 0).then_some(*repeat),
+                            };
+                            self.form_error = self
+                                .submit(
+                                    queue,
+                                    DesktopCommand::SaveSchedule(request),
+                                    PendingAction::SaveSchedule,
                                 )
                                 .err()
                                 .unwrap_or_default();

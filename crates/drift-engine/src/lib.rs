@@ -1,4 +1,5 @@
 mod checksum;
+mod schedules;
 mod segments;
 mod transfer;
 
@@ -157,6 +158,7 @@ impl EngineHandle {
             proxy: Default::default(),
             bandwidth_limit: None,
             categories: Vec::new(),
+            schedules: Vec::new(),
             watch_clipboard: clipboard_default(),
         };
         let (mut store, mut state) = QueueStore::open(directory, defaults)?;
@@ -253,8 +255,12 @@ impl EngineHandle {
             })),
             http,
         );
-        queue.start_progress_updates();
-        queue.dispatch();
+        if dispatch_enabled {
+            queue.run_schedules(drift_core::schedule::unix_seconds());
+            queue.start_progress_updates();
+            queue.start_scheduler();
+            queue.dispatch();
+        }
         Ok(queue)
     }
 
@@ -321,6 +327,9 @@ impl EngineHandle {
         settings
             .categories
             .clone_from(&inner.state.settings.categories);
+        settings
+            .schedules
+            .clone_from(&inner.state.settings.schedules);
         let previous = std::mem::replace(&mut inner.state.settings, settings);
         if let Err(error) = inner.save() {
             inner.state.settings = previous;
@@ -358,6 +367,15 @@ impl EngineHandle {
     }
 
     pub fn enqueue(&self, text: &str, options: AddOptions<'_>) -> Result<Vec<String>, Error> {
+        self.enqueue_urls(text, options, false)
+    }
+
+    fn enqueue_urls(
+        &self,
+        text: &str,
+        options: AddOptions<'_>,
+        browser_reserved: bool,
+    ) -> Result<Vec<String>, Error> {
         let AddOptions {
             folder,
             queue,
@@ -438,6 +456,7 @@ impl EngineHandle {
                 priority: Default::default(),
                 category: category
                     .map_or_else(drift_core::other_category, |rule| rule.name.clone()),
+                browser_reserved,
                 status,
                 received: 0,
                 total: None,
@@ -592,12 +611,13 @@ impl EngineHandle {
 
     #[cfg(target_os = "linux")]
     pub fn reserve_browser_download(&self, url: Url) -> Result<String, Error> {
-        self.enqueue(
+        self.enqueue_urls(
             url.as_str(),
             AddOptions {
                 later: true,
                 ..AddOptions::default()
             },
+            true,
         )
         .map(|mut ids| ids.remove(0))
     }
@@ -637,6 +657,7 @@ impl EngineHandle {
                     ) =>
                 {
                     job.status = Status::Queued;
+                    job.browser_reserved = false;
                     job.error.clear();
                     job.checksum_actual = None;
                     resuming = true;

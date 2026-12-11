@@ -1,0 +1,171 @@
+use super::{EngineHandle, Worker};
+use drift_core::{
+    Status,
+    schedule::{self, Schedule, ScheduleAction, ScheduleRequest},
+};
+use std::{io, sync::Arc, time::Duration};
+
+impl EngineHandle {
+    pub fn save_schedule(&self, request: ScheduleRequest) -> io::Result<()> {
+        let name = request.name.trim();
+        if name.is_empty() || name.len() > 80 || name.chars().any(char::is_control) {
+            return Err(io::Error::other(
+                "Use a schedule name between 1 and 80 bytes without control characters.",
+            ));
+        }
+        let valid = |minutes| (1..=schedule::MAX_MINUTES).contains(&minutes);
+        if !valid(request.delay_minutes)
+            || request
+                .interval_minutes
+                .is_some_and(|minutes| !valid(minutes))
+        {
+            return Err(io::Error::other(
+                "Use a delay and repeat interval between one minute and one year.",
+            ));
+        }
+
+        let mut inner = self.0.lock().unwrap();
+        if inner.closing {
+            return Err(io::Error::other("Drift is closing."));
+        }
+        let queue = inner
+            .state
+            .queues
+            .iter()
+            .find(|queue| queue.id == request.queue)
+            .or_else(|| {
+                inner
+                    .state
+                    .queues
+                    .iter()
+                    .find(|queue| queue.name.eq_ignore_ascii_case(&request.queue))
+            })
+            .ok_or_else(|| io::Error::other("Download queue not found."))?;
+        let schedule = Schedule {
+            name: name.to_owned(),
+            queue_id: queue.id.clone(),
+            action: request.action,
+            interval_minutes: request.interval_minutes,
+            next_run: Some(schedule::unix_seconds() + request.delay_minutes * 60),
+        };
+        let schedules = &mut inner.state.settings.schedules;
+        let previous = schedules.clone();
+        match schedules
+            .iter_mut()
+            .find(|item| item.name.eq_ignore_ascii_case(name))
+        {
+            Some(item) => *item = schedule,
+            None => schedules.push(schedule),
+        }
+        if let Err(error) = inner.save() {
+            inner.state.settings.schedules = previous;
+            return Err(error);
+        }
+        Ok(())
+    }
+
+    pub fn remove_schedule(&self, name: &str) -> io::Result<()> {
+        let mut inner = self.0.lock().unwrap();
+        if inner.closing {
+            return Err(io::Error::other("Drift is closing."));
+        }
+        let schedules = &mut inner.state.settings.schedules;
+        let index = schedules
+            .iter()
+            .position(|item| item.name.eq_ignore_ascii_case(name))
+            .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "Schedule not found."))?;
+        let removed = schedules.remove(index);
+        if let Err(error) = inner.save() {
+            inner.state.settings.schedules.insert(index, removed);
+            return Err(error);
+        }
+        Ok(())
+    }
+
+    pub(crate) fn start_scheduler(&self) {
+        let weak_inner = Arc::downgrade(&self.0);
+        let weak_runtime = Arc::downgrade(&self.1);
+        self.1.runtime.as_ref().unwrap().spawn(async move {
+            let period = Duration::from_secs(2);
+            let mut timer = tokio::time::interval_at(tokio::time::Instant::now() + period, period);
+            timer.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+            loop {
+                timer.tick().await;
+                let (Some(inner), Some(runtime)) = (weak_inner.upgrade(), weak_runtime.upgrade())
+                else {
+                    break;
+                };
+                let handle = Self(inner, runtime);
+                tokio::task::block_in_place(|| handle.run_schedules(schedule::unix_seconds()));
+            }
+        });
+    }
+
+    pub(crate) fn run_schedules(&self, now: u64) {
+        let mut inner = self.0.lock().unwrap();
+        if inner.closing || !inner.dispatch_enabled {
+            return;
+        }
+        let mut due: Vec<_> = inner
+            .state
+            .settings
+            .schedules
+            .iter()
+            .enumerate()
+            .filter_map(|(index, schedule)| {
+                if schedule.action == ScheduleAction::Start && inner.storage_error.is_some() {
+                    return None;
+                }
+                Some((schedule.next_run.filter(|time| *time <= now)?, index))
+            })
+            .collect();
+        if due.is_empty() {
+            return;
+        }
+        // Apply overdue schedules in chronological order. Each receives at most
+        // one invocation when the program restarts or a device wakes.
+        due.sort_unstable();
+        let previous_schedules = inner.state.settings.schedules.clone();
+        let previous_jobs = inner.state.jobs.clone();
+        let mut stopping = Vec::new();
+        for (_, index) in due {
+            let schedule = &mut inner.state.settings.schedules[index];
+            let queue = schedule.queue_id.clone();
+            let action = schedule.action;
+            schedule.consume(now);
+            for job in inner
+                .state
+                .jobs
+                .iter_mut()
+                .filter(|job| job.queue_id == queue && !job.browser_reserved)
+            {
+                match (action, job.status) {
+                    (ScheduleAction::Start, Status::Paused) => {
+                        job.status = Status::Queued;
+                        job.error.clear();
+                    }
+                    (ScheduleAction::Pause, Status::Queued) => job.status = Status::Paused,
+                    (ScheduleAction::Pause, Status::Downloading) => {
+                        job.status = Status::Pausing;
+                        stopping.push(job.id.clone());
+                    }
+                    _ => {}
+                }
+            }
+        }
+        if let Err(error) = inner.save() {
+            inner.state.settings.schedules = previous_schedules;
+            inner.state.jobs = previous_jobs;
+            inner.save_error = format!("Could not run scheduled downloads. {error}");
+            inner.publish();
+            return;
+        }
+        for Worker { id, stop, .. } in &inner.workers {
+            if stopping.contains(id) {
+                stop.cancel();
+            }
+        }
+        drop(inner);
+        self.dispatch();
+    }
+}

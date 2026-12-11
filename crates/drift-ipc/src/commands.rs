@@ -1,4 +1,5 @@
 use crate::{read_frame, write_frame};
+use drift_core::schedule::ScheduleRequest;
 use drift_core::{Action, CategoryRule};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -20,6 +21,12 @@ pub enum Command {
         mirrors: Vec<String>,
         later: bool,
         checksum: Option<String>,
+    },
+    SaveSchedule {
+        request: ScheduleRequest,
+    },
+    RemoveSchedule {
+        name: String,
     },
     SaveCategory {
         rule: CategoryRule,

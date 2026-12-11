@@ -13,7 +13,7 @@ use std::{
 use uuid::Uuid;
 
 const DATABASE: &str = "drift.sqlite3";
-const VERSION: u32 = 6;
+const VERSION: u32 = 7;
 const SCHEMA: &str = "
     CREATE TABLE settings (
         key TEXT PRIMARY KEY,
@@ -52,6 +52,8 @@ const QUEUES_SCHEMA: &str = "
     UPDATE jobs SET queue_id = 'main';
     CREATE INDEX jobs_queue ON jobs (queue_id, status, sort_order);
 ";
+
+const RESERVATION_SCHEMA: &str = "ALTER TABLE jobs ADD COLUMN browser_reserved INTEGER NOT NULL DEFAULT 0 CHECK (browser_reserved IN (0, 1));";
 
 const CATEGORY_SCHEMA: &str = "ALTER TABLE jobs ADD COLUMN category TEXT NOT NULL DEFAULT 'Other';";
 
@@ -98,7 +100,7 @@ impl QueueStore {
             .map_err(io::Error::other)?;
         let state = match version {
             0 => initialize(&mut connection, directory, defaults)?,
-            1..=5 => {
+            1..=6 => {
                 migrate(&mut connection, directory, version)?;
                 read_state(&connection)?
             }
@@ -197,6 +199,9 @@ fn initialize(
     transaction
         .execute_batch(CATEGORY_SCHEMA)
         .map_err(io::Error::other)?;
+    transaction
+        .execute_batch(RESERVATION_SCHEMA)
+        .map_err(io::Error::other)?;
     save_queues(&transaction, &state.queues)?;
     save_settings(&transaction, &state.settings)?;
     save_jobs(&transaction, state.jobs.iter().enumerate())?;
@@ -245,8 +250,13 @@ fn migrate(connection: &mut Connection, directory: &Path, version: u32) -> io::R
             .execute_batch(PRIORITY_SCHEMA)
             .map_err(io::Error::other)?;
     }
+    if version < 6 {
+        transaction
+            .execute_batch(CATEGORY_SCHEMA)
+            .map_err(io::Error::other)?;
+    }
     transaction
-        .execute_batch(CATEGORY_SCHEMA)
+        .execute_batch(RESERVATION_SCHEMA)
         .map_err(io::Error::other)?;
     transaction
         .pragma_update(None, "user_version", VERSION)
@@ -282,6 +292,11 @@ fn validate_state(state: &QueueState) -> io::Result<()> {
     let queue_ids: HashSet<_> = state.queues.iter().map(|queue| queue.id.as_str()).collect();
     if !queue_ids.contains(MAIN_QUEUE_ID)
         || state.queues.len() != queue_ids.len()
+        || state
+            .settings
+            .schedules
+            .iter()
+            .any(|schedule| !queue_ids.contains(schedule.queue_id.as_str()))
         || state
             .settings
             .categories
@@ -365,13 +380,13 @@ fn save_jobs<'a>(
     jobs: impl Iterator<Item = (usize, &'a Job)>,
 ) -> io::Result<()> {
     let mut insert = transaction.prepare(
-        "INSERT INTO jobs (id, url, folder, name, status, received, total, path, error, sort_order, checksum_expected, checksum_actual, queue_id, priority, category)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)
+        "INSERT INTO jobs (id, url, folder, name, status, received, total, path, error, sort_order, checksum_expected, checksum_actual, queue_id, priority, category, browser_reserved)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)
          ON CONFLICT (id) DO UPDATE SET
             url = excluded.url, folder = excluded.folder, name = excluded.name, status = excluded.status,
             received = excluded.received, total = excluded.total, path = excluded.path, error = excluded.error,
             sort_order = excluded.sort_order,
-            checksum_expected = excluded.checksum_expected, checksum_actual = excluded.checksum_actual, queue_id = excluded.queue_id, priority = excluded.priority, category = excluded.category",
+            checksum_expected = excluded.checksum_expected, checksum_actual = excluded.checksum_actual, queue_id = excluded.queue_id, priority = excluded.priority, category = excluded.category, browser_reserved = excluded.browser_reserved",
     ).map_err(io::Error::other)?;
 
     let mut clear_mirrors = transaction
@@ -416,6 +431,7 @@ fn save_jobs<'a>(
                     Priority::High => 1,
                 },
                 job.category,
+                job.browser_reserved,
             ])
             .map_err(io::Error::other)?;
         clear_mirrors.execute([&job.id]).map_err(io::Error::other)?;
@@ -490,11 +506,14 @@ fn read_state(connection: &Connection) -> io::Result<QueueState> {
             .map_err(io::Error::other)?
     };
     let columns = match version {
-        1 => "NULL, NULL, NULL, 0, 'Other'",
-        2 => "checksum_expected, checksum_actual, NULL, 0, 'Other'",
-        3 | 4 => "checksum_expected, checksum_actual, queue_id, 0, 'Other'",
-        5 => "checksum_expected, checksum_actual, queue_id, priority, 'Other'",
-        VERSION => "checksum_expected, checksum_actual, queue_id, priority, category",
+        1 => "NULL, NULL, NULL, 0, 'Other', 0",
+        2 => "checksum_expected, checksum_actual, NULL, 0, 'Other', 0",
+        3 | 4 => "checksum_expected, checksum_actual, queue_id, 0, 'Other', 0",
+        5 => "checksum_expected, checksum_actual, queue_id, priority, 'Other', 0",
+        6 => "checksum_expected, checksum_actual, queue_id, priority, category, 0",
+        VERSION => {
+            "checksum_expected, checksum_actual, queue_id, priority, category, browser_reserved"
+        }
         _ => {
             return Err(io::Error::other(format!(
                 "Unsupported download database version {version}."
@@ -573,6 +592,7 @@ fn decode_job(row: &Row<'_>) -> rusqlite::Result<Job> {
             }
         },
         category: row.get(13)?,
+        browser_reserved: row.get(14)?,
         name: row.get(3)?,
         status,
         received: u64::try_from(row.get::<_, i64>(5)?)
@@ -610,6 +630,7 @@ fn same_job(left: &Job, right: &Job) -> bool {
         && left.queue_id == right.queue_id
         && left.priority == right.priority
         && left.category == right.category
+        && left.browser_reserved == right.browser_reserved
         && left.folder == right.folder
         && left.name == right.name
         && left.status == right.status
@@ -644,6 +665,7 @@ mod tests {
             proxy: Default::default(),
             bandwidth_limit: None,
             categories: Vec::new(),
+            schedules: Vec::new(),
             watch_clipboard: false,
         };
 

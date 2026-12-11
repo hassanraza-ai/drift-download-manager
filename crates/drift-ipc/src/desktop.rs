@@ -1,3 +1,4 @@
+use drift_core::schedule::ScheduleRequest;
 use drift_core::{Action, CategoryRule, EngineSnapshot, Settings, checksum::Checksum};
 use std::{
     path::PathBuf,
@@ -10,6 +11,8 @@ pub type CommandReply = Receiver<Result<(), String>>;
 
 pub enum DesktopCommand {
     Configure(Settings),
+    SaveSchedule(ScheduleRequest),
+    RemoveSchedule(String),
     SaveCategory(CategoryRule),
     SaveQueue {
         name: String,

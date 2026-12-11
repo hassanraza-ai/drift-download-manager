@@ -1,4 +1,5 @@
 mod queue_files;
+mod schedules;
 
 use drift_core::{
     Action, Job, Status,
@@ -26,6 +27,8 @@ pub const HELP: &str = "Usage: drift [COMMAND]
   pause|resume|remove ID...
   pause-all | resume-all
   priority low|normal|high ID...
+  schedule list | schedule remove NAME
+  schedule add NAME --in MINUTES [--every MINUTES] [--queue NAME] [--action start|pause]
   --help | --version
 ";
 
@@ -69,6 +72,7 @@ pub fn run(
         Some("list" | "show") => display(directory, command == "show", args),
         Some("queue") => queues(directory, args, execute),
         Some("category") => categories(directory, args, execute),
+        Some("schedule") => schedules::run(directory, args, execute),
         Some("import" | "export") => {
             queue_files::run(directory, command == "import", args, execute)
         }

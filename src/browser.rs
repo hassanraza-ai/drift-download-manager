@@ -285,6 +285,7 @@ mod tests {
                 proxy: Default::default(),
                 bandwidth_limit: None,
                 categories: Vec::new(),
+                schedules: Vec::new(),
                 watch_clipboard: true,
             })
             .unwrap();

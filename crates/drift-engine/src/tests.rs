@@ -66,6 +66,7 @@ fn setup() -> (Scratch, Queue, PathBuf) {
             proxy: Default::default(),
             bandwidth_limit: None,
             categories: Vec::new(),
+            schedules: Vec::new(),
             watch_clipboard: true,
         })
         .unwrap();
@@ -130,6 +131,7 @@ fn pause_reopen_and_resume_with_fewer_connections() {
             proxy: Default::default(),
             bandwidth_limit: None,
             categories: Vec::new(),
+            schedules: Vec::new(),
             watch_clipboard: true,
         })
         .unwrap();
@@ -493,6 +495,7 @@ fn crash_fixture_process() {
                 proxy: Default::default(),
                 bandwidth_limit: None,
                 categories: Vec::new(),
+                schedules: Vec::new(),
                 watch_clipboard: false,
             })
             .unwrap();
@@ -650,6 +653,7 @@ fn segmented_http_throughput() {
                 proxy: Default::default(),
                 bandwidth_limit: None,
                 categories: Vec::new(),
+                schedules: Vec::new(),
                 watch_clipboard: false,
             })
             .unwrap();
@@ -715,6 +719,7 @@ fn active_jobs_follow_global_and_per_host_connection_limits() {
         proxy: Default::default(),
         bandwidth_limit: None,
         categories: Vec::new(),
+        schedules: Vec::new(),
         watch_clipboard: false,
     };
     queue.configure(settings.clone()).unwrap();
@@ -1329,6 +1334,7 @@ fn categories_route_mixed_batches_and_respect_an_explicit_folder() {
     queue
         .configure(Settings {
             categories: Vec::new(),
+            schedules: Vec::new(),
             ..settings.clone()
         })
         .unwrap();
@@ -1363,4 +1369,73 @@ fn categories_route_mixed_batches_and_respect_an_explicit_folder() {
     assert_eq!(jobs[1].folder, folder.canonicalize().unwrap());
     assert_eq!(jobs[2].category, "Video");
     assert_eq!(jobs[2].folder, overrides.canonicalize().unwrap());
+}
+
+#[test]
+fn schedules_persist_their_next_run_and_skip_browser_reservations() {
+    use drift_core::schedule::{ScheduleAction, ScheduleRequest};
+
+    let (tmp, queue, folder) = setup();
+    let server = Server::new(Mode::Ignore, Duration::from_secs(6));
+    queue
+        .enqueue(
+            &server.url,
+            AddOptions {
+                folder: Some(&folder),
+                later: true,
+                ..AddOptions::default()
+            },
+        )
+        .unwrap();
+    queue
+        .enqueue_urls(
+            &format!("{}/reserved", server.url),
+            AddOptions {
+                folder: Some(&folder),
+                later: true,
+                ..AddOptions::default()
+            },
+            true,
+        )
+        .unwrap();
+    for (name, delay, interval, action) in [
+        ("Start", 10, Some(5), ScheduleAction::Start),
+        ("Pause", 11, None, ScheduleAction::Pause),
+    ] {
+        queue
+            .save_schedule(ScheduleRequest {
+                name: name.into(),
+                queue: drift_core::main_queue_id(),
+                action,
+                delay_minutes: delay,
+                interval_minutes: interval,
+            })
+            .unwrap();
+    }
+
+    let directory = tmp.0.join("state");
+    let deadlines = read_queue_snapshot(&directory).unwrap().settings.schedules;
+    let first = deadlines[0].next_run.unwrap();
+    let pause = deadlines[1].next_run.unwrap();
+    queue.run_schedules(first - 1);
+    assert_eq!(queue.snapshot().0[0].status, Status::Paused);
+    queue.run_schedules(first);
+    wait(&queue, 0, Status::Downloading);
+    assert_eq!(queue.snapshot().0[1].status, Status::Paused);
+    queue.run_schedules(pause);
+    wait(&queue, 0, Status::Paused);
+    queue.run_schedules(pause);
+    let schedules = read_queue_snapshot(&directory).unwrap().settings.schedules;
+    assert_eq!(schedules[0].next_run, Some(first + 300));
+    assert_eq!(schedules[1].next_run, None);
+    assert!(queue.snapshot().0[1].browser_reserved);
+
+    queue.begin_close();
+    assert!(queue.finish_close().unwrap());
+    drop(queue);
+    let reopened = Queue::open(&directory).unwrap();
+    assert_eq!(reopened.snapshot().1.schedules, schedules);
+    reopened.remove_schedule("pause").unwrap();
+    assert_eq!(reopened.snapshot().1.schedules.len(), 1);
+    assert!(reopened.snapshot().0[1].browser_reserved);
 }

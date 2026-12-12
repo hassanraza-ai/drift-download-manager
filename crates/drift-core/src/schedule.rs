@@ -82,10 +82,27 @@ pub struct CompletionNotice {
     pub unsuccessful: usize,
 }
 
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ScheduleTarget {
+    #[default]
+    Queue,
+    AllQueues,
+    Job(String),
+}
+
+impl ScheduleTarget {
+    fn is_queue(&self) -> bool {
+        matches!(self, Self::Queue)
+    }
+}
+
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct Schedule {
     pub name: String,
     pub queue_id: String,
+    #[serde(default, skip_serializing_if = "ScheduleTarget::is_queue")]
+    pub target: ScheduleTarget,
     pub action: ScheduleAction,
     #[serde(default)]
     pub after: CompletionAction,
@@ -101,6 +118,8 @@ pub struct Schedule {
 pub struct ScheduleRequest {
     pub name: String,
     pub queue: String,
+    #[serde(default, skip_serializing_if = "ScheduleTarget::is_queue")]
+    pub target: ScheduleTarget,
     pub action: ScheduleAction,
     #[serde(default)]
     pub after: CompletionAction,
@@ -281,6 +300,7 @@ mod tests {
         let mut schedule = Schedule {
             name: "Weekly".into(),
             queue_id: crate::main_queue_id(),
+            target: ScheduleTarget::Queue,
             action: ScheduleAction::Start,
             interval_minutes: None,
             calendar: Some(calendar),

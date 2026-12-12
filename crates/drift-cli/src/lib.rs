@@ -41,8 +41,8 @@ pub const HELP: &str = "Usage: drift [--portable] [COMMAND]
   save-recording <id>...
   priority low|normal|high ID...
   schedule list | schedule remove NAME
-  schedule add NAME --in MINUTES [--every MINUTES] [--queue NAME] [--action start|pause]
-  schedule add NAME --at HH:MM --timezone REGION/CITY [--days Mon,Wed] [--queue NAME] [--action start|pause]
+  schedule add NAME --in MINUTES [--every MINUTES] [--queue NAME|--job ID|--all] [--action start|pause]
+  schedule add NAME --at HH:MM --timezone REGION/CITY [--days Mon,Wed] [--queue NAME|--job ID|--all] [--action start|pause]
   Either schedule form accepts --missed run|skip|within-hour and --after none|notify|close.
   serve [--port PORT] [--token-file PATH]
   update check | update verify FILE

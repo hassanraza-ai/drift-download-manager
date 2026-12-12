@@ -334,11 +334,10 @@ fn validate_state(state: &QueueState) -> io::Result<()> {
     let queue_ids: HashSet<_> = state.queues.iter().map(|queue| queue.id.as_str()).collect();
     if !queue_ids.contains(MAIN_QUEUE_ID)
         || state.queues.len() != queue_ids.len()
-        || state
-            .settings
-            .schedules
-            .iter()
-            .any(|schedule| !queue_ids.contains(schedule.queue_id.as_str()))
+        || state.settings.schedules.iter().any(|schedule| {
+            schedule.target == drift_core::schedule::ScheduleTarget::Queue
+                && !queue_ids.contains(schedule.queue_id.as_str())
+        })
         || state
             .settings
             .categories

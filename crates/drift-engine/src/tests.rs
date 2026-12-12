@@ -2036,14 +2036,16 @@ fn categories_route_mixed_batches_and_respect_an_explicit_folder() {
 
 #[test]
 fn schedules_persist_their_next_run_and_skip_browser_reservations() {
-    use drift_core::schedule::{ScheduleAction, ScheduleRequest};
+    use drift_core::schedule::{ScheduleAction, ScheduleRequest, ScheduleTarget};
 
     let (tmp, queue, folder) = setup();
+    let named = queue.save_queue("Scheduled files", None, Some(1)).unwrap();
     let server = Server::new(Mode::Ignore, Duration::from_secs(6));
     queue
         .enqueue(
             &server.url,
             AddOptions {
+                queue: Some(&named.id),
                 folder: Some(&folder),
                 later: true,
                 ..AddOptions::default()
@@ -2061,14 +2063,27 @@ fn schedules_persist_their_next_run_and_skip_browser_reservations() {
             true,
         )
         .unwrap();
-    for (name, delay, interval, action) in [
-        ("Start", 10, Some(5), ScheduleAction::Start),
-        ("Pause", 11, None, ScheduleAction::Pause),
+    for (name, delay, interval, action, target) in [
+        (
+            "Start",
+            10,
+            Some(5),
+            ScheduleAction::Start,
+            ScheduleTarget::Queue,
+        ),
+        (
+            "Pause",
+            11,
+            None,
+            ScheduleAction::Pause,
+            ScheduleTarget::AllQueues,
+        ),
     ] {
         queue
             .save_schedule(ScheduleRequest {
                 name: name.into(),
-                queue: drift_core::main_queue_id(),
+                queue: named.id.clone(),
+                target,
                 action,
                 delay_minutes: delay,
                 interval_minutes: interval,
@@ -2107,6 +2122,47 @@ fn schedules_persist_their_next_run_and_skip_browser_reservations() {
 }
 
 #[test]
+fn single_download_schedule_follows_the_download_to_its_new_queue() {
+    use drift_core::schedule::{CompletionAction, ScheduleAction, ScheduleRequest, ScheduleTarget};
+
+    let (_tmp, queue, folder) = setup();
+    let server = Server::new(Mode::Ignore, Duration::ZERO);
+    let ids = queue
+        .enqueue(
+            &format!("{0}/one\n{0}/two", server.url),
+            AddOptions {
+                folder: Some(&folder),
+                later: true,
+                ..AddOptions::default()
+            },
+        )
+        .unwrap();
+    queue
+        .save_schedule(ScheduleRequest {
+            name: "Nightly file".into(),
+            queue: drift_core::main_queue_id(),
+            target: ScheduleTarget::Job(ids[0].clone()),
+            action: ScheduleAction::Start,
+            delay_minutes: 10,
+            interval_minutes: None,
+            calendar: None,
+            on_missed: Default::default(),
+            after: CompletionAction::Notify,
+        })
+        .unwrap();
+    let later = queue.save_queue("Later", None, Some(1)).unwrap();
+    queue.move_to_queue(&ids[..1], &later.id).unwrap();
+
+    let schedule = queue.snapshot().1.schedules.remove(0);
+    assert_eq!(schedule.target, ScheduleTarget::Job(ids[0].clone()));
+    queue.run_schedules(schedule.next_run.unwrap());
+    wait(&queue, 0, Status::Completed);
+    assert_eq!(queue.snapshot().0[1].status, Status::Paused);
+    queue.run_schedules(schedule.next_run.unwrap());
+    assert_eq!(queue.take_completion().unwrap().succeeded, 1);
+}
+
+#[test]
 fn calendar_schedules_round_trip_and_advance_from_a_missed_run() {
     use drift_core::schedule::{CalendarSchedule, ScheduleAction, ScheduleRequest};
 
@@ -2120,6 +2176,7 @@ fn calendar_schedules_round_trip_and_advance_from_a_missed_run() {
         .save_schedule(ScheduleRequest {
             name: "Weekdays".into(),
             queue: drift_core::main_queue_id(),
+            target: Default::default(),
             action: ScheduleAction::Pause,
             delay_minutes: 0,
             interval_minutes: None,
@@ -2161,6 +2218,7 @@ fn missed_run_policy_checks_the_latest_elapsed_occurrence() {
         .save_schedule(ScheduleRequest {
             name: "Start".into(),
             queue: drift_core::main_queue_id(),
+            target: Default::default(),
             action: ScheduleAction::Start,
             delay_minutes: 1,
             interval_minutes: Some(5),
@@ -2361,6 +2419,7 @@ fn scheduled_queue_completion_closes_only_after_success() {
             .save_schedule(ScheduleRequest {
                 name: "Overnight".into(),
                 queue: drift_core::main_queue_id(),
+                target: Default::default(),
                 action: ScheduleAction::Start,
                 after: CompletionAction::Close,
                 delay_minutes: 1,

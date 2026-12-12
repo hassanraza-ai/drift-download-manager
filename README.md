@@ -130,6 +130,10 @@ Select **Change address** on a paused or failed file download when its link expi
 
 A schedule that starts a queue can notify you when those downloads settle or close Drift after a successful run. The close action gives you 60 seconds to cancel.
 
+Right-click a paused or queued download and choose **Schedule download** to start just that file at a set time. From the CLI, run `drift schedule add NAME --in MINUTES --job ID`. The schedule follows the download if you move it to a different queue.
+
+Select **All queues** in the schedule editor to start or pause downloads across your queues. The CLI equivalent is `drift schedule add NAME --in MINUTES --all --action start|pause`.
+
 Turn on **Show desktop notifications when downloads finish** in Drift’s settings to receive a notification for completed or failed transfers. On Windows, desktop notifications use the Start menu shortcut created by the MSI.
 
 Enable **Open Drift at login** in Settings to start Drift when you sign in. The setting applies as soon as you change it and is available in the regular desktop profile. On macOS, launch Drift from the installed app bundle and approve it in Login Items if prompted. [Apple login items](https://developer.apple.com/documentation/servicemanagement/smappservice)

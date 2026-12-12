@@ -1,6 +1,6 @@
 use crate::{Failure, apply, number, required, utf8};
 use drift_core::schedule::{
-    CompletionAction, MissedPolicy, ScheduleAction, ScheduleRequest, unix_seconds,
+    CompletionAction, MissedPolicy, ScheduleAction, ScheduleRequest, ScheduleTarget, unix_seconds,
 };
 use drift_ipc::commands::{Command, Reply};
 use std::{ffi::OsString, path::Path};
@@ -35,7 +35,11 @@ pub(crate) fn run(
                             "{}  {}  {}  {}{}",
                             schedule.name,
                             schedule.action.label(),
-                            schedule.queue_id,
+                            match &schedule.target {
+                                ScheduleTarget::Queue => schedule.queue_id.as_str(),
+                                ScheduleTarget::AllQueues => "all queues",
+                                ScheduleTarget::Job(id) => id,
+                            },
                             next,
                             after
                         );
@@ -57,6 +61,7 @@ pub(crate) fn run(
             let mut request = ScheduleRequest {
                 name: utf8(required(&mut args, "schedule name")?, "schedule name")?,
                 queue: drift_core::main_queue_id(),
+                target: ScheduleTarget::Queue,
                 action: ScheduleAction::Start,
                 delay_minutes: 0,
                 interval_minutes: None,
@@ -64,6 +69,7 @@ pub(crate) fn run(
                 on_missed: MissedPolicy::RunNow,
                 after: Default::default(),
             };
+            let mut named_queue = false;
             while let Some(arg) = args.next() {
                 match arg.to_str() {
                     Some("--in") => request.delay_minutes = number(&mut args, "--in")?,
@@ -101,7 +107,18 @@ pub(crate) fn run(
                         };
                     }
                     Some("--queue") => {
-                        request.queue = utf8(required(&mut args, "--queue")?, "queue name")?
+                        request.queue = utf8(required(&mut args, "--queue")?, "queue name")?;
+                        named_queue = true;
+                    }
+                    Some("--job" | "--all") => {
+                        if request.target != ScheduleTarget::Queue {
+                            return Err(Failure::usage("Choose a single schedule target."));
+                        }
+                        request.target = if arg == "--job" {
+                            ScheduleTarget::Job(utf8(required(&mut args, "--job")?, "download ID")?)
+                        } else {
+                            ScheduleTarget::AllQueues
+                        };
                     }
                     Some("--action") => {
                         let value = utf8(required(&mut args, "--action")?, "action")?;
@@ -117,6 +134,14 @@ pub(crate) fn run(
                         ));
                     }
                 }
+            }
+            if named_queue && request.target != ScheduleTarget::Queue {
+                return Err(Failure::usage("Choose --queue NAME, --job ID, or --all."));
+            }
+            if matches!(request.target, ScheduleTarget::Job(_))
+                && request.action != ScheduleAction::Start
+            {
+                return Err(Failure::usage("Use the Start action with --job ID."));
             }
             if let Some(calendar) = &request.calendar {
                 if request.delay_minutes != 0 || request.interval_minutes.is_some() {

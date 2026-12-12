@@ -3,6 +3,7 @@ use drift_core::{
     Status,
     schedule::{
         self, CompletionAction, CompletionNotice, Schedule, ScheduleAction, ScheduleRequest,
+        ScheduleTarget,
     },
 };
 use std::{collections::HashSet, io, sync::Arc, time::Duration};
@@ -109,22 +110,41 @@ impl EngineHandle {
         if inner.closing {
             return Err(io::Error::other("Drift is closing."));
         }
-        let queue = inner
-            .state
-            .queues
-            .iter()
-            .find(|queue| queue.id == request.queue)
-            .or_else(|| {
+        let queue_id = match &request.target {
+            ScheduleTarget::Queue => inner
+                .state
+                .queues
+                .iter()
+                .find(|queue| queue.id == request.queue)
+                .or_else(|| {
+                    inner
+                        .state
+                        .queues
+                        .iter()
+                        .find(|queue| queue.name.eq_ignore_ascii_case(&request.queue))
+                })
+                .ok_or_else(|| io::Error::other("Download queue not found."))?
+                .id
+                .clone(),
+            ScheduleTarget::AllQueues => drift_core::main_queue_id(),
+            ScheduleTarget::Job(id) => {
+                if request.action != ScheduleAction::Start {
+                    return Err(io::Error::other("A download schedule must use Start."));
+                }
                 inner
                     .state
-                    .queues
+                    .jobs
                     .iter()
-                    .find(|queue| queue.name.eq_ignore_ascii_case(&request.queue))
-            })
-            .ok_or_else(|| io::Error::other("Download queue not found."))?;
+                    .find(|job| job.id == *id && !job.browser_reserved)
+                    .ok_or_else(|| io::Error::other("Scheduled download not found."))?
+                    .queue_id
+                    .clone()
+            }
+        };
         let schedule = Schedule {
             name: name.to_owned(),
-            queue_id: queue.id.clone(),
+            queue_id,
+            target: request.target,
             action: request.action,
             after: request.after,
             interval_minutes: request.interval_minutes,
@@ -232,20 +252,29 @@ impl EngineHandle {
         for (_, index, run) in due {
             let schedule = &mut inner.state.settings.schedules[index];
             schedule.consume(now);
-            if !run {
-                continue;
-            }
+            let target = schedule.target.clone();
             let queue = schedule.queue_id.clone();
             let action = schedule.action;
             let after = schedule.after;
             let name = schedule.name.clone();
-            let mut started = HashSet::new();
-            for job in inner
-                .state
-                .jobs
-                .iter_mut()
-                .filter(|job| job.queue_id == queue && !job.browser_reserved)
+            if let ScheduleTarget::Job(id) = &target
+                && !inner.state.jobs.iter().any(|job| job.id == *id)
             {
+                inner.state.settings.schedules[index].next_run = None;
+                continue;
+            }
+            if !run {
+                continue;
+            }
+            let mut started = HashSet::new();
+            for job in inner.state.jobs.iter_mut().filter(|job| {
+                !job.browser_reserved
+                    && match &target {
+                        ScheduleTarget::Queue => job.queue_id == queue,
+                        ScheduleTarget::AllQueues => true,
+                        ScheduleTarget::Job(id) => job.id == *id,
+                    }
+            }) {
                 match (action, job.status) {
                     (ScheduleAction::Start, Status::Paused) => {
                         job.status = Status::Queued;

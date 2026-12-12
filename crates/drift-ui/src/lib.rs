@@ -1,6 +1,6 @@
 use drift_core::schedule::{
     self, CalendarSchedule, CompletionAction, MissedPolicy, Schedule, ScheduleAction,
-    ScheduleRequest,
+    ScheduleRequest, ScheduleTarget,
 };
 mod appearance;
 mod clipboard;
@@ -160,6 +160,8 @@ enum Dialog {
         existing: Vec<Schedule>,
         name: String,
         queue_id: String,
+        job: Option<(String, String)>,
+        all_queues: bool,
         action: ScheduleAction,
         delay: u64,
         repeat: u64,
@@ -669,6 +671,33 @@ impl Drift {
             });
     }
 
+    fn schedules_dialog(
+        &mut self,
+        queues: &[DownloadQueue],
+        settings: &Settings,
+        job: Option<&Job>,
+    ) {
+        self.form_error.clear();
+        self.dialog = Some(Dialog::Schedules {
+            queues: queues.to_vec(),
+            existing: settings.schedules.clone(),
+            name: String::new(),
+            queue_id: self
+                .queue_filter
+                .clone()
+                .unwrap_or_else(drift_core::main_queue_id),
+            job: job.map(|job| (job.id.clone(), job.name.clone())),
+            all_queues: false,
+            action: ScheduleAction::Start,
+            delay: 10,
+            repeat: 0,
+            calendar: None,
+            on_missed: MissedPolicy::RunNow,
+            after: CompletionAction::None,
+            confirm_close: false,
+        });
+    }
+
     fn main_panel(
         &mut self,
         ui: &mut egui::Ui,
@@ -763,23 +792,7 @@ impl Drift {
                         .add_enabled(!self.closing, egui::Button::new("Schedules"))
                         .clicked()
                     {
-                        self.form_error.clear();
-                        self.dialog = Some(Dialog::Schedules {
-                            queues: queues.to_vec(),
-                            existing: settings.schedules.clone(),
-                            name: String::new(),
-                            queue_id: self
-                                .queue_filter
-                                .clone()
-                                .unwrap_or_else(drift_core::main_queue_id),
-                            action: ScheduleAction::Start,
-                            delay: 10,
-                            repeat: 0,
-                            calendar: None,
-                            on_missed: MissedPolicy::RunNow,
-                            after: CompletionAction::None,
-                            confirm_close: false,
-                        });
+                        self.schedules_dialog(queues, settings, None);
                     }
                     if ui
                         .add_enabled(!self.closing, egui::Button::new("Categories"))
@@ -1045,7 +1058,9 @@ impl Drift {
                                                     }
                                                     response.on_hover_text(&job.name).context_menu(
                                                         |ui| {
-                                                            self.job_menu(ui, queue, job);
+                                                            self.job_menu(
+                                                                ui, queue, job, queues, settings,
+                                                            );
                                                         },
                                                     );
                                                     return;
@@ -1352,7 +1367,14 @@ impl Drift {
         }
     }
 
-    fn job_menu(&mut self, ui: &mut egui::Ui, queue: &dyn DesktopConnection, job: &Job) {
+    fn job_menu(
+        &mut self,
+        ui: &mut egui::Ui,
+        queue: &dyn DesktopConnection,
+        job: &Job,
+        queues: &[DownloadQueue],
+        settings: &Settings,
+    ) {
         if self.closing {
             return;
         }
@@ -1389,6 +1411,14 @@ impl Drift {
         {
             ui.close();
             self.act(queue, std::slice::from_ref(&job.id), action);
+        }
+        if matches!(
+            job.status,
+            Status::Paused | Status::Queued | Status::Downloading
+        ) && ui.button("Schedule download").clicked()
+        {
+            ui.close();
+            self.schedules_dialog(queues, settings, Some(job));
         }
         if !job.status.busy() && ui.button("Remove from list").clicked() {
             ui.close();
@@ -2373,6 +2403,8 @@ impl Drift {
                     existing,
                     name,
                     queue_id,
+                    job,
+                    all_queues,
                     action,
                     delay,
                     repeat,
@@ -2393,16 +2425,34 @@ impl Drift {
                                             .iter()
                                             .find(|queue| queue.id == rule.queue_id)
                                             .map_or("Main", |queue| queue.name.as_str());
+                                        let target = match &rule.target {
+                                            ScheduleTarget::Queue => queue_name.to_owned(),
+                                            ScheduleTarget::AllQueues => "all queues".into(),
+                                            ScheduleTarget::Job(id) => {
+                                                format!("download {}", id.get(..8).unwrap_or(id))
+                                            }
+                                        };
                                         ui.label(format!(
                                             "{} · {} {} · {}",
                                             rule.name,
                                             rule.action.label(),
-                                            queue_name,
+                                            target,
                                             rule.next_label(now)
                                         ));
                                         if ui.button("Edit").clicked() {
                                             name.clone_from(&rule.name);
                                             queue_id.clone_from(&rule.queue_id);
+                                            *job = match &rule.target {
+                                                ScheduleTarget::Job(id) => Some((
+                                                    id.clone(),
+                                                    format!(
+                                                        "Download {}",
+                                                        id.get(..8).unwrap_or(id)
+                                                    ),
+                                                )),
+                                                _ => None,
+                                            };
+                                            *all_queues = rule.target == ScheduleTarget::AllQueues;
                                             *action = rule.action;
                                             *delay = rule.next_run.map_or(10, |time| {
                                                 time.saturating_sub(now).div_ceil(60).max(1)
@@ -2434,22 +2484,40 @@ impl Drift {
                         ui.label("Schedule name");
                         ui.text_edit_singleline(name);
                     });
-                    ui.horizontal(|ui| {
-                        ui.label("Queue");
-                        let current = queues
-                            .iter()
-                            .find(|queue| queue.id == *queue_id)
-                            .map_or("Main", |queue| queue.name.as_str());
-                        egui::ComboBox::from_id_salt("schedule_queue")
-                            .selected_text(current)
-                            .show_ui(ui, |ui| {
-                                for queue in queues {
-                                    ui.selectable_value(queue_id, queue.id.clone(), &queue.name);
-                                }
-                            });
-                        ui.selectable_value(action, ScheduleAction::Start, "Start");
-                        ui.selectable_value(action, ScheduleAction::Pause, "Pause");
-                    });
+                    if let Some((_, filename)) = job {
+                        let choose_queue = ui
+                            .horizontal_wrapped(|ui| {
+                                ui.label(format!("Start {filename}"));
+                                ui.button("Schedule a queue").clicked()
+                            })
+                            .inner;
+                        if choose_queue {
+                            *job = None;
+                        }
+                    } else {
+                        ui.horizontal_wrapped(|ui| {
+                            ui.checkbox(all_queues, "All queues");
+                            if !*all_queues {
+                                let current = queues
+                                    .iter()
+                                    .find(|queue| queue.id == *queue_id)
+                                    .map_or("Main", |queue| queue.name.as_str());
+                                egui::ComboBox::from_id_salt("schedule_queue")
+                                    .selected_text(current)
+                                    .show_ui(ui, |ui| {
+                                        for queue in queues {
+                                            ui.selectable_value(
+                                                queue_id,
+                                                queue.id.clone(),
+                                                &queue.name,
+                                            );
+                                        }
+                                    });
+                            }
+                            ui.selectable_value(action, ScheduleAction::Start, "Start");
+                            ui.selectable_value(action, ScheduleAction::Pause, "Pause");
+                        });
+                    }
                     ui.horizontal(|ui| {
                         if ui
                             .selectable_label(calendar.is_none(), "After a delay")
@@ -2540,6 +2608,13 @@ impl Drift {
                             let request = ScheduleRequest {
                                 name: name.clone(),
                                 queue: queue_id.clone(),
+                                target: if let Some((id, _)) = job {
+                                    ScheduleTarget::Job(id.clone())
+                                } else if *all_queues {
+                                    ScheduleTarget::AllQueues
+                                } else {
+                                    ScheduleTarget::Queue
+                                },
                                 action: *action,
                                 delay_minutes: if calendar.is_none() { *delay } else { 0 },
                                 interval_minutes: (calendar.is_none() && *repeat != 0)

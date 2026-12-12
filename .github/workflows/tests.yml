@@ -161,6 +161,17 @@ jobs:
             $Uninstall = Start-Process $MsiExec -ArgumentList ("/x " + '"' + $Installer + '" /qn /norestart') -Wait -PassThru
             if ($Uninstall.ExitCode -ne 0) { throw "MSI uninstall failed with $($Uninstall.ExitCode)." }
           }
+      - name: Build and smoke-test the Windows portable ZIP
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $Archive = & packaging/windows/build-portable.ps1 -Binary target/debug/drift.exe
+          $Extracted = Join-Path $env:RUNNER_TEMP "Drift Portable"
+          Expand-Archive -LiteralPath $Archive -DestinationPath $Extracted
+          $Run = Start-Process (Join-Path $Extracted "drift.exe") -ArgumentList "--portable add https://example.test/file.zip --later" -Wait -PassThru
+          if ($Run.ExitCode -ne 0 -or -not (Test-Path -LiteralPath (Join-Path $Extracted "data/drift.sqlite3"))) {
+            throw "Portable Drift could not save a queued download next to the executable."
+          }
       - name: Verify macOS browser host registration
         if: runner.os == 'macOS'
         shell: bash

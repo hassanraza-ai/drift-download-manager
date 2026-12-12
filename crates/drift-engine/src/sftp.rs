@@ -2,7 +2,7 @@ use drift_core::{
     CancellationToken, Error, Result, Validator, sftp::Location, validate_download_url,
 };
 use drift_http::{HttpClient, credentials, filename};
-use drift_store::{SparseFile, data_dir, home, prepare_stage};
+use drift_store::{SparseFile, home, prepare_stage};
 use russh::{
     client::{self, Handle},
     keys::{
@@ -48,8 +48,8 @@ impl client::Handler for HostVerifier {
     }
 }
 
-fn known_hosts() -> PathBuf {
-    data_dir().join("sftp_known_hosts")
+fn known_hosts(directory: &Path) -> PathBuf {
+    directory.join("sftp_known_hosts")
 }
 
 fn fingerprint(key: &PublicKey) -> String {
@@ -64,8 +64,8 @@ fn host_label(address: &Location<'_>) -> String {
     }
 }
 
-fn existing_keys(address: &Location<'_>) -> Result<Vec<PublicKey>> {
-    match File::open(known_hosts()) {
+fn existing_keys(directory: &Path, address: &Location<'_>) -> Result<Vec<PublicKey>> {
+    match File::open(known_hosts(directory)) {
         Ok(file) => read_pins(&file, address),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
         Err(error) => Err(error.into()),
@@ -119,9 +119,13 @@ async fn connect(
     .map_err(|_| Error::Transient("Could not establish the SSH connection.".into()))
 }
 
-async fn trusted_session(address: &Location<'_>, stop: &CancellationToken) -> Result<Session> {
+async fn trusted_session(
+    directory: &Path,
+    address: &Location<'_>,
+    stop: &CancellationToken,
+) -> Result<Session> {
     let observed = Arc::new(Mutex::new(None));
-    let keys = existing_keys(address)?;
+    let keys = existing_keys(directory, address)?;
     let has_keys = !keys.is_empty();
     match connect(address, keys.clone(), observed.clone(), stop).await {
         Ok(session) => Ok(session),
@@ -141,7 +145,11 @@ async fn trusted_session(address: &Location<'_>, stop: &CancellationToken) -> Re
     }
 }
 
-pub fn inspect_host(url: &str, trusted_fingerprint: Option<&str>) -> Result<String> {
+pub fn inspect_host(
+    directory: &Path,
+    url: &str,
+    trusted_fingerprint: Option<&str>,
+) -> Result<String> {
     let url = validate_download_url(url)?;
     let address = drift_core::sftp::location(&url)?;
     let runtime = tokio::runtime::Builder::new_current_thread()
@@ -162,13 +170,13 @@ pub fn inspect_host(url: &str, trusted_fingerprint: Option<&str>) -> Result<Stri
                 "The SFTP server presented a different fingerprint. Received {actual}."
             )));
         }
-        save_host(&address, &key)?;
+        save_host(directory, &address, &key)?;
     }
     Ok(actual)
 }
 
-fn save_host(address: &Location<'_>, key: &PublicKey) -> Result<()> {
-    let path = known_hosts();
+fn save_host(directory: &Path, address: &Location<'_>, key: &PublicKey) -> Result<()> {
+    let path = known_hosts(directory);
     if let Some(parent) = path.parent() {
         prepare_stage(parent)?;
     }
@@ -284,18 +292,18 @@ async fn authenticate(
 
 pub(crate) async fn download(
     client: &HttpClient,
+    directory: &Path,
     url: &Url,
     stage: &Path,
     stop: &CancellationToken,
-    report: impl Fn(&str, Option<u64>, u64),
-    advance: impl Fn(u64),
+    progress: (impl Fn(&str, Option<u64>, u64), impl Fn(u64)),
 ) -> Result<PathBuf> {
     let address = drift_core::sftp::location(url)?;
     let host = url.host_str().expect("validated SFTP host");
     let limiter = Url::parse(&format!("ftp://{host}:{}/", address.port))
         .map_err(|_| Error::Message("The SFTP server address is invalid.".into()))?;
     let _permit = client.reserve_connection(&limiter, stop).await?;
-    let mut session = trusted_session(&address, stop).await?;
+    let mut session = trusted_session(directory, &address, stop).await?;
     authenticate(&mut session, &address, url, stop).await?;
     let channel = net(stop, session.channel_open_session())
         .await?
@@ -306,7 +314,7 @@ pub(crate) async fn download(
     let sftp = net(stop, SftpSession::new(channel.into_stream()))
         .await?
         .map_err(|_| Error::Transient("SFTP negotiation failed.".into()))?;
-    transfer_file(client, &sftp, url, stage, stop, (report, advance)).await
+    transfer_file(client, &sftp, url, stage, stop, progress).await
 }
 
 async fn transfer_file(

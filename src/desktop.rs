@@ -26,34 +26,40 @@ struct CommandRequest {
 
 impl DesktopEngine {
     pub(crate) fn connect(
+        profile: crate::commands::Profile,
         repaint: impl Fn() + Clone + Send + 'static,
         request: OpenRequest,
     ) -> Result<Arc<dyn DesktopConnection>, String> {
-        let directory = drift_store::data_dir();
-        let engine = EngineHandle::open(&directory).map_err(|error| error.to_string())?;
+        let engine = profile.open(true).map_err(|error| error.to_string())?;
         engine.on_update(repaint.clone());
         engine
             .request_open(request)
             .map_err(|error| error.to_string())?;
         let updates = engine.subscribe();
         #[cfg(any(unix, windows))]
-        let mut command_server = match crate::commands::Server::start(&directory, engine.clone()) {
-            Ok(server) => Some(server),
-            Err(error) => {
-                eprintln!("Drift CLI integration: {error}");
-                None
-            }
-        };
+        let mut command_server =
+            match crate::commands::Server::start(&profile.endpoint, engine.clone()) {
+                Ok(server) => Some(server),
+                Err(error) => {
+                    eprintln!("Drift CLI integration: {error}");
+                    None
+                }
+            };
         let (commands, inbox) = mpsc::sync_channel::<CommandRequest>(8);
         #[cfg(unix)]
-        let mut browser =
-            match crate::browser::Bridge::start(&directory, engine.clone(), repaint.clone()) {
+        let mut browser = if profile.portable {
+            None
+        } else {
+            match crate::browser::Bridge::start(&profile.directory, engine.clone(), repaint.clone())
+            {
                 Ok(bridge) => Some(bridge),
                 Err(error) => {
                     eprintln!("Drift browser integration: {error}");
                     None
                 }
-            };
+            }
+        };
+        let directory = profile.directory;
         let ui_engine = engine.clone();
         thread::Builder::new()
             .name("drift-desktop-commands".into())
@@ -178,10 +184,12 @@ impl DesktopEngine {
                         } => {
                             let repaint = repaint.clone();
                             let on_error = updates.clone();
+                            let directory = directory.clone();
                             if let Err(error) = thread::Builder::new()
                                 .name("drift-sftp-host".into())
                                 .spawn(move || {
                                     let result = drift_engine::inspect_sftp_host(
+                                        &directory,
                                         &address,
                                         fingerprint.as_deref(),
                                     )

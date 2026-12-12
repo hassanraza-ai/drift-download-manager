@@ -2,6 +2,7 @@ mod batch_probe;
 mod checksum;
 mod ftp;
 pub use ftp::browse::list_blocking as list_ftp_directory;
+mod portable;
 mod schedules;
 mod segments;
 mod sftp;
@@ -121,6 +122,7 @@ pub struct EngineHandle(Arc<Mutex<Inner>>, Arc<HttpRuntime>);
 
 struct HttpRuntime {
     client: HttpClient,
+    state_directory: PathBuf,
     runtime: Option<tokio::runtime::Runtime>,
 }
 
@@ -159,14 +161,22 @@ impl EngineHandle {
     }
 
     pub fn open(directory: &Path) -> io::Result<Self> {
-        Self::open_with_dispatch(directory, true)
+        Self::open_with_dispatch(directory, true, false)
     }
 
     pub fn open_idle(directory: &Path) -> io::Result<Self> {
-        Self::open_with_dispatch(directory, false)
+        Self::open_with_dispatch(directory, false, false)
     }
 
-    fn open_with_dispatch(directory: &Path, dispatch_enabled: bool) -> io::Result<Self> {
+    pub fn open_portable(directory: &Path, dispatch_enabled: bool) -> io::Result<Self> {
+        Self::open_with_dispatch(directory, dispatch_enabled, true)
+    }
+
+    fn open_with_dispatch(
+        directory: &Path,
+        dispatch_enabled: bool,
+        portable: bool,
+    ) -> io::Result<Self> {
         let mut initialize = fs::DirBuilder::new();
         #[cfg(unix)]
         {
@@ -185,7 +195,11 @@ impl EngineHandle {
         })?;
 
         let defaults = Settings {
-            folder: home().join("Downloads"),
+            folder: if portable {
+                directory.canonicalize()?.join("Downloads")
+            } else {
+                home().join("Downloads")
+            },
             active: 2,
             connections: 4,
             connection_limits: Default::default(),
@@ -195,9 +209,12 @@ impl EngineHandle {
             collision_policy: Default::default(),
             categories: Vec::new(),
             schedules: Vec::new(),
-            watch_clipboard: clipboard_default(),
+            watch_clipboard: !portable && clipboard_default(),
         };
         let (mut store, mut state) = QueueStore::open(directory, defaults)?;
+        if portable {
+            portable::relocate(directory, &mut store, &mut state)?;
+        }
 
         let mut changed = false;
         let mut cleanup = Vec::new();
@@ -266,6 +283,7 @@ impl EngineHandle {
             let _ = fs::remove_dir_all(stage);
         }
         let http = Arc::new(HttpRuntime {
+            state_directory: directory.to_path_buf(),
             client: HttpClient::new(
                 state.settings.connection_limits,
                 &state.settings.proxy,
@@ -1037,7 +1055,15 @@ impl EngineHandle {
                             "Select Direct in proxy settings to use this SFTP server.".into(),
                         ))
                     } else {
-                        sftp::download(&self.1.client, &url, &stage, &stop, report, advance).await
+                        sftp::download(
+                            &self.1.client,
+                            &self.1.state_directory,
+                            &url,
+                            &stage,
+                            &stop,
+                            (report, advance),
+                        )
+                        .await
                     }
                 } else if let Some(url) = youtube::youtube_url(&url) {
                     tokio::task::block_in_place(|| {

@@ -83,6 +83,58 @@ fn verify(job: &Job, bytes: &[u8]) {
 }
 
 #[test]
+fn portable_queue_follows_its_data_folder_and_keeps_checkpoints() {
+    let temporary = Scratch::new();
+    let original = temporary.0.join("original").join("data");
+    let queue = Queue::open_portable(&original, false).unwrap();
+    let url = "https://example.test/archive.zip";
+    queue
+        .enqueue(
+            url,
+            AddOptions {
+                later: true,
+                ..AddOptions::default()
+            },
+        )
+        .unwrap();
+    let job = queue.snapshot().0.remove(0);
+    let size = drift_store::BLOCK_SIZE;
+    drift_store::prepare_stage(&job.stage()).unwrap();
+    let file = drift_store::SparseFile::open(
+        &job.stage(),
+        (
+            url.to_owned(),
+            size,
+            drift_core::Validator("etag".into(), "\"original\"".into()),
+        ),
+    )
+    .unwrap();
+    file.sink(0..size)
+        .unwrap()
+        .write(&vec![42; size as usize])
+        .unwrap();
+    file.checkpoint().unwrap();
+    drop(file);
+    drop(queue);
+
+    let moved = temporary.0.join("moved");
+    fs::rename(original.parent().unwrap(), &moved).unwrap();
+    let data = moved.join("data");
+    let queue = Queue::open_portable(&data, false).unwrap();
+    let (jobs, settings, _) = queue.snapshot();
+    let job = &jobs[0];
+    assert_eq!(
+        settings.folder,
+        data.canonicalize().unwrap().join("Downloads")
+    );
+    assert_eq!(job.folder, settings.folder);
+    assert_eq!(
+        drift_store::SparseFile::checkpointed_progress(&job.stage()).unwrap(),
+        (size, size)
+    );
+}
+
+#[test]
 fn redirect_parallel_download_and_collision() {
     let (_tmp, queue, folder) = setup();
     let server = Server::new(Mode::Ranges, Duration::ZERO);

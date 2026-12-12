@@ -269,6 +269,7 @@ fn child_folders(path: &Path) -> Vec<PathBuf> {
 
 pub fn run(
     home: PathBuf,
+    portable: bool,
     connect: impl FnOnce(&egui::Context) -> Result<Arc<dyn DesktopConnection>, String> + 'static,
 ) -> eframe::Result {
     let options = eframe::NativeOptions {
@@ -284,7 +285,12 @@ pub fn run(
         options,
         Box::new(move |cc| {
             let connection = connect(&cc.egui_ctx);
-            Ok(Box::new(Drift::new(&cc.egui_ctx, home, connection)))
+            Ok(Box::new(Drift::new(
+                &cc.egui_ctx,
+                home,
+                portable,
+                connection,
+            )))
         }),
     )
 }
@@ -306,6 +312,7 @@ enum PendingAction {
 
 struct Drift {
     home: PathBuf,
+    portable: bool,
     clipboard: clipboard::Clipboard,
     queue: Result<ConnectedQueue, String>,
     pending: Option<(PendingAction, CommandReply)>,
@@ -320,7 +327,12 @@ struct Drift {
 }
 
 impl Drift {
-    fn new(ctx: &egui::Context, home: PathBuf, connection: Result<DesktopQueue, String>) -> Self {
+    fn new(
+        ctx: &egui::Context,
+        home: PathBuf,
+        portable: bool,
+        connection: Result<DesktopQueue, String>,
+    ) -> Self {
         let mut visuals = egui::Visuals::dark();
         visuals.panel_fill = BG;
         visuals.window_fill = PANEL;
@@ -344,6 +356,7 @@ impl Drift {
             clipboard::Clipboard::start(watch_clipboard, move || clipboard_ctx.request_repaint());
         Self {
             home,
+            portable,
             clipboard,
             queue,
             pending: None,
@@ -435,6 +448,9 @@ impl Drift {
                     );
                     ui.label(RichText::new("Drift").size(28.0).strong());
                 });
+                if self.portable {
+                    ui.label(RichText::new("Portable mode").size(12.0).color(ACCENT));
+                }
                 ui.add_space(28.0);
                 ui.label(RichText::new("LIBRARY").size(11.0).strong().color(MUTED));
                 ui.add_space(7.0);

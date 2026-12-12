@@ -15,8 +15,9 @@ use std::{
     path::{Path, PathBuf},
 };
 
-pub const HELP: &str = "Usage: drift [COMMAND]
+pub const HELP: &str = "Usage: drift [--portable] [COMMAND]
 
+  --portable stores the queue and default downloads next to the executable.
   add URL... [--folder DIR] [--queue NAME] [--later] [--checksum ALGORITHM:HEX] [--mirror URL]...
   batch PATTERN [--from N] [--to N] [--padding N] [--folder DIR] [--queue NAME] [--later] [--dry-run]
   list [--status STATUS] [--queue NAME] [--json]

@@ -2,9 +2,45 @@ use drift_cli::Failure;
 use drift_core::{checksum::Checksum, deep_link::OpenRequest};
 use drift_engine::{AddOptions, EngineHandle};
 use drift_ipc::commands::{Command, Reply};
-use std::path::Path;
+use std::{
+    io,
+    path::{Path, PathBuf},
+};
 
-pub(crate) fn client(directory: &Path, command: Command) -> Result<Reply, Failure> {
+pub(crate) struct Profile {
+    pub directory: PathBuf,
+    pub endpoint: PathBuf,
+    pub portable: bool,
+}
+
+impl Profile {
+    pub(crate) fn new(directory: PathBuf, portable: bool) -> io::Result<Self> {
+        #[cfg(unix)]
+        let endpoint = if portable {
+            transport::portable_endpoint(&directory)?
+        } else {
+            directory.clone()
+        };
+        #[cfg(not(unix))]
+        let endpoint = directory.clone();
+        Ok(Self {
+            directory,
+            endpoint,
+            portable,
+        })
+    }
+
+    pub(crate) fn open(&self, dispatch: bool) -> io::Result<EngineHandle> {
+        match (self.portable, dispatch) {
+            (true, _) => EngineHandle::open_portable(&self.directory, dispatch),
+            (false, true) => EngineHandle::open(&self.directory),
+            (false, false) => EngineHandle::open_idle(&self.directory),
+        }
+    }
+}
+
+pub(crate) fn client(profile: &Profile, command: Command) -> Result<Reply, Failure> {
+    let directory = &profile.directory;
     if let Command::ListWebDav { address } | Command::ListFtp { address } = &command {
         let proxy = match drift_store::read_settings(directory) {
             Ok(settings) => settings.proxy,
@@ -30,7 +66,7 @@ pub(crate) fn client(directory: &Path, command: Command) -> Result<Reply, Failur
     } = &command
     {
         return Ok(
-            match drift_engine::inspect_sftp_host(address, fingerprint.as_deref()) {
+            match drift_engine::inspect_sftp_host(directory, address, fingerprint.as_deref()) {
                 Ok(fingerprint) => Reply {
                     fingerprint: Some(fingerprint),
                     ..Reply::default()
@@ -40,7 +76,7 @@ pub(crate) fn client(directory: &Path, command: Command) -> Result<Reply, Failur
         );
     }
     #[cfg(any(unix, windows))]
-    match transport::send(directory, &command) {
+    match transport::send(&profile.endpoint, &command) {
         Ok(reply) => return Ok(reply),
         Err(transport::SendError::Disconnected) => {}
         Err(transport::SendError::Failed(error)) => {
@@ -56,7 +92,8 @@ pub(crate) fn client(directory: &Path, command: Command) -> Result<Reply, Failur
             | Command::SaveSchedule { .. }
             | Command::RemoveSchedule { .. }
     ) {
-        let engine = EngineHandle::open_idle(directory)
+        let engine = profile
+            .open(false)
             .map_err(|error| Failure::unavailable(error.to_string()))?;
         return Ok(execute(&engine, command));
     }
@@ -205,9 +242,11 @@ mod transport {
     use crate::unix_peer::verify_peer;
     use drift_ipc::commands::{SOCKET, read_command_frame, write_command_frame};
     use std::{
-        fs, io,
+        fs,
+        hash::{DefaultHasher, Hash, Hasher},
+        io,
         os::unix::{
-            fs::PermissionsExt,
+            fs::{DirBuilderExt, MetadataExt, PermissionsExt},
             net::{UnixListener, UnixStream},
         },
         sync::{
@@ -220,6 +259,33 @@ mod transport {
 
     const TIMEOUT: Duration = Duration::from_secs(4);
     const POLL: Duration = Duration::from_millis(25);
+
+    pub(crate) fn portable_endpoint(directory: &Path) -> io::Result<PathBuf> {
+        // A removable filesystem may not support sockets. Keep the local
+        // socket in a short, private host path while the queue stays on disk.
+        let uid = unsafe { libc::geteuid() };
+        let parent = PathBuf::from(format!("/tmp/drift-{uid}"));
+        match fs::DirBuilder::new().mode(0o700).create(&parent) {
+            Ok(()) => {}
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+            Err(error) => return Err(error),
+        }
+        let info = fs::symlink_metadata(&parent)?;
+        if !info.is_dir() || info.uid() != uid || info.mode() & 0o077 != 0 {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "The portable Drift command directory is not private.",
+            ));
+        }
+        let mut hash = DefaultHasher::new();
+        directory.hash(&mut hash);
+        let endpoint = parent.join(format!("{:016x}", hash.finish()));
+        fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(&endpoint)?;
+        Ok(endpoint)
+    }
 
     pub(crate) enum SendError {
         Disconnected,
@@ -324,7 +390,7 @@ mod tests {
         let directory = std::env::var_os("DRIFT_TEST_QUEUE_DIRECTORY").unwrap();
         let id = std::env::var("DRIFT_TEST_REMOVE_ID").unwrap();
         let removed = client(
-            Path::new(&directory),
+            &Profile::new(directory.into(), false).unwrap(),
             Command::Act {
                 ids: vec![id],
                 action: drift_core::Action::Remove,
@@ -347,7 +413,7 @@ mod tests {
         let scratch = Scratch(std::env::temp_dir().join(uuid::Uuid::new_v4().simple().to_string()));
         let directory = &scratch.0;
         let added = client(
-            directory,
+            &Profile::new(directory.clone(), false).unwrap(),
             Command::Add {
                 links: vec!["https://example.test/file.zip".into()],
                 folder: Some(directory.join("files")),

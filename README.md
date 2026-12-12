@@ -98,6 +98,10 @@ On Windows, run `packaging/windows/build-msi.ps1` with WiX after building the re
 
 On Linux, `packaging/build-deb.sh` and `packaging/build-rpm.sh` package the release binary with browser host registrations.
 
+Run `drift --portable` from a writable folder to keep its queue, trusted SFTP hosts, and default downloads in `data/` alongside the executable. Add `--portable` before CLI commands to use the same queue. Move the executable and its `data/` folder together while Drift is closed. Portable mode disables browser handoff, and saved site passwords use the current computer’s credential store.
+
+On Windows, `packaging/windows/build-portable.ps1` builds a ZIP with a **Drift Portable** launcher.
+
 Select **Change address** on a paused or failed file download when its link expires. Drift verifies the replacement and keeps saved ranges when the server reports the same file size and validator.
 
 A schedule that starts a queue can notify you when those downloads settle or close Drift after a successful run. The close action gives you 60 seconds to cancel.

@@ -12,11 +12,21 @@ use drift_core::deep_link::OpenRequest;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut args = std::env::args_os().skip(1);
-    let first = args.next();
+    let mut first = args.next();
+    let portable = first.as_deref() == Some(std::ffi::OsStr::new("--portable"));
+    if portable {
+        first = args.next();
+    }
     let mut open = OpenRequest::Activate;
     match first.as_deref().and_then(std::ffi::OsStr::to_str) {
         #[cfg(any(unix, windows))]
         Some("--native-messaging") => {
+            if portable {
+                return Err(std::io::Error::other(
+                    "Browser integration is disabled in portable mode.",
+                )
+                .into());
+            }
             if let Err(error) = browser::run_host() {
                 eprintln!("Drift browser integration: {error}");
             }
@@ -41,12 +51,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             open = OpenRequest::parse(link)?;
         }
         _ if first.is_some() => {
-            let directory = drift_store::data_dir();
-            if let Err(error) =
-                drift_cli::run(&directory, first.into_iter().chain(args), |command| {
-                    commands::client(&directory, command)
-                })
-            {
+            let profile = profile(portable)?;
+            if let Err(error) = drift_cli::run(
+                &profile.directory,
+                first.into_iter().chain(args),
+                |command| commands::client(&profile, command),
+            ) {
                 eprintln!("Drift: {error}");
                 std::process::exit(i32::from(error.code));
             }
@@ -54,12 +64,31 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
         _ => {}
     }
-    if commands::forward_open(&drift_store::data_dir(), open.clone())? {
+    let profile = profile(portable)?;
+    if commands::forward_open(&profile.endpoint, open.clone())? {
         return Ok(());
     }
-    drift_ui::run(drift_store::home(), move |ctx| {
+    let home = if portable {
+        profile.directory.clone()
+    } else {
+        drift_store::home()
+    };
+    drift_ui::run(home, portable, move |ctx| {
         let repaint = ctx.clone();
-        DesktopEngine::connect(move || repaint.request_repaint(), open)
+        DesktopEngine::connect(profile, move || repaint.request_repaint(), open)
     })?;
     Ok(())
+}
+
+fn profile(portable: bool) -> std::io::Result<commands::Profile> {
+    let directory = if portable {
+        std::env::current_exe()?
+            .parent()
+            .ok_or_else(|| std::io::Error::other("Drift could not locate its application folder."))?
+            .canonicalize()?
+            .join("data")
+    } else {
+        drift_store::data_dir()
+    };
+    commands::Profile::new(directory, portable)
 }

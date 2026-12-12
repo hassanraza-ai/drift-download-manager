@@ -237,6 +237,7 @@ impl EngineHandle {
             categories: Vec::new(),
             schedules: Vec::new(),
             watch_clipboard: !portable && clipboard_default(),
+            clipboard_rules: Default::default(),
             desktop_notifications: false,
             appearance: Default::default(),
         };
@@ -461,6 +462,10 @@ impl EngineHandle {
             ));
         }
         settings.proxy.validate().map_err(io::Error::other)?;
+        settings
+            .clipboard_rules
+            .validate()
+            .map_err(io::Error::other)?;
         if settings.bandwidth_profiles.len() > drift_core::bandwidth::MAX_PROFILES {
             return Err(io::Error::other("Use at most twenty bandwidth profiles."));
         }

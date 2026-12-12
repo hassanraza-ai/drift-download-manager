@@ -2,6 +2,7 @@ pub mod appearance;
 pub mod bandwidth;
 pub mod batch;
 pub mod checksum;
+pub mod clipboard;
 pub mod deep_link;
 pub mod media;
 pub mod proxy;
@@ -119,6 +120,8 @@ pub struct Settings {
     pub schedules: Vec<schedule::Schedule>,
     #[serde(default = "clipboard_default")]
     pub watch_clipboard: bool,
+    #[serde(default)]
+    pub clipboard_rules: clipboard::Rules,
     #[serde(default)]
     pub desktop_notifications: bool,
     #[serde(default)]

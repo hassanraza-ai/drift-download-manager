@@ -82,6 +82,8 @@ When adding a single file, you can enter an expected SHA-256, SHA-1, MD5, or CRC
 
 Drift shows a **Review links** prompt when it detects copied links while running. You can turn detection off in **Settings**. The prompt does not start a download until you confirm it.
 
+Use **Settings → Clipboard filters** to set a minimum link count, require filename extensions, or choose allowed and ignored hosts. Enter `*.example.org` to match subdomains. **Never ask for host** adds a host to the ignored list from the clipboard prompt. These choices apply to automatic prompts. You can still paste links manually.
+
 The destination filesystem needs hard-link support so Drift can publish finished files atomically. Segmented downloads write directly into a sparse staging file and periodically checkpoint completed blocks. Servers with limited range support may require starting over when you resume. Signed URLs can be used as direct links, and those URLs are saved in the local queue file.
 
 Anonymous FTP and FTPS links use a direct passive connection and transfer files in binary mode. Use `ftps://` for implicit TLS on port 990 or `ftpes://` for explicit TLS on port 21. Drift verifies the server certificate against the platform trust store. Use **Direct** in proxy settings when a manual proxy or an FTP proxy is configured. Drift resumes from a saved offset when the server reports the same size and modification time and supports FTP restart. Otherwise it starts from the beginning.

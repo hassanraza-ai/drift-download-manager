@@ -4,6 +4,7 @@ use drift_core::schedule::{
 };
 mod appearance;
 mod clipboard;
+mod clipboard_settings;
 mod sftp;
 mod site;
 mod startup;
@@ -26,7 +27,7 @@ use drift_ipc::desktop::{
 };
 use eframe::egui::{self, Color32, RichText};
 use std::{
-    collections::HashSet,
+    collections::{BTreeSet, HashSet},
     fs,
     path::{Path, PathBuf},
     process::Command,
@@ -134,6 +135,7 @@ enum Dialog {
         bandwidth_profiles: Vec<BandwidthProfile>,
         collision_policy: CollisionPolicy,
         watch_clipboard: bool,
+        clipboard_rules: clipboard_settings::Form,
         desktop_notifications: bool,
         appearance: Appearance,
         login_startup: startup::LoginStartup,
@@ -312,6 +314,7 @@ enum PendingAction {
     SaveSchedule,
     RefreshAddress,
     SiteLogin,
+    SaveClipboardRule,
     Act,
     Close,
 }
@@ -596,6 +599,7 @@ impl Drift {
                         bandwidth_profiles: settings.bandwidth_profiles.clone(),
                         collision_policy: settings.collision_policy,
                         watch_clipboard: settings.watch_clipboard,
+                        clipboard_rules: clipboard_settings::Form::new(&settings.clipboard_rules),
                         desktop_notifications: settings.desktop_notifications,
                         appearance: settings.appearance,
                         login_startup: startup::LoginStartup::load(queue),
@@ -825,9 +829,13 @@ impl Drift {
                 });
                 if !self.closing
                     && self.dialog.is_none()
-                    && let Some(links) = self.clipboard.links()
+                    && self.pending.is_none()
+                    && let Some(links) = self
+                        .clipboard
+                        .links()
+                        .and_then(|text| settings.clipboard_rules.filter(&text))
                 {
-                    ui.horizontal(|ui| {
+                    ui.horizontal_wrapped(|ui| {
                         let caption = if links.lines().count() == 1 {
                             "Link copied to clipboard".into()
                         } else {
@@ -836,11 +844,37 @@ impl Drift {
                         ui.label(RichText::new(caption).color(ui.visuals().hyperlink_color));
                         if ui.button("Review links").clicked() {
                             self.clipboard.dismiss();
-                            self.add_dialog(settings, queues, links);
+                            self.add_dialog(settings, queues, links.clone());
                         }
                         if ui.button("Dismiss").clicked() {
                             self.clipboard.dismiss();
                         }
+                        ui.menu_button("Never ask for host", |ui| {
+                            let hosts: BTreeSet<_> = links
+                                .lines()
+                                .filter_map(|link| Url::parse(link).ok())
+                                .filter_map(|url| url.host_str().map(str::to_owned))
+                                .collect();
+                            for host in hosts {
+                                if ui.button(&host).clicked() {
+                                    ui.close();
+                                    let mut settings = settings.clone();
+                                    let saved = settings
+                                        .clipboard_rules
+                                        .ignore_host(&host)
+                                        .and_then(|()| {
+                                            self.submit(
+                                                queue,
+                                                DesktopCommand::Configure(settings),
+                                                PendingAction::SaveClipboardRule,
+                                            )
+                                        });
+                                    if let Err(error) = saved {
+                                        self.dialog = Some(Dialog::Message(error));
+                                    }
+                                }
+                            }
+                        });
                     });
                 }
                 ui.add_space(18.0);
@@ -1398,7 +1432,7 @@ impl Drift {
                 | PendingAction::RefreshAddress,
                 Ok(()),
             ) => self.dialog = None,
-            (PendingAction::Act, Ok(())) => {}
+            (PendingAction::Act | PendingAction::SaveClipboardRule, Ok(())) => {}
             (PendingAction::Close, Ok(())) => {
                 self.ready_to_close = true;
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
@@ -1413,7 +1447,9 @@ impl Drift {
                 | PendingAction::RefreshAddress,
                 Err(error),
             ) => self.form_error = error,
-            (PendingAction::Act, Err(error)) => self.dialog = Some(Dialog::Message(error)),
+            (PendingAction::Act | PendingAction::SaveClipboardRule, Err(error)) => {
+                self.dialog = Some(Dialog::Message(error));
+            }
             (PendingAction::Close, Err(error)) => self.dialog = Some(Dialog::CloseError(error)),
         }
     }
@@ -2002,6 +2038,7 @@ impl Drift {
                     bandwidth_profiles,
                     collision_policy,
                     watch_clipboard,
+                    clipboard_rules,
                     desktop_notifications,
                     appearance,
                     login_startup,
@@ -2090,6 +2127,7 @@ impl Drift {
                         ui.label("0 is unlimited");
                     });
                     ui.checkbox(watch_clipboard, "Detect links on the clipboard");
+                    clipboard_rules.show(ui);
                     ui.checkbox(
                         desktop_notifications,
                         "Show desktop notifications when downloads finish",
@@ -2175,6 +2213,13 @@ impl Drift {
                     error_text(ui, &self.form_error);
                     ui.horizontal(|ui| {
                         if ui.add(primary(ui, "Save settings")).clicked() {
+                            let clipboard_rules = match clipboard_rules.rules() {
+                                Ok(rules) => rules,
+                                Err(error) => {
+                                    self.form_error = error;
+                                    return;
+                                }
+                            };
                             let command = DesktopCommand::Configure(Settings {
                                 folder: PathBuf::from(folder.path.trim()),
                                 active: *active,
@@ -2187,6 +2232,7 @@ impl Drift {
                                 categories: Vec::new(),
                                 schedules: Vec::new(),
                                 watch_clipboard: *watch_clipboard,
+                                clipboard_rules,
                                 desktop_notifications: *desktop_notifications,
                                 appearance: *appearance,
                             });

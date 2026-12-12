@@ -732,6 +732,7 @@ mod tests {
             categories: Vec::new(),
             schedules: Vec::new(),
             watch_clipboard: false,
+            clipboard_rules: Default::default(),
             desktop_notifications: false,
             appearance: Default::default(),
         }

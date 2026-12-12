@@ -70,6 +70,7 @@ fn setup() -> (Scratch, Queue, PathBuf) {
             categories: Vec::new(),
             schedules: Vec::new(),
             watch_clipboard: true,
+            clipboard_rules: Default::default(),
             desktop_notifications: false,
             appearance: Default::default(),
         })
@@ -758,6 +759,7 @@ fn pause_reopen_and_resume_with_fewer_connections() {
             categories: Vec::new(),
             schedules: Vec::new(),
             watch_clipboard: true,
+            clipboard_rules: Default::default(),
             desktop_notifications: false,
             appearance: Default::default(),
         })
@@ -1133,6 +1135,7 @@ fn crash_fixture_process() {
                 categories: Vec::new(),
                 schedules: Vec::new(),
                 watch_clipboard: false,
+                clipboard_rules: Default::default(),
                 desktop_notifications: false,
                 appearance: Default::default(),
             })
@@ -1295,6 +1298,7 @@ fn segmented_http_throughput() {
                 categories: Vec::new(),
                 schedules: Vec::new(),
                 watch_clipboard: false,
+                clipboard_rules: Default::default(),
                 desktop_notifications: false,
                 appearance: Default::default(),
             })
@@ -1365,6 +1369,7 @@ fn active_jobs_follow_global_and_per_host_connection_limits() {
         categories: Vec::new(),
         schedules: Vec::new(),
         watch_clipboard: false,
+        clipboard_rules: Default::default(),
         desktop_notifications: false,
         appearance: Default::default(),
     };

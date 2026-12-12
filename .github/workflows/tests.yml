@@ -5,6 +5,11 @@ on:
     branches: [main, codex/idm-parity]
   pull_request:
   workflow_dispatch:
+    inputs:
+      flatpak_only:
+        description: Build and smoke-test only the Flatpak
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -16,6 +21,7 @@ concurrency:
 jobs:
   linux:
     name: Linux amd64 package and tests
+    if: inputs.flatpak_only != true
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v7
@@ -99,6 +105,7 @@ jobs:
 
   test:
     name: Rust tests (${{ matrix.os }})
+    if: inputs.flatpak_only != true
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -228,7 +235,7 @@ jobs:
 
   large-recovery:
     name: 4 GiB crash recovery
-    if: github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'workflow_dispatch' && inputs.flatpak_only != true
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     steps:
@@ -241,3 +248,26 @@ jobs:
           TMPDIR: ${{ runner.temp }}
       - name: Verify four connections on a 100 Mbps link
         run: bash ci/check-transfer-rate.sh
+
+  flatpak:
+    name: Linux Flatpak package
+    if: inputs.flatpak_only == true
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: rustup update stable
+      - name: Install Flatpak
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y flatpak
+      - run: cargo +stable build --locked -j 1 --bin drift
+        env:
+          CARGO_PROFILE_DEV_DEBUG: 0
+      - run: bash ci/build-and-test-flatpak.sh target/debug/drift
+      - uses: actions/upload-artifact@v7
+        with:
+          name: drift-flatpak-ci-package
+          path: dist/*.flatpak
+          if-no-files-found: error

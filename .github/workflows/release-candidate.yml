@@ -49,16 +49,7 @@ jobs:
         run: |
           set -euo pipefail
           sudo apt-get install -y flatpak
-          flatpak --user remote-add --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
-          flatpak --user install --noninteractive flathub org.freedesktop.Platform//25.08 org.freedesktop.Sdk//25.08
-          bash packaging/build-flatpak.sh
-          bundle=$(find "$PWD/dist" -name '*.flatpak' -print -quit)
-          flatpak --user install --noninteractive "$bundle"
-          app=io.github.hassanraza_ai.Drift
-          test "$(flatpak run "$app" --version)" = "$(target/release/drift --version)"
-          mkdir -p "$HOME/Downloads"
-          flatpak run "$app" add https://example.test/file.zip --later --folder "$HOME/Downloads"
-          test -f "$HOME/.var/app/$app/data/Drift/drift.sqlite3"
+          bash ci/build-and-test-flatpak.sh
       - name: Package Windows MSI and portable ZIP
         if: runner.os == 'Windows'
         shell: pwsh

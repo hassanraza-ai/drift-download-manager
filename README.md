@@ -116,6 +116,8 @@ On Linux, macOS, and Windows, the open desktop app accepts `drift add URL`, `dri
 
 Use `drift import FILE --dry-run` to validate a URL list. Remove `--dry-run` to enqueue the links, or add `--later` to save them paused. `drift export FILE --status completed` writes the matching links to a new file. Drift recognizes `.json`, `.csv`, `.html`, and `.htm` extensions and uses plain text by default. CSV files need a `url` column. HTML import reads absolute HTTP, HTTPS, and anonymous FTP links from anchor elements.
 
+Run `drift serve` to use the [authenticated local API](docs/local-api.md) for queue commands and live progress.
+
 ## Build from source
 
 Requires Rust 1.95 or later and a desktop environment with OpenGL support.

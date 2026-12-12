@@ -42,6 +42,7 @@ pub const HELP: &str = "Usage: drift [--portable] [COMMAND]
   schedule add NAME --in MINUTES [--every MINUTES] [--queue NAME] [--action start|pause]
   schedule add NAME --at HH:MM --timezone REGION/CITY [--days Mon,Wed] [--queue NAME] [--action start|pause]
   Either schedule form accepts --missed run|skip|within-hour and --after none|notify|close.
+  serve [--port PORT] [--token-file PATH]
   --help | --version
 ";
 
@@ -57,7 +58,7 @@ impl fmt::Display for Failure {
 }
 
 impl Failure {
-    fn usage(message: impl Into<String>) -> Self {
+    pub fn usage(message: impl Into<String>) -> Self {
         Self {
             code: 2,
             message: message.into(),

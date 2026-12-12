@@ -119,7 +119,7 @@ pub(crate) fn forward_open(directory: &Path, request: OpenRequest) -> std::io::R
     }
 }
 
-fn execute(engine: &EngineHandle, command: Command) -> Reply {
+pub(crate) fn execute(engine: &EngineHandle, command: Command) -> Reply {
     match command {
         Command::Open { request } => match engine.request_open(request) {
             Ok(()) => Reply::default(),
@@ -213,6 +213,25 @@ fn execute(engine: &EngineHandle, command: Command) -> Reply {
 
 #[cfg(any(unix, windows))]
 pub(crate) use transport::Server;
+
+#[cfg(windows)]
+pub(crate) use transport::create_private_file;
+
+#[cfg(any(unix, windows))]
+#[derive(Clone, Copy)]
+pub(crate) enum ServerMode {
+    Desktop,
+    Portable,
+    Headless,
+}
+
+#[cfg(any(unix, windows))]
+fn execute_via_ipc(engine: &EngineHandle, command: Command, mode: ServerMode) -> Reply {
+    if matches!(mode, ServerMode::Headless) && matches!(command, Command::Open { .. }) {
+        return Reply::error(5, "Stop drift serve before opening the desktop app.");
+    }
+    execute(engine, command)
+}
 
 #[cfg(windows)]
 #[path = "windows_commands.rs"]
@@ -315,7 +334,11 @@ mod transport {
     }
 
     impl Server {
-        pub(crate) fn start(directory: &Path, engine: EngineHandle) -> io::Result<Self> {
+        pub(crate) fn start(
+            directory: &Path,
+            engine: EngineHandle,
+            mode: ServerMode,
+        ) -> io::Result<Self> {
             let path = directory.join(SOCKET);
             match fs::remove_file(&path) {
                 Ok(()) => {}
@@ -342,7 +365,7 @@ mod transport {
                                 if let Ok(command) = read_command_frame(&mut stream) {
                                     let _ = write_command_frame(
                                         &mut stream,
-                                        &execute(&engine, command),
+                                        &execute_via_ipc(&engine, command, mode),
                                     );
                                 }
                             }
@@ -431,7 +454,7 @@ mod tests {
         assert_eq!(saved.jobs[0].id, added.ids[0]);
 
         let engine = EngineHandle::open(directory).unwrap();
-        let server = Server::start(directory, engine.clone()).unwrap();
+        let server = Server::start(directory, engine.clone(), ServerMode::Desktop).unwrap();
         let child = std::process::Command::new(std::env::current_exe().unwrap())
             .args([
                 "--ignored",

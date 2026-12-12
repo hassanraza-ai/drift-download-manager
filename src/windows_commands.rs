@@ -1,4 +1,4 @@
-use super::{Command, EngineHandle, Reply, execute};
+use super::{Command, EngineHandle, Reply, ServerMode, execute_via_ipc};
 use drift_ipc::commands::{MAX_MESSAGE, read_command_frame, write_command_frame};
 use std::{
     ffi::c_void,
@@ -6,7 +6,10 @@ use std::{
     hash::{DefaultHasher, Hash, Hasher},
     io,
     mem::{size_of, size_of_val},
-    os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle, RawHandle},
+    os::windows::{
+        ffi::OsStrExt,
+        io::{AsRawHandle, FromRawHandle, OwnedHandle, RawHandle},
+    },
     path::Path,
     ptr,
     thread::{self, JoinHandle},
@@ -21,7 +24,8 @@ use tokio::{
 };
 use windows_sys::Win32::{
     Foundation::{
-        ERROR_FILE_NOT_FOUND, ERROR_INSUFFICIENT_BUFFER, ERROR_PIPE_BUSY, HANDLE, LocalFree,
+        ERROR_FILE_NOT_FOUND, ERROR_INSUFFICIENT_BUFFER, ERROR_PIPE_BUSY, HANDLE,
+        INVALID_HANDLE_VALUE, LocalFree,
     },
     Security::{
         Authorization::{
@@ -30,7 +34,10 @@ use windows_sys::Win32::{
         },
         GetTokenInformation, SECURITY_ATTRIBUTES, TOKEN_QUERY, TOKEN_USER, TokenUser,
     },
-    Storage::FileSystem::SECURITY_IDENTIFICATION,
+    Storage::FileSystem::{
+        CREATE_NEW, CreateFileW, FILE_ATTRIBUTE_NORMAL, FILE_GENERIC_WRITE, FILE_READ_ATTRIBUTES,
+        SECURITY_IDENTIFICATION,
+    },
     System::{
         Pipes::{GetNamedPipeClientProcessId, GetNamedPipeServerProcessId},
         Threading::{
@@ -90,7 +97,11 @@ pub(crate) struct Server {
 }
 
 impl Server {
-    pub(crate) fn start(directory: &Path, engine: EngineHandle) -> io::Result<Self> {
+    pub(crate) fn start(
+        directory: &Path,
+        engine: EngineHandle,
+        mode: ServerMode,
+    ) -> io::Result<Self> {
         let endpoint = Endpoint::new(directory)?;
         let runtime = runtime()?;
         let mut listening = {
@@ -124,15 +135,19 @@ impl Server {
                             let frame = read_message(&mut pipe).await?;
                             let command = read_command_frame(&frame[..])?;
                             let reply = match command {
-                                Command::Browser { request } => Reply {
-                                    browser: Some(crate::browser::execute(
-                                        request,
-                                        &engine,
-                                        &mut reservations,
-                                    )),
-                                    ..Reply::default()
-                                },
-                                command => execute(&engine, command),
+                                Command::Browser { request }
+                                    if matches!(mode, ServerMode::Desktop) =>
+                                {
+                                    Reply {
+                                        browser: Some(crate::browser::execute(
+                                            request,
+                                            &engine,
+                                            &mut reservations,
+                                        )),
+                                        ..Reply::default()
+                                    }
+                                }
+                                command => execute_via_ipc(&engine, command, mode),
                             };
                             write_message(&mut pipe, |frame| write_command_frame(frame, &reply))
                                 .await
@@ -178,29 +193,8 @@ impl Endpoint {
 
     fn listen(&self, first: bool) -> io::Result<NamedPipeServer> {
         // Only the SID of the current account can open this pipe. Windows rejects remote clients.
-        let sddl: Vec<u16> = format!("D:P(A;;GA;;;{})", self.sid)
-            .encode_utf16()
-            .chain([0])
-            .collect();
-        let mut descriptor = ptr::null_mut();
-        // Windows allocates the descriptor and returns it through the output pointer.
-        if unsafe {
-            ConvertStringSecurityDescriptorToSecurityDescriptorW(
-                sddl.as_ptr(),
-                SDDL_REVISION_1,
-                &mut descriptor,
-                ptr::null_mut(),
-            )
-        } == 0
-        {
-            return Err(io::Error::last_os_error());
-        }
-        let descriptor = LocalAllocation(descriptor);
-        let mut security = SECURITY_ATTRIBUTES {
-            nLength: size_of::<SECURITY_ATTRIBUTES>() as u32,
-            lpSecurityDescriptor: descriptor.0,
-            bInheritHandle: 0,
-        };
+        let descriptor = private_descriptor(&self.sid)?;
+        let mut security = descriptor.security_attributes();
         // CreateNamedPipeW copies the descriptor during this call.
         unsafe {
             ServerOptions::new()
@@ -300,6 +294,66 @@ fn user_sid(process: HANDLE) -> io::Result<String> {
 }
 
 struct LocalAllocation(*mut c_void);
+
+pub(crate) fn create_private_file(path: &Path) -> io::Result<fs::File> {
+    let parent = path
+        .parent()
+        .ok_or_else(|| io::Error::other("The token path needs a parent folder."))?
+        .canonicalize()?;
+    let path = parent.join(
+        path.file_name()
+            .ok_or_else(|| io::Error::other("The token path needs a filename."))?,
+    );
+    let wide: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
+    let sid = user_sid(unsafe { GetCurrentProcess() })?;
+    let descriptor = private_descriptor(&sid)?;
+    let security = descriptor.security_attributes();
+    let handle = unsafe {
+        CreateFileW(
+            wide.as_ptr(),
+            FILE_GENERIC_WRITE | FILE_READ_ATTRIBUTES,
+            0,
+            &security,
+            CREATE_NEW,
+            FILE_ATTRIBUTE_NORMAL,
+            ptr::null_mut(),
+        )
+    };
+    if handle == INVALID_HANDLE_VALUE {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(unsafe { fs::File::from_raw_handle(handle) })
+}
+
+fn private_descriptor(sid: &str) -> io::Result<LocalAllocation> {
+    let sddl: Vec<u16> = format!("D:P(A;;GA;;;{sid})")
+        .encode_utf16()
+        .chain([0])
+        .collect();
+    let mut descriptor = ptr::null_mut();
+    if unsafe {
+        ConvertStringSecurityDescriptorToSecurityDescriptorW(
+            sddl.as_ptr(),
+            SDDL_REVISION_1,
+            &mut descriptor,
+            ptr::null_mut(),
+        )
+    } == 0
+    {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(LocalAllocation(descriptor))
+}
+
+impl LocalAllocation {
+    fn security_attributes(&self) -> SECURITY_ATTRIBUTES {
+        SECURITY_ATTRIBUTES {
+            nLength: size_of::<SECURITY_ATTRIBUTES>() as u32,
+            lpSecurityDescriptor: self.0,
+            bInheritHandle: 0,
+        }
+    }
+}
 
 impl Drop for LocalAllocation {
     fn drop(&mut self) {

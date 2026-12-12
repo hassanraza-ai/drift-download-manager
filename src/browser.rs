@@ -206,7 +206,12 @@ mod tests {
         #[cfg(unix)]
         return Bridge::start(directory, queue, || {}).unwrap();
         #[cfg(windows)]
-        return crate::commands::Server::start(directory, queue).unwrap();
+        return crate::commands::Server::start(
+            directory,
+            queue,
+            crate::commands::ServerMode::Desktop,
+        )
+        .unwrap();
     }
 
     #[test]

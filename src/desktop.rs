@@ -37,14 +37,21 @@ impl DesktopEngine {
             .map_err(|error| error.to_string())?;
         let updates = engine.subscribe();
         #[cfg(any(unix, windows))]
-        let mut command_server =
-            match crate::commands::Server::start(&profile.endpoint, engine.clone()) {
-                Ok(server) => Some(server),
-                Err(error) => {
-                    eprintln!("Drift CLI integration: {error}");
-                    None
-                }
-            };
+        let mut command_server = match crate::commands::Server::start(
+            &profile.endpoint,
+            engine.clone(),
+            if profile.portable {
+                crate::commands::ServerMode::Portable
+            } else {
+                crate::commands::ServerMode::Desktop
+            },
+        ) {
+            Ok(server) => Some(server),
+            Err(error) => {
+                eprintln!("Drift CLI integration: {error}");
+                None
+            }
+        };
         let (commands, inbox) = mpsc::sync_channel::<CommandRequest>(8);
         #[cfg(unix)]
         let mut browser = if profile.portable {

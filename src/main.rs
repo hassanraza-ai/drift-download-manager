@@ -4,6 +4,7 @@
 mod browser;
 mod commands;
 mod desktop;
+mod local_api;
 #[cfg(unix)]
 mod unix_peer;
 
@@ -38,6 +39,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
         Some("--help" | "-h") => {
             println!("Drift {}\n\n{}", env!("CARGO_PKG_VERSION"), drift_cli::HELP);
+            return Ok(());
+        }
+        Some("serve") => {
+            let result = local_api::Options::parse(args).and_then(|options| {
+                let profile = profile(portable)
+                    .map_err(|error| drift_cli::Failure::unavailable(error.to_string()))?;
+                local_api::run(profile, options)
+            });
+            if let Err(error) = result {
+                eprintln!("Drift: {error}");
+                std::process::exit(i32::from(error.code));
+            }
             return Ok(());
         }
         Some(link)

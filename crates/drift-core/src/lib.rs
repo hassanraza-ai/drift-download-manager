@@ -1,8 +1,10 @@
 pub mod bandwidth;
 pub mod batch;
 pub mod checksum;
+pub mod deep_link;
 pub mod proxy;
 pub mod schedule;
+pub mod sftp;
 pub mod site;
 pub mod youtube;
 
@@ -329,12 +331,14 @@ pub fn validate_url(value: &str) -> Result<Url> {
 pub fn validate_download_url(value: &str) -> Result<Url> {
     let url = parsed_url(value).ok_or_else(|| {
         Error::Message(
-            "Enter a direct HTTP, HTTPS, FTP, or FTPS URL with spaces and Unicode percent-encoded."
+            "Enter a direct HTTP, HTTPS, FTP, FTPS, or SFTP URL with spaces and Unicode percent-encoded."
                 .into(),
         )
     })?;
     if FtpScheme::from_url(&url).is_some() {
         ftp_path(&url)?;
+    } else if url.scheme() == "sftp" {
+        sftp::location(&url)?;
     }
     Ok(url)
 }
@@ -403,9 +407,10 @@ fn parsed_url(value: &str) -> Option<Url> {
             .bytes()
             .any(|byte| byte.is_ascii_whitespace() || byte.is_ascii_control())
         && let Ok(url) = Url::parse(value)
-        && (matches!(url.scheme(), "http" | "https") || FtpScheme::from_url(&url).is_some())
+        && (matches!(url.scheme(), "http" | "https" | "sftp")
+            || FtpScheme::from_url(&url).is_some())
         && url.has_host()
-        && url.username().is_empty()
+        && (url.scheme() == "sftp" || url.username().is_empty())
         && url.password().is_none()
         && url.port() != Some(0)
     {

@@ -30,7 +30,8 @@ pub const HELP: &str = "Usage: drift [COMMAND]
              [--path-prefix PREFIX] [--delay-ms MS] [--allow-local]
              [--include REGEX]... [--exclude REGEX]... [--mime TYPE]...
   site resume PROJECT_DIR | site status PROJECT_DIR | site export PROJECT_DIR OUTPUT.zip
-  site-login save HTTPS_URL USERNAME | site-login forget HTTPS_URL
+  site-login save SITE_URL USERNAME | site-login forget SITE_URL
+  sftp inspect SFTP_URL | sftp trust SFTP_URL SHA256:FINGERPRINT
   pause|resume|remove ID...
   pause-all | resume-all
   save-recording <id>...
@@ -84,6 +85,7 @@ pub fn run(
         Some("category") => categories(directory, args, execute),
         Some("schedule") => schedules::run(directory, args, execute),
         Some("site") => site::run(args),
+        Some("sftp") => sftp_host(args, execute),
         Some("site-login") => site_login(args),
         Some("webdav") => {
             let action = args.next();
@@ -196,15 +198,54 @@ pub fn run(
     }
 }
 
+fn sftp_host(
+    mut args: impl Iterator<Item = OsString>,
+    execute: impl FnOnce(Command) -> Result<Reply, Failure>,
+) -> Result<(), Failure> {
+    let operation = utf8(required(&mut args, "operation")?, "operation")?;
+    let address = utf8(required(&mut args, "SFTP URL")?, "SFTP URL")?;
+    let fingerprint = match operation.as_str() {
+        "inspect" => None,
+        "trust" => Some(utf8(
+            required(&mut args, "verified fingerprint")?,
+            "verified fingerprint",
+        )?),
+        _ => {
+            return Err(Failure::usage(
+                "Use drift sftp inspect or drift sftp trust.",
+            ));
+        }
+    };
+    if args.next().is_some() {
+        return Err(Failure::usage(
+            "Use drift sftp inspect SFTP_URL or drift sftp trust SFTP_URL SHA256:FINGERPRINT.",
+        ));
+    }
+    let reply = execute(Command::InspectSftpHost {
+        address,
+        fingerprint,
+    })?;
+    if let Some(message) = reply.error {
+        return Err(Failure {
+            code: reply.code,
+            message,
+        });
+    }
+    if let Some(value) = reply.fingerprint {
+        println!("{value}");
+    }
+    Ok(())
+}
+
 fn site_login(mut args: impl Iterator<Item = OsString>) -> Result<(), Failure> {
     let operation = utf8(required(&mut args, "operation")?, "operation")?;
-    let address = utf8(required(&mut args, "HTTPS URL")?, "HTTPS URL")?;
+    let address = utf8(required(&mut args, "site URL")?, "site URL")?;
     let result = match operation.as_str() {
         "save" => {
             let username = utf8(required(&mut args, "username")?, "username")?;
             if args.next().is_some() {
                 return Err(Failure::usage(
-                    "Use drift site-login save HTTPS_URL USERNAME.",
+                    "Use drift site-login save SITE_URL USERNAME.",
                 ));
             }
             let password =

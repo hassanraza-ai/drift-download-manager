@@ -2,6 +2,7 @@ use drift_core::schedule::{
     self, CalendarSchedule, MissedPolicy, Schedule, ScheduleAction, ScheduleRequest,
 };
 mod clipboard;
+mod sftp;
 mod site;
 
 use drift_core::{
@@ -9,6 +10,7 @@ use drift_core::{
     MAX_CONNECTIONS_PER_FILE, MAX_CONNECTIONS_PER_HOST, MAX_GLOBAL_CONNECTIONS, Settings, Status,
     WebDavResource,
     bandwidth::{BandwidthProfile, MAX_KIB, MAX_PROFILES},
+    deep_link::OpenRequest,
 };
 use drift_core::{
     batch::{self, ProbeResult, Wildcard},
@@ -105,6 +107,7 @@ enum Dialog {
         folder: FolderField,
     },
     SiteGrabber(Box<site::SiteDialog>),
+    SftpHost(sftp::HostDialog),
     SiteLogin {
         address: String,
         username: String,
@@ -481,6 +484,13 @@ impl Drift {
                         self.dialog = Some(Dialog::SiteGrabber(Box::new(site::SiteDialog::new(
                             &settings.folder,
                         ))));
+                    }
+                    if ui
+                        .add_enabled(!self.closing, egui::Button::new("SFTP host key"))
+                        .clicked()
+                    {
+                        self.form_error.clear();
+                        self.dialog = Some(Dialog::SftpHost(sftp::HostDialog::default()));
                     }
                     if ui
                         .add_enabled(!self.closing, egui::Button::new("Site login"))
@@ -1332,6 +1342,9 @@ impl Drift {
                         }
                     });
                 }
+                Dialog::SftpHost(host) => {
+                    keep = host.show(ui, queue);
+                }
                 Dialog::SiteGrabber(site) => match site.show(ui, &self.home, queue) {
                     site::SiteAction::Keep => {}
                     site::SiteAction::Close => keep = false,
@@ -1343,7 +1356,7 @@ impl Drift {
                     password,
                 } => {
                     ui.heading("Site login");
-                    ui.label("HTTPS site");
+                    ui.label("HTTPS or SFTP site");
                     ui.add(egui::TextEdit::singleline(address).desired_width(470.0));
                     ui.label("Username");
                     ui.add(egui::TextEdit::singleline(username).desired_width(470.0));
@@ -2100,6 +2113,22 @@ impl eframe::App for Drift {
             }
         }
         self.poll_command(&ctx);
+        if !self.closing
+            && let Some(request) =
+                queue.take_open_request(self.dialog.is_none() && self.pending.is_none())
+        {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+            ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+            match request {
+                OpenRequest::Activate => ctx.request_repaint(),
+                OpenRequest::Download(url) => self.add_dialog(settings, queues, url),
+                OpenRequest::Site(url) => {
+                    self.dialog = Some(Dialog::SiteGrabber(Box::new(
+                        site::SiteDialog::new(&settings.folder).with_address(url),
+                    )));
+                }
+            }
+        }
         if self.dialog.is_none() && self.pending.is_none() {
             if self.closing && !self.ready_to_close {
                 if let Err(error) =

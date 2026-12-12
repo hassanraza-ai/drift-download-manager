@@ -56,6 +56,11 @@ impl SiteDialog {
         }
     }
 
+    pub fn with_address(mut self, address: String) -> Self {
+        self.project.start = address;
+        self
+    }
+
     pub fn show(
         &mut self,
         ui: &mut egui::Ui,

@@ -3,6 +3,8 @@ mod checksum;
 mod ftp;
 mod schedules;
 mod segments;
+mod sftp;
+pub use sftp::inspect_host as inspect_sftp_host;
 mod transfer;
 
 use drift_core::{
@@ -10,12 +12,12 @@ use drift_core::{
     MAIN_QUEUE_ID, MAX_CONNECTIONS_PER_FILE, Settings, SourceInfo, Status, clipboard_default,
     validate_download_url, validate_url,
 };
-use drift_core::{checksum::Checksum, youtube};
+use drift_core::{checksum::Checksum, deep_link::OpenRequest, youtube};
 use drift_http::{HttpClient, filename};
 use drift_media as video;
 use drift_store::{QueueState, QueueStore, SparseFile, home, publish, recover_published};
 use std::{
-    collections::HashMap,
+    collections::{HashMap, VecDeque},
     fs,
     fs::{File, OpenOptions},
     io,
@@ -41,6 +43,7 @@ struct Inner {
     lock: Option<File>,
     state: QueueState,
     workers: Vec<Worker>,
+    open_requests: VecDeque<OpenRequest>,
     save_error: String,
     storage_error: Option<String>,
     updates: watch::Sender<Arc<EngineSnapshot>>,
@@ -283,6 +286,7 @@ impl EngineHandle {
                 lock: Some(lock),
                 state,
                 workers: Vec::new(),
+                open_requests: VecDeque::new(),
                 save_error: String::new(),
                 storage_error: None,
                 updates,
@@ -313,6 +317,37 @@ impl EngineHandle {
                 notify();
             }
         });
+    }
+
+    pub fn request_open(&self, request: OpenRequest) -> Result<(), Error> {
+        let request = request.validate()?;
+        let mut inner = self.0.lock().unwrap();
+        if inner.closing {
+            return Err(Error::Message("Drift is closing.".into()));
+        }
+        if !inner.open_requests.contains(&request) {
+            if request == OpenRequest::Activate {
+                inner.open_requests.push_front(request);
+            } else {
+                if inner.open_requests.len() >= 8 {
+                    return Err(Error::Message(
+                        "Review the pending links in Drift first.".into(),
+                    ));
+                }
+                inner.open_requests.push_back(request);
+            }
+        }
+        inner.updates.send_modify(|_| {});
+        Ok(())
+    }
+
+    pub fn take_open_request(&self, can_open_dialog: bool) -> Option<OpenRequest> {
+        let mut inner = self.0.lock().unwrap();
+        if can_open_dialog || inner.open_requests.front() == Some(&OpenRequest::Activate) {
+            inner.open_requests.pop_front()
+        } else {
+            None
+        }
     }
 
     pub fn snapshot(&self) -> (Vec<Job>, Settings, String) {
@@ -907,6 +942,18 @@ impl EngineHandle {
                         scheme,
                     )
                     .await
+                } else if url.scheme() == "sftp" {
+                    let manual_proxy = matches!(
+                        self.0.lock().unwrap().state.settings.proxy,
+                        drift_core::proxy::ProxySettings::Manual { .. }
+                    );
+                    if manual_proxy {
+                        Err(Error::Message(
+                            "Select Direct in proxy settings to use this SFTP server.".into(),
+                        ))
+                    } else {
+                        sftp::download(&self.1.client, &url, &stage, &stop, report, advance).await
+                    }
                 } else if let Some(url) = youtube::youtube_url(&url) {
                     tokio::task::block_in_place(|| {
                         video::download(&url, &stage, &stop, report, advance)
@@ -1124,6 +1171,7 @@ fn validate_mirrors(
     if urls.len() != 1
         || checksum.is_none()
         || FtpScheme::from_url(&urls[0]).is_some()
+        || urls[0].scheme() == "sftp"
         || video::hls::is_playlist(&urls[0])
         || video::dash::is_manifest(&urls[0])
         || youtube::youtube_host(&urls[0])

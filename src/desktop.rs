@@ -1,3 +1,4 @@
+use drift_core::deep_link::OpenRequest;
 use drift_engine::{AddOptions, EngineHandle};
 use drift_ipc::desktop::{
     CommandReply, DesktopCommand, DesktopConnection, EngineUpdates, SiteEvent, SiteOperation,
@@ -12,6 +13,7 @@ use std::{
 };
 
 pub(crate) struct DesktopEngine {
+    engine: EngineHandle,
     updates: EngineUpdates,
     commands: SyncSender<CommandRequest>,
 }
@@ -24,10 +26,14 @@ struct CommandRequest {
 impl DesktopEngine {
     pub(crate) fn connect(
         repaint: impl Fn() + Clone + Send + 'static,
+        request: OpenRequest,
     ) -> Result<Arc<dyn DesktopConnection>, String> {
         let directory = drift_store::data_dir();
         let engine = EngineHandle::open(&directory).map_err(|error| error.to_string())?;
         engine.on_update(repaint.clone());
+        engine
+            .request_open(request)
+            .map_err(|error| error.to_string())?;
         let updates = engine.subscribe();
         #[cfg(any(unix, windows))]
         let mut command_server = match crate::commands::Server::start(&directory, engine.clone()) {
@@ -47,6 +53,7 @@ impl DesktopEngine {
                     None
                 }
             };
+        let ui_engine = engine.clone();
         thread::Builder::new()
             .name("drift-desktop-commands".into())
             .spawn(move || {
@@ -149,6 +156,29 @@ impl DesktopEngine {
                             }
                             Ok(())
                         }
+                        DesktopCommand::InspectSftpHost {
+                            address,
+                            fingerprint,
+                            updates,
+                        } => {
+                            let repaint = repaint.clone();
+                            let on_error = updates.clone();
+                            if let Err(error) = thread::Builder::new()
+                                .name("drift-sftp-host".into())
+                                .spawn(move || {
+                                    let result = drift_engine::inspect_sftp_host(
+                                        &address,
+                                        fingerprint.as_deref(),
+                                    )
+                                    .map_err(|error| error.to_string());
+                                    let _ = updates.send(result);
+                                    repaint();
+                                })
+                            {
+                                let _ = on_error.send(Err(error.to_string()));
+                            }
+                            Ok(())
+                        }
                         DesktopCommand::SaveSiteLogin {
                             address,
                             username,
@@ -186,13 +216,21 @@ impl DesktopEngine {
                 }
             })
             .map_err(|error| error.to_string())?;
-        Ok(Arc::new(Self { updates, commands }))
+        Ok(Arc::new(Self {
+            engine: ui_engine,
+            updates,
+            commands,
+        }))
     }
 }
 
 impl DesktopConnection for DesktopEngine {
     fn subscribe(&self) -> EngineUpdates {
         self.updates.clone()
+    }
+
+    fn take_open_request(&self, can_open_dialog: bool) -> Option<OpenRequest> {
+        self.engine.take_open_request(can_open_dialog)
     }
 
     fn submit(&self, command: DesktopCommand) -> Result<CommandReply, String> {

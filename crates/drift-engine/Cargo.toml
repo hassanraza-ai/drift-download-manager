@@ -17,10 +17,15 @@ drift-media.workspace = true
 drift-store.workspace = true
 futures-util.workspace = true
 rustls-platform-verifier = "0.7"
+russh = { version = "0.66", default-features = false, features = ["aws-lc-rs", "cipher-aes-ctr", "cipher-aes-gcm", "kex-ecdh", "key-ecdsa", "key-encryption", "key-rsa"] }
+russh-sftp = "4"
 suppaftp = { version = "13.1", default-features = false, features = ["tokio-rustls-aws-lc-rs", "deprecated"] }
 tokio = { workspace = true, features = ["io-util", "net", "rt-multi-thread", "time"] }
 url.workspace = true
 uuid.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true
 
 [dev-dependencies]
 drift-testkit = { path = "../drift-testkit" }

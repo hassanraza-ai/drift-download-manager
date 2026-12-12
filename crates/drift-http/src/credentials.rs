@@ -32,6 +32,23 @@ pub fn remove(address: &str) -> Result<()> {
     }
 }
 
+pub fn sftp_password(url: &Url) -> Result<Option<Zeroizing<String>>> {
+    let address = drift_core::sftp::location(url)?;
+    match entry(url)?.get_secret() {
+        Ok(secret) => {
+            let bytes = Zeroizing::new(secret);
+            let login = std::str::from_utf8(&bytes)
+                .map_err(|_| Error::Message("The saved SFTP login could not be read.".into()))?;
+            Ok(login
+                .split_once(':')
+                .filter(|(username, _)| *username == address.username)
+                .map(|(_, password)| Zeroizing::new(password.to_owned())))
+        }
+        Err(keyring::Error::NoEntry) => Ok(None),
+        Err(error) => Err(store_error(error)),
+    }
+}
+
 pub(crate) fn authorization(url: &Url) -> Result<Option<HeaderValue>> {
     match entry(url)?.get_secret() {
         Ok(secret) => {
@@ -85,15 +102,38 @@ pub(crate) fn offers_basic(headers: &HeaderMap) -> bool {
 }
 
 fn secure_address(address: &str) -> Result<Url> {
+    if let Ok(url) = Url::parse(address.trim())
+        && url.scheme() == "sftp"
+        && url.has_host()
+        && url.port() != Some(0)
+        && url.username().is_empty()
+        && url.password().is_none()
+    {
+        return Ok(url);
+    }
     let address = validate_url(address)?;
     if address.scheme() != "https" {
-        return Err(Error::Message("Saved site logins require HTTPS.".into()));
+        return Err(Error::Message(
+            "Saved site logins require an HTTPS or SFTP address.".into(),
+        ));
     }
     Ok(address)
 }
 
 fn entry(address: &Url) -> Result<keyring::Entry> {
-    keyring::Entry::new(SERVICE, &address.origin().ascii_serialization()).map_err(store_error)
+    let scope = if address.scheme() == "sftp" {
+        let host = address
+            .host_str()
+            .ok_or_else(|| Error::Message("The SFTP host is missing.".into()))?;
+        format!(
+            "sftp://{}:{}",
+            host.to_ascii_lowercase(),
+            address.port().unwrap_or(drift_core::sftp::DEFAULT_PORT)
+        )
+    } else {
+        address.origin().ascii_serialization()
+    };
+    keyring::Entry::new(SERVICE, &scope).map_err(store_error)
 }
 
 fn store_error(_: keyring::Error) -> Error {

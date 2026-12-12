@@ -1,6 +1,6 @@
 use crate::{BrowserReply, BrowserRequest, read_frame, write_frame};
 use drift_core::schedule::ScheduleRequest;
-use drift_core::{Action, CategoryRule, WebDavResource};
+use drift_core::{Action, CategoryRule, WebDavResource, deep_link::OpenRequest};
 use serde::{Deserialize, Serialize};
 use std::{
     io::{self, Read, Write},
@@ -13,6 +13,13 @@ pub const SOCKET: &str = "commands.sock";
 #[derive(Deserialize, Serialize)]
 #[serde(tag = "command", rename_all = "snake_case")]
 pub enum Command {
+    Open {
+        request: OpenRequest,
+    },
+    InspectSftpHost {
+        address: String,
+        fingerprint: Option<String>,
+    },
     ListWebDav {
         address: String,
     },
@@ -58,6 +65,8 @@ pub struct Reply {
     pub browser: Option<BrowserReply>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub resources: Vec<WebDavResource>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fingerprint: Option<String>,
 }
 
 impl Reply {

@@ -1,5 +1,5 @@
 use drift_cli::Failure;
-use drift_core::checksum::Checksum;
+use drift_core::{checksum::Checksum, deep_link::OpenRequest};
 use drift_engine::{AddOptions, EngineHandle};
 use drift_ipc::commands::{Command, Reply};
 use std::path::Path;
@@ -18,6 +18,21 @@ pub(crate) fn client(directory: &Path, command: Command) -> Result<Reply, Failur
             },
             Err(error) => Reply::error(4, error.to_string()),
         });
+    }
+    if let Command::InspectSftpHost {
+        address,
+        fingerprint,
+    } = &command
+    {
+        return Ok(
+            match drift_engine::inspect_sftp_host(address, fingerprint.as_deref()) {
+                Ok(fingerprint) => Reply {
+                    fingerprint: Some(fingerprint),
+                    ..Reply::default()
+                },
+                Err(error) => Reply::error(4, error.to_string()),
+            },
+        );
     }
     #[cfg(any(unix, windows))]
     match transport::send(directory, &command) {
@@ -45,8 +60,30 @@ pub(crate) fn client(directory: &Path, command: Command) -> Result<Reply, Failur
     ))
 }
 
+pub(crate) fn forward_open(directory: &Path, request: OpenRequest) -> std::io::Result<bool> {
+    #[cfg(any(unix, windows))]
+    match transport::send(directory, &Command::Open { request }) {
+        Ok(reply) => match reply.error {
+            Some(error) => Err(std::io::Error::other(error)),
+            None => Ok(true),
+        },
+        Err(transport::SendError::Disconnected) => Ok(false),
+        Err(transport::SendError::Failed(error)) => Err(error),
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        let _ = (directory, request);
+        Ok(false)
+    }
+}
+
 fn execute(engine: &EngineHandle, command: Command) -> Reply {
     match command {
+        Command::Open { request } => match engine.request_open(request) {
+            Ok(()) => Reply::default(),
+            Err(error) => Reply::error(4, error.to_string()),
+        },
+        Command::InspectSftpHost { .. } => Reply::error(2, "Use the SFTP host inspection client."),
         Command::ListWebDav { .. } => Reply::error(2, "Use the WebDAV listing client."),
         Command::Browser { .. } => Reply::error(2, "Expected a browser endpoint."),
         Command::Add {

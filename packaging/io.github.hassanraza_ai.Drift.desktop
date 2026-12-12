@@ -2,7 +2,8 @@
 Type=Application
 Name=Drift
 Comment=Download and manage files
-Exec=drift
+Exec=drift %u
+MimeType=x-scheme-handler/drift;
 Icon=io.github.hassanraza_ai.Drift
 Terminal=false
 Categories=Network;FileTransfer;

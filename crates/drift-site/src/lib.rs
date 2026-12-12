@@ -2,9 +2,11 @@ mod archive;
 mod css;
 mod frontier;
 mod links;
+mod warc;
 
 pub use archive::export_zip;
 pub use drift_core::site::{Project, Report};
+pub use warc::export_warc;
 
 use drift_core::{CancellationToken, Error, Result, check, site::normalize_url};
 use drift_http::{HttpResponse, identity_encoding, length, site::SiteClient};
@@ -37,6 +39,9 @@ fn create(directory: &Path, project: &Project) -> Result<()> {
     }
     project_dir.create(directory)?;
     fs::create_dir(directory.join("files"))?;
+    if project.record_warc {
+        fs::create_dir(directory.join("records"))?;
+    }
     Ok(write_json(&directory.join("project.json"), project)?)
 }
 
@@ -73,6 +78,17 @@ pub fn run_project(
             "The site project's files directory is unavailable.".into(),
         ));
     }
+    let records = if project.record_warc {
+        let path = directory.join("records");
+        if !fs::symlink_metadata(&path)?.is_dir() {
+            return Err(Error::Message(
+                "The site project's capture directory is unavailable.".into(),
+            ));
+        }
+        Some(path)
+    } else {
+        None
+    };
     let _lock = project_lock(&directory)?;
     let filters = Filters::new(&project)?;
     let mut database = frontier::open(&directory)?;
@@ -94,6 +110,7 @@ pub fn run_project(
             filters,
             start: &start,
             files: &files,
+            records: records.as_deref(),
             stop,
         }
         .run(&mut database, progress),
@@ -169,6 +186,7 @@ struct Crawl<'a> {
     filters: Filters,
     start: &'a Url,
     files: &'a Path,
+    records: Option<&'a Path>,
     stop: &'a CancellationToken,
 }
 
@@ -301,7 +319,11 @@ impl Crawl<'_> {
                 return Ok(0);
             }
         }
-        let destination = self.files.join(links::local_name(&original, self.start));
+        let name = links::local_name(&original, self.start);
+        let destination = self.files.join(&name);
+        let record = self
+            .records
+            .map(|records| (records, warc::Record::new(&url, response.headers())));
         let temporary = destination.with_extension("part");
         let result = async {
             let mut destination_file = temp_file(&temporary)?;
@@ -311,6 +333,7 @@ impl Crawl<'_> {
                     "Start the site project with an HTML page.".into(),
                 ));
             }
+            let mut raw_record = None;
             let bytes = if html || css {
                 let mut raw = Vec::new();
                 stream(&mut response, &mut raw, limit.min(MAX_HTML), self.stop).await?;
@@ -340,7 +363,12 @@ impl Crawl<'_> {
                     })?
                     .into_bytes()
                 };
-                if body.len() as u64 > limit {
+                if record.is_some() {
+                    raw_record = Some(raw);
+                }
+                let stored =
+                    body.len() as u64 + raw_record.as_ref().map_or(0, |raw| raw.len() as u64);
+                if stored > limit {
                     return Err(size_limit());
                 }
                 destination_file.write_all(&body)?;
@@ -348,14 +376,18 @@ impl Crawl<'_> {
             } else {
                 stream(&mut response, &mut destination_file, limit, self.stop).await?
             };
+            if let Some((records, record)) = record {
+                record.save(records, &name, bytes, raw_record.as_deref())?;
+            }
+            let retained = bytes + raw_record.as_ref().map_or(0, |raw| raw.len() as u64);
             destination_file.sync_all()?;
             drop(destination_file);
             fs::rename(&temporary, &destination)?;
             #[cfg(unix)]
             File::open(self.files)?.sync_all()?;
-            frontier::finish(&transaction, page, DONE, bytes, None)?;
+            frontier::finish(&transaction, page, DONE, retained, None)?;
             transaction.commit().map_err(frontier::database)?;
-            Ok(bytes)
+            Ok(retained)
         }
         .await;
         if result.is_err() {
@@ -462,6 +494,7 @@ mod tests {
         });
         let mut project = Project::new(root.clone());
         project.allow_local = true;
+        project.record_warc = true;
         project.delay_ms = 100;
         let report = start(&dir, project).unwrap();
         assert_eq!((report.saved, report.failed, report.pending), (4, 0, 0));
@@ -492,6 +525,12 @@ mod tests {
             .read_to_string(&mut packed_index)
             .unwrap();
         assert_eq!(packed_index, html);
+        let warc = dir.join("offline.warc");
+        export_warc(&dir, &warc, &CancellationToken::new()).unwrap();
+        let records = fs::read_to_string(warc).unwrap();
+        assert_eq!(records.matches("WARC-Type: request\r\n").count(), 4);
+        assert_eq!(records.matches("WARC-Type: response\r\n").count(), 4);
+        assert!(records.contains(std::str::from_utf8(index).unwrap()));
         drop(archive);
         fs::remove_dir_all(dir).unwrap();
     }

@@ -25,11 +25,12 @@ pub const HELP: &str = "Usage: drift [COMMAND]
   category list | category save NAME --extensions CSV [--queue NAME] [--folder DIR]
   import FILE [--format auto|json|csv|html|text] [--folder DIR] [--later] [--dry-run]
   export FILE [--format auto|json|csv|html|text] [--status STATUS]
-  webdav list URL [--files]
+  webdav list URL [--files] | ftp list URL [--files]
   site start URL NEW_PROJECT_DIR [--levels N] [--max-pages N] [--max-mib N]
-             [--path-prefix PREFIX] [--delay-ms MS] [--allow-local]
+             [--path-prefix PREFIX] [--delay-ms MS] [--allow-local] [--record-warc]
              [--include REGEX]... [--exclude REGEX]... [--mime TYPE]...
-  site resume PROJECT_DIR | site status PROJECT_DIR [--failures] | site export PROJECT_DIR OUTPUT.zip
+  site resume PROJECT_DIR | site status PROJECT_DIR [--failures]
+  site export PROJECT_DIR OUTPUT.zip | site export-warc PROJECT_DIR OUTPUT.warc
   site-login save SITE_URL USERNAME | site-login forget SITE_URL
   sftp inspect SFTP_URL | sftp trust SFTP_URL SHA256:FINGERPRINT
   pause|resume|remove ID...
@@ -87,18 +88,29 @@ pub fn run(
         Some("site") => site::run(args),
         Some("sftp") => sftp_host(args, execute),
         Some("site-login") => site_login(args),
-        Some("webdav") => {
+        Some("webdav" | "ftp") => {
+            let usage = || {
+                Failure::usage(format!(
+                    "Use drift {} list URL [--files].",
+                    command.to_string_lossy()
+                ))
+            };
             let action = args.next();
             if action.as_deref().and_then(std::ffi::OsStr::to_str) != Some("list") {
-                return Err(Failure::usage("Use drift webdav list URL [--files]."));
+                return Err(usage());
             }
             let address = utf8(required(&mut args, "URL")?, "URL")?;
             let files = match args.next().as_deref().and_then(std::ffi::OsStr::to_str) {
                 None => false,
                 Some("--files") if args.next().is_none() => true,
-                _ => return Err(Failure::usage("Use drift webdav list URL [--files].")),
+                _ => return Err(usage()),
             };
-            let reply = execute(Command::ListWebDav { address })?;
+            let request = if command == "ftp" {
+                Command::ListFtp { address }
+            } else {
+                Command::ListWebDav { address }
+            };
+            let reply = execute(request)?;
             if let Some(message) = reply.error {
                 return Err(Failure {
                     code: reply.code,

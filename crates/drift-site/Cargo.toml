@@ -13,6 +13,9 @@ cssparser = "0.38"
 drift-core.workspace = true
 drift-http.workspace = true
 drift-store.workspace = true
+http.workspace = true
+jiff = { version = "1.1", default-features = false, features = ["std", "serde"] }
+serde.workspace = true
 percent-encoding.workspace = true
 regex = { version = "1", default-features = false, features = ["std", "perf", "unicode"] }
 robotxt = { version = "0.7", default-features = false, features = ["parser"] }
@@ -23,5 +26,4 @@ zip = { version = "9.9", default-features = false }
 tokio = { workspace = true, features = ["macros", "rt", "time"] }
 url.workspace = true
 
-[dev-dependencies]
 uuid.workspace = true

@@ -38,7 +38,7 @@ def write_extensions(output, manifests):
         print(path)
 
 
-def write_hosts(root, manifests, app=None, windows=False):
+def native_permissions(manifests):
     key = base64.b64decode(manifests["chrome"]["key"], validate=True)
     chrome_id = hashlib.sha256(key).hexdigest()[:32].translate(
         str.maketrans("0123456789abcdef", "abcdefghijklmnop")
@@ -46,6 +46,28 @@ def write_hosts(root, manifests, app=None, windows=False):
     firefox_id = manifests["firefox"]["browser_specific_settings"]["gecko"]["id"]
     chrome = {"allowed_origins": [f"chrome-extension://{chrome_id}/"]}
     firefox = {"allowed_extensions": [firefox_id]}
+    return chrome, firefox
+
+
+def write_host_manifest(path, host_path, permissions):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    manifest = {
+        "name": HOST,
+        "description": "Drift browser download handoff",
+        "path": host_path,
+        "type": "stdio",
+    } | permissions
+    path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+
+
+def write_windows_manifests(output, manifests):
+    chrome, firefox = native_permissions(manifests)
+    for family, allowed in (("chromium", chrome), ("firefox", firefox)):
+        write_host_manifest(output / f"{family}-native-host.json", "drift-browser-host.exe", allowed)
+
+
+def write_hosts(root, manifests, app=None, windows=False):
+    chrome, firefox = native_permissions(manifests)
     registry = {}
     if windows:
         if os.name != "nt":
@@ -80,14 +102,7 @@ def write_hosts(root, manifests, app=None, windows=False):
         }
     for directory, allowed in registrations.items():
         path = root / directory / f"{HOST}.json"
-        path.parent.mkdir(parents=True, exist_ok=True)
-        manifest = {
-            "name": HOST,
-            "description": "Drift browser download handoff",
-            "path": host_path,
-            "type": "stdio",
-        } | allowed
-        path.write_text(json.dumps(manifest, indent=2) + "\n")
+        write_host_manifest(path, host_path, allowed)
         for browser in registry.get(directory, ()):
             key = rf"Software\{browser}\NativeMessagingHosts\{HOST}"
             with winreg.CreateKeyEx(winreg.HKEY_CURRENT_USER, key, access=winreg.KEY_WRITE | winreg.KEY_WOW64_32KEY) as entry:
@@ -110,7 +125,7 @@ def write_macos_launcher(root, app):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("mode", choices=("extensions", "hosts", "macos-hosts", "windows-hosts"))
+    parser.add_argument("mode", choices=("extensions", "hosts", "macos-hosts", "windows-hosts", "windows-manifests"))
     parser.add_argument("output", type=Path)
     parser.add_argument("--app", type=Path, help="executable Drift binary for user registration")
     arguments = parser.parse_args()
@@ -119,6 +134,8 @@ def main():
     manifests = load_manifests()
     if arguments.mode == "extensions":
         write_extensions(arguments.output, manifests)
+    elif arguments.mode == "windows-manifests":
+        write_windows_manifests(arguments.output, manifests)
     else:
         write_hosts(arguments.output, manifests, arguments.app, arguments.mode == "windows-hosts")
 

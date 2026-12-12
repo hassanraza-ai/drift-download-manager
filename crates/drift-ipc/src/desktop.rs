@@ -37,7 +37,15 @@ pub enum SiteOperation {
     Start(Project),
     Resume,
     Status,
-    Export(PathBuf),
+    Export {
+        destination: PathBuf,
+        format: SiteArchive,
+    },
+}
+
+pub enum SiteArchive {
+    Zip,
+    Warc,
 }
 
 pub enum SiteEvent {
@@ -90,7 +98,7 @@ pub enum DesktopCommand {
         password: zeroize::Zeroizing<String>,
     },
     ForgetSiteLogin(String),
-    BrowseWebDav {
+    BrowseResources {
         address: String,
         updates: oneshot::Sender<WebDavResult>,
     },

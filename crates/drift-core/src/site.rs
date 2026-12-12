@@ -17,6 +17,8 @@ pub struct Project {
     #[serde(default)]
     pub mime_allow: Vec<String>,
     pub allow_local: bool,
+    #[serde(default)]
+    pub record_warc: bool,
 }
 
 impl Project {
@@ -32,6 +34,7 @@ impl Project {
             exclude: Vec::new(),
             mime_allow: Vec::new(),
             allow_local: false,
+            record_warc: false,
         }
     }
 

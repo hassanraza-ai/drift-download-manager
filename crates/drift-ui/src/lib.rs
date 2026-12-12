@@ -118,7 +118,7 @@ enum Dialog {
         username: String,
         password: zeroize::Zeroizing<String>,
     },
-    WebDav {
+    RemoteDirectory {
         address: String,
         resources: Vec<WebDavResource>,
         selected: HashSet<usize>,
@@ -561,12 +561,12 @@ impl Drift {
                             });
                         }
                         if ui
-                            .add_enabled(!self.closing, egui::Button::new("Browse WebDAV"))
+                            .add_enabled(!self.closing, egui::Button::new("Browse server"))
                             .clicked()
                         {
                             self.form_error.clear();
                             let (queue, folder) = self.download_target(settings, queues);
-                            self.dialog = Some(Dialog::WebDav {
+                            self.dialog = Some(Dialog::RemoteDirectory {
                                 address: String::new(),
                                 resources: Vec::new(),
                                 selected: HashSet::new(),
@@ -1461,7 +1461,7 @@ impl Drift {
                         }
                     });
                 }
-                Dialog::WebDav {
+                Dialog::RemoteDirectory {
                     address,
                     resources,
                     selected,
@@ -1469,7 +1469,7 @@ impl Drift {
                     folder,
                     queue: target_queue,
                 } => {
-                    ui.heading("Browse WebDAV");
+                    ui.heading("Browse server");
                     let mut requested = None;
                     if let Some(result) = loading.as_mut().map(WebDavUpdates::try_recv) {
                         match result {
@@ -1487,7 +1487,7 @@ impl Drift {
                             }
                             Err(WebDavReceiveError::Closed) => {
                                 *loading = None;
-                                self.form_error = "Could not read the WebDAV collection.".into();
+                                self.form_error = "Could not read the directory.".into();
                             }
                             Err(WebDavReceiveError::Empty) => {}
                         }
@@ -1495,7 +1495,7 @@ impl Drift {
                     ui.horizontal(|ui| {
                         let input = ui.add(
                             egui::TextEdit::singleline(address)
-                                .hint_text("https://server.example/webdav/")
+                                .hint_text("WebDAV or FTP directory URL")
                                 .desired_width(390.0),
                         );
                         if input.changed() {
@@ -1562,7 +1562,7 @@ impl Drift {
                         let (updates, receiver) = webdav_channel();
                         resources.clear();
                         selected.clear();
-                        match queue.submit(DesktopCommand::BrowseWebDav {
+                        match queue.submit(DesktopCommand::BrowseResources {
                             address: requested,
                             updates,
                         }) {

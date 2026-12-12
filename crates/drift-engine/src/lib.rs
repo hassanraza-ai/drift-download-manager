@@ -1,6 +1,7 @@
 mod batch_probe;
 mod checksum;
 mod ftp;
+pub use ftp::browse::list_blocking as list_ftp_directory;
 mod schedules;
 mod segments;
 mod sftp;
@@ -132,17 +133,25 @@ impl Drop for HttpRuntime {
 }
 
 impl EngineHandle {
-    pub fn browse_webdav(
+    pub fn browse_resources(
         &self,
         address: String,
         mut updates: tokio::sync::oneshot::Sender<Result<Vec<drift_core::WebDavResource>, String>>,
     ) {
         let runtime = self.1.clone();
+        let proxy = self.0.lock().unwrap().state.settings.proxy.clone();
         self.1.runtime.as_ref().unwrap().spawn(async move {
             let stop = CancellationToken::new();
+            let listing = async {
+                if Url::parse(address.trim()).is_ok_and(|url| FtpScheme::from_url(&url).is_some()) {
+                    ftp::browse::list(&runtime.client, &address, &proxy, &stop).await
+                } else {
+                    drift_http::webdav::list(&runtime.client, &address, &stop).await
+                }
+            };
             tokio::select! {
                 _ = updates.closed() => {},
-                result = drift_http::webdav::list(&runtime.client, &address, &stop) => {
+                result = listing => {
                     let _ = updates.send(result.map_err(|error| error.to_string()));
                 },
             }

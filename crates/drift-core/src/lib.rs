@@ -377,6 +377,25 @@ impl FtpScheme {
     }
 }
 
+pub fn ftp_directory_path(url: &Url) -> Result<std::borrow::Cow<'_, str>> {
+    if FtpScheme::from_url(url).is_some()
+        && url.has_host()
+        && url.username().is_empty()
+        && url.password().is_none()
+        && url.port() != Some(0)
+        && url.query().is_none()
+        && let Ok(path) =
+            percent_encoding::percent_decode_str(url.path().strip_prefix('/').unwrap_or(url.path()))
+                .decode_utf8()
+        && !path.chars().any(char::is_control)
+    {
+        return Ok(path);
+    }
+    Err(Error::Message(
+        "Enter an anonymous FTP or FTPS directory address.".into(),
+    ))
+}
+
 pub fn ftp_path(url: &Url) -> Result<std::borrow::Cow<'_, str>> {
     if FtpScheme::from_url(url).is_some()
         && url.query().is_none()

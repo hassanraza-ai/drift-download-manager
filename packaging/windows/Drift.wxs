@@ -1,0 +1,64 @@
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <Package Name="Drift Download Manager" Manufacturer="Drift"
+           Version="$(var.ProductVersion)" Scope="perUser" InstallerVersion="500"
+           UpgradeCode="91d92f08-0677-4ad0-9891-f8454d76da0e">
+    <MajorUpgrade DowngradeErrorMessage="A newer version of Drift is already installed." />
+    <MediaTemplate EmbedCab="yes" />
+
+    <StandardDirectory Id="LocalAppDataFolder">
+      <Directory Id="UserPrograms" Name="Programs">
+        <Directory Id="INSTALLFOLDER" Name="Drift">
+          <Component Id="Application" Guid="5ee4dc94-6430-46b0-9c0e-f0388dfc22d3">
+            <File Id="DriftExe" Source="$(var.BinaryDir)\drift.exe" />
+            <File Id="BrowserHostExe" Source="$(var.BinaryDir)\drift-browser-host.exe" />
+            <File Id="ChromiumManifest" Source="$(var.ManifestDir)\chromium-native-host.json" />
+            <File Id="FirefoxManifest" Source="$(var.ManifestDir)\firefox-native-host.json" />
+            <File Id="License" Source="$(var.LicenseFile)" Name="LICENSE" />
+            <RegistryValue Root="HKCU" Key="Software\Drift" Name="InstallDirectory"
+                           Value="[INSTALLFOLDER]" Type="string" KeyPath="yes" />
+            <RemoveFolder Id="RemoveInstallFolder" On="uninstall" />
+            <RemoveFolder Id="RemoveEmptyProgramsFolder" Directory="UserPrograms" On="uninstall" />
+          </Component>
+          <Component Id="ProtocolRegistration" Guid="121b51a0-49ed-481c-a40d-e00613b323c5">
+            <RegistryValue Root="HKCU" Key="Software\Classes\drift"
+                           Value="URL:Drift" Type="string" />
+            <RegistryValue Root="HKCU" Key="Software\Classes\drift"
+                           Name="URL Protocol" Value="" Type="string" KeyPath="yes" />
+            <RegistryValue Root="HKCU" Key="Software\Classes\drift\DefaultIcon"
+                           Value="[#DriftExe],0" Type="string" />
+            <RegistryValue Root="HKCU" Key="Software\Classes\drift\shell\open\command"
+                           Value="&quot;[#DriftExe]&quot; &quot;%1&quot;" Type="string" />
+          </Component>
+          <Component Id="BrowserRegistration" Guid="97016fcc-285a-4973-ade8-ec78cfaa3ca9" Bitness="always32">
+            <RegistryValue Root="HKCU" Key="Software\Google\Chrome\NativeMessagingHosts\io.github.hassanraza_ai.drift"
+                           Value="[#ChromiumManifest]" Type="string" KeyPath="yes" />
+            <RegistryValue Root="HKCU" Key="Software\Chromium\NativeMessagingHosts\io.github.hassanraza_ai.drift"
+                           Value="[#ChromiumManifest]" Type="string" />
+            <RegistryValue Root="HKCU" Key="Software\Microsoft\Edge\NativeMessagingHosts\io.github.hassanraza_ai.drift"
+                           Value="[#ChromiumManifest]" Type="string" />
+            <RegistryValue Root="HKCU" Key="Software\Mozilla\NativeMessagingHosts\io.github.hassanraza_ai.drift"
+                           Value="[#FirefoxManifest]" Type="string" />
+          </Component>
+        </Directory>
+      </Directory>
+    </StandardDirectory>
+
+    <StandardDirectory Id="ProgramMenuFolder">
+      <Directory Id="DriftMenu" Name="Drift">
+        <Component Id="StartMenu" Guid="466f3502-c372-468b-af5f-638bdfae117a">
+          <Shortcut Id="LaunchDrift" Name="Drift" Target="[#DriftExe]" WorkingDirectory="INSTALLFOLDER" />
+          <RegistryValue Root="HKCU" Key="Software\Drift" Name="StartMenu"
+                         Value="1" Type="integer" KeyPath="yes" />
+          <RemoveFolder Id="RemoveDriftMenu" On="uninstall" />
+        </Component>
+      </Directory>
+    </StandardDirectory>
+
+    <Feature Id="Drift" Title="Drift Download Manager">
+      <ComponentRef Id="Application" />
+      <ComponentRef Id="ProtocolRegistration" />
+      <ComponentRef Id="BrowserRegistration" />
+      <ComponentRef Id="StartMenu" />
+    </Feature>
+  </Package>
+</Wix>

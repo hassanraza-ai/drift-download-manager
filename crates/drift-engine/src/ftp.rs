@@ -1,3 +1,5 @@
+pub(crate) mod browse;
+
 use drift_core::{
     CancellationToken, Error, FtpScheme, Result, Validator, ftp_path, proxy::ProxySettings,
 };
@@ -35,23 +37,7 @@ pub(crate) async fn download(
     progress: (impl Fn(&str, Option<u64>, u64), impl Fn(u64)),
     scheme: FtpScheme,
 ) -> Result<PathBuf> {
-    if matches!(proxy, ProxySettings::Manual { .. })
-        || matches!(proxy, ProxySettings::System)
-            && [
-                "ftp_proxy",
-                "FTP_PROXY",
-                "ftps_proxy",
-                "FTPS_PROXY",
-                "all_proxy",
-                "ALL_PROXY",
-            ]
-            .into_iter()
-            .any(|name| std::env::var_os(name).is_some_and(|value| !value.is_empty()))
-    {
-        return Err(Error::Message(
-            "Select Direct in proxy settings to download from an FTP server.".into(),
-        ));
-    }
+    require_direct(proxy)?;
     let source = FtpSource::new(url, scheme, platform_tls)?;
     prepare_stage(stage)?;
     let mut resume = true;
@@ -79,6 +65,27 @@ pub(crate) async fn download(
     unreachable!()
 }
 
+fn require_direct(proxy: &ProxySettings) -> Result<()> {
+    if matches!(proxy, ProxySettings::Manual { .. })
+        || matches!(proxy, ProxySettings::System)
+            && [
+                "ftp_proxy",
+                "FTP_PROXY",
+                "ftps_proxy",
+                "FTPS_PROXY",
+                "all_proxy",
+                "ALL_PROXY",
+            ]
+            .into_iter()
+            .any(|name| std::env::var_os(name).is_some_and(|value| !value.is_empty()))
+    {
+        return Err(Error::Message(
+            "Select Direct in proxy settings to download from an FTP server.".into(),
+        ));
+    }
+    Ok(())
+}
+
 struct FtpSource<'a> {
     url: &'a Url,
     address: Url,
@@ -93,6 +100,15 @@ impl<'a> FtpSource<'a> {
         scheme: FtpScheme,
         make_tls: impl FnOnce() -> Result<TlsConnector>,
     ) -> Result<Self> {
+        Self::with_path(url, ftp_path(url)?, scheme, make_tls)
+    }
+
+    fn with_path(
+        url: &'a Url,
+        path: Cow<'a, str>,
+        scheme: FtpScheme,
+        make_tls: impl FnOnce() -> Result<TlsConnector>,
+    ) -> Result<Self> {
         let host = url.host_str().expect("validated FTP host");
         let port = url.port().unwrap_or_else(|| scheme.default_port());
         // FTPS URLs have opaque URL origins. Use the actual FTP endpoint for connection limits.
@@ -102,10 +118,24 @@ impl<'a> FtpSource<'a> {
         Ok(Self {
             url,
             address,
-            path: ftp_path(url)?,
+            path,
             scheme,
             tls,
         })
+    }
+
+    async fn login(&self, ftp: &mut AsyncRustlsFtpStream, stop: &CancellationToken) -> Result<()> {
+        net(stop, ftp.login("anonymous", "anonymous@"))
+            .await?
+            .map_err(|error| protocol_error("anonymous login", error))?;
+        if self.scheme == FtpScheme::ImplicitTls {
+            for command in ["PBSZ 0", "PROT P"] {
+                net(stop, ftp.custom_command(command, &[Status::CommandOk]))
+                    .await?
+                    .map_err(|error| protocol_error("data channel protection", error))?;
+            }
+        }
+        Ok(())
     }
 
     async fn connect(&self, stop: &CancellationToken) -> Result<(AsyncRustlsFtpStream, bool)> {
@@ -180,16 +210,7 @@ async fn download_once(
     let (url, path) = (source.url, source.path.as_ref());
     let _connection = client.reserve_connection(&source.address, stop).await?;
     let (mut ftp, ipv4) = source.connect(stop).await?;
-    net(stop, ftp.login("anonymous", "anonymous@"))
-        .await?
-        .map_err(|error| protocol_error("anonymous login", error))?;
-    if source.scheme == FtpScheme::ImplicitTls {
-        for command in ["PBSZ 0", "PROT P"] {
-            net(stop, ftp.custom_command(command, &[Status::CommandOk]))
-                .await?
-                .map_err(|error| protocol_error("data channel protection", error))?;
-        }
-    }
+    source.login(&mut ftp, stop).await?;
     net(stop, ftp.transfer_type(FileType::Binary))
         .await?
         .map_err(|error| protocol_error("binary mode", error))?;

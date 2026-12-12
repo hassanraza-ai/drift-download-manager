@@ -1,7 +1,8 @@
 use drift_core::deep_link::OpenRequest;
 use drift_engine::{AddOptions, EngineHandle};
 use drift_ipc::desktop::{
-    CommandReply, DesktopCommand, DesktopConnection, EngineUpdates, SiteEvent, SiteOperation,
+    CommandReply, DesktopCommand, DesktopConnection, EngineUpdates, SiteArchive, SiteEvent,
+    SiteOperation,
 };
 use std::{
     sync::{
@@ -130,12 +131,23 @@ impl DesktopEngine {
                                             &directory, None, &stop, progress,
                                         ),
                                         SiteOperation::Status => drift_site::status(&directory),
-                                        SiteOperation::Export(destination) => {
-                                            let event = match drift_site::export_zip(
-                                                &directory,
-                                                &destination,
-                                                &stop,
-                                            ) {
+                                        SiteOperation::Export {
+                                            destination,
+                                            format,
+                                        } => {
+                                            let result = match format {
+                                                SiteArchive::Zip => drift_site::export_zip(
+                                                    &directory,
+                                                    &destination,
+                                                    &stop,
+                                                ),
+                                                SiteArchive::Warc => drift_site::export_warc(
+                                                    &directory,
+                                                    &destination,
+                                                    &stop,
+                                                ),
+                                            };
+                                            let event = match result {
                                                 Ok(()) => SiteEvent::Exported(destination),
                                                 Err(error) => {
                                                     SiteEvent::Finished(Err(error.to_string()))
@@ -192,8 +204,8 @@ impl DesktopEngine {
                             drift_http::credentials::remove(&address)
                                 .map_err(|error| error.to_string())
                         }
-                        DesktopCommand::BrowseWebDav { address, updates } => {
-                            engine.browse_webdav(address, updates);
+                        DesktopCommand::BrowseResources { address, updates } => {
+                            engine.browse_resources(address, updates);
                             Ok(())
                         }
                         DesktopCommand::Act { ids, action } => engine

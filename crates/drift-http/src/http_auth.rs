@@ -151,6 +151,7 @@ mod tests {
         let value = challenges
             .header(
                 b"fixture:pass",
+                &uri,
                 &Method::from_bytes(b"PROPFIND").unwrap(),
                 b"<propfind/>",
             )

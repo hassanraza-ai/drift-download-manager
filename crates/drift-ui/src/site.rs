@@ -3,7 +3,9 @@ use drift_core::{
     CancellationToken,
     site::{Project, Report},
 };
-use drift_ipc::desktop::{DesktopCommand, DesktopConnection, SiteEvent, SiteOperation};
+use drift_ipc::desktop::{
+    DesktopCommand, DesktopConnection, SiteArchive, SiteEvent, SiteOperation,
+};
 use eframe::egui;
 use std::{
     path::{Path, PathBuf},
@@ -106,6 +108,7 @@ impl SiteDialog {
                 });
             }
             if !self.existing {
+                ui.checkbox(&mut self.project.record_warc, "Record HTTP for WARC export");
                 ui.collapsing("Filters", |ui| {
                     ui.label("Include URL patterns (one regex per line)");
                     ui.add(
@@ -217,7 +220,26 @@ impl SiteDialog {
                         .add_enabled(!busy, egui::Button::new("Export ZIP"))
                         .clicked()
                     {
-                        self.submit(queue, SiteOperation::Export(directory.join("offline.zip")));
+                        self.submit(
+                            queue,
+                            SiteOperation::Export {
+                                destination: directory.join("offline.zip"),
+                                format: SiteArchive::Zip,
+                            },
+                        );
+                    }
+                    if directory.join("records").is_dir()
+                        && ui
+                            .add_enabled(!busy, egui::Button::new("Export WARC"))
+                            .clicked()
+                    {
+                        self.submit(
+                            queue,
+                            SiteOperation::Export {
+                                destination: directory.join("offline.warc"),
+                                format: SiteArchive::Warc,
+                            },
+                        );
                     }
                 }
             }
@@ -235,7 +257,7 @@ impl SiteDialog {
         };
         self.error.clear();
         self.exported = None;
-        if !matches!(operation, SiteOperation::Export(_)) {
+        if !matches!(operation, SiteOperation::Export { .. }) {
             self.report = None;
         }
         let (updates, events) = mpsc::channel();

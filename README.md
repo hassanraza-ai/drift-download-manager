@@ -82,7 +82,7 @@ The destination filesystem needs hard-link support so Drift can publish finished
 
 Anonymous FTP and FTPS links use a direct passive connection and transfer files in binary mode. Use `ftps://` for implicit TLS on port 990 or `ftpes://` for explicit TLS on port 21. Drift verifies the server certificate against the platform trust store. Use **Direct** in proxy settings when a manual proxy or an FTP proxy is configured. Drift resumes from a saved offset when the server reports the same size and modification time and supports FTP restart. Otherwise it starts from the beginning.
 
-Select **Browse WebDAV** to open an HTTP or HTTPS WebDAV collection. Browse its subdirectories, select files, and add them to the queue. `drift webdav list URL --files` prints downloadable file URLs for use with `drift import`.
+Select **Browse server** to open a WebDAV collection or an anonymous FTP or FTPS directory. Browse its subdirectories, select files, and add them to the queue. `drift webdav list URL --files` and `drift ftp list URL --files` print downloadable file URLs for use with `drift import`.
 
 Use **Site login** or `drift site-login save HTTPS_URL USERNAME` to save credentials in the operating system’s credential store. Drift uses the login for downloads and WebDAV only when that HTTPS origin issues a Basic or Digest authentication challenge. Use **Forget login** or `drift site-login forget HTTPS_URL` to remove it.
 
@@ -90,7 +90,13 @@ Add a file with `sftp://user@host/path/file.zip` to download it over SSH. Open *
 
 Open **Site grabber** or use `drift site start URL NEW_PROJECT_DIR` to mirror an HTML site into `NEW_PROJECT_DIR/files`. Open `files/index.html` to browse the saved copy. The crawler follows robots.txt, stays on the starting origin, rewrites supported HTML and CSS links, and records progress in the project directory. Use `drift site status PROJECT_DIR` to view that progress and `drift site resume PROJECT_DIR` to continue. Use `drift site export PROJECT_DIR OUTPUT.zip` for a shareable offline copy.
 
+Enable **Record HTTP for WARC export** when creating a site project, or pass `--record-warc`, to retain original response data. Use **Export WARC** or `drift site export-warc PROJECT_DIR OUTPUT.warc` to package the recorded requests and responses.
+
 Open a `drift://add?url=ENCODED_URL` link to review a download in the desktop app or a `drift://grab?url=ENCODED_URL` link to prefill Site grabber. The Linux desktop package registers the `drift` URL scheme.
+
+On Windows, run `packaging/windows/build-msi.ps1` with WiX after building the release binaries. The per-user installer adds a Start menu entry, registers Drift links, and registers the native host for supported browsers.
+
+On Linux, `packaging/build-deb.sh` and `packaging/build-rpm.sh` package the release binary with browser host registrations.
 
 Select **Change address** on a paused or failed file download when its link expires. Drift verifies the replacement and keeps saved ranges when the server reports the same file size and validator.
 

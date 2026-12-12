@@ -20,6 +20,9 @@ pub enum Command {
         address: String,
         fingerprint: Option<String>,
     },
+    ListFtp {
+        address: String,
+    },
     ListWebDav {
         address: String,
     },

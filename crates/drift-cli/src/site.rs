@@ -5,16 +5,21 @@ use std::{ffi::OsString, path::PathBuf};
 
 pub(super) fn run(mut args: impl Iterator<Item = OsString>) -> Result<(), Failure> {
     let operation = utf8(required(&mut args, "site project operation")?, "operation")?;
-    if operation == "export" {
+    if matches!(operation.as_str(), "export" | "export-warc") {
         let directory = PathBuf::from(required(&mut args, "project directory")?);
-        let destination = PathBuf::from(required(&mut args, "ZIP file")?);
+        let destination = PathBuf::from(required(&mut args, "archive path")?);
         if args.next().is_some() {
             return Err(Failure::usage(
-                "Use drift site export PROJECT_DIR OUTPUT.zip.",
+                "Supply a project directory and archive path.",
             ));
         }
-        drift_site::export_zip(&directory, &destination, &CancellationToken::new())
-            .map_err(|error| Failure::unavailable(error.to_string()))?;
+        let stop = CancellationToken::new();
+        let result = if operation == "export-warc" {
+            drift_site::export_warc(&directory, &destination, &stop)
+        } else {
+            drift_site::export_zip(&directory, &destination, &stop)
+        };
+        result.map_err(|error| Failure::unavailable(error.to_string()))?;
         println!("{}", destination.display());
         return Ok(());
     }
@@ -91,6 +96,7 @@ fn start(mut args: impl Iterator<Item = OsString>) -> Result<(Report, PathBuf), 
                 .mime_allow
                 .push(utf8(required(&mut args, "MIME filter")?, "MIME filter")?),
             Some("--allow-local") => project.allow_local = true,
+            Some("--record-warc") => project.record_warc = true,
             _ => return Err(Failure::usage("Unknown site project option.")),
         }
     }

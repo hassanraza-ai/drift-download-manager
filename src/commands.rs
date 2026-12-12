@@ -5,13 +5,18 @@ use drift_ipc::commands::{Command, Reply};
 use std::path::Path;
 
 pub(crate) fn client(directory: &Path, command: Command) -> Result<Reply, Failure> {
-    if let Command::ListWebDav { address } = &command {
+    if let Command::ListWebDav { address } | Command::ListFtp { address } = &command {
         let proxy = match drift_store::read_settings(directory) {
             Ok(settings) => settings.proxy,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Default::default(),
             Err(error) => return Err(Failure::unavailable(error.to_string())),
         };
-        return Ok(match drift_http::webdav::list_blocking(address, &proxy) {
+        let listing = if matches!(command, Command::ListFtp { .. }) {
+            drift_engine::list_ftp_directory(address, &proxy)
+        } else {
+            drift_http::webdav::list_blocking(address, &proxy)
+        };
+        return Ok(match listing {
             Ok(resources) => Reply {
                 resources,
                 ..Reply::default()
@@ -84,7 +89,9 @@ fn execute(engine: &EngineHandle, command: Command) -> Reply {
             Err(error) => Reply::error(4, error.to_string()),
         },
         Command::InspectSftpHost { .. } => Reply::error(2, "Use the SFTP host inspection client."),
-        Command::ListWebDav { .. } => Reply::error(2, "Use the WebDAV listing client."),
+        Command::ListWebDav { .. } | Command::ListFtp { .. } => {
+            Reply::error(2, "Use the directory listing client.")
+        }
         Command::Browser { .. } => Reply::error(2, "Expected a browser endpoint."),
         Command::Add {
             links,

@@ -24,7 +24,7 @@ jobs:
       - name: Install packaging and display tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y dpkg-dev desktop-file-utils libegl1 libgl1 libgl1-mesa-dri libxkbcommon0 xauth xvfb x11-utils
+          sudo apt-get install -y dpkg-dev rpm desktop-file-utils libegl1 libgl1 libgl1-mesa-dri libxkbcommon0 xauth xvfb x11-utils
       - name: Select Rust
         run: rustup update stable && rustup default stable
       - run: cargo fmt --all -- --check
@@ -34,6 +34,15 @@ jobs:
       - run: cargo build --locked --release -j 1
       - run: node --test browser/background.test.cjs
       - run: packaging/build-deb.sh
+      - run: packaging/build-rpm.sh
+      - name: Verify RPM contents
+        run: |
+          package=$(find dist -name '*.rpm' -print -quit)
+          rpm -qip "$package"
+          rpm -qlp "$package" > "$RUNNER_TEMP/drift-rpm-files"
+          grep -Fx /usr/bin/drift "$RUNNER_TEMP/drift-rpm-files"
+          grep -Fx /usr/lib/drift/native-host "$RUNNER_TEMP/drift-rpm-files"
+          grep -Fx /usr/share/applications/io.github.hassanraza_ai.Drift.desktop "$RUNNER_TEMP/drift-rpm-files"
       - run: python3 browser/package.py extensions dist
       - name: Verify DEB and launch it
         shell: bash
@@ -80,6 +89,7 @@ jobs:
           name: drift-release-assets
           path: |
             dist/*.deb
+            dist/*.rpm
             dist/drift-chrome.zip
             dist/drift-firefox.xpi
           if-no-files-found: error
@@ -127,6 +137,30 @@ jobs:
           assert struct.unpack("=I", reply[:4])[0] == len(reply[4:])
           assert json.loads(reply[4:])["ok"] is True
           PY
+      - name: Build and smoke-test the per-user Windows MSI
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $Tools = Join-Path $env:RUNNER_TEMP "drift-wix"
+          dotnet tool install wix --version 5.0.2 --tool-path $Tools
+          if ($LASTEXITCODE -ne 0) { throw "WiX installation failed." }
+          $Installer = & packaging/windows/build-msi.ps1 -Binaries target/debug -Output dist -Wix (Join-Path $Tools "wix.exe")
+          $MsiExec = Join-Path $env:SystemRoot "System32/msiexec.exe"
+          $InstallLog = Join-Path $env:RUNNER_TEMP "drift-msi-install.log"
+          $InstallArguments = "/i " + '"' + $Installer + '" /qn /norestart /l*v "' + $InstallLog + '"'
+          $Install = Start-Process $MsiExec -ArgumentList $InstallArguments -Wait -PassThru
+          if ($Install.ExitCode -ne 0) {
+            Get-Content -LiteralPath $InstallLog -Tail 60
+            throw "MSI install failed with $($Install.ExitCode)."
+          }
+          try {
+            python packaging/windows/smoke-msi.py
+            if ($LASTEXITCODE -ne 0) { throw "MSI smoke test failed." }
+          } finally {
+            $Uninstall = Start-Process $MsiExec -ArgumentList ("/x " + '"' + $Installer + '" /qn /norestart') -Wait -PassThru
+            if ($Uninstall.ExitCode -ne 0) { throw "MSI uninstall failed with $($Uninstall.ExitCode)." }
+          }
       - name: Verify macOS browser host registration
         if: runner.os == 'macOS'
         shell: bash

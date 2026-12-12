@@ -523,15 +523,9 @@ impl Drift {
         let files = ctx.input(|input| input.raw.dropped_files.clone());
         match files.as_slice() {
             [] => {}
-            [file]
-                if let Some(path) = file.path()
-                    && (drift_core::queue_file::Format::from_extension(path).is_some()
-                        || path
-                            .extension()
-                            .is_some_and(|extension| extension.eq_ignore_ascii_case("url"))) =>
-            {
+            [file] if queue_file::accepts_drop(file.path()) => {
                 let mut form = queue_file::Form::new(queues, self.queue_filter.clone());
-                form.start_import(connection, path.to_path_buf());
+                form.start_import(connection, file.path().to_path_buf());
                 self.dialog = Some(Dialog::QueueFile(Box::new(form)));
             }
             _ => {

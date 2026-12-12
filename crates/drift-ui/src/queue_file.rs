@@ -2,12 +2,19 @@ use drift_core::{DownloadQueue, Status, queue_file::Format};
 use drift_ipc::desktop::{CommandReply, DesktopCommand, DesktopConnection};
 use eframe::egui::{self, RichText};
 use std::{
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::mpsc::{self, Receiver, TryRecvError},
     time::Duration,
 };
 
 type FileRequest = (CommandReply, Option<Receiver<Vec<String>>>);
+
+pub(super) fn accepts_drop(path: &Path) -> bool {
+    Format::from_extension(path).is_some()
+        || path
+            .extension()
+            .is_some_and(|extension| extension.eq_ignore_ascii_case("url"))
+}
 
 pub(super) struct Form {
     importing: bool,

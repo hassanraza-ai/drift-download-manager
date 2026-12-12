@@ -33,10 +33,12 @@ async function showCaptureOffers() {
   }
 }
 
-showCaptureOffers().catch(() => {});
-driftBrowser.storage.onChanged.addListener((changes, area) => {
-  if (area === "local" && changes.enabled) {
-    captureMessage.textContent = "";
-    showCaptureOffers().catch(() => {});
-  }
-});
+if (!isReview) {
+  showCaptureOffers().catch(() => {});
+  driftBrowser.storage.onChanged.addListener((changes, area) => {
+    if (area === "local" && changes.enabled) {
+      captureMessage.textContent = "";
+      showCaptureOffers().catch(() => {});
+    }
+  });
+}

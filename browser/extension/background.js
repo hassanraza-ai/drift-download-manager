@@ -28,22 +28,37 @@ function directLink(address) {
 }
 
 const downloadLinkMenu = "drift-download-link";
+const reviewLinksMenu = "drift-review-links";
+const reviewMediaMenu = "drift-review-media";
 const actionTitle = "Drift Download Capture";
 
 driftBrowser.runtime.onInstalled.addListener(() => {
   driftBrowser.contextMenus.removeAll().then(() => {
+    const documentUrlPatterns = ["http://*/*", "https://*/*"];
+    const ignoreLastError = () => { void driftBrowser.runtime.lastError; };
     driftBrowser.contextMenus.create({
       id: downloadLinkMenu,
       title: "Download link with Drift",
       contexts: ["link"],
-      documentUrlPatterns: ["http://*/*", "https://*/*"],
-      targetUrlPatterns: ["http://*/*", "https://*/*"],
-    }, () => { void driftBrowser.runtime.lastError; });
+      documentUrlPatterns,
+      targetUrlPatterns: documentUrlPatterns,
+    }, ignoreLastError);
+    driftBrowser.contextMenus.create({
+      id: reviewLinksMenu,
+      title: "Review page links with Drift…",
+      contexts: ["page", "link", "selection"],
+      documentUrlPatterns,
+    }, ignoreLastError);
+    driftBrowser.contextMenus.create({
+      id: reviewMediaMenu,
+      title: "Review video and audio with Drift…",
+      contexts: ["page", "video", "audio"],
+      documentUrlPatterns,
+    }, ignoreLastError);
   }).catch(() => {});
 });
 
 async function sendSelectedLink(info, tab) {
-  if (info.menuItemId !== downloadLinkMenu || tab?.incognito || typeof tab?.id !== "number") return;
   const url = directLink(info.linkUrl);
   if (!url || url.length > 8192) return;
   const tabId = tab.id;
@@ -56,7 +71,22 @@ async function sendSelectedLink(info, tab) {
   });
 }
 
-driftBrowser.contextMenus.onClicked.addListener((info, tab) => sendSelectedLink(info, tab).catch(() => {}));
+async function handleMenu(info, tab) {
+  if (tab?.incognito || !Number.isSafeInteger(tab?.id) || tab.id < 0) return;
+  switch (info.menuItemId) {
+    case downloadLinkMenu:
+      return sendSelectedLink(info, tab);
+    case reviewLinksMenu:
+    case reviewMediaMenu: {
+      if (!directLink(info.pageUrl)) return;
+      const mode = info.menuItemId === reviewMediaMenu ? "media" : "links";
+      const url = driftBrowser.runtime.getURL(`popup.html?source=${tab.id}&review=${mode}`);
+      await driftBrowser.tabs.create({ url, windowId: tab.windowId, openerTabId: tab.id });
+    }
+  }
+}
+
+driftBrowser.contextMenus.onClicked.addListener((info, tab) => handleMenu(info, tab).catch(() => {}));
 
 async function currentRules() {
   const { enabled = true, captureFilters = {} } = await driftBrowser.storage.local.get(["enabled", "captureFilters"]);

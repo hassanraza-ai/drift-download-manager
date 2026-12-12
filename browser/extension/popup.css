@@ -9,6 +9,14 @@ body {
   margin: 0;
   padding: 18px;
 }
+body[data-review] {
+  max-width: 760px;
+  margin-inline: auto;
+}
+body[data-review] #watch-downloads,
+body[data-review] .popup-actions {
+  display: none;
+}
 h1 {
   color: #64e4c5;
   font-size: 24px;

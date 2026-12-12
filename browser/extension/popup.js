@@ -6,6 +6,9 @@ const driftConnection = sendToDrift({ action: "ping" }).catch(() => null);
 const desktop = document.querySelector("#desktop-downloads");
 const desktopDownloads = document.querySelector("#desktop-download-list");
 const openDesktop = document.querySelector("#open-desktop");
+const reviewRequest = new URL(location.href).searchParams;
+const isReview = reviewRequest.has("source");
+if (isReview) document.body.dataset.review = "true";
 
 async function refreshDownloads() {
   const result = await sendToDrift({ action: "status" }).catch(() => null);
@@ -45,21 +48,23 @@ document.querySelector("#open-settings").addEventListener("click", () => {
 });
 
 async function initialize() {
-  const { enabled = true } = await driftBrowser.storage.local.get("enabled");
-  toggle.checked = enabled;
-  toggle.disabled = false;
-  toggle.addEventListener("change", async () => {
-    try {
-      await driftBrowser.storage.local.set({ enabled: toggle.checked });
-    } catch {
-      toggle.checked = !toggle.checked;
-      status.textContent = "Could not save the setting.";
-    }
-  });
+  if (!isReview) {
+    const { enabled = true } = await driftBrowser.storage.local.get("enabled");
+    toggle.checked = enabled;
+    toggle.disabled = false;
+    toggle.addEventListener("change", async () => {
+      try {
+        await driftBrowser.storage.local.set({ enabled: toggle.checked });
+      } catch {
+        toggle.checked = !toggle.checked;
+        status.textContent = "Could not save the setting.";
+      }
+    });
+  }
   const unavailable = "Drift’s browser integration is unavailable.";
   const reply = await driftConnection;
   status.textContent = reply?.ok ? `Drift ${reply.version} is available.` : unavailable;
-  if (reply?.capabilities?.includes("desktop-status")) {
+  if (!isReview && reply?.capabilities?.includes("desktop-status")) {
     desktop.hidden = false;
     void refreshDownloads();
   }

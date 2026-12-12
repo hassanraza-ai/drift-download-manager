@@ -48,7 +48,7 @@ The extension popup shows active and queued Drift downloads and can open or focu
 
 Firefox packaged as a Snap or Flatpak needs a working native-messaging portal or proxy. If Firefox prompts for permission to connect to Drift, allow it to use the integration. [Firefox native messaging on confined installations](https://firefox-source-docs.mozilla.org/toolkit/components/extensions/webextensions/native-messaging-portal-design.html)
 
-Right-click an HTTP or HTTPS link and choose **Download link with Drift**, or open the extension popup and select **Review page links** to review several links. Filter by text or file extensions, select the links you want, then choose **Add to Drift**. Drift accepts up to 100 selected links per batch and uses the configured categories and queues.
+Right-click an HTTP or HTTPS link and choose **Download link with Drift**. Right-click the page for **Review page links with Drift** or **Review video and audio with Drift**, or use the matching buttons in the toolbar popup. Filter by text or file extensions, select the links you want, then choose **Add to Drift**. Drift accepts up to 100 selected links per batch and uses the configured categories and queues. [Chrome temporary tab access](https://developer.chrome.com/docs/extensions/develop/concepts/activeTab), [Firefox temporary tab access](https://developer.mozilla.org/en-US/docs/Mozilla/Add-ons/WebExtensions/activeTab_permission)
 
 ## Download a YouTube video
 

@@ -9,6 +9,8 @@ const queueLinks = document.querySelector("#queue-links");
 const selectLinks = document.querySelector("#select-links");
 const reviewLinks = document.querySelector("#review-links");
 const reviewMedia = document.querySelector("#review-media");
+const requestedSource = reviewRequest.get("source");
+const sourceTab = requestedSource === null ? null : Number(requestedSource);
 let links = [];
 let selected = new Set();
 let busy = false;
@@ -72,7 +74,10 @@ async function reviewPage(mediaOnly) {
   selected.clear();
   renderLinks();
   try {
-    const [tab] = await driftBrowser.tabs.query({ active: true, currentWindow: true });
+    const tab = sourceTab === null
+      ? (await driftBrowser.tabs.query({ active: true, currentWindow: true }))[0]
+      : /^[0-9]+$/.test(requestedSource) && Number.isSafeInteger(sourceTab)
+        ? await driftBrowser.tabs.get(sourceTab) : null;
     if (!tab || tab.incognito || typeof tab.id !== "number") {
       linkMessage.textContent = "Open a regular web page to review its links.";
       return;
@@ -96,6 +101,13 @@ async function reviewPage(mediaOnly) {
 
 reviewLinks.addEventListener("click", () => reviewPage(false));
 reviewMedia.addEventListener("click", () => reviewPage(true));
+
+const requestedReview = reviewRequest.get("review");
+if (isReview) {
+  const mediaOnly = requestedReview === "media";
+  document.querySelector("h1").textContent = mediaOnly ? "Review video and audio" : "Review page links";
+  reviewPage(mediaOnly);
+}
 
 selectLinks.addEventListener("click", () => {
   const visible = visibleLinks();

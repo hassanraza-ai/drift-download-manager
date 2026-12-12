@@ -24,6 +24,7 @@ function browserFixture(browser, options = {}) {
   let menu;
   let install;
   let searches = 0;
+  const menus = new Map();
   const api = {
     storage: { local: { get: async () => ({
       enabled: options.enabled,
@@ -32,11 +33,15 @@ function browserFixture(browser, options = {}) {
     contextMenus: {
       removeAll: async () => {},
       create(details, callback) {
-        assert.equal(details.id, "drift-download-link");
-        assert.equal(details.contexts[0], "link");
+        menus.set(details.id, Array.from(details.contexts));
         callback();
       },
       onClicked: { addListener(callback) { menu = callback; } },
+    },
+    tabs: {
+      async create({ url, openerTabId }) {
+        events.push(`tab:${openerTabId}:${url}`);
+      },
     },
     action: {
       setBadgeText: async ({ text }) => events.push(`badge:${text}`),
@@ -118,6 +123,13 @@ function browserFixture(browser, options = {}) {
   run.menu = async (url, tab = { id: 1, incognito: false }) => {
     install();
     await menu({ menuItemId: "drift-download-link", linkUrl: url }, tab);
+    assert.deepEqual(menus.get("drift-download-link"), ["link"]);
+    return events;
+  };
+  run.review = async (mode, pageUrl, tab = { id: 8, incognito: false }) => {
+    install();
+    await menu({ menuItemId: `drift-review-${mode}`, pageUrl }, tab);
+    assert.ok(menus.get(`drift-review-${mode}`).includes("page"));
     return events;
   };
   return run;
@@ -129,6 +141,15 @@ for (const browser of ["chrome", "browser"]) {
     assert.deepEqual(await browserFixture(browser, { batch: false }).menu(download.url), ["batch", "badge:!"]);
     assert.deepEqual(await browserFixture(browser).menu(download.url, { id: 1, incognito: true }), []);
     assert.deepEqual(await browserFixture(browser).menu("ftp://example.test/file"), []);
+  });
+  test(`${browser} opens a review for the source tab and skips private or unsupported pages`, async () => {
+    for (const mode of ["links", "media"]) {
+      assert.deepEqual(await browserFixture(browser).review(mode, "https://example.test/"), [
+        `tab:8:test-extension://drift/popup.html?source=8&review=${mode}`,
+      ]);
+      assert.deepEqual(await browserFixture(browser).review(mode, "https://example.test/", { id: 8, incognito: true }), []);
+      assert.deepEqual(await browserFixture(browser).review(mode, "file:///secret.html"), []);
+    }
   });
   test(`${browser} sends a YouTube video only from a normal top-level YouTube tab`, async () => {
     const run = browserFixture(browser);

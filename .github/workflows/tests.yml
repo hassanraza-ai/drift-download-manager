@@ -202,6 +202,26 @@ jobs:
           ping = json.loads(reply[4:])
           assert ping["ok"] is True and "batch" in ping["capabilities"]
           PY
+      - name: Build and verify the macOS disk image
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          set -euo pipefail
+          image=$(packaging/macos/build-dmg.sh target/debug/drift)
+          hdiutil verify "$image"
+          volume=$(mktemp -d)
+          hdiutil attach "$image" -readonly -nobrowse -mountpoint "$volume"
+          trap 'hdiutil detach "$volume"; rmdir "$volume"' EXIT
+          test "$(readlink "$volume/Applications")" = /Applications
+          codesign --verify --deep --strict "$volume/Drift.app"
+          version=$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$volume/Drift.app/Contents/Info.plist")
+          test "$("$volume/Drift.app/Contents/MacOS/drift" --version)" = "Drift $version"
+      - uses: actions/upload-artifact@v7
+        if: runner.os == 'macOS'
+        with:
+          name: drift-macos-ci-package
+          path: dist/*.dmg
+          if-no-files-found: error
 
   large-recovery:
     name: 4 GiB crash recovery

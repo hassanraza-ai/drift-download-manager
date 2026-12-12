@@ -1,4 +1,4 @@
-use drift_core::{Error, Result, validate_url};
+use drift_core::{Error, FtpScheme, Result, validate_url};
 use url::Url;
 use zeroize::Zeroizing;
 
@@ -32,14 +32,18 @@ pub fn remove(address: &str) -> Result<()> {
 
 pub fn sftp_password(url: &Url) -> Result<Option<Zeroizing<String>>> {
     let address = drift_core::sftp::location(url)?;
+    transfer_password(url, &address.username)
+}
+
+pub fn transfer_password(url: &Url, username: &str) -> Result<Option<Zeroizing<String>>> {
     let Some(bytes) = secret(url)? else {
         return Ok(None);
     };
     let login = std::str::from_utf8(&bytes)
-        .map_err(|_| Error::Message("The saved SFTP login could not be read.".into()))?;
+        .map_err(|_| Error::Message("The saved file transfer login could not be read.".into()))?;
     Ok(login
         .split_once(':')
-        .filter(|(username, _)| *username == address.username)
+        .filter(|(stored, _)| *stored == username)
         .map(|(_, password)| Zeroizing::new(password.to_owned())))
 }
 
@@ -53,7 +57,7 @@ pub(crate) fn secret(url: &Url) -> Result<Option<Zeroizing<Vec<u8>>>> {
 
 fn secure_address(address: &str) -> Result<Url> {
     if let Ok(url) = Url::parse(address.trim())
-        && url.scheme() == "sftp"
+        && matches!(url.scheme(), "sftp" | "ftps" | "ftpes")
         && url.has_host()
         && url.port() != Some(0)
         && url.username().is_empty()
@@ -64,21 +68,27 @@ fn secure_address(address: &str) -> Result<Url> {
     let address = validate_url(address)?;
     if address.scheme() != "https" {
         return Err(Error::Message(
-            "Saved site logins require an HTTPS or SFTP address.".into(),
+            "Saved site logins require an HTTPS, FTPS, or SFTP server address.".into(),
         ));
     }
     Ok(address)
 }
 
 fn entry(address: &Url) -> Result<keyring::Entry> {
-    let scope = if address.scheme() == "sftp" {
+    let secure_port = match address.scheme() {
+        "sftp" => Some(drift_core::sftp::DEFAULT_PORT),
+        "ftps" | "ftpes" => FtpScheme::from_url(address).map(FtpScheme::default_port),
+        _ => None,
+    };
+    let scope = if let Some(default_port) = secure_port {
         let host = address
             .host_str()
-            .ok_or_else(|| Error::Message("The SFTP host is missing.".into()))?;
+            .ok_or_else(|| Error::Message("The file transfer host is missing.".into()))?;
         format!(
-            "sftp://{}:{}",
+            "{}://{}:{}",
+            address.scheme(),
             host.to_ascii_lowercase(),
-            address.port().unwrap_or(drift_core::sftp::DEFAULT_PORT)
+            address.port().unwrap_or(default_port)
         )
     } else {
         address.origin().ascii_serialization()
@@ -99,5 +109,8 @@ mod tests {
         assert!(secure_address("http://example.test/private").is_err());
         assert!(secure_address("https://example.test/private").is_ok());
         assert!(secure_address("sftp://example.test").is_ok());
+        assert!(secure_address("ftps://example.test").is_ok());
+        assert!(secure_address("ftpes://example.test:2121").is_ok());
+        assert!(secure_address("ftp://example.test").is_err());
     }
 }

@@ -4,7 +4,7 @@
 mod unix;
 #[cfg(windows)]
 use crate::commands::forward_browser as forward;
-use drift_core::{Action, validate_url};
+use drift_core::validate_url;
 use drift_engine::{AddOptions, EngineHandle as Queue};
 use drift_http::anonymous_download_available as can_download;
 use drift_ipc::{
@@ -18,7 +18,6 @@ pub(crate) use unix::Bridge;
 use unix::forward;
 
 use std::{
-    collections::HashSet,
     fs::{self, File, OpenOptions},
     io,
     path::{Path, PathBuf},
@@ -73,7 +72,10 @@ fn send_to_desktop(directory: &Path, request: &Request) -> io::Result<Reply> {
     }
     if !matches!(
         request,
-        Request::Reserve { .. } | Request::Batch { .. } | Request::Video { .. }
+        Request::Reserve { .. }
+            | Request::Batch { .. }
+            | Request::Video { .. }
+            | Request::Finish { start: true, .. }
     ) {
         return Err(io::Error::new(
             io::ErrorKind::NotConnected,
@@ -119,11 +121,7 @@ fn send_to_desktop(directory: &Path, request: &Request) -> io::Result<Reply> {
     }
 }
 
-pub(crate) fn execute(
-    request: Request,
-    queue: &Queue,
-    reservations: &mut HashSet<String>,
-) -> Reply {
+pub(crate) fn execute(request: Request, queue: &Queue) -> Reply {
     match request {
         Request::Video { url } => {
             match validate_url(&url).and_then(|url| queue.add_browser_video(url)) {
@@ -141,9 +139,6 @@ pub(crate) fn execute(
             let id = validate_url(&url)
                 .and_then(|url| queue.reserve_browser_download(url))
                 .ok();
-            if let Some(id) = &id {
-                reservations.insert(id.clone());
-            }
             Reply {
                 ok: id.is_some(),
                 id,
@@ -175,21 +170,10 @@ pub(crate) fn execute(
                 },
             }
         }
-        Request::Finish { id, start } if reservations.contains(&id) => {
-            let action = if start {
-                Action::Resume
-            } else {
-                Action::Remove
-            };
-            let ok = queue.action(std::slice::from_ref(&id), action).is_ok();
-            if ok {
-                reservations.remove(&id);
-            }
-            Reply {
-                ok,
-                ..Reply::default()
-            }
-        }
+        Request::Finish { id, start } => Reply {
+            ok: queue.finish_browser_download(&id, start).unwrap_or(false),
+            ..Reply::default()
+        },
         _ => Reply::default(),
     }
 }

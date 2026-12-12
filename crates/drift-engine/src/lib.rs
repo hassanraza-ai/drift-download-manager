@@ -236,6 +236,12 @@ impl EngineHandle {
         let mut changed = false;
         let mut cleanup = Vec::new();
         for job in &mut state.jobs {
+            if job.browser_reserved && job.status == Status::Paused && job.error.is_empty() {
+                job.error =
+                    "Browser handoff was interrupted. Check the browser download before resuming."
+                        .into();
+                changed = true;
+            }
             if !matches!(
                 job.status,
                 Status::Completed | Status::Cancelled | Status::Skipped
@@ -906,6 +912,45 @@ impl EngineHandle {
         drop(inner);
         self.dispatch();
         Ok(())
+    }
+
+    pub fn finish_browser_download(&self, id: &str, start: bool) -> io::Result<bool> {
+        let mut inner = self.0.lock().unwrap();
+        if inner.closing {
+            return Err(io::Error::other("Drift is closing."));
+        }
+        let Some(index) = inner.state.jobs.iter().position(|job| job.id == id) else {
+            // A repeated discard succeeds after the original entry is removed.
+            return Ok(!start);
+        };
+        let job = &inner.state.jobs[index];
+        if !job.browser_reserved {
+            // Finish can be retried after an acknowledgement is lost.
+            return Ok(start);
+        }
+        if job.status != Status::Paused {
+            return Ok(false);
+        }
+        if start {
+            let previous = job.clone();
+            let job = &mut inner.state.jobs[index];
+            job.status = Status::Queued;
+            job.browser_reserved = false;
+            job.error.clear();
+            if let Err(error) = inner.save() {
+                inner.state.jobs[index] = previous;
+                return Err(error);
+            }
+            drop(inner);
+            self.dispatch();
+        } else {
+            let previous = inner.state.jobs.remove(index);
+            if let Err(error) = inner.save() {
+                inner.state.jobs.insert(index, previous);
+                return Err(error);
+            }
+        }
+        Ok(true)
     }
 
     fn dispatch(&self) {

@@ -1444,7 +1444,7 @@ impl Drift {
                     password,
                 } => {
                     ui.heading("Site login");
-                    ui.label("HTTPS or SFTP site");
+                    ui.label("HTTPS, FTPS, or SFTP site");
                     ui.add(egui::TextEdit::singleline(address).desired_width(470.0));
                     ui.label("Username");
                     ui.add(egui::TextEdit::singleline(username).desired_width(470.0));

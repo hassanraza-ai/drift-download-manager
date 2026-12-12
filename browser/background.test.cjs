@@ -60,6 +60,9 @@ function browserFixture(browser, options = {}) {
         if (message.action === "finish") {
           assert.equal(message.id, "reservation");
           events.push(message.start ? "start" : "discard");
+          if (options.loseAcknowledgement && events.filter((event) => event === "start").length === 1) {
+            throw Error("Connection closed before acknowledgement");
+          }
         } else {
           assert.equal(message.url, current.url);
           events.push(message.action);
@@ -139,6 +142,8 @@ for (const browser of ["chrome", "browser"]) {
   });
   test(`${browser} starts Drift only after the browser copy is cancelled`, async () => {
     assert.deepEqual(await browserFixture(browser)(), ["check", "reserve", "cancel", "start"]);
+    assert.deepEqual(await browserFixture(browser, { loseAcknowledgement: true })(),
+      ["check", "reserve", "cancel", "start", "start"]);
   });
   test(`${browser} waits for a popup decision in ask mode`, async () => {
     const run = browserFixture(browser, { filters: { mode: "ask" } });

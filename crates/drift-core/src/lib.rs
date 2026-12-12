@@ -380,8 +380,7 @@ impl FtpScheme {
 pub fn ftp_directory_path(url: &Url) -> Result<std::borrow::Cow<'_, str>> {
     if FtpScheme::from_url(url).is_some()
         && url.has_host()
-        && url.username().is_empty()
-        && url.password().is_none()
+        && ftp_username(url).is_ok()
         && url.port() != Some(0)
         && url.query().is_none()
         && let Ok(path) =
@@ -392,12 +391,12 @@ pub fn ftp_directory_path(url: &Url) -> Result<std::borrow::Cow<'_, str>> {
         return Ok(path);
     }
     Err(Error::Message(
-        "Enter an anonymous FTP or FTPS directory address.".into(),
+        "Enter an FTP or FTPS directory address without a password.".into(),
     ))
 }
 
 pub fn ftp_path(url: &Url) -> Result<std::borrow::Cow<'_, str>> {
-    if FtpScheme::from_url(url).is_some()
+    if ftp_username(url).is_ok()
         && url.query().is_none()
         && let Some(path) = url.path().strip_prefix('/')
         && let Ok(path) = percent_encoding::percent_decode_str(path).decode_utf8()
@@ -408,8 +407,30 @@ pub fn ftp_path(url: &Url) -> Result<std::borrow::Cow<'_, str>> {
         return Ok(path);
     }
     Err(Error::Message(
-        "Enter an anonymous FTP URL to a file.".into(),
+        "Enter an FTP or FTPS file URL without a password.".into(),
     ))
+}
+
+pub fn ftp_username(url: &Url) -> Result<Option<std::borrow::Cow<'_, str>>> {
+    let invalid = || Error::Message("FTP logins require a valid username in an FTPS URL.".into());
+    let scheme = FtpScheme::from_url(url).ok_or_else(invalid)?;
+    if url.password().is_some() {
+        return Err(invalid());
+    }
+    if url.username().is_empty() {
+        return Ok(None);
+    }
+    let user = percent_encoding::percent_decode_str(url.username())
+        .decode_utf8()
+        .map_err(|_| invalid())?;
+    if scheme == FtpScheme::Plain
+        || user.len() > 256
+        || user.contains(':')
+        || user.chars().any(char::is_control)
+    {
+        return Err(invalid());
+    }
+    Ok(Some(user))
 }
 
 #[cfg(test)]
@@ -420,12 +441,21 @@ fn ftp_urls_require_a_file_and_reject_control_characters_and_credentials() {
     assert!(validate_url(url.as_str()).is_err());
     for bad in [
         "ftp://someone:secret@example.test/pub/file.zip",
+        "ftp://someone@example.test/pub/file.zip",
+        "ftps://someone:secret@example.test/pub/file.zip",
+        "ftpes://some%0aone@example.test/pub/file.zip",
         "ftp://example.test/pub/",
         "ftp://example.test/pub/file%0d%0aNOOP.zip",
         "ftp://example.test/pub/file.zip?token=secret",
     ] {
         assert!(validate_download_url(bad).is_err(), "{bad}");
     }
+    let authenticated =
+        validate_download_url("ftpes://first%20last@example.test/pub/file.zip").unwrap();
+    assert_eq!(
+        ftp_username(&authenticated).unwrap().as_deref(),
+        Some("first last")
+    );
 }
 
 fn parsed_url(value: &str) -> Option<Url> {
@@ -438,7 +468,7 @@ fn parsed_url(value: &str) -> Option<Url> {
         && (matches!(url.scheme(), "http" | "https" | "sftp")
             || FtpScheme::from_url(&url).is_some())
         && url.has_host()
-        && (url.scheme() == "sftp" || url.username().is_empty())
+        && (matches!(url.scheme(), "sftp" | "ftps" | "ftpes") || url.username().is_empty())
         && url.password().is_none()
         && url.port() != Some(0)
     {

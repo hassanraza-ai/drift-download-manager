@@ -83,6 +83,29 @@ fn verify(job: &Job, bytes: &[u8]) {
 }
 
 #[test]
+fn browser_handoff_can_finish_after_restart_and_repeat_its_acknowledgement() {
+    let temporary = Scratch::new();
+    let queue = Queue::open_portable(&temporary.0, false).unwrap();
+    let address = validate_url("https://example.test/file.zip").unwrap();
+    let accepted = queue.reserve_browser_download(address.clone()).unwrap();
+    let discarded = queue.reserve_browser_download(address).unwrap();
+    drop(queue);
+
+    let reopened = Queue::open_portable(&temporary.0, false).unwrap();
+    assert!(reopened.snapshot().0[0].error.contains("interrupted"));
+    assert!(reopened.finish_browser_download(&discarded, false).unwrap());
+    assert!(reopened.finish_browser_download(&discarded, false).unwrap());
+    assert!(reopened.finish_browser_download(&accepted, true).unwrap());
+    assert!(reopened.finish_browser_download(&accepted, true).unwrap());
+    assert!(!reopened.finish_browser_download(&accepted, false).unwrap());
+    let jobs = reopened.snapshot().0;
+    assert_eq!(jobs.len(), 1);
+    assert_eq!(jobs[0].status, Status::Queued);
+    assert!(!jobs[0].browser_reserved);
+    assert!(jobs[0].error.is_empty());
+}
+
+#[test]
 fn portable_queue_follows_its_data_folder_and_keeps_checkpoints() {
     let temporary = Scratch::new();
     let original = temporary.0.join("original").join("data");

@@ -60,11 +60,10 @@ impl Bridge {
         let worker = thread::Builder::new()
             .name("drift-browser".into())
             .spawn(move || {
-                let mut reservations = HashSet::new();
                 while !stopped.load(Relaxed) {
                     match listener.accept() {
                         Ok((stream, _)) => {
-                            if handle_request(stream, &queue, &mut reservations).unwrap_or(false) {
+                            if handle_request(stream, &queue).unwrap_or(false) {
                                 repaint();
                             }
                         }
@@ -95,17 +94,13 @@ impl Drop for Bridge {
     }
 }
 
-fn handle_request(
-    mut stream: UnixStream,
-    queue: &Queue,
-    reservations: &mut HashSet<String>,
-) -> io::Result<bool> {
+fn handle_request(mut stream: UnixStream, queue: &Queue) -> io::Result<bool> {
     verify_peer(&stream)?;
     stream.set_nonblocking(false)?;
     stream.set_read_timeout(Some(IPC_TIMEOUT))?;
     stream.set_write_timeout(Some(IPC_TIMEOUT))?;
     let request = read_frame(&mut stream)?;
-    let reply = execute(request, queue, reservations);
+    let reply = execute(request, queue);
     write_frame(&mut stream, &reply)?;
     Ok(reply.ok)
 }

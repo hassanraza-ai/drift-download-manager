@@ -86,6 +86,8 @@ Anonymous FTP and FTPS links use a direct passive connection and transfer files 
 
 Select **Browse server** to open a WebDAV collection or an anonymous FTP or FTPS directory. Browse its subdirectories, select files, and add them to the queue. `drift webdav list URL --files` and `drift ftp list URL --files` print downloadable file URLs for use with `drift import`.
 
+For an authenticated FTPS server, save the username and password under **Site login** using the server URL, for example `ftpes://example.test:21`. Then use `ftpes://user@example.test/path/file.zip` to download a file or enter its directory in **Browse server**. Use the corresponding `ftps://` scheme for implicit TLS.
+
 Use **Site login** or `drift site-login save HTTPS_URL USERNAME` to save credentials in the operating system’s credential store. Drift uses the login for downloads and WebDAV only when that HTTPS origin issues a Basic or Digest authentication challenge. Use **Forget login** or `drift site-login forget HTTPS_URL` to remove it.
 
 Open **Site headers** or run `drift site-headers save SITE_URL` to save headers such as `Cookie`, `Referer`, `User-Agent`, or a bearer token. Drift keeps the values in the operating system’s credential store and applies them only to the specified HTTPS origin.
@@ -101,6 +103,8 @@ Open a `drift://add?url=ENCODED_URL` link to review a download in the desktop ap
 On Windows, run `packaging/windows/build-msi.ps1` with WiX after building the release binaries. The per-user installer adds a Start menu entry, registers Drift links, and registers the native host for supported browsers.
 
 On Linux, `packaging/build-deb.sh` and `packaging/build-rpm.sh` package the release binary with browser host registrations.
+
+On macOS, `packaging/macos/build-dmg.sh target/release/drift` creates a disk image with **Drift.app**. Pass both the Apple Silicon and Intel build paths for a universal image. For distribution, set `DRIFT_MACOS_SIGNING_IDENTITY` to a Developer ID Application identity and `DRIFT_NOTARY_PROFILE` to the keychain profile used by Apple’s notary tool. [Apple’s distribution instructions](https://developer.apple.com/documentation/xcode/packaging-mac-software-for-distribution)
 
 Run `drift --portable` from a writable folder to keep its queue, trusted SFTP hosts, and default downloads in `data/` alongside the executable. Add `--portable` before CLI commands to use the same queue. Move the executable and its `data/` folder together while Drift is closed. Portable mode disables browser handoff, and saved site passwords use the current computer’s credential store.
 

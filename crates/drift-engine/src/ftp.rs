@@ -3,7 +3,7 @@ pub(crate) mod browse;
 use drift_core::{
     CancellationToken, Error, FtpScheme, Result, Validator, ftp_path, proxy::ProxySettings,
 };
-use drift_http::{HttpClient, filename, retry_wait};
+use drift_http::{HttpClient, credentials, filename, retry_wait};
 use drift_store::{SparseFile, prepare_stage};
 use rustls_platform_verifier::BuilderVerifierExt;
 use std::{
@@ -125,9 +125,27 @@ impl<'a> FtpSource<'a> {
     }
 
     async fn login(&self, ftp: &mut AsyncRustlsFtpStream, stop: &CancellationToken) -> Result<()> {
-        net(stop, ftp.login("anonymous", "anonymous@"))
+        let user = drift_core::ftp_username(self.url)?;
+        let password = if let Some(user) = user.as_deref() {
+            let url = self.url.clone();
+            let user = user.to_owned();
+            let password = net(
+                stop,
+                tokio::task::spawn_blocking(move || credentials::transfer_password(&url, &user)),
+            )
             .await?
-            .map_err(|error| protocol_error("anonymous login", error))?;
+            .map_err(|_| Error::Message("The saved FTPS login could not be read.".into()))??;
+            Some(password.ok_or_else(|| {
+                Error::Message("Save the FTPS username and password under Site login.".into())
+            })?)
+        } else {
+            None
+        };
+        let username = user.as_deref().unwrap_or("anonymous");
+        let password = password.as_deref().map_or("anonymous@", String::as_str);
+        net(stop, ftp.login(username, password))
+            .await?
+            .map_err(|error| protocol_error("login", error))?;
         if self.scheme == FtpScheme::ImplicitTls {
             for command in ["PBSZ 0", "PROT P"] {
                 net(stop, ftp.custom_command(command, &[Status::CommandOk]))

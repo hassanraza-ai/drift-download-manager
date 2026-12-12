@@ -113,7 +113,6 @@ impl Server {
             .name("drift-cli-ipc".into())
             .spawn(move || {
                 runtime.block_on(async {
-                    let mut reservations = std::collections::HashSet::new();
                     loop {
                         let connected = tokio::select! {
                             biased;
@@ -139,11 +138,7 @@ impl Server {
                                     if matches!(mode, ServerMode::Desktop) =>
                                 {
                                     Reply {
-                                        browser: Some(crate::browser::execute(
-                                            request,
-                                            &engine,
-                                            &mut reservations,
-                                        )),
+                                        browser: Some(crate::browser::execute(request, &engine)),
                                         ..Reply::default()
                                     }
                                 }

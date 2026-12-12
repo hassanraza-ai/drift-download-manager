@@ -39,7 +39,7 @@ pub async fn list(
 }
 
 fn invalid_address() -> Error {
-    Error::Message("Enter an anonymous FTP or FTPS directory address.".into())
+    Error::Message("Enter an FTP or FTPS directory address.".into())
 }
 
 async fn list_directory(

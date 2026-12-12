@@ -98,7 +98,8 @@ async function transfer(item, url, rules) {
       start = true;
     }
   } finally {
-    finished = await sendToDrift({ action: "finish", id: reservation.id, start });
+    const request = { action: "finish", id: reservation.id, start };
+    finished = await sendToDrift(request).catch(() => sendToDrift(request));
   }
   if (start && finished?.ok !== true) throw new Error("Drift saved the entry. Open the desktop app to resume it.");
   return start;

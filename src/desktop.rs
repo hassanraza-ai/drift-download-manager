@@ -368,6 +368,10 @@ impl DesktopConnection for DesktopEngine {
         self.update_checks.check();
     }
 
+    fn download_update(&self, file: std::path::PathBuf) -> Result<(), String> {
+        self.update_checks.download(file)
+    }
+
     fn supports_login_startup(&self) -> bool {
         self.login_startup
     }

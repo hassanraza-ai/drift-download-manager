@@ -32,6 +32,6 @@ Use Unix timestamps, a lifetime of at most 31 days, and one package per platform
 
 The manually dispatched **Drift release candidate packages** GitHub workflow builds Linux, macOS, and Windows artifacts with a pinned Rust toolchain. Each runner uploads its packages, a CycloneDX SBOM, and a `SHA256SUMS` file as CI artifacts. Generate the public feed from the final signed distribution packages because signing changes the package checksums. [CycloneDX for Cargo](https://github.com/CycloneDX/cyclonedx-rust-cargo)
 
-Open **About Drift** to check for updates or review the release notes. Configured builds also check in the background shortly after startup and every 24 hours.
+Open **About Drift** to check for updates, review the release notes, or save a verified update package. Configured builds also check in the background shortly after startup and every 24 hours.
 
 Run `drift update check` for the current build and the available package, if any. Run `drift update download FILE` to save a verified package to a new file or `drift update verify FILE` to check a package you already downloaded. Drift verifies the feed signature, version, channel, and expiry before checking the package size and checksum. Installation uses your package manager or the downloaded installer.

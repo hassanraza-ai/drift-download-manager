@@ -29,6 +29,8 @@ pub enum UpdateStatus {
     Idle,
     Checking,
     Available { version: String, notes: String },
+    Downloading,
+    Downloaded { version: String, file: PathBuf },
     Current,
     Unavailable(String),
 }
@@ -157,6 +159,7 @@ pub trait DesktopConnection: Send + Sync {
     fn take_open_request(&self, can_open_dialog: bool) -> Option<OpenRequest>;
     fn update_status(&self) -> UpdateStatus;
     fn check_for_update(&self);
+    fn download_update(&self, file: PathBuf) -> Result<(), String>;
     fn supports_login_startup(&self) -> bool;
     fn submit(&self, command: DesktopCommand) -> Result<CommandReply, String>;
 }

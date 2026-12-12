@@ -181,7 +181,9 @@ enum Dialog {
     },
     Cancel(Vec<String>),
     KeyboardShortcuts,
-    About,
+    About {
+        update_file: String,
+    },
     Message(String),
     CloseError(String),
 }
@@ -621,7 +623,10 @@ impl Drift {
                     .add_enabled(!self.closing, egui::Button::new(about))
                     .clicked()
                 {
-                    self.dialog = Some(Dialog::About);
+                    self.form_error.clear();
+                    self.dialog = Some(Dialog::About {
+                        update_file: String::new(),
+                    });
                 }
                 if ui
                     .add_enabled(!self.closing, egui::Button::new("Settings"))
@@ -2796,7 +2801,7 @@ impl Drift {
                         keep = false;
                     }
                 }
-                Dialog::About => {
+                Dialog::About { update_file } => {
                     ui.heading("About Drift");
                     ui.label(format!("Version {}", env!("CARGO_PKG_VERSION")));
                     ui.label("Stable channel");
@@ -2812,6 +2817,38 @@ impl Drift {
                         UpdateStatus::Available { version, notes } => {
                             ui.label(format!("Drift {version} is available."));
                             ui.hyperlink_to("Release notes", notes);
+                            let label = ui.label("Save verified package to");
+                            ui.add(egui::TextEdit::singleline(update_file).desired_width(475.0))
+                                .labelled_by(label.id);
+                            if ui
+                                .add_enabled(
+                                    !update_file.trim().is_empty(),
+                                    egui::Button::new("Download package"),
+                                )
+                                .clicked()
+                            {
+                                self.form_error = queue
+                                    .download_update(PathBuf::from(update_file.trim()))
+                                    .err()
+                                    .unwrap_or_default();
+                            }
+                            error_text(ui, &self.form_error);
+                        }
+                        UpdateStatus::Downloading => {
+                            ui.label("Downloading and verifying the update package…");
+                        }
+                        UpdateStatus::Downloaded { version, file } => {
+                            ui.label(format!("Verified Drift {version} package"));
+                            ui.add(
+                                egui::Label::new(file.display().to_string())
+                                    .wrap()
+                                    .selectable(true),
+                            );
+                            if let Some(folder) = file.parent()
+                                && ui.button("Show download folder").clicked()
+                            {
+                                self.open_path(folder);
+                            }
                         }
                         UpdateStatus::Current => {
                             ui.label("Drift is up to date for this platform.");
@@ -2823,7 +2860,12 @@ impl Drift {
                     ui.horizontal(|ui| {
                         if ui
                             .add_enabled(
-                                !matches!(status, UpdateStatus::Disabled | UpdateStatus::Checking),
+                                !matches!(
+                                    status,
+                                    UpdateStatus::Disabled
+                                        | UpdateStatus::Checking
+                                        | UpdateStatus::Downloading
+                                ),
                                 egui::Button::new("Check now"),
                             )
                             .clicked()

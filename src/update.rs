@@ -11,7 +11,7 @@ use std::{
     ffi::OsString,
     fs::OpenOptions,
     io::{self, Read},
-    path::Path,
+    path::{Path, PathBuf},
     sync::{
         Arc, Mutex,
         mpsc::{self, RecvTimeoutError, SyncSender},
@@ -110,13 +110,18 @@ pub(crate) fn run(mut args: impl Iterator<Item = OsString>) -> Result<(), Failur
 
 pub(crate) struct UpdateChecks {
     status: Arc<Mutex<UpdateStatus>>,
-    check: Option<SyncSender<()>>,
+    requests: Option<SyncSender<UpdateRequest>>,
+}
+
+enum UpdateRequest {
+    Check,
+    Download(PathBuf, String),
 }
 
 impl UpdateChecks {
     pub(crate) fn start(repaint: impl Fn() + Send + 'static) -> Self {
         let status = Arc::new(Mutex::new(UpdateStatus::Idle));
-        let (check, requests) = mpsc::sync_channel(1);
+        let (requests, inbox) = mpsc::sync_channel(1);
         let state = status.clone();
         let configured = option_env!("DRIFT_UPDATE_FEED").is_some()
             && option_env!("DRIFT_UPDATE_PUBLIC_KEY").is_some();
@@ -124,7 +129,7 @@ impl UpdateChecks {
             *status.lock().unwrap() = UpdateStatus::Disabled;
             return Self {
                 status,
-                check: None,
+                requests: None,
             };
         }
         if thread::Builder::new()
@@ -133,13 +138,21 @@ impl UpdateChecks {
                 let jitter = (uuid::Uuid::new_v4().as_u128() % 45) as u64;
                 let mut interval = Duration::from_secs(15 + jitter);
                 loop {
-                    match requests.recv_timeout(interval) {
-                        Ok(()) | Err(RecvTimeoutError::Timeout) => {}
+                    let request = match inbox.recv_timeout(interval) {
+                        Ok(request) => request,
+                        Err(RecvTimeoutError::Timeout) => UpdateRequest::Check,
                         Err(RecvTimeoutError::Disconnected) => break,
-                    }
-                    *state.lock().unwrap() = UpdateStatus::Checking;
+                    };
+                    *state.lock().unwrap() = match &request {
+                        UpdateRequest::Check => UpdateStatus::Checking,
+                        UpdateRequest::Download(_, _) => UpdateStatus::Downloading,
+                    };
                     repaint();
-                    *state.lock().unwrap() = match check_available() {
+                    let result = match request {
+                        UpdateRequest::Check => check_available(),
+                        UpdateRequest::Download(file, version) => fetch_package(file, &version),
+                    };
+                    *state.lock().unwrap() = match result {
                         Ok(status) => status,
                         Err(error) => UpdateStatus::Unavailable(error.to_string()),
                     };
@@ -153,12 +166,12 @@ impl UpdateChecks {
                 UpdateStatus::Unavailable("Could not start the update service.".into());
             return Self {
                 status,
-                check: None,
+                requests: None,
             };
         }
         Self {
             status,
-            check: Some(check),
+            requests: Some(requests),
         }
     }
 
@@ -167,10 +180,43 @@ impl UpdateChecks {
     }
 
     pub(crate) fn check(&self) {
-        if let Some(check) = &self.check {
-            let _ = check.try_send(());
+        if let Some(requests) = &self.requests {
+            let _ = requests.try_send(UpdateRequest::Check);
         }
     }
+
+    pub(crate) fn download(&self, file: PathBuf) -> Result<(), String> {
+        let mut status = self.status.lock().unwrap();
+        let UpdateStatus::Available { version, .. } = &*status else {
+            return Err("Check for an available update first.".into());
+        };
+        if !file.is_absolute() || file.file_name().is_none() {
+            return Err("Choose an absolute path for the update package.".into());
+        }
+        self.requests
+            .as_ref()
+            .ok_or("The update service is unavailable.")?
+            .try_send(UpdateRequest::Download(file, version.clone()))
+            .map_err(|_| "The update service is processing a request.".to_owned())?;
+        *status = UpdateStatus::Downloading;
+        Ok(())
+    }
+}
+
+fn fetch_package(file: PathBuf, expected_version: &str) -> io::Result<UpdateStatus> {
+    let (manifest, current) = current_manifest()?;
+    if expected_version != manifest.version {
+        return Err(invalid(
+            "The available update changed. Check again to review the new version.",
+        ));
+    }
+    let artifact = platform_artifact(&manifest, &current)?
+        .ok_or_else(|| invalid("No newer update is available for this platform."))?;
+    runtime()?.block_on(download::package(&file, artifact, manifest.expires_at))?;
+    Ok(UpdateStatus::Downloaded {
+        version: manifest.version,
+        file,
+    })
 }
 
 fn check_available() -> io::Result<UpdateStatus> {

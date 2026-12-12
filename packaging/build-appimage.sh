@@ -29,6 +29,7 @@ install -Dm755 "$binary" "$appdir/usr/bin/drift"
 install -Dm644 "$root/LICENSE" "$appdir/usr/share/doc/drift/copyright"
 install -Dm644 "$root/packaging/$icon.desktop" "$appdir/$icon.desktop"
 install -Dm644 "$root/packaging/$icon.svg" "$appdir/$icon.svg"
+install -Dm644 "$root/packaging/$icon.metainfo.xml" "$appdir/usr/share/metainfo/$icon.metainfo.xml"
 for source in package.py chrome.json firefox.json; do
     install -Dm644 "$root/browser/$source" "$appdir/usr/lib/drift/$source"
 done

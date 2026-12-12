@@ -24,7 +24,7 @@ mod platform {
     const ENTRY: &str = "io.github.hassanraza_ai.Drift.desktop";
 
     pub(super) fn supported() -> bool {
-        true
+        !Path::new("/.flatpak-info").is_file()
     }
 
     pub(super) fn enabled() -> io::Result<bool> {

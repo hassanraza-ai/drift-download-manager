@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.hassanraza_ai.Drift</id>
+  <metadata_license>0BSD</metadata_license>
+  <project_license>0BSD</project_license>
+  <name>Drift</name>
+  <summary>Download and manage files</summary>
+  <description>
+    <p>Organize file downloads into queues, pause and resume transfers, and schedule downloads.</p>
+    <p>Drift supports direct downloads, streaming media, and offline website copies.</p>
+  </description>
+  <developer id="io.github.hassanraza_ai">
+    <name>hassanraza-ai</name>
+  </developer>
+  <launchable type="desktop-id">io.github.hassanraza_ai.Drift.desktop</launchable>
+  <url type="homepage">https://github.com/hassanraza-ai/drift-download-manager</url>
+  <url type="bugtracker">https://github.com/hassanraza-ai/drift-download-manager/issues</url>
+  <content_rating type="oars-1.1"/>
+</component>

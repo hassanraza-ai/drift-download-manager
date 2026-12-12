@@ -18,7 +18,9 @@ use drift_core::{
 use drift_core::{checksum::Checksum, deep_link::OpenRequest, youtube};
 use drift_http::{HttpClient, filename};
 use drift_media as video;
-use drift_store::{QueueState, QueueStore, SparseFile, home, publish, recover_published};
+use drift_store::{
+    Publication, QueueState, QueueStore, SparseFile, home, prepare_publication, recover_published,
+};
 use std::{
     collections::{HashMap, VecDeque},
     fs,
@@ -1229,6 +1231,22 @@ impl EngineHandle {
             (result, None) => (result, None),
             (Err(error), Some(_)) => (Err(error), None),
         };
+        let result = match result {
+            Ok(file) => {
+                let stop = stop.clone();
+                match tokio::task::spawn_blocking(move || {
+                    Ok((prepare_publication(&file, &stop)?, file))
+                })
+                .await
+                {
+                    Ok(result) => result,
+                    Err(_) => Err(Error::Message(
+                        "Could not prepare the finished download.".into(),
+                    )),
+                }
+            }
+            Err(error) => Err(error),
+        };
         self.finish_transfer(&job, &stop, result, actual_checksum);
     }
 
@@ -1236,7 +1254,7 @@ impl EngineHandle {
         &self,
         job: &Job,
         stop: &CancellationToken,
-        result: Result<PathBuf, Error>,
+        result: Result<(Publication, PathBuf), Error>,
         actual_checksum: Option<String>,
     ) {
         let stage = job.stage();
@@ -1265,8 +1283,8 @@ impl EngineHandle {
                 current.status = Status::Paused;
             } else {
                 current.checksum_actual = actual_checksum;
-                match result.and_then(|file| {
-                    publish(&stage, &file, &job.folder, &current.name, collision_policy)
+                match result.and_then(|(publication, file)| {
+                    publication.publish(&stage, &file, &job.folder, &current.name, collision_policy)
                 }) {
                     Ok(Some(path)) => {
                         current.status = Status::Completed;

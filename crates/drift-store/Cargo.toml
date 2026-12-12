@@ -8,6 +8,7 @@ repository.workspace = true
 publish = false
 
 [dependencies]
+aws-lc-rs = { version = "1", default-features = false }
 crc32fast = "1.5"
 roaring = "0.11"
 drift-core.workspace = true
@@ -16,6 +17,12 @@ serde.workspace = true
 serde_json.workspace = true
 uuid.workspace = true
 
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+rustix = { version = "1", features = ["fs"] }
+
 [target.'cfg(windows)'.dependencies]
 same-file = "1"
-windows-sys = { version = "0.61", features = ["Win32_System_IO", "Win32_System_Ioctl"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_IO", "Win32_System_Ioctl"] }

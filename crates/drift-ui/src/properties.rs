@@ -130,6 +130,9 @@ impl Form {
                     field(ui, "Speed", &format!("{}/s", super::bytes(job.rate)));
                     field(ui, "Time left", &super::eta(job));
                 }
+                if let Some(limit) = job.speed_kib {
+                    field(ui, "Speed limit", &format!("{limit} KiB/s"));
+                }
                 if let Some(height) = job.video_height {
                     field(ui, "Preferred video height", &format!("{height}p"));
                 }

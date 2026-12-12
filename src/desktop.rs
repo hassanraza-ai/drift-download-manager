@@ -86,6 +86,9 @@ impl DesktopEngine {
                         DesktopCommand::SaveTableLayout { view, layout } => engine
                             .save_table_layout(view, layout)
                             .map_err(|error| error.to_string()),
+                        DesktopCommand::SetJobSpeed { id, kib_per_second } => engine
+                            .set_job_speed(&id, kib_per_second)
+                            .map_err(|error| error.to_string()),
                         DesktopCommand::SaveSchedule(request) => engine
                             .save_schedule(request)
                             .map_err(|error| error.to_string()),

@@ -1,5 +1,5 @@
 use crate::{
-    bandwidth::Bandwidth,
+    bandwidth::{Bandwidth, TransferBandwidth},
     connection_limit::{ConnectionLimit, Permit},
     header_text,
     http_auth::Challenges,
@@ -26,12 +26,12 @@ const MAX_RETRIES: u32 = 3;
 const MAX_RETRY_WAIT: Duration = Duration::from_secs(30);
 
 pub struct HttpClient {
-    client: RwLock<Client>,
+    client: Arc<RwLock<Client>>,
     site_logins: bool,
-    header_profiles: RwLock<HashMap<Origin, Arc<HeaderProfile>>>,
+    header_profiles: Arc<RwLock<HashMap<Origin, Arc<HeaderProfile>>>>,
     connections: Arc<ConnectionLimit>,
-    hosts: Mutex<Hosts>,
-    bandwidth: Arc<Bandwidth>,
+    hosts: Arc<Mutex<Hosts>>,
+    bandwidth: TransferBandwidth,
 }
 
 struct HeaderProfile {
@@ -107,15 +107,32 @@ impl HttpClient {
         site_logins: bool,
     ) -> Self {
         Self {
-            client: RwLock::new(client),
+            client: Arc::new(RwLock::new(client)),
             site_logins,
-            header_profiles: RwLock::new(HashMap::new()),
-            bandwidth: Arc::new(Bandwidth::new(bandwidth_limit)),
+            header_profiles: Arc::new(RwLock::new(HashMap::new())),
+            bandwidth: TransferBandwidth {
+                global: Arc::new(Bandwidth::new(bandwidth_limit)),
+                job: None,
+            },
             connections: Arc::new(ConnectionLimit::new(limits.global)),
-            hosts: Mutex::new(Hosts {
+            hosts: Arc::new(Mutex::new(Hosts {
                 limit: limits.per_host,
                 active: HashMap::new(),
-            }),
+            })),
+        }
+    }
+
+    pub fn for_download(&self, limit: Option<NonZeroU64>) -> Self {
+        Self {
+            client: self.client.clone(),
+            site_logins: self.site_logins,
+            header_profiles: self.header_profiles.clone(),
+            connections: self.connections.clone(),
+            hosts: self.hosts.clone(),
+            bandwidth: TransferBandwidth {
+                global: self.bandwidth.global.clone(),
+                job: limit.map(|rate| Arc::new(Bandwidth::new(Some(rate)))),
+            },
         }
     }
 
@@ -137,7 +154,7 @@ impl HttpClient {
     }
 
     pub fn set_bandwidth_limit(&self, limit: Option<NonZeroU64>) {
-        self.bandwidth.set(limit);
+        self.bandwidth.global.set(limit);
     }
 
     pub fn set_header_profiles(&self, sites: &BTreeMap<String, String>) {
@@ -411,7 +428,7 @@ pub struct ConnectionPermits {
 pub struct HttpResponse {
     response: reqwest::Response,
     buffered: bytes::Bytes,
-    bandwidth: Arc<Bandwidth>,
+    bandwidth: TransferBandwidth,
     _permits: ConnectionPermits,
 }
 

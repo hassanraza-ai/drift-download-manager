@@ -93,6 +93,7 @@ pub(crate) fn client(profile: &Profile, command: Command) -> Result<Reply, Failu
             | Command::RemoveSchedule { .. }
             | Command::SetSiteHeaders { .. }
             | Command::MoveToQueue { .. }
+            | Command::SetJobSpeed { .. }
     ) {
         let engine = profile
             .open(false)
@@ -202,6 +203,12 @@ pub(crate) fn execute(engine: &EngineHandle, command: Command) -> Reply {
             Ok(()) => Reply::default(),
             Err(error) => Reply::error(4, error.to_string()),
         },
+        Command::SetJobSpeed { id, kib_per_second } => {
+            match engine.set_job_speed(&id, kib_per_second) {
+                Ok(()) => Reply::default(),
+                Err(error) => Reply::error(4, error.to_string()),
+            }
+        }
         Command::Act {
             mut ids,
             action,

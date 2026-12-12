@@ -1771,6 +1771,42 @@ fn simultaneous_downloads_share_the_total_bandwidth_limit() {
 }
 
 #[test]
+fn per_download_limit_persists_and_throttles_only_its_job() {
+    let (tmp, queue, folder) = setup();
+    let mut settings = queue.snapshot().1;
+    settings.active = 2;
+    queue.configure(settings).unwrap();
+    let server = Server::new(Mode::Ignore, Duration::ZERO);
+    let bytes = Arc::new(vec![104; 128 * 1024]);
+    server.state.lock().unwrap().data = bytes.clone();
+    let ids = queue
+        .enqueue(
+            &format!("{0}/limited\n{0}/free", server.url),
+            AddOptions {
+                folder: Some(&folder),
+                later: true,
+                ..AddOptions::default()
+            },
+        )
+        .unwrap();
+    queue.set_job_speed(&ids[0], 64).unwrap();
+    assert_eq!(
+        read_queue_snapshot(&tmp.0.join("state")).unwrap().jobs[0]
+            .speed_kib
+            .unwrap()
+            .get(),
+        64
+    );
+
+    let started = Instant::now();
+    queue.action(&ids, Action::Resume).unwrap();
+    verify(&wait(&queue, 1, Status::Completed), &bytes);
+    assert_ne!(queue.snapshot().0[0].status, Status::Completed);
+    verify(&wait(&queue, 0, Status::Completed), &bytes);
+    assert!(started.elapsed() >= Duration::from_millis(1_700));
+}
+
+#[test]
 fn table_layout_survives_configuration_and_reopening() {
     use drift_core::table::{Column, Layout};
 

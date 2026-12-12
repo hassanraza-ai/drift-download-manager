@@ -1,10 +1,30 @@
 use drift_core::{CancellationToken, Error, Result};
 use std::{
     num::NonZeroU64,
-    sync::Mutex,
+    sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
 use tokio::sync::Notify;
+
+#[derive(Clone)]
+pub(crate) struct TransferBandwidth {
+    pub(crate) global: Arc<Bandwidth>,
+    pub(crate) job: Option<Arc<Bandwidth>>,
+}
+
+impl TransferBandwidth {
+    pub(crate) async fn take(&self, count: usize, stop: &CancellationToken) -> Result<usize> {
+        let Some(job) = &self.job else {
+            return self.global.take(count, stop).await;
+        };
+        let count = job.take(self.global.max_chunk(count), stop).await?;
+        let mut pending = count;
+        while pending > 0 {
+            pending -= self.global.take(pending, stop).await?;
+        }
+        Ok(count)
+    }
+}
 
 pub(crate) struct Bandwidth {
     budget: Mutex<Budget>,
@@ -39,6 +59,12 @@ impl Bandwidth {
             };
             self.changed.notify_waiters();
         }
+    }
+
+    fn max_chunk(&self, count: usize) -> usize {
+        self.budget.lock().unwrap().rate.map_or(count, |rate| {
+            count.min(usize::try_from(rate.get().div_ceil(20)).unwrap_or(usize::MAX))
+        })
     }
 
     pub(crate) async fn take(&self, count: usize, stop: &CancellationToken) -> Result<usize> {

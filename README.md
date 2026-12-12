@@ -185,6 +185,8 @@ The benchmark requests 1, 2, 4, 8, and 16 connections against the same origin. S
 
 Use **Total bandwidth limit** in Settings to cap the combined speed of active HTTP and FTP downloads. Add **Scheduled bandwidth limits** to change the cap at specified local times and on selected days. The first matching profile applies to active downloads, with the total limit used outside those hours. A profile may span midnight and uses the day on which it starts.
 
+Right-click a paused or queued download and choose **Limit speed** to set its own cap. You can also run `drift speed ID KIB_PER_SECOND`. Set it to 0 to clear the per-download cap.
+
 The manual CI workflow also runs a 4 GiB recovery test. It interrupts a transfer three times, checks the recovered progress, and compares SHA-256 hashes of the source and completed file. To run a smaller version locally:
 
 ```sh

@@ -241,6 +241,8 @@ pub struct Job {
     pub checksum_actual: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub video_height: Option<std::num::NonZeroU16>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub speed_kib: Option<std::num::NonZeroU64>,
     #[serde(skip)]
     pub rate: f64,
 }
@@ -250,6 +252,18 @@ fn is_false(value: &bool) -> bool {
 }
 
 impl Job {
+    pub fn can_change_speed(&self) -> bool {
+        !self.browser_reserved
+            && matches!(
+                self.status,
+                Status::Queued
+                    | Status::Paused
+                    | Status::Failed
+                    | Status::Skipped
+                    | Status::Cancelled
+            )
+    }
+
     pub fn can_refresh_address(&self) -> bool {
         matches!(self.status, Status::Paused | Status::Failed)
             && !self.browser_reserved

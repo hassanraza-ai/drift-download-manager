@@ -13,7 +13,7 @@ use std::{
 use uuid::Uuid;
 
 const DATABASE: &str = "drift.sqlite3";
-const VERSION: u32 = 9;
+const VERSION: u32 = 10;
 const SETTINGS_SCHEMA: &str = "
     CREATE TABLE settings (
         key TEXT PRIMARY KEY,
@@ -42,7 +42,8 @@ const JOBS_SCHEMA: &str = "
         priority INTEGER NOT NULL DEFAULT 0 CHECK (priority BETWEEN -1 AND 1),
         category TEXT NOT NULL DEFAULT 'Other',
         browser_reserved INTEGER NOT NULL DEFAULT 0 CHECK (browser_reserved IN (0, 1)),
-        video_height INTEGER CHECK (video_height BETWEEN 144 AND 4320)
+        video_height INTEGER CHECK (video_height BETWEEN 144 AND 4320),
+        speed_kib INTEGER CHECK (speed_kib BETWEEN 1 AND 1048576)
     ) STRICT;
     CREATE INDEX jobs_status ON jobs (status, sort_order);
     CREATE INDEX jobs_order ON jobs (sort_order);
@@ -289,15 +290,20 @@ fn migrate(connection: &mut Connection, directory: &Path, version: u32) -> io::R
             .execute_batch(
                 "INSERT INTO jobs SELECT id, url, folder, name, status, received, total, path, error,
                     sort_order, checksum_expected, checksum_actual, queue_id, priority, category,
-                    browser_reserved, NULL FROM jobs_before_skip;
+                    browser_reserved, NULL, NULL FROM jobs_before_skip;
                  INSERT INTO job_sources SELECT job_id, url, rank FROM sources_before_skip;
                  DROP TABLE sources_before_skip;
                  DROP TABLE jobs_before_skip;",
             )
             .map_err(io::Error::other)?;
     } else {
+        if version < 9 {
+            transaction
+                .execute_batch("ALTER TABLE jobs ADD COLUMN video_height INTEGER CHECK (video_height BETWEEN 144 AND 4320);")
+                .map_err(io::Error::other)?;
+        }
         transaction
-            .execute_batch("ALTER TABLE jobs ADD COLUMN video_height INTEGER CHECK (video_height BETWEEN 144 AND 4320);")
+            .execute_batch("ALTER TABLE jobs ADD COLUMN speed_kib INTEGER CHECK (speed_kib BETWEEN 1 AND 1048576);")
             .map_err(io::Error::other)?;
     }
     transaction
@@ -369,6 +375,9 @@ fn validate_state(state: &QueueState) -> io::Result<()> {
                 || job
                     .video_height
                     .is_some_and(|height| drift_core::media::video_height(height.get()).is_err())
+                || job
+                    .speed_kib
+                    .is_some_and(|rate| rate.get() > drift_core::bandwidth::MAX_KIB)
         })
     {
         return Err(io::Error::other(
@@ -424,13 +433,13 @@ fn save_jobs<'a>(
     jobs: impl Iterator<Item = (usize, &'a Job)>,
 ) -> io::Result<()> {
     let mut insert = transaction.prepare(
-        "INSERT INTO jobs (id, url, folder, name, status, received, total, path, error, sort_order, checksum_expected, checksum_actual, queue_id, priority, category, browser_reserved, video_height)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)
+        "INSERT INTO jobs (id, url, folder, name, status, received, total, path, error, sort_order, checksum_expected, checksum_actual, queue_id, priority, category, browser_reserved, video_height, speed_kib)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)
          ON CONFLICT (id) DO UPDATE SET
             url = excluded.url, folder = excluded.folder, name = excluded.name, status = excluded.status,
             received = excluded.received, total = excluded.total, path = excluded.path, error = excluded.error,
             sort_order = excluded.sort_order,
-            checksum_expected = excluded.checksum_expected, checksum_actual = excluded.checksum_actual, queue_id = excluded.queue_id, priority = excluded.priority, category = excluded.category, browser_reserved = excluded.browser_reserved, video_height = excluded.video_height",
+            checksum_expected = excluded.checksum_expected, checksum_actual = excluded.checksum_actual, queue_id = excluded.queue_id, priority = excluded.priority, category = excluded.category, browser_reserved = excluded.browser_reserved, video_height = excluded.video_height, speed_kib = excluded.speed_kib",
     ).map_err(io::Error::other)?;
 
     let mut clear_mirrors = transaction
@@ -477,6 +486,7 @@ fn save_jobs<'a>(
                 job.category,
                 job.browser_reserved,
                 job.video_height.map(std::num::NonZeroU16::get),
+                job.speed_kib.map(std::num::NonZeroU64::get),
             ])
             .map_err(io::Error::other)?;
         clear_mirrors.execute([&job.id]).map_err(io::Error::other)?;
@@ -556,7 +566,7 @@ fn read_state(connection: &Connection) -> io::Result<QueueState> {
         3 | 4 => "checksum_expected, checksum_actual, queue_id, 0, 'Other', 0",
         5 => "checksum_expected, checksum_actual, queue_id, priority, 'Other', 0",
         6 => "checksum_expected, checksum_actual, queue_id, priority, category, 0",
-        7 | 8 | VERSION => {
+        7..=VERSION => {
             "checksum_expected, checksum_actual, queue_id, priority, category, browser_reserved"
         }
         _ => {
@@ -565,14 +575,11 @@ fn read_state(connection: &Connection) -> io::Result<QueueState> {
             )));
         }
     };
-    let height_column = if version == VERSION {
-        "video_height"
-    } else {
-        "NULL"
-    };
+    let height_column = if version >= 9 { "video_height" } else { "NULL" };
+    let speed_column = if version >= 10 { "speed_kib" } else { "NULL" };
     let mut statement = connection
         .prepare(&format!(
-            "SELECT id, url, folder, name, status, received, total, path, error, {columns}, {height_column}
+            "SELECT id, url, folder, name, status, received, total, path, error, {columns}, {height_column}, {speed_column}
              FROM jobs ORDER BY sort_order, id",
         ))
         .map_err(io::Error::other)?;
@@ -662,6 +669,9 @@ fn decode_job(row: &Row<'_>) -> rusqlite::Result<Job> {
         video_height: row
             .get::<_, Option<u16>>(15)?
             .and_then(std::num::NonZeroU16::new),
+        speed_kib: row
+            .get::<_, Option<u64>>(16)?
+            .and_then(std::num::NonZeroU64::new),
         rate: 0.0,
     })
 }
@@ -688,6 +698,7 @@ fn same_job(left: &Job, right: &Job) -> bool {
         && left.category == right.category
         && left.browser_reserved == right.browser_reserved
         && left.video_height == right.video_height
+        && left.speed_kib == right.speed_kib
         && left.folder == right.folder
         && left.name == right.name
         && left.status == right.status

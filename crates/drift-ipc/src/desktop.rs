@@ -150,6 +150,10 @@ pub enum DesktopCommand {
         ids: Vec<String>,
         queue: String,
     },
+    SetJobSpeed {
+        id: String,
+        kib_per_second: u64,
+    },
     Close,
     LoginStartup {
         enabled: Option<bool>,

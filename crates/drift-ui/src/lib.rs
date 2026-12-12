@@ -124,6 +124,11 @@ enum Dialog {
         id: String,
         address: String,
     },
+    JobSpeed {
+        id: String,
+        name: String,
+        limit: u64,
+    },
     SiteGrabber(Box<site::SiteDialog>),
     SftpHost(sftp::HostDialog),
     SiteLogin {
@@ -336,6 +341,7 @@ enum PendingAction {
     SaveCategory,
     SaveSchedule,
     RefreshAddress,
+    SaveJobSpeed,
     SiteLogin,
     SaveClipboardRule,
     Act,
@@ -1473,6 +1479,15 @@ impl Drift {
             ui.close();
             self.dialog = Some(Dialog::Properties(Box::new(properties::Form::new(job))));
         }
+        if job.can_change_speed() && ui.button("Limit speed").clicked() {
+            ui.close();
+            self.form_error.clear();
+            self.dialog = Some(Dialog::JobSpeed {
+                id: job.id.clone(),
+                name: job.name.clone(),
+                limit: job.speed_kib.map_or(0, std::num::NonZeroU64::get),
+            });
+        }
         if job.can_refresh_address() && ui.button("Change address").clicked() {
             ui.close();
             self.form_error.clear();
@@ -1541,7 +1556,8 @@ impl Drift {
                 | PendingAction::SaveCategory
                 | PendingAction::SaveSchedule
                 | PendingAction::SiteLogin
-                | PendingAction::RefreshAddress,
+                | PendingAction::RefreshAddress
+                | PendingAction::SaveJobSpeed,
                 Ok(()),
             ) => self.dialog = None,
             (PendingAction::Act | PendingAction::SaveClipboardRule, Ok(())) => {}
@@ -1556,7 +1572,8 @@ impl Drift {
                 | PendingAction::SaveCategory
                 | PendingAction::SaveSchedule
                 | PendingAction::SiteLogin
-                | PendingAction::RefreshAddress,
+                | PendingAction::RefreshAddress
+                | PendingAction::SaveJobSpeed,
                 Err(error),
             ) => self.form_error = error,
             (PendingAction::Act | PendingAction::SaveClipboardRule, Err(error)) => {
@@ -1734,6 +1751,35 @@ impl Drift {
                         keep = false;
                     }
                 },
+                Dialog::JobSpeed { id, name, limit } => {
+                    ui.heading("Download speed limit");
+                    ui.label(&*name);
+                    ui.add(
+                        egui::DragValue::new(limit)
+                            .range(0..=MAX_KIB)
+                            .suffix(" KiB/s"),
+                    );
+                    ui.label("0 uses the shared bandwidth limit.");
+                    error_text(ui, &self.form_error);
+                    ui.horizontal(|ui| {
+                        if ui.add(primary(ui, "Save speed limit")).clicked() {
+                            self.form_error = self
+                                .submit(
+                                    queue,
+                                    DesktopCommand::SetJobSpeed {
+                                        id: id.clone(),
+                                        kib_per_second: *limit,
+                                    },
+                                    PendingAction::SaveJobSpeed,
+                                )
+                                .err()
+                                .unwrap_or_default();
+                        }
+                        if ui.button("Cancel").clicked() {
+                            keep = false;
+                        }
+                    });
+                }
                 Dialog::Properties(form) => {
                     if let Some(job) = snapshot.jobs.iter().find(|job| job.id == form.id) {
                         match form.show(ui, job, &snapshot.queues, queue) {

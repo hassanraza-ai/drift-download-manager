@@ -284,6 +284,7 @@ mod tests {
             checksum_expected: None,
             checksum_actual: None,
             video_height: None,
+            speed_kib: None,
             rate: 0.0,
         }
     }

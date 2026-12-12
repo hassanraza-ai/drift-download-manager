@@ -67,6 +67,10 @@ pub enum Command {
         ids: Vec<String>,
         queue: String,
     },
+    SetJobSpeed {
+        id: String,
+        kib_per_second: u64,
+    },
 }
 
 #[derive(Default, Deserialize, Serialize)]

@@ -667,6 +667,7 @@ impl EngineHandle {
                 checksum_expected: checksum.as_ref().map(ToString::to_string),
                 checksum_actual: None,
                 video_height: video_height.filter(|_| drift_core::media::is_manifest(&url)),
+                speed_kib: None,
                 rate: 0.0,
             });
         }
@@ -1087,6 +1088,37 @@ impl EngineHandle {
         Ok(())
     }
 
+    pub fn set_job_speed(&self, id: &str, kib_per_second: u64) -> Result<(), Error> {
+        if kib_per_second > drift_core::bandwidth::MAX_KIB {
+            return Err(Error::Message(format!(
+                "Enter a speed between 0 and {} KiB/s.",
+                drift_core::bandwidth::MAX_KIB
+            )));
+        }
+        let mut inner = self.0.lock().unwrap();
+        if inner.closing {
+            return Err(Error::Message("Drift is closing.".into()));
+        }
+        let index = inner
+            .state
+            .jobs
+            .iter()
+            .position(|job| job.id == id && !job.browser_reserved)
+            .ok_or_else(|| Error::Message("The download could not be found.".into()))?;
+        if !inner.state.jobs[index].can_change_speed() {
+            return Err(Error::Message(
+                "Pause the download before changing its speed limit.".into(),
+            ));
+        }
+        let previous = inner.state.jobs[index].speed_kib;
+        inner.state.jobs[index].speed_kib = std::num::NonZeroU64::new(kib_per_second);
+        if let Err(error) = inner.save() {
+            inner.state.jobs[index].speed_kib = previous;
+            return Err(error.into());
+        }
+        Ok(())
+    }
+
     fn dispatch(&self) {
         let mut inner = self.0.lock().unwrap();
         if inner.closing
@@ -1180,6 +1212,11 @@ impl EngineHandle {
         stop: CancellationToken,
         save_recording: CancellationToken,
     ) {
+        let bytes_per_second = job
+            .speed_kib
+            .and_then(|speed| speed.get().checked_mul(1024))
+            .and_then(std::num::NonZeroU64::new);
+        let client = self.1.client.for_download(bytes_per_second);
         let report = |name: &str, size, received| {
             let mut inner = self.0.lock().unwrap();
             if let Some(current) = inner
@@ -1236,7 +1273,7 @@ impl EngineHandle {
                 if let Some(scheme) = FtpScheme::from_url(&url) {
                     let proxy = self.0.lock().unwrap().state.settings.proxy.clone();
                     ftp::download(
-                        &self.1.client,
+                        &client,
                         &url,
                         &stage,
                         &proxy,
@@ -1256,7 +1293,7 @@ impl EngineHandle {
                         ))
                     } else {
                         sftp::download(
-                            &self.1.client,
+                            &client,
                             &self.1.state_directory,
                             &url,
                             &stage,
@@ -1267,7 +1304,7 @@ impl EngineHandle {
                     }
                 } else if let Some(url) = youtube::youtube_url(&url) {
                     tokio::task::block_in_place(|| {
-                        video::download(&url, &stage, &stop, report, advance)
+                        video::download(&url, &stage, &stop, bytes_per_second, report, advance)
                     })
                 } else if video::hls::is_playlist(&url) {
                     let ready = || {
@@ -1285,7 +1322,7 @@ impl EngineHandle {
                         ready: &ready,
                     };
                     video::hls::download(
-                        &self.1.client,
+                        &client,
                         &url,
                         &stage,
                         &stop,
@@ -1299,7 +1336,7 @@ impl EngineHandle {
                     .await
                 } else if video::dash::is_manifest(&url) {
                     video::dash::download(
-                        &self.1.client,
+                        &client,
                         &url,
                         &stage,
                         &stop,
@@ -1311,7 +1348,7 @@ impl EngineHandle {
                 } else {
                     let download = |source| {
                         transfer::download(
-                            &self.1.client,
+                            &client,
                             source,
                             &stage,
                             connections,

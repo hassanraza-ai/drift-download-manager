@@ -204,13 +204,14 @@ pub fn download(
     url: &Url,
     stage: &Path,
     stop: &CancellationToken,
+    limit: Option<std::num::NonZeroU64>,
     report: impl Fn(&str, Option<u64>, u64),
     advance: impl Fn(u64),
 ) -> Result<PathBuf, Error> {
     check(stop)?;
     prepare_stage(stage)?;
     let provider = tool()?;
-    run_provider(&provider, url, stage, stop, report, advance)
+    run_provider(&provider, url, stage, stop, limit, report, advance)
 }
 
 fn run_provider(
@@ -218,6 +219,7 @@ fn run_provider(
     url: &Url,
     stage: &Path,
     stop: &CancellationToken,
+    limit: Option<std::num::NonZeroU64>,
     report: impl Fn(&str, Option<u64>, u64),
     advance: impl Fn(u64),
 ) -> Result<PathBuf, Error> {
@@ -230,6 +232,9 @@ fn run_provider(
     let log = fs::File::create(stage.join("video.log"))?;
     let mut command = Command::new(provider);
     command.arg("--no-js-runtimes");
+    if let Some(limit) = limit {
+        command.arg("--limit-rate").arg(limit.to_string());
+    }
     for runtime in ["deno", "node"] {
         let suffix = if cfg!(windows) { ".exe" } else { "" };
         if let Some(executable) = find_executable(&format!("{runtime}{suffix}")) {
@@ -372,6 +377,15 @@ mod tests {
         fs::write(
             &provider,
             r#"#!/bin/sh
+seen=
+previous=
+for argument; do
+    if [ "$previous" = "--limit-rate" ] && [ "$argument" = "1024" ]; then
+        seen=1
+    fi
+    previous=$argument
+done
+[ "$seen" = 1 ] || exit 1
 for last; do :; done
 [ "$last" = 'https://www.youtube.com/watch?v=aqz-KE-bpKQ' ] || exit 1
 printf 'mock download' > media.mp4
@@ -387,6 +401,7 @@ printf '"A title / with a slash"\n' > video-title.json
             &url,
             &root,
             &CancellationToken::new(),
+            std::num::NonZeroU64::new(1024),
             |name, size, bytes| {
                 report.replace((name.into(), size, bytes));
             },

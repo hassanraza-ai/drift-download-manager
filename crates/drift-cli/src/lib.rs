@@ -37,6 +37,7 @@ pub const HELP: &str = "Usage: drift [--portable] [COMMAND]
   sftp inspect SFTP_URL | sftp trust SFTP_URL SHA256:FINGERPRINT
   pause|resume|remove ID...
   move QUEUE ID...
+  speed ID KIB_PER_SECOND
   pause-all | resume-all
   save-recording <id>...
   priority low|normal|high ID...
@@ -202,6 +203,14 @@ pub fn run(
                 return Err(Failure::usage("Use drift move QUEUE ID..."));
             }
             apply(execute, Command::MoveToQueue { ids, queue })
+        }
+        Some("speed") => {
+            let id = utf8(required(&mut args, "download ID")?, "download ID")?;
+            let kib_per_second = number(&mut args, "speed in KiB/s")?;
+            if kib_per_second > drift_core::bandwidth::MAX_KIB || args.next().is_some() {
+                return Err(Failure::usage("Use drift speed ID KIB_PER_SECOND."));
+            }
+            apply(execute, Command::SetJobSpeed { id, kib_per_second })
         }
         Some("pause" | "resume" | "remove" | "pause-all" | "resume-all" | "save-recording") => {
             let all = command == "pause-all" || command == "resume-all";

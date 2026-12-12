@@ -286,6 +286,7 @@ mod tests {
                 schedules: Vec::new(),
                 watch_clipboard: true,
                 desktop_notifications: false,
+                appearance: Default::default(),
             })
             .unwrap();
         let bridge = start_bridge(&root, queue.clone());

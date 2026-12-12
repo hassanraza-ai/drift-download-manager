@@ -1,3 +1,4 @@
+pub mod appearance;
 pub mod bandwidth;
 pub mod batch;
 pub mod checksum;
@@ -120,6 +121,8 @@ pub struct Settings {
     pub watch_clipboard: bool,
     #[serde(default)]
     pub desktop_notifications: bool,
+    #[serde(default)]
+    pub appearance: appearance::Appearance,
 }
 
 impl Settings {

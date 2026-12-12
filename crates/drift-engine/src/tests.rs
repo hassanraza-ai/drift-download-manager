@@ -71,6 +71,7 @@ fn setup() -> (Scratch, Queue, PathBuf) {
             schedules: Vec::new(),
             watch_clipboard: true,
             desktop_notifications: false,
+            appearance: Default::default(),
         })
         .unwrap();
     (tmp, queue, folder)
@@ -758,6 +759,7 @@ fn pause_reopen_and_resume_with_fewer_connections() {
             schedules: Vec::new(),
             watch_clipboard: true,
             desktop_notifications: false,
+            appearance: Default::default(),
         })
         .unwrap();
     server.requests.lock().unwrap().clear();
@@ -1132,6 +1134,7 @@ fn crash_fixture_process() {
                 schedules: Vec::new(),
                 watch_clipboard: false,
                 desktop_notifications: false,
+                appearance: Default::default(),
             })
             .unwrap();
         queue.add(&url, &folder).unwrap();
@@ -1293,6 +1296,7 @@ fn segmented_http_throughput() {
                 schedules: Vec::new(),
                 watch_clipboard: false,
                 desktop_notifications: false,
+                appearance: Default::default(),
             })
             .unwrap();
         let server = Server::new(Mode::Generated(size), Duration::from_millis(delay_ms));
@@ -1362,6 +1366,7 @@ fn active_jobs_follow_global_and_per_host_connection_limits() {
         schedules: Vec::new(),
         watch_clipboard: false,
         desktop_notifications: false,
+        appearance: Default::default(),
     };
     queue.configure(settings.clone()).unwrap();
     let first = Server::new(Mode::Ranges, Duration::from_secs(6));

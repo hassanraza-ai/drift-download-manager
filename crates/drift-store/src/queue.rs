@@ -733,6 +733,7 @@ mod tests {
             schedules: Vec::new(),
             watch_clipboard: false,
             desktop_notifications: false,
+            appearance: Default::default(),
         }
     }
 
@@ -757,7 +758,16 @@ mod tests {
         )
         .unwrap();
         let tx = v1.transaction().unwrap();
-        save_settings(&tx, &settings).unwrap();
+        let mut legacy_settings = serde_json::to_value(&settings).unwrap();
+        legacy_settings
+            .as_object_mut()
+            .unwrap()
+            .remove("appearance");
+        tx.execute(
+            "INSERT INTO settings (key, value) VALUES ('downloads', ?1)",
+            [legacy_settings.to_string()],
+        )
+        .unwrap();
         tx.execute(
             "INSERT INTO jobs (id, url, folder, name, status, received, total, path, error, sort_order)
              VALUES (?1, 'https://example.test/file', ?2, 'file', 'paused', 1, 5, '', '', 0)",
@@ -775,7 +785,12 @@ mod tests {
         assert!(state.jobs[0].checksum_expected.is_none());
         assert!(state.jobs[0].checksum_actual.is_none());
         state.jobs[0].checksum_expected = Some("crc32:3610a686".into());
+        state.settings.appearance.theme = drift_core::appearance::Theme::Light;
         store.save(&state).unwrap();
+        assert_eq!(
+            read_settings(&directory.0).unwrap().appearance,
+            state.settings.appearance
+        );
         assert_eq!(
             read_queue_snapshot(&directory.0).unwrap().jobs[0]
                 .checksum_expected

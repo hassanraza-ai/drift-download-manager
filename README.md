@@ -130,6 +130,8 @@ Turn on **Show desktop notifications when downloads finish** in Drift’s settin
 
 Enable **Open Drift at login** in Settings to start Drift when you sign in. The setting applies as soon as you change it and is available in the regular desktop profile. On macOS, launch Drift from the installed app bundle and approve it in Login Items if prompted. [Apple login items](https://developer.apple.com/documentation/servicemanagement/smappservice)
 
+Open **Settings → Appearance** to follow the system theme or choose light or dark mode. Choose an accent color, turn on high contrast, adjust the download list density, or set the interface scale from 100% to 200%. Save settings to apply your choices.
+
 Search the queue by download name or category. Press **F1** to see keyboard shortcuts for adding downloads, searching, selecting, pausing, resuming, and removing entries.
 
 Select downloads and use **Move to queue** to change which queue controls them. Their destination folders and partial files stay in place. You can also use `drift move QUEUE ID...`.

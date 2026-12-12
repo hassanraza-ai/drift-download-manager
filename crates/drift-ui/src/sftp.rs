@@ -40,7 +40,7 @@ impl HostDialog {
             }
         }
         if !self.error.is_empty() {
-            ui.colored_label(super::RED, &self.error);
+            ui.colored_label(ui.visuals().error_fg_color, &self.error);
         }
         let mut keep = true;
         ui.horizontal(|ui| {
@@ -59,7 +59,7 @@ impl HostDialog {
             if ui
                 .add_enabled(
                     self.pending.is_none() && self.confirmed && !self.saved,
-                    primary("Save host key"),
+                    primary(ui, "Save host key"),
                 )
                 .clicked()
             {

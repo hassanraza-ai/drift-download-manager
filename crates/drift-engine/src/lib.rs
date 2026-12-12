@@ -238,6 +238,7 @@ impl EngineHandle {
             schedules: Vec::new(),
             watch_clipboard: !portable && clipboard_default(),
             desktop_notifications: false,
+            appearance: Default::default(),
         };
         let (mut store, mut state) = QueueStore::open(directory, defaults)?;
         if portable {

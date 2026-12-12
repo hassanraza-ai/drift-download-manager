@@ -140,13 +140,13 @@ impl SiteDialog {
                     if ui.button("Show status").clicked() {
                         start = Some(SiteOperation::Status);
                     }
-                    if ui.add(primary("Resume")).clicked() {
+                    if ui.add(primary(ui, "Resume")).clicked() {
                         start = Some(SiteOperation::Resume);
                     }
                 } else if ui
                     .add_enabled(
                         !self.project.start.trim().is_empty(),
-                        primary("Start mirroring"),
+                        primary(ui, "Start mirroring"),
                     )
                     .clicked()
                 {
@@ -189,7 +189,7 @@ impl SiteDialog {
                         .show(ui, |ui| {
                             for failure in &report.failures {
                                 ui.label(&failure.address);
-                                ui.colored_label(super::RED, &failure.reason);
+                                ui.colored_label(ui.visuals().error_fg_color, &failure.reason);
                             }
                         });
                 });
@@ -199,7 +199,7 @@ impl SiteDialog {
             ui.label(format!("Saved {}", path.display()));
         }
         if !self.error.is_empty() {
-            ui.colored_label(super::RED, &self.error);
+            ui.colored_label(ui.visuals().error_fg_color, &self.error);
         }
         if let Some(work) = &self.work {
             ui.horizontal(|ui| {

@@ -1,4 +1,4 @@
-use super::{EngineHandle, Inner, Worker};
+use super::{DesktopNotice, EngineHandle, Inner, Worker};
 use drift_core::{
     Status,
     schedule::{
@@ -34,19 +34,29 @@ impl Inner {
             }
             if completed > 0 {
                 let unsuccessful = run.jobs.len() - succeeded;
+                let action = if unsuccessful == 0 {
+                    run.action
+                } else {
+                    CompletionAction::Notify
+                };
                 if self.completions.len() == 16 {
                     self.completions.pop_front();
                 }
                 self.completions.push_back(CompletionNotice {
-                    action: if unsuccessful == 0 {
-                        run.action
-                    } else {
-                        CompletionAction::Notify
-                    },
+                    action,
                     schedule: run.schedule.clone(),
                     succeeded,
                     unsuccessful,
                 });
+                if action == CompletionAction::Notify {
+                    let _ = self.desktop_notices.send(DesktopNotice {
+                        title: "Scheduled downloads finished",
+                        message: format!(
+                            "{}: {succeeded} successful, {unsuccessful} unsuccessful.",
+                            run.schedule
+                        ),
+                    });
+                }
                 notified = true;
             }
             false

@@ -141,6 +141,7 @@ enum Dialog {
         bandwidth_profiles: Vec<BandwidthProfile>,
         collision_policy: CollisionPolicy,
         watch_clipboard: bool,
+        desktop_notifications: bool,
     },
     QueueSettings {
         name: String,
@@ -507,6 +508,7 @@ impl Drift {
                             bandwidth_profiles: settings.bandwidth_profiles.clone(),
                             collision_policy: settings.collision_policy,
                             watch_clipboard: settings.watch_clipboard,
+                            desktop_notifications: settings.desktop_notifications,
                         });
                     }
                     if ui
@@ -1701,6 +1703,7 @@ impl Drift {
                     bandwidth_profiles,
                     collision_policy,
                     watch_clipboard,
+                    desktop_notifications,
                 } => {
                     ui.heading("Settings");
                     folder.render(ui, &self.home);
@@ -1785,6 +1788,10 @@ impl Drift {
                         ui.label("0 is unlimited");
                     });
                     ui.checkbox(watch_clipboard, "Detect links on the clipboard");
+                    ui.checkbox(
+                        desktop_notifications,
+                        "Show desktop notifications when downloads finish",
+                    );
                     ui.collapsing("Scheduled bandwidth limits", |ui| {
                         let mut remove = None;
                         egui::ScrollArea::vertical()
@@ -1877,6 +1884,7 @@ impl Drift {
                                 categories: Vec::new(),
                                 schedules: Vec::new(),
                                 watch_clipboard: *watch_clipboard,
+                                desktop_notifications: *desktop_notifications,
                             });
                             self.form_error = self
                                 .submit(queue, command, PendingAction::Configure(*watch_clipboard))

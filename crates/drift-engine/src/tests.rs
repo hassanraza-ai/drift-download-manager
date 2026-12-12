@@ -70,6 +70,7 @@ fn setup() -> (Scratch, Queue, PathBuf) {
             categories: Vec::new(),
             schedules: Vec::new(),
             watch_clipboard: true,
+            desktop_notifications: false,
         })
         .unwrap();
     (tmp, queue, folder)
@@ -154,6 +155,36 @@ fn portable_queue_follows_its_data_folder_and_keeps_checkpoints() {
     assert_eq!(
         drift_store::SparseFile::checkpointed_progress(&job.stage()).unwrap(),
         (size, size)
+    );
+}
+
+#[test]
+fn download_notifications_follow_the_persisted_result_and_user_setting() {
+    let (temporary, queue, folder) = setup();
+    let server = Server::new(Mode::Ranges, Duration::ZERO);
+    let mut notices = queue.subscribe_desktop_notices();
+    let url = format!("{}/sample.bin", server.url);
+    queue.add(&url, &folder).unwrap();
+    wait(&queue, 0, Status::Completed);
+    assert!(matches!(
+        notices.try_recv(),
+        Err(tokio::sync::broadcast::error::TryRecvError::Empty)
+    ));
+
+    let (_, mut settings, _) = queue.snapshot();
+    settings.desktop_notifications = true;
+    queue.configure(settings).unwrap();
+    queue.add(&url, &folder).unwrap();
+    let job = wait(&queue, 1, Status::Completed);
+    let notice = notices.try_recv().unwrap();
+    assert_eq!(notice.title, "Download complete");
+    assert_eq!(notice.message, job.name);
+    assert_eq!(
+        read_queue_snapshot(&temporary.0.join("state"))
+            .unwrap()
+            .jobs[1]
+            .status,
+        Status::Completed
     );
 }
 
@@ -719,6 +750,7 @@ fn pause_reopen_and_resume_with_fewer_connections() {
             categories: Vec::new(),
             schedules: Vec::new(),
             watch_clipboard: true,
+            desktop_notifications: false,
         })
         .unwrap();
     server.requests.lock().unwrap().clear();
@@ -1092,6 +1124,7 @@ fn crash_fixture_process() {
                 categories: Vec::new(),
                 schedules: Vec::new(),
                 watch_clipboard: false,
+                desktop_notifications: false,
             })
             .unwrap();
         queue.add(&url, &folder).unwrap();
@@ -1252,6 +1285,7 @@ fn segmented_http_throughput() {
                 categories: Vec::new(),
                 schedules: Vec::new(),
                 watch_clipboard: false,
+                desktop_notifications: false,
             })
             .unwrap();
         let server = Server::new(Mode::Generated(size), Duration::from_millis(delay_ms));
@@ -1320,6 +1354,7 @@ fn active_jobs_follow_global_and_per_host_connection_limits() {
         categories: Vec::new(),
         schedules: Vec::new(),
         watch_clipboard: false,
+        desktop_notifications: false,
     };
     queue.configure(settings.clone()).unwrap();
     let first = Server::new(Mode::Ranges, Duration::from_secs(6));

@@ -46,7 +46,9 @@
     <StandardDirectory Id="ProgramMenuFolder">
       <Directory Id="DriftMenu" Name="Drift">
         <Component Id="StartMenu" Guid="466f3502-c372-468b-af5f-638bdfae117a">
-          <Shortcut Id="LaunchDrift" Name="Drift" Target="[#DriftExe]" WorkingDirectory="INSTALLFOLDER" />
+          <Shortcut Id="LaunchDrift" Name="Drift" Target="[#DriftExe]" WorkingDirectory="INSTALLFOLDER">
+            <ShortcutProperty Key="System.AppUserModel.ID" Value="io.github.hassanraza_ai.Drift" />
+          </Shortcut>
           <RegistryValue Root="HKCU" Key="Software\Drift" Name="StartMenu"
                          Value="1" Type="integer" KeyPath="yes" />
           <RemoveFolder Id="RemoveDriftMenu" On="uninstall" />

@@ -117,6 +117,8 @@ pub struct Settings {
     pub schedules: Vec<schedule::Schedule>,
     #[serde(default = "clipboard_default")]
     pub watch_clipboard: bool,
+    #[serde(default)]
+    pub desktop_notifications: bool,
 }
 
 impl Settings {

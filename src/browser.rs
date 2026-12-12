@@ -249,6 +249,7 @@ mod tests {
                 categories: Vec::new(),
                 schedules: Vec::new(),
                 watch_clipboard: true,
+                desktop_notifications: false,
             })
             .unwrap();
         let bridge = start_bridge(&root, queue.clone());

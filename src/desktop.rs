@@ -36,6 +36,9 @@ impl DesktopEngine {
             .request_open(request)
             .map_err(|error| error.to_string())?;
         let updates = engine.subscribe();
+        if let Err(error) = crate::notifications::start(&engine, profile.portable) {
+            eprintln!("Drift desktop notifications: {error}");
+        }
         #[cfg(any(unix, windows))]
         let mut command_server = match crate::commands::Server::start(
             &profile.endpoint,

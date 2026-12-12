@@ -114,6 +114,8 @@ Select **Change address** on a paused or failed file download when its link expi
 
 A schedule that starts a queue can notify you when those downloads settle or close Drift after a successful run. The close action gives you 60 seconds to cancel.
 
+Turn on **Show desktop notifications when downloads finish** in Drift’s settings to receive a notification for completed or failed transfers. On Windows, desktop notifications use the Start menu shortcut created by the MSI.
+
 In **Settings**, choose what Drift does when a download finishes with a filename that already exists. **Keep both** adds a numbered suffix. **Replace existing file** publishes the new file in its place. **Skip download** records the job as skipped and keeps the original file.
 
 ## Command line

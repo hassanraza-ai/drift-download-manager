@@ -5,6 +5,7 @@ mod browser;
 mod commands;
 mod desktop;
 mod local_api;
+mod notifications;
 #[cfg(unix)]
 mod unix_peer;
 

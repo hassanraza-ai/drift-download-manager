@@ -28,7 +28,13 @@ use std::{
     sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
-use tokio::sync::watch;
+use tokio::sync::{broadcast, watch};
+
+#[derive(Clone)]
+pub struct DesktopNotice {
+    pub title: &'static str,
+    pub message: String,
+}
 use url::Url;
 use uuid::Uuid;
 
@@ -52,6 +58,7 @@ struct Inner {
     save_error: String,
     storage_error: Option<String>,
     updates: watch::Sender<Arc<EngineSnapshot>>,
+    desktop_notices: broadcast::Sender<DesktopNotice>,
     progress_pending: bool,
     closing: bool,
     dispatch_enabled: bool,
@@ -227,6 +234,7 @@ impl EngineHandle {
             categories: Vec::new(),
             schedules: Vec::new(),
             watch_clipboard: !portable && clipboard_default(),
+            desktop_notifications: false,
         };
         let (mut store, mut state) = QueueStore::open(directory, defaults)?;
         if portable {
@@ -348,6 +356,7 @@ impl EngineHandle {
                 save_error: String::new(),
                 storage_error: None,
                 updates,
+                desktop_notices: broadcast::channel(32).0,
                 progress_pending: false,
                 closing: false,
                 dispatch_enabled,
@@ -366,6 +375,10 @@ impl EngineHandle {
 
     pub fn subscribe(&self) -> watch::Receiver<Arc<EngineSnapshot>> {
         self.0.lock().unwrap().updates.subscribe()
+    }
+
+    pub fn subscribe_desktop_notices(&self) -> broadcast::Receiver<DesktopNotice> {
+        self.0.lock().unwrap().desktop_notices.subscribe()
     }
 
     pub fn on_update(&self, notify: impl Fn() + Send + 'static) {
@@ -1230,6 +1243,9 @@ impl EngineHandle {
         let mut inner = self.0.lock().unwrap();
         let mut clean = false;
         let mut disk_full = false;
+        let mut notice = None;
+        let notifications_enabled = inner.state.settings.desktop_notifications
+            && inner.desktop_notices.receiver_count() > 0;
         let collision_policy = inner.state.settings.collision_policy;
         if let Some(current) = inner
             .state
@@ -1282,6 +1298,17 @@ impl EngineHandle {
             }
             current.rate = 0.0;
             current.recording = false;
+            if notifications_enabled {
+                let title = match current.status {
+                    Status::Completed => Some("Download complete"),
+                    Status::Failed => Some("Download failed"),
+                    _ => None,
+                };
+                notice = title.map(|title| DesktopNotice {
+                    title,
+                    message: current.name.clone(),
+                });
+            }
         }
         inner.workers.retain(|worker| worker.id != job.id);
         if disk_full {
@@ -1290,8 +1317,13 @@ impl EngineHandle {
         if let Err(error) = inner.save() {
             inner.save_error = format!("Could not save the queue. {error}");
             inner.publish();
-        } else if clean {
-            let _ = fs::remove_dir_all(stage);
+        } else {
+            if let Some(notice) = notice {
+                let _ = inner.desktop_notices.send(notice);
+            }
+            if clean {
+                let _ = fs::remove_dir_all(stage);
+            }
         }
         drop(inner);
         self.dispatch();

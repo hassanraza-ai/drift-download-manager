@@ -80,6 +80,7 @@ pub enum DesktopCommand {
         queue: Option<String>,
         mirrors: Vec<String>,
         checksum: Option<Checksum>,
+        video_height: Option<u16>,
     },
     ProbeBatch {
         urls: Vec<String>,

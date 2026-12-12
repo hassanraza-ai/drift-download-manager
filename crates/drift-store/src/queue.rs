@@ -13,7 +13,7 @@ use std::{
 use uuid::Uuid;
 
 const DATABASE: &str = "drift.sqlite3";
-const VERSION: u32 = 8;
+const VERSION: u32 = 9;
 const SETTINGS_SCHEMA: &str = "
     CREATE TABLE settings (
         key TEXT PRIMARY KEY,
@@ -41,7 +41,8 @@ const JOBS_SCHEMA: &str = "
         queue_id TEXT REFERENCES queues (id),
         priority INTEGER NOT NULL DEFAULT 0 CHECK (priority BETWEEN -1 AND 1),
         category TEXT NOT NULL DEFAULT 'Other',
-        browser_reserved INTEGER NOT NULL DEFAULT 0 CHECK (browser_reserved IN (0, 1))
+        browser_reserved INTEGER NOT NULL DEFAULT 0 CHECK (browser_reserved IN (0, 1)),
+        video_height INTEGER CHECK (video_height BETWEEN 144 AND 4320)
     ) STRICT;
     CREATE INDEX jobs_status ON jobs (status, sort_order);
     CREATE INDEX jobs_order ON jobs (sort_order);
@@ -110,7 +111,7 @@ impl QueueStore {
             .map_err(io::Error::other)?;
         let state = match version {
             0 => initialize(&mut connection, directory, defaults)?,
-            1..=7 => {
+            1..=8 => {
                 migrate(&mut connection, directory, version)?;
                 read_state(&connection)?
             }
@@ -267,32 +268,38 @@ fn migrate(connection: &mut Connection, directory: &Path, version: u32) -> io::R
             .execute_batch(RESERVATION_SCHEMA)
             .map_err(io::Error::other)?;
     }
-    // SQLite changes a CHECK constraint by rebuilding the table and its dependents.
-    transaction
-        .execute_batch(
-            "DROP INDEX IF EXISTS jobs_queue;
-         DROP INDEX jobs_status;
-         DROP INDEX jobs_order;
-         ALTER TABLE jobs RENAME TO jobs_before_skip;
-         ALTER TABLE job_sources RENAME TO sources_before_skip;",
-        )
-        .map_err(io::Error::other)?;
-    transaction
-        .execute_batch(JOBS_SCHEMA)
-        .map_err(io::Error::other)?;
-    transaction
-        .execute_batch(SOURCES_SCHEMA)
-        .map_err(io::Error::other)?;
-    transaction
-        .execute_batch(
-            "INSERT INTO jobs SELECT id, url, folder, name, status, received, total, path, error,
-                sort_order, checksum_expected, checksum_actual, queue_id, priority, category,
-                browser_reserved FROM jobs_before_skip;
-         INSERT INTO job_sources SELECT job_id, url, rank FROM sources_before_skip;
-         DROP TABLE sources_before_skip;
-         DROP TABLE jobs_before_skip;",
-        )
-        .map_err(io::Error::other)?;
+    if version < 8 {
+        // SQLite changes a CHECK constraint by rebuilding the table and its dependents.
+        transaction
+            .execute_batch(
+                "DROP INDEX IF EXISTS jobs_queue;
+                 DROP INDEX jobs_status;
+                 DROP INDEX jobs_order;
+                 ALTER TABLE jobs RENAME TO jobs_before_skip;
+                 ALTER TABLE job_sources RENAME TO sources_before_skip;",
+            )
+            .map_err(io::Error::other)?;
+        transaction
+            .execute_batch(JOBS_SCHEMA)
+            .map_err(io::Error::other)?;
+        transaction
+            .execute_batch(SOURCES_SCHEMA)
+            .map_err(io::Error::other)?;
+        transaction
+            .execute_batch(
+                "INSERT INTO jobs SELECT id, url, folder, name, status, received, total, path, error,
+                    sort_order, checksum_expected, checksum_actual, queue_id, priority, category,
+                    browser_reserved, NULL FROM jobs_before_skip;
+                 INSERT INTO job_sources SELECT job_id, url, rank FROM sources_before_skip;
+                 DROP TABLE sources_before_skip;
+                 DROP TABLE jobs_before_skip;",
+            )
+            .map_err(io::Error::other)?;
+    } else {
+        transaction
+            .execute_batch("ALTER TABLE jobs ADD COLUMN video_height INTEGER CHECK (video_height BETWEEN 144 AND 4320);")
+            .map_err(io::Error::other)?;
+    }
     transaction
         .pragma_update(None, "user_version", VERSION)
         .map_err(io::Error::other)?;
@@ -360,6 +367,9 @@ fn validate_state(state: &QueueState) -> io::Result<()> {
                     .checksum_expected
                     .as_deref()
                     .is_some_and(|value| value.parse::<Checksum>().is_err())
+                || job
+                    .video_height
+                    .is_some_and(|height| drift_core::media::video_height(height.get()).is_err())
         })
     {
         return Err(io::Error::other(
@@ -415,13 +425,13 @@ fn save_jobs<'a>(
     jobs: impl Iterator<Item = (usize, &'a Job)>,
 ) -> io::Result<()> {
     let mut insert = transaction.prepare(
-        "INSERT INTO jobs (id, url, folder, name, status, received, total, path, error, sort_order, checksum_expected, checksum_actual, queue_id, priority, category, browser_reserved)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)
+        "INSERT INTO jobs (id, url, folder, name, status, received, total, path, error, sort_order, checksum_expected, checksum_actual, queue_id, priority, category, browser_reserved, video_height)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)
          ON CONFLICT (id) DO UPDATE SET
             url = excluded.url, folder = excluded.folder, name = excluded.name, status = excluded.status,
             received = excluded.received, total = excluded.total, path = excluded.path, error = excluded.error,
             sort_order = excluded.sort_order,
-            checksum_expected = excluded.checksum_expected, checksum_actual = excluded.checksum_actual, queue_id = excluded.queue_id, priority = excluded.priority, category = excluded.category, browser_reserved = excluded.browser_reserved",
+            checksum_expected = excluded.checksum_expected, checksum_actual = excluded.checksum_actual, queue_id = excluded.queue_id, priority = excluded.priority, category = excluded.category, browser_reserved = excluded.browser_reserved, video_height = excluded.video_height",
     ).map_err(io::Error::other)?;
 
     let mut clear_mirrors = transaction
@@ -467,6 +477,7 @@ fn save_jobs<'a>(
                 },
                 job.category,
                 job.browser_reserved,
+                job.video_height.map(std::num::NonZeroU16::get),
             ])
             .map_err(io::Error::other)?;
         clear_mirrors.execute([&job.id]).map_err(io::Error::other)?;
@@ -546,7 +557,7 @@ fn read_state(connection: &Connection) -> io::Result<QueueState> {
         3 | 4 => "checksum_expected, checksum_actual, queue_id, 0, 'Other', 0",
         5 => "checksum_expected, checksum_actual, queue_id, priority, 'Other', 0",
         6 => "checksum_expected, checksum_actual, queue_id, priority, category, 0",
-        7 | VERSION => {
+        7 | 8 | VERSION => {
             "checksum_expected, checksum_actual, queue_id, priority, category, browser_reserved"
         }
         _ => {
@@ -555,9 +566,14 @@ fn read_state(connection: &Connection) -> io::Result<QueueState> {
             )));
         }
     };
+    let height_column = if version == VERSION {
+        "video_height"
+    } else {
+        "NULL"
+    };
     let mut statement = connection
         .prepare(&format!(
-            "SELECT id, url, folder, name, status, received, total, path, error, {columns}
+            "SELECT id, url, folder, name, status, received, total, path, error, {columns}, {height_column}
              FROM jobs ORDER BY sort_order, id",
         ))
         .map_err(io::Error::other)?;
@@ -644,6 +660,9 @@ fn decode_job(row: &Row<'_>) -> rusqlite::Result<Job> {
         error: row.get(8)?,
         checksum_expected: row.get(9)?,
         checksum_actual: row.get(10)?,
+        video_height: row
+            .get::<_, Option<u16>>(15)?
+            .and_then(std::num::NonZeroU16::new),
         rate: 0.0,
     })
 }
@@ -669,6 +688,7 @@ fn same_job(left: &Job, right: &Job) -> bool {
         && left.priority == right.priority
         && left.category == right.category
         && left.browser_reserved == right.browser_reserved
+        && left.video_height == right.video_height
         && left.folder == right.folder
         && left.name == right.name
         && left.status == right.status

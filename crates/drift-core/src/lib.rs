@@ -2,6 +2,7 @@ pub mod bandwidth;
 pub mod batch;
 pub mod checksum;
 pub mod deep_link;
+pub mod media;
 pub mod proxy;
 pub mod schedule;
 pub mod sftp;
@@ -228,6 +229,8 @@ pub struct Job {
     pub checksum_expected: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub checksum_actual: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub video_height: Option<std::num::NonZeroU16>,
     #[serde(skip)]
     pub rate: f64,
 }

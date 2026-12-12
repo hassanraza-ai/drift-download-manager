@@ -290,7 +290,7 @@ fn hls_vod_selects_a_variant_and_assembles_byte_ranges_in_order() {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let address = listener.local_addr().unwrap();
     let server = thread::spawn(move || {
-        let master = b"#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=128000\nlow.m3u8\n#EXT-X-STREAM-INF:BANDWIDTH=256000\nvod.m3u8\n";
+        let master = b"#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=128000,RESOLUTION=640x360\nvod.m3u8\n#EXT-X-STREAM-INF:BANDWIDTH=256000,RESOLUTION=1920x1080\nhigh.m3u8\n";
         let vod = b"#EXTM3U\n#EXT-X-VERSION:4\n#EXT-X-TARGETDURATION:2\n#EXTINF:2,\n#EXT-X-BYTERANGE:4@0\nfile.ts\n#EXTINF:2,\n#EXT-X-BYTERANGE:4\nfile.ts\n#EXT-X-ENDLIST\n";
         for index in 0..4 {
             let (stream, _) = listener.accept().unwrap();
@@ -350,7 +350,14 @@ fn hls_vod_selects_a_variant_and_assembles_byte_ranges_in_order() {
         }
     });
     queue
-        .add(&format!("http://{address}/media.m3u8"), &folder)
+        .enqueue(
+            &format!("http://{address}/media.m3u8"),
+            AddOptions {
+                folder: Some(&folder),
+                video_height: Some(720),
+                ..AddOptions::default()
+            },
+        )
         .unwrap();
     let job = wait(&queue, 0, Status::Completed);
     assert_eq!(job.name, "media.ts");
@@ -2178,18 +2185,18 @@ fn dash_static_manifest_queues_inherited_timeline_segments() {
                            media="$RepresentationID$/$Number%02d$-$Time$.m4s">
             <SegmentTimeline><S t="90" d="10" r="-1"/></SegmentTimeline>
           </SegmentTemplate>
-          <Representation id="low" bandwidth="1000"/>
-          <Representation id="high" bandwidth="2000"/>
+          <Representation id="low" bandwidth="1000" height="480"/>
+          <Representation id="high" bandwidth="2000" height="1080"/>
         </AdaptationSet>
       </Period>
     </MPD>"#;
     let server = thread::spawn(move || {
         for (path, body) in [
             ("/title.mpd", manifest.as_slice()),
-            ("/media/high/init.mp4", b"init"),
-            ("/media/high/03-90.m4s", b"first"),
-            ("/media/high/04-100.m4s", b"second"),
-            ("/media/high/05-110.m4s", b"third"),
+            ("/media/low/init.mp4", b"init"),
+            ("/media/low/03-90.m4s", b"first"),
+            ("/media/low/04-100.m4s", b"second"),
+            ("/media/low/05-110.m4s", b"third"),
         ] {
             let (stream, _) = listener.accept().unwrap();
             stream
@@ -2216,10 +2223,18 @@ fn dash_static_manifest_queues_inherited_timeline_segments() {
         }
     });
     queue
-        .add(&format!("http://{address}/title.mpd"), &folder)
+        .enqueue(
+            &format!("http://{address}/title.mpd"),
+            AddOptions {
+                folder: Some(&folder),
+                video_height: Some(720),
+                ..AddOptions::default()
+            },
+        )
         .unwrap();
     let job = wait(&queue, 0, Status::Completed);
     assert_eq!(job.name, "title.mp4");
+    assert_eq!(job.video_height.map(std::num::NonZeroU16::get), Some(720));
     verify(&job, b"initfirstsecondthird");
     server.join().unwrap();
 }

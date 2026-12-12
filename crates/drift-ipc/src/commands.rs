@@ -41,6 +41,8 @@ pub enum Command {
         mirrors: Vec<String>,
         later: bool,
         checksum: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        video_height: Option<u16>,
     },
     SaveSchedule {
         request: ScheduleRequest,

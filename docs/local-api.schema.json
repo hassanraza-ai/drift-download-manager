@@ -18,7 +18,8 @@
         "queue": { "type": ["string", "null"] },
         "mirrors": { "type": "array", "items": { "type": "string" } },
         "later": { "type": "boolean", "default": false },
-        "checksum": { "type": ["string", "null"] }
+        "checksum": { "type": ["string", "null"] },
+        "video_height": { "type": ["integer", "null"], "minimum": 144, "maximum": 4320 }
       }
     },
     "job": {

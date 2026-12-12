@@ -136,6 +136,8 @@ On Linux, macOS, and Windows, the open desktop app accepts `drift add URL`, `dri
 
 Use `drift import FILE --dry-run` to validate a URL list. Remove `--dry-run` to enqueue the links, or add `--later` to save them paused. `drift export FILE --status completed` writes the matching links to a new file. Drift recognizes `.json`, `.csv`, `.html`, and `.htm` extensions and uses plain text by default. CSV files need a `url` column. HTML import reads absolute HTTP, HTTPS, and anonymous FTP links from anchor elements.
 
+Choose a preferred video resolution when adding an HLS or DASH manifest, or use `drift add URL --video-height 720`. Drift selects the highest advertised resolution at or below that preference. If all advertised resolutions are higher, it uses the lowest one.
+
 Run `drift serve` to use the [authenticated local API](docs/local-api.md) for queue commands and live progress.
 
 Configured release builds can check a [signed update feed](docs/update-feed.md) from **About Drift** or with `drift update check`.

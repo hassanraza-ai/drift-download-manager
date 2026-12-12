@@ -144,6 +144,7 @@ pub(crate) fn execute(engine: &EngineHandle, command: Command) -> Reply {
             mirrors,
             later,
             checksum,
+            video_height,
         } => {
             if links.iter().any(|link| link.contains(['\n', '\r'])) {
                 return Reply::error(2, "Pass each download URL separately.");
@@ -158,6 +159,7 @@ pub(crate) fn execute(engine: &EngineHandle, command: Command) -> Reply {
                     folder: folder.as_deref(),
                     queue: queue.as_deref(),
                     checksum: expected,
+                    video_height,
                     later,
                     mirrors: &mirrors,
                 },
@@ -451,6 +453,7 @@ mod tests {
                 mirrors: Vec::new(),
                 later: true,
                 checksum: None,
+                video_height: None,
             },
         )
         .map_err(|error| error.to_string())

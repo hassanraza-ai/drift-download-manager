@@ -13,6 +13,19 @@ use std::{
 };
 use url::Url;
 
+fn quality_rank(
+    height: Option<u16>,
+    rate: u64,
+    preferred: Option<std::num::NonZeroU16>,
+) -> (u8, u16, u64) {
+    match (height, preferred) {
+        (_, None) => (0, 0, rate),
+        (Some(height), Some(preferred)) if height <= preferred.get() => (2, height, rate),
+        (Some(height), Some(_)) => (1, u16::MAX - height, rate),
+        (None, Some(_)) => (0, 0, rate),
+    }
+}
+
 pub fn tool() -> Result<PathBuf, Error> {
     let program = if cfg!(windows) {
         "yt-dlp.exe"

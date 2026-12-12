@@ -108,6 +108,7 @@ pub(crate) fn run(
                 mirrors: Vec::new(),
                 later,
                 checksum: None,
+                video_height: None,
             },
         )
     } else {
@@ -297,6 +298,7 @@ mod tests {
             error: String::new(),
             checksum_expected: None,
             checksum_actual: None,
+            video_height: None,
             rate: 0.0,
         }
     }

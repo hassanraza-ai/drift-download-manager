@@ -104,6 +104,7 @@ impl DesktopEngine {
                             queue,
                             mirrors,
                             checksum,
+                            video_height,
                         } => engine
                             .enqueue(
                                 &links,
@@ -111,6 +112,7 @@ impl DesktopEngine {
                                     folder: folder.as_deref(),
                                     queue: queue.as_deref(),
                                     checksum,
+                                    video_height,
                                     mirrors: &mirrors,
                                     ..AddOptions::default()
                                 },

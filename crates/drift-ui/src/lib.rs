@@ -95,6 +95,7 @@ enum Dialog {
         links: String,
         queue: Option<String>,
         checksum: String,
+        video_height: Option<u16>,
         mirrors: String,
         folder: FolderField,
     },
@@ -389,6 +390,7 @@ impl Drift {
             links,
             queue,
             checksum: String::new(),
+            video_height: None,
             mirrors: String::new(),
             folder: FolderField::new(folder),
         });
@@ -1346,6 +1348,7 @@ impl Drift {
                 Dialog::Add {
                     links,
                     checksum,
+                    video_height,
                     mirrors,
                     folder,
                     queue: target_queue,
@@ -1383,6 +1386,29 @@ impl Drift {
                                 .desired_width(490.0),
                         );
                     }
+                    let has_video = links.lines().any(|link| {
+                        drift_core::validate_url(link)
+                            .is_ok_and(|url| drift_core::media::is_manifest(&url))
+                    });
+                    if has_video {
+                        ui.horizontal(|ui| {
+                            ui.label("Video resolution");
+                            let selected = video_height
+                                .map_or_else(|| "Automatic".into(), |height| format!("{height}p"));
+                            egui::ComboBox::from_id_salt("video_resolution")
+                                .selected_text(selected)
+                                .show_ui(ui, |ui| {
+                                    ui.selectable_value(video_height, None, "Automatic");
+                                    for height in drift_core::media::VIDEO_HEIGHTS {
+                                        ui.selectable_value(
+                                            video_height,
+                                            Some(height),
+                                            format!("{height}p"),
+                                        );
+                                    }
+                                });
+                        });
+                    }
                     ui.add_space(9.0);
                     folder.render(ui, &self.home);
                     error_text(ui, &self.form_error);
@@ -1405,6 +1431,7 @@ impl Drift {
                                             .map(str::to_owned)
                                             .collect(),
                                         checksum,
+                                        video_height: if has_video { *video_height } else { None },
                                     },
                                     PendingAction::Add,
                                 ),
@@ -1552,6 +1579,7 @@ impl Drift {
                             let command = DesktopCommand::Add {
                                 links: preview.join("\n"),
                                 checksum: None,
+                                video_height: None,
                                 mirrors: Vec::new(),
                                 queue: target_queue.clone(),
                                 folder: folder_path(folder),
@@ -1845,6 +1873,7 @@ impl Drift {
                                 queue: target_queue.clone(),
                                 mirrors: Vec::new(),
                                 checksum: None,
+                                video_height: None,
                             };
                             self.form_error = self
                                 .submit(queue, command, PendingAction::Add)

@@ -123,6 +123,7 @@ pub struct AddOptions<'a> {
     pub folder: Option<&'a Path>,
     pub queue: Option<&'a str>,
     pub checksum: Option<Checksum>,
+    pub video_height: Option<u16>,
     pub later: bool,
     pub mirrors: &'a [String],
 }
@@ -532,6 +533,7 @@ impl EngineHandle {
             folder,
             queue,
             checksum,
+            video_height,
             later,
             mirrors,
         } = options;
@@ -545,6 +547,14 @@ impl EngineHandle {
         }
         if checksum.is_some() && urls.len() != 1 {
             return Err(Error::Message("A checksum applies to one download.".into()));
+        }
+        let video_height = video_height
+            .map(drift_core::media::video_height)
+            .transpose()?;
+        if video_height.is_some() && !urls.iter().any(drift_core::media::is_manifest) {
+            return Err(Error::Message(
+                "Video resolution applies to HLS or DASH manifests.".into(),
+            ));
         }
         let mirrors = validate_mirrors(&urls, checksum.as_ref(), mirrors)?;
         let status = if later {
@@ -594,6 +604,7 @@ impl EngineHandle {
                 error: String::new(),
                 checksum_expected: checksum.as_ref().map(ToString::to_string),
                 checksum_actual: None,
+                video_height: video_height.filter(|_| drift_core::media::is_manifest(&url)),
                 rate: 0.0,
             });
         }
@@ -1170,14 +1181,25 @@ impl EngineHandle {
                         &url,
                         &stage,
                         &stop,
-                        control,
+                        video::hls::Selection {
+                            live: control,
+                            video_height: job.video_height,
+                        },
                         report,
                         advance,
                     )
                     .await
                 } else if video::dash::is_manifest(&url) {
-                    video::dash::download(&self.1.client, &url, &stage, &stop, report, advance)
-                        .await
+                    video::dash::download(
+                        &self.1.client,
+                        &url,
+                        &stage,
+                        &stop,
+                        job.video_height,
+                        report,
+                        advance,
+                    )
+                    .await
                 } else {
                     let download = |source| {
                         transfer::download(

@@ -2,7 +2,10 @@ use crate::segments::{self, Manifest, Part, same_origin_link};
 use drift_core::{CancellationToken, Error, Result};
 use drift_http::{HttpClient, filename};
 use roxmltree::{Document, Node, ParsingOptions};
-use std::path::{Path, PathBuf};
+use std::{
+    num::NonZeroU16,
+    path::{Path, PathBuf},
+};
 use url::Url;
 
 const DASH: &str = "urn:mpeg:dash:schema:mpd:2011";
@@ -24,6 +27,7 @@ pub async fn download(
     url: &Url,
     stage: &Path,
     stop: &CancellationToken,
+    video_height: Option<NonZeroU16>,
     report: impl Fn(&str, Option<u64>, u64),
     advance: impl Fn(u64),
 ) -> Result<PathBuf> {
@@ -32,7 +36,7 @@ pub async fn download(
         primary,
         audio,
         duration,
-    } = parse(&base, &text)?;
+    } = parse(&base, &text, video_height)?;
     let original_name = filename(url, None);
     let stem = original_name
         .rsplit_once('.')
@@ -109,7 +113,7 @@ fn invalid() -> Error {
     Error::Message("The DASH manifest is invalid or uses unsupported segment addressing.".into())
 }
 
-fn parse(base: &Url, xml: &str) -> Result<Presentation> {
+fn parse(base: &Url, xml: &str, preferred: Option<NonZeroU16>) -> Result<Presentation> {
     let options = ParsingOptions {
         nodes_limit: 65_536,
         ..ParsingOptions::default()
@@ -149,17 +153,23 @@ fn parse(base: &Url, xml: &str) -> Result<Presentation> {
             let mime = rep
                 .attribute("mimeType")
                 .or_else(|| set.attribute("mimeType"));
-            let slot = match mime {
-                Some("video/mp4") => &mut video,
-                Some("audio/mp4") => &mut audio,
+            let (slot, preference) = match mime {
+                Some("video/mp4") => (&mut video, preferred),
+                Some("audio/mp4") => (&mut audio, None),
                 _ => continue,
             };
             let rate = rep
                 .attribute("bandwidth")
                 .and_then(|v| v.parse::<u64>().ok())
                 .unwrap_or_default();
-            if slot.is_none_or(|(best, _)| rate > best) {
-                *slot = Some((rate, rep));
+            let height = rep
+                .attribute("height")
+                .or_else(|| set.attribute("height"))
+                .and_then(|value| value.parse::<u16>().ok())
+                .filter(|height| *height > 0);
+            let rank = crate::quality_rank(height, rate, preference);
+            if slot.is_none_or(|(best, _)| rank > best) {
+                *slot = Some((rank, rep));
             }
         }
     }

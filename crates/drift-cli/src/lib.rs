@@ -18,7 +18,7 @@ use std::{
 pub const HELP: &str = "Usage: drift [--portable] [COMMAND]
 
   --portable stores the queue and default downloads next to the executable.
-  add URL... [--folder DIR] [--queue NAME] [--later] [--checksum ALGORITHM:HEX] [--mirror URL]...
+  add URL... [--folder DIR] [--queue NAME] [--later] [--checksum ALGORITHM:HEX] [--mirror URL]... [--video-height PIXELS]
   batch PATTERN [--from N] [--to N] [--padding N] [--folder DIR] [--queue NAME] [--later] [--dry-run]
   list [--status STATUS] [--queue NAME] [--json]
   show ID [--json]
@@ -167,6 +167,7 @@ pub fn run(
                     mirrors: arguments.mirrors,
                     later: arguments.later,
                     checksum: arguments.checksum.map(|checksum| checksum.to_string()),
+                    video_height: arguments.video_height,
                 },
             )
         }
@@ -354,6 +355,7 @@ struct DownloadArgs {
     folder: Option<PathBuf>,
     queue: Option<String>,
     checksum: Option<Checksum>,
+    video_height: Option<u16>,
     mirrors: Vec<String>,
     wildcard: Wildcard,
     later: bool,
@@ -369,6 +371,7 @@ fn download_args(
         folder: None,
         queue: None,
         checksum: None,
+        video_height: None,
         mirrors: Vec::new(),
         wildcard: Wildcard {
             from: 1,
@@ -398,6 +401,19 @@ fn download_args(
                     value
                         .parse()
                         .map_err(|error: drift_core::Error| Failure::usage(error.to_string()))?,
+                );
+            }
+            Some("--video-height") if !batch => {
+                let value = utf8(required(&mut args, "--video-height")?, "video height")?;
+                parsed.video_height = Some(
+                    value
+                        .parse::<u16>()
+                        .ok()
+                        .and_then(|height| drift_core::media::video_height(height).ok())
+                        .ok_or_else(|| {
+                            Failure::usage("Choose a video height from 144 to 4320 pixels.")
+                        })?
+                        .get(),
                 );
             }
             Some("--from") if batch => parsed.wildcard.from = number(&mut args, "--from")?,

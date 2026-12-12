@@ -8,7 +8,10 @@ use hls_m3u8::{
     tags::{ExtXKey, VariantStream},
     types::{ByteRange, DecryptionKey, EncryptionMethod, KeyFormat, MediaType},
 };
-use std::path::{Path, PathBuf};
+use std::{
+    num::NonZeroU16,
+    path::{Path, PathBuf},
+};
 use url::Url;
 
 const MAX_SEGMENTS: usize = 10_000;
@@ -32,12 +35,17 @@ pub struct LiveControl<'a> {
     pub ready: &'a (dyn Fn() + Sync),
 }
 
+pub struct Selection<'a> {
+    pub live: LiveControl<'a>,
+    pub video_height: Option<NonZeroU16>,
+}
+
 pub async fn download(
     client: &HttpClient,
     url: &Url,
     stage: &Path,
     stop: &CancellationToken,
-    live_control: LiveControl<'_>,
+    selection: Selection<'_>,
     report: impl Fn(&str, Option<u64>, u64),
     advance: impl Fn(u64),
 ) -> Result<PathBuf> {
@@ -48,7 +56,7 @@ pub async fn download(
         .lines()
         .any(|line| line.starts_with("#EXT-X-STREAM-INF:"))
     {
-        let (variant, audio) = select_variant(&base, &text)?;
+        let (variant, audio) = select_variant(&base, &text, selection.video_height)?;
         audio_url = audio;
         (base, text) = segments::fetch_manifest(client, variant, stop).await?;
         reject_protection(&text)?;
@@ -69,7 +77,7 @@ pub async fn download(
             client,
             (base, text),
             stage,
-            (stop, live_control),
+            (stop, selection.live),
             stem,
             (report, advance),
         )
@@ -160,7 +168,11 @@ pub async fn download(
     Ok(output)
 }
 
-fn select_variant(base: &Url, text: &str) -> Result<(Url, Option<Url>)> {
+fn select_variant(
+    base: &Url,
+    text: &str,
+    height: Option<NonZeroU16>,
+) -> Result<(Url, Option<Url>)> {
     let master = MasterPlaylist::try_from(text).map_err(|_| invalid_playlist())?;
     let (_, video, group) = master
         .variant_streams
@@ -172,9 +184,15 @@ fn select_variant(base: &Url, text: &str) -> Result<(Url, Option<Url>)> {
                 stream_data,
                 ..
             } if stream_data.video().is_none() => Some((
-                stream_data
-                    .average_bandwidth()
-                    .unwrap_or_else(|| stream_data.bandwidth()),
+                crate::quality_rank(
+                    stream_data
+                        .resolution()
+                        .and_then(|size| u16::try_from(size.height()).ok()),
+                    stream_data
+                        .average_bandwidth()
+                        .unwrap_or_else(|| stream_data.bandwidth()),
+                    height,
+                ),
                 uri,
                 audio,
             )),
@@ -457,7 +475,7 @@ mod tests {
 #EXT-X-STREAM-INF:BANDWIDTH=640000,AUDIO="sound"
 video.m3u8
 "#;
-        let (video, audio) = select_variant(&base, master).unwrap();
+        let (video, audio) = select_variant(&base, master, None).unwrap();
         assert_eq!(video.path(), "/media/video.m3u8");
         assert_eq!(audio.unwrap().path(), "/media/audio.m3u8");
     }

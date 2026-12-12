@@ -310,6 +310,7 @@ impl Api {
                 mirrors: add.mirrors,
                 later: add.later,
                 checksum: add.checksum,
+                video_height: add.video_height,
             },
             Code::CREATED,
         )
@@ -387,6 +388,7 @@ struct Add {
     #[serde(default)]
     later: bool,
     checksum: Option<String>,
+    video_height: Option<u16>,
 }
 
 fn job_route<'a>(method: &Method, path: &'a str) -> Option<(&'a str, Action)> {

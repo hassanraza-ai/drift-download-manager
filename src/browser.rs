@@ -288,6 +288,7 @@ mod tests {
                 clipboard_rules: Default::default(),
                 desktop_notifications: false,
                 appearance: Default::default(),
+                table_layouts: Default::default(),
             })
             .unwrap();
         let bridge = start_bridge(&root, queue.clone());

@@ -144,6 +144,8 @@ Open **Settings → Appearance** to follow the system theme or choose light or d
 
 Search the queue by download name or category. Press **F1** to see keyboard shortcuts for adding downloads, searching, selecting, pausing, resuming, and removing entries.
 
+Click a download column heading to sort and click it again to reverse the order. Right-click a heading to move it left or right or reset the view. Drift saves the column layout and sort order for each queue and status view.
+
 Select downloads and use **Move to queue** to change which queue controls them. Their destination folders and partial files stay in place. You can also use `drift move QUEUE ID...`.
 
 Choose **Import / export** or drop a TXT, CSV, JSON, or HTML link list onto the window. Internet shortcut files also open a download preview. Confirm the links, queue, and save folder before adding them. Export can filter by queue and status, and it writes to a new file.

@@ -69,6 +69,10 @@ pub enum SiteEvent {
 
 pub enum DesktopCommand {
     Configure(Settings),
+    SaveTableLayout {
+        view: String,
+        layout: drift_core::table::Layout,
+    },
     SaveSchedule(ScheduleRequest),
     RemoveSchedule(String),
     SaveCategory(CategoryRule),

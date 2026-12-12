@@ -10,6 +10,7 @@ pub mod queue_file;
 pub mod schedule;
 pub mod sftp;
 pub mod site;
+pub mod table;
 pub mod youtube;
 
 use serde::{Deserialize, Serialize};
@@ -127,6 +128,8 @@ pub struct Settings {
     pub desktop_notifications: bool,
     #[serde(default)]
     pub appearance: appearance::Appearance,
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub table_layouts: std::collections::BTreeMap<String, table::Layout>,
 }
 
 impl Settings {

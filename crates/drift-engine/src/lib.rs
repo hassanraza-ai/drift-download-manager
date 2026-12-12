@@ -240,6 +240,7 @@ impl EngineHandle {
             clipboard_rules: Default::default(),
             desktop_notifications: false,
             appearance: Default::default(),
+            table_layouts: Default::default(),
         };
         let (mut store, mut state) = QueueStore::open(directory, defaults)?;
         if portable {
@@ -508,6 +509,9 @@ impl EngineHandle {
         settings
             .schedules
             .clone_from(&inner.state.settings.schedules);
+        settings
+            .table_layouts
+            .clone_from(&inner.state.settings.table_layouts);
         let previous = std::mem::replace(&mut inner.state.settings, settings);
         if let Err(error) = inner.save() {
             inner.state.settings = previous;
@@ -520,6 +524,39 @@ impl EngineHandle {
         }
         drop(inner);
         self.dispatch();
+        Ok(())
+    }
+
+    pub fn save_table_layout(
+        &self,
+        view: String,
+        layout: drift_core::table::Layout,
+    ) -> io::Result<()> {
+        if view.is_empty()
+            || view.len() > 96
+            || view.chars().any(char::is_control)
+            || !layout.valid()
+        {
+            return Err(io::Error::other("The download table layout is invalid."));
+        }
+        let mut inner = self.0.lock().unwrap();
+        if inner.closing {
+            return Err(io::Error::other("Drift is closing."));
+        }
+        let layouts = &mut inner.state.settings.table_layouts;
+        let previous = if layout == drift_core::table::Layout::default() {
+            layouts.remove(&view)
+        } else {
+            layouts.insert(view.clone(), layout)
+        };
+        if let Err(error) = inner.save() {
+            if let Some(previous) = previous {
+                inner.state.settings.table_layouts.insert(view, previous);
+            } else {
+                inner.state.settings.table_layouts.remove(&view);
+            }
+            return Err(error);
+        }
         Ok(())
     }
 

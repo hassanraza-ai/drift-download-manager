@@ -83,6 +83,9 @@ impl DesktopEngine {
                         DesktopCommand::Configure(settings) => engine
                             .configure(settings)
                             .map_err(|error| error.to_string()),
+                        DesktopCommand::SaveTableLayout { view, layout } => engine
+                            .save_table_layout(view, layout)
+                            .map_err(|error| error.to_string()),
                         DesktopCommand::SaveSchedule(request) => engine
                             .save_schedule(request)
                             .map_err(|error| error.to_string()),

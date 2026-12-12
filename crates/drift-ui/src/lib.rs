@@ -5,6 +5,7 @@ use drift_core::schedule::{
 mod appearance;
 mod clipboard;
 mod clipboard_settings;
+mod download_table;
 mod properties;
 mod queue_file;
 mod sftp;
@@ -18,6 +19,7 @@ use drift_core::{
     appearance::{Appearance, Density},
     bandwidth::{BandwidthProfile, MAX_KIB, MAX_PROFILES},
     deep_link::OpenRequest,
+    table::Column,
 };
 use drift_core::{
     batch::{self, ProbeResult, Wildcard},
@@ -81,6 +83,18 @@ impl Filter {
             Self::Failed => status == Status::Failed,
             Self::Cancelled => status == Status::Cancelled,
             Self::Skipped => status == Status::Skipped,
+        }
+    }
+
+    fn key(self) -> &'static str {
+        match self {
+            Self::All => "all",
+            Self::Active => "active",
+            Self::Paused => "paused",
+            Self::Completed => "completed",
+            Self::Failed => "failed",
+            Self::Cancelled => "cancelled",
+            Self::Skipped => "skipped",
         }
     }
 }
@@ -993,7 +1007,7 @@ impl Drift {
                     self.selection.clear();
                 }
                 let query = self.search.trim().to_lowercase();
-                let visible: Vec<_> = jobs
+                let mut visible: Vec<_> = jobs
                     .iter()
                     .rev()
                     .filter(|job| self.filter.contains(job.status))
@@ -1003,6 +1017,20 @@ impl Drift {
                             || job.category.to_lowercase().contains(&query)
                     })
                     .collect();
+                let view = format!(
+                    "{}/{}",
+                    self.filter.key(),
+                    self.queue_filter.as_deref().unwrap_or_default()
+                );
+                let layout = settings
+                    .table_layouts
+                    .get(&view)
+                    .copied()
+                    .filter(|layout| layout.valid())
+                    .unwrap_or_default();
+                if let Some(order) = layout.sort {
+                    download_table::sort(&mut visible, order);
+                }
                 let shortcuts = !search.has_focus()
                     && !self.closing
                     && self.dialog.is_none()
@@ -1018,30 +1046,30 @@ impl Drift {
                     let height = (ui.available_height() - 65.0).max(110.0);
                     let width = ui.available_width().max(615.0);
                     ui.set_min_size(egui::vec2(width, height));
-                    let columns = [(width - 482.0).max(130.0), 91.0, 113.0, 69.0, 92.0, 68.0];
+                    let columns = download_table::widths(layout, width);
                     egui::Frame::new()
                         .fill(ui.visuals().faint_bg_color)
                         .inner_margin(egui::Margin::symmetric(8, 6))
                         .show(ui, |ui| {
                             row(ui, &columns, |ui, index, size| {
-                                ui.add_sized(
+                                if let Some(layout) = download_table::column_header(
+                                    ui,
+                                    layout,
+                                    index,
                                     size,
-                                    egui::Label::new(
-                                        RichText::new(
-                                            [
-                                                "File",
-                                                "Status",
-                                                "Progress",
-                                                "Size",
-                                                "Speed",
-                                                "Time left",
-                                            ][index],
-                                        )
-                                        .color(ui.visuals().weak_text_color())
-                                        .strong(),
-                                    )
-                                    .truncate(),
-                                );
+                                    !self.closing
+                                        && self.dialog.is_none()
+                                        && self.pending.is_none(),
+                                ) && let Err(error) = self.submit(
+                                    queue,
+                                    DesktopCommand::SaveTableLayout {
+                                        view: view.clone(),
+                                        layout,
+                                    },
+                                    PendingAction::Act,
+                                ) {
+                                    self.dialog = Some(Dialog::Message(error));
+                                }
                             });
                         });
                     if visible.is_empty() {
@@ -1085,7 +1113,8 @@ impl Drift {
                                         .inner_margin(egui::Margin::symmetric(8, row_padding))
                                         .show(ui, |ui| {
                                             row(ui, &columns, |ui, index, size| {
-                                                if index == 0 {
+                                                let column = layout.columns[index];
+                                                if column == Column::File {
                                                     let response = ui.add_sized(
                                                         size,
                                                         egui::Button::selectable(
@@ -1118,7 +1147,7 @@ impl Drift {
                                                     );
                                                     return;
                                                 }
-                                                if index == 2 {
+                                                if column == Column::Progress {
                                                     if let Some(total) =
                                                         job.total.filter(|total| *total != 0)
                                                     {
@@ -1146,23 +1175,25 @@ impl Drift {
                                                     }
                                                     return;
                                                 }
-                                                let (value, color) = match index {
-                                                    1 => (
+                                                let (value, color) = match column {
+                                                    Column::Status => (
                                                         job.status.label().to_owned(),
                                                         status_color(ui, job.status),
                                                     ),
-                                                    3 => (
+                                                    Column::Size => (
                                                         job.total.map_or_else(
                                                             || "—".into(),
                                                             |size| bytes(size as f64),
                                                         ),
                                                         ui.visuals().weak_text_color(),
                                                     ),
-                                                    4 if job.rate > 0.0 => (
+                                                    Column::Speed if job.rate > 0.0 => (
                                                         format!("{}/s", bytes(job.rate)),
                                                         ui.visuals().text_color(),
                                                     ),
-                                                    5 => (eta(job), ui.visuals().weak_text_color()),
+                                                    Column::TimeLeft => {
+                                                        (eta(job), ui.visuals().weak_text_color())
+                                                    }
                                                     _ => {
                                                         ("—".into(), ui.visuals().weak_text_color())
                                                     }
@@ -2380,6 +2411,7 @@ impl Drift {
                                 clipboard_rules,
                                 desktop_notifications: *desktop_notifications,
                                 appearance: *appearance,
+                                table_layouts: Default::default(),
                             });
                             self.form_error = self
                                 .submit(queue, command, PendingAction::Configure(*watch_clipboard))

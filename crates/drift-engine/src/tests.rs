@@ -73,6 +73,7 @@ fn setup() -> (Scratch, Queue, PathBuf) {
             clipboard_rules: Default::default(),
             desktop_notifications: false,
             appearance: Default::default(),
+            table_layouts: Default::default(),
         })
         .unwrap();
     (tmp, queue, folder)
@@ -762,6 +763,7 @@ fn pause_reopen_and_resume_with_fewer_connections() {
             clipboard_rules: Default::default(),
             desktop_notifications: false,
             appearance: Default::default(),
+            table_layouts: Default::default(),
         })
         .unwrap();
     server.requests.lock().unwrap().clear();
@@ -1138,6 +1140,7 @@ fn crash_fixture_process() {
                 clipboard_rules: Default::default(),
                 desktop_notifications: false,
                 appearance: Default::default(),
+                table_layouts: Default::default(),
             })
             .unwrap();
         queue.add(&url, &folder).unwrap();
@@ -1301,6 +1304,7 @@ fn segmented_http_throughput() {
                 clipboard_rules: Default::default(),
                 desktop_notifications: false,
                 appearance: Default::default(),
+                table_layouts: Default::default(),
             })
             .unwrap();
         let server = Server::new(Mode::Generated(size), Duration::from_millis(delay_ms));
@@ -1372,6 +1376,7 @@ fn active_jobs_follow_global_and_per_host_connection_limits() {
         clipboard_rules: Default::default(),
         desktop_notifications: false,
         appearance: Default::default(),
+        table_layouts: Default::default(),
     };
     queue.configure(settings.clone()).unwrap();
     let first = Server::new(Mode::Ranges, Duration::from_secs(6));
@@ -1763,6 +1768,33 @@ fn simultaneous_downloads_share_the_total_bandwidth_limit() {
     verify(&wait(&queue, 0, Status::Completed), &bytes);
     verify(&wait(&queue, 1, Status::Completed), &bytes);
     assert!(started.elapsed() >= Duration::from_millis(900));
+}
+
+#[test]
+fn table_layout_survives_configuration_and_reopening() {
+    use drift_core::table::{Column, Layout};
+
+    let (tmp, queue, _) = setup();
+    let mut layout = Layout::default();
+    layout.columns.swap(0, 1);
+    layout.sort_by(Column::Size);
+    let view = "completed/main";
+    queue.save_table_layout(view.into(), layout).unwrap();
+
+    let mut settings = queue.snapshot().1;
+    settings.table_layouts.clear();
+    queue.configure(settings).unwrap();
+    assert_eq!(queue.snapshot().1.table_layouts.get(view), Some(&layout));
+
+    queue.begin_close();
+    assert!(queue.finish_close().unwrap());
+    drop(queue);
+    let reopened = Queue::open(&tmp.0.join("state")).unwrap();
+    assert_eq!(reopened.snapshot().1.table_layouts.get(view), Some(&layout));
+    reopened
+        .save_table_layout(view.into(), Layout::default())
+        .unwrap();
+    assert!(reopened.snapshot().1.table_layouts.is_empty());
 }
 
 #[test]

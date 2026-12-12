@@ -1577,6 +1577,8 @@ fn large_file_survives_three_process_kills() {
 
 #[test]
 fn verifies_supported_checksums_before_publishing() {
+    use drift_core::{CancellationToken, checksum::Checksum};
+
     let (_tmp, queue, folder) = setup();
     let server = Server::new(Mode::Ignore, Duration::ZERO);
     server.state.lock().unwrap().data = Arc::new(b"hello".to_vec());
@@ -1593,6 +1595,20 @@ fn verifies_supported_checksums_before_publishing() {
             .unwrap();
         let job = wait(&queue, index, Status::Completed);
         verify(&job, b"hello");
+        let checksum: Checksum = value.parse().unwrap();
+        assert_eq!(
+            queue
+                .verify_completed(&job.id, &checksum, &CancellationToken::new())
+                .unwrap(),
+            checksum.expected(),
+        );
+        fs::write(&job.path, b"changed").unwrap();
+        assert_ne!(
+            queue
+                .verify_completed(&job.id, &checksum, &CancellationToken::new())
+                .unwrap(),
+            checksum.expected(),
+        );
         assert_eq!(
             job.checksum_actual.as_deref(),
             Some(

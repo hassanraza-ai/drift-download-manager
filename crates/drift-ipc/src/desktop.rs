@@ -111,6 +111,12 @@ pub enum DesktopCommand {
         id: String,
         address: String,
     },
+    VerifyCompleted {
+        id: String,
+        expected: Checksum,
+        stop: drift_core::CancellationToken,
+        result: Sender<Result<String, String>>,
+    },
     InspectSftpHost {
         address: String,
         fingerprint: Option<String>,

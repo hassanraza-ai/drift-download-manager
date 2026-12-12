@@ -4,7 +4,12 @@ use drift_core::{
     checksum::{Algorithm, Checksum},
 };
 use md5::{Digest, Md5};
-use std::{fmt::Write as _, fs::File, io::Read, path::Path};
+use std::{
+    fmt::Write as _,
+    fs::OpenOptions,
+    io::{self, Read},
+    path::Path,
+};
 
 enum Hasher {
     Md5(Md5),
@@ -13,7 +18,18 @@ enum Hasher {
 }
 
 pub(crate) fn verify(path: &Path, checksum: &Checksum, stop: &CancellationToken) -> Result<String> {
-    let mut file = File::open(path)?;
+    check(stop)?;
+    let mut options = OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NONBLOCK);
+    }
+    let mut file = options.open(path)?;
+    if !file.metadata()?.is_file() {
+        return Err(io::Error::other("The checksum requires a regular file.").into());
+    }
     let mut hasher = match checksum.algorithm() {
         Algorithm::Md5 => Hasher::Md5(Md5::new()),
         Algorithm::Sha1 => Hasher::Secure(Context::new(&SHA1_FOR_LEGACY_USE_ONLY)),

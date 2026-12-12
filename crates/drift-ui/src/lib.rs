@@ -5,6 +5,7 @@ use drift_core::schedule::{
 mod appearance;
 mod clipboard;
 mod clipboard_settings;
+mod properties;
 mod queue_file;
 mod sftp;
 mod site;
@@ -95,6 +96,7 @@ enum Dialog {
         later: bool,
     },
     QueueFile(Box<queue_file::Form>),
+    Properties(Box<properties::Form>),
     Batch {
         pattern: String,
         queue: Option<String>,
@@ -1437,6 +1439,10 @@ impl Drift {
             ui.ctx().copy_text(job.url.clone());
             ui.close();
         }
+        if ui.button("Properties").clicked() {
+            ui.close();
+            self.dialog = Some(Dialog::Properties(Box::new(properties::Form::new(job))));
+        }
         if job.can_refresh_address() && ui.button("Change address").clicked() {
             ui.close();
             self.form_error.clear();
@@ -1554,8 +1560,7 @@ impl Drift {
         &mut self,
         ctx: &egui::Context,
         queue: &dyn DesktopConnection,
-        settings: &Settings,
-        queues: &[DownloadQueue],
+        snapshot: &EngineSnapshot,
     ) {
         let Some(mut dialog) = self.dialog.take() else {
             return;
@@ -1681,8 +1686,11 @@ impl Drift {
                     queue_file::Outcome::Continue => {}
                     queue_file::Outcome::Close => keep = false,
                     queue_file::Outcome::Review { links, queue } => {
-                        let (target, folder) =
-                            Self::download_target_for(queue.as_deref(), settings, queues);
+                        let (target, folder) = Self::download_target_for(
+                            queue.as_deref(),
+                            &snapshot.settings,
+                            &snapshot.queues,
+                        );
                         self.dialog = Some(Dialog::Add {
                             links,
                             queue: target,
@@ -1696,6 +1704,27 @@ impl Drift {
                         keep = false;
                     }
                 },
+                Dialog::Properties(form) => {
+                    if let Some(job) = snapshot.jobs.iter().find(|job| job.id == form.id) {
+                        match form.show(ui, job, &snapshot.queues, queue) {
+                            properties::Response::Continue => {}
+                            properties::Response::Close => keep = false,
+                            properties::Response::ChangeAddress => {
+                                self.form_error.clear();
+                                self.dialog = Some(Dialog::RefreshAddress {
+                                    id: job.id.clone(),
+                                    address: String::new(),
+                                });
+                                keep = false;
+                            }
+                        }
+                    } else {
+                        ui.label("The download was removed.");
+                        if ui.button("Close").clicked() {
+                            keep = false;
+                        }
+                    }
+                }
                 Dialog::Batch {
                     pattern,
                     wildcard,
@@ -2960,7 +2989,7 @@ impl eframe::App for Drift {
             save_error
         };
         self.main_panel(ui, jobs, queues, settings, notice, queue.as_ref());
-        self.show_dialog(&ctx, queue.as_ref(), settings, queues);
+        self.show_dialog(&ctx, queue.as_ref(), &snapshot);
         if self.closing || self.pending.is_some() {
             ctx.request_repaint_after(Duration::from_millis(220));
         }

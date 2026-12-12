@@ -234,6 +234,26 @@ impl DesktopEngine {
                         DesktopCommand::RefreshAddress { id, address } => engine
                             .refresh_address(&id, &address)
                             .map_err(|error| error.to_string()),
+                        DesktopCommand::VerifyCompleted {
+                            id,
+                            expected,
+                            stop,
+                            result,
+                        } => {
+                            let engine = engine.clone();
+                            let repaint = repaint.clone();
+                            thread::Builder::new()
+                                .name("drift-checksum".into())
+                                .spawn(move || {
+                                    let checked = engine
+                                        .verify_completed(&id, &expected, &stop)
+                                        .map_err(|error| error.to_string());
+                                    let _ = result.send(checked);
+                                    repaint();
+                                })
+                                .map(|_| ())
+                                .map_err(|error| error.to_string())
+                        }
                         DesktopCommand::InspectSftpHost {
                             address,
                             fingerprint,

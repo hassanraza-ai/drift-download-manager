@@ -128,6 +128,8 @@ On Windows, `packaging/windows/build-portable.ps1` builds a ZIP with a **Drift P
 
 Select **Change address** on a paused or failed file download when its link expires. Drift verifies the replacement and keeps saved ranges when the server reports the same file size and validator.
 
+Right-click a download and choose **Properties** to see its URL, mirrors, save path, queue, speed, and checksums. On a completed job, **Verify file** compares the saved file against the checksum you enter.
+
 A schedule that starts a queue can notify you when those downloads settle or close Drift after a successful run. The close action gives you 60 seconds to cancel.
 
 Right-click a paused or queued download and choose **Schedule download** to start just that file at a set time. From the CLI, run `drift schedule add NAME --in MINUTES --job ID`. The schedule follows the download if you move it to a different queue.

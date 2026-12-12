@@ -435,6 +435,25 @@ impl EngineHandle {
         )
     }
 
+    pub fn verify_completed(
+        &self,
+        id: &str,
+        expected: &Checksum,
+        stop: &CancellationToken,
+    ) -> Result<String, Error> {
+        let path = {
+            let inner = self.0.lock().unwrap();
+            inner
+                .state
+                .jobs
+                .iter()
+                .find(|job| job.id == id && job.status == Status::Completed && !job.path.is_empty())
+                .map(|job| PathBuf::from(&job.path))
+                .ok_or_else(|| Error::Message("Choose a completed download to verify.".into()))?
+        };
+        checksum::verify(&path, expected, stop)
+    }
+
     fn start_progress_updates(&self) {
         let inner = Arc::downgrade(&self.0);
         self.1.runtime.as_ref().unwrap().spawn(async move {

@@ -8,7 +8,7 @@ repository.workspace = true
 publish = false
 
 [dependencies]
-zeroize = "1"
+zeroize = { version = "1", features = ["serde"] }
 drift-core.workspace = true
 tokio = { workspace = true, features = ["sync"] }
 serde.workspace = true

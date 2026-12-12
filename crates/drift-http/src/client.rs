@@ -11,11 +11,12 @@ use drift_core::{
 use http::{HeaderMap, Method, StatusCode, header};
 use reqwest::{Client, ClientBuilder, NoProxy, Proxy, redirect::Policy};
 use std::{
-    collections::HashMap,
+    collections::{BTreeMap, HashMap},
     num::NonZeroU64,
     sync::{Arc, Mutex, RwLock, Weak},
     time::{Duration, SystemTime},
 };
+use tokio::sync::OnceCell;
 use url::{Origin, Url};
 
 const TIMEOUT: Duration = Duration::from_secs(10);
@@ -27,9 +28,57 @@ const MAX_RETRY_WAIT: Duration = Duration::from_secs(30);
 pub struct HttpClient {
     client: RwLock<Client>,
     site_logins: bool,
+    header_profiles: RwLock<HashMap<Origin, Arc<HeaderProfile>>>,
     connections: Arc<ConnectionLimit>,
     hosts: Mutex<Hosts>,
     bandwidth: Arc<Bandwidth>,
+}
+
+struct HeaderProfile {
+    key: String,
+    headers: OnceCell<HeaderMap>,
+}
+
+#[cfg(test)]
+mod profile_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn saved_headers_are_exactly_origin_scoped() {
+        let client =
+            HttpClient::new(ConnectionLimits::default(), &ProxySettings::Direct, None).unwrap();
+        let origin = Url::parse("https://example.test").unwrap().origin();
+        let mut headers = HeaderMap::new();
+        headers.insert(header::COOKIE, "test=session".parse().unwrap());
+        client.header_profiles.write().unwrap().insert(
+            origin,
+            Arc::new(HeaderProfile {
+                key: "fixture".into(),
+                headers: OnceCell::new_with(Some(headers)),
+            }),
+        );
+        let stop = CancellationToken::new();
+        let same = Url::parse("https://example.test:443/download").unwrap();
+        assert_eq!(
+            client.request_headers(&same, &stop).await.unwrap()[header::COOKIE],
+            "test=session"
+        );
+        for address in [
+            "http://example.test/download",
+            "https://example.test:8443/download",
+            "https://sub.example.test/download",
+            "https://different.test/download",
+        ] {
+            let url = Url::parse(address).unwrap();
+            assert!(
+                client
+                    .request_headers(&url, &stop)
+                    .await
+                    .unwrap()
+                    .is_empty()
+            );
+        }
+    }
 }
 
 struct Hosts {
@@ -60,6 +109,7 @@ impl HttpClient {
         Self {
             client: RwLock::new(client),
             site_logins,
+            header_profiles: RwLock::new(HashMap::new()),
             bandwidth: Arc::new(Bandwidth::new(bandwidth_limit)),
             connections: Arc::new(ConnectionLimit::new(limits.global)),
             hosts: Mutex::new(Hosts {
@@ -88,6 +138,47 @@ impl HttpClient {
 
     pub fn set_bandwidth_limit(&self, limit: Option<NonZeroU64>) {
         self.bandwidth.set(limit);
+    }
+
+    pub fn set_header_profiles(&self, sites: &BTreeMap<String, String>) {
+        *self.header_profiles.write().unwrap() = sites
+            .iter()
+            .filter_map(|(address, key)| {
+                let url = Url::parse(address).ok()?;
+                (url.scheme() == "https").then(|| {
+                    (
+                        url.origin(),
+                        Arc::new(HeaderProfile {
+                            key: key.clone(),
+                            headers: OnceCell::new(),
+                        }),
+                    )
+                })
+            })
+            .collect();
+    }
+
+    async fn request_headers(&self, url: &Url, stop: &CancellationToken) -> Result<HeaderMap> {
+        let profile = self
+            .header_profiles
+            .read()
+            .unwrap()
+            .get(&url.origin())
+            .cloned();
+        let Some(profile) = profile else {
+            return Ok(HeaderMap::new());
+        };
+        let headers = profile.headers.get_or_try_init(|| async {
+            let key = profile.key.clone();
+            tokio::task::spawn_blocking(move || crate::profiles::load(&key))
+                .await
+                .map_err(|_| Error::Message("Could not read the saved request headers.".into()))?
+        });
+        tokio::select! {
+            biased;
+            _ = stop.cancelled() => Err(Error::Paused),
+            result = headers => result.cloned(),
+        }
     }
 
     pub async fn request(
@@ -248,6 +339,9 @@ impl HttpClient {
         validator: Option<&Validator>,
         stop: &CancellationToken,
     ) -> Result<HttpResponse> {
+        let headers = self.request_headers(url, stop).await?;
+        let explicit_auth = headers.contains_key(header::AUTHORIZATION);
+        let default_user_agent = !headers.contains_key(header::USER_AGENT);
         let permits = self.reserve_connection(url, stop).await?;
         let webdav = method.as_str() == "PROPFIND";
         let mut request = self
@@ -255,11 +349,14 @@ impl HttpClient {
             .read()
             .unwrap()
             .request(method.clone(), url.clone())
-            .header(header::ACCEPT_ENCODING, "identity")
-            .header(
+            .headers(headers)
+            .header(header::ACCEPT_ENCODING, "identity");
+        if default_user_agent {
+            request = request.header(
                 header::USER_AGENT,
                 concat!("Drift/", env!("CARGO_PKG_VERSION")),
             );
+        }
         if webdav {
             request = request
                 .header("Depth", "1")
@@ -272,7 +369,7 @@ impl HttpClient {
         if let Some(Validator(_, value)) = validator {
             request = request.header(header::IF_RANGE, value);
         }
-        let retry = if self.site_logins && url.scheme() == "https" {
+        let retry = if self.site_logins && url.scheme() == "https" && !explicit_auth {
             request.try_clone()
         } else {
             None

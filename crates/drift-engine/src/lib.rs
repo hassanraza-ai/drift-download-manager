@@ -7,6 +7,7 @@ mod schedules;
 mod segments;
 mod sftp;
 pub use sftp::inspect_host as inspect_sftp_host;
+mod site_headers;
 mod transfer;
 
 use drift_core::{
@@ -122,6 +123,7 @@ pub struct EngineHandle(Arc<Mutex<Inner>>, Arc<HttpRuntime>);
 
 struct HttpRuntime {
     client: HttpClient,
+    site_headers: Mutex<site_headers::SiteHeaders>,
     state_directory: PathBuf,
     runtime: Option<tokio::runtime::Runtime>,
 }
@@ -135,6 +137,21 @@ impl Drop for HttpRuntime {
 }
 
 impl EngineHandle {
+    pub fn configure_site_headers(
+        &self,
+        address: &str,
+        headers: Option<&str>,
+    ) -> drift_core::Result<()> {
+        let mut profiles = self.1.site_headers.lock().unwrap();
+        if self.0.lock().unwrap().closing {
+            return Err(Error::Message("Drift is closing.".into()));
+        }
+        match headers {
+            Some(headers) => profiles.save(&self.1.client, address, headers),
+            None => profiles.remove(&self.1.client, address),
+        }
+    }
+
     pub fn browse_resources(
         &self,
         address: String,
@@ -282,16 +299,20 @@ impl EngineHandle {
         for stage in cleanup {
             let _ = fs::remove_dir_all(stage);
         }
+        let client = HttpClient::new(
+            state.settings.connection_limits,
+            &state.settings.proxy,
+            state
+                .settings
+                .bandwidth_at(drift_core::schedule::unix_seconds()),
+        )
+        .map_err(io::Error::other)?;
+        let site_headers = site_headers::SiteHeaders::open(directory)?;
+        site_headers.apply(&client);
         let http = Arc::new(HttpRuntime {
             state_directory: directory.to_path_buf(),
-            client: HttpClient::new(
-                state.settings.connection_limits,
-                &state.settings.proxy,
-                state
-                    .settings
-                    .bandwidth_at(drift_core::schedule::unix_seconds()),
-            )
-            .map_err(io::Error::other)?,
+            client,
+            site_headers: Mutex::new(site_headers),
             runtime: Some(
                 tokio::runtime::Builder::new_multi_thread()
                     .worker_threads(
@@ -1249,6 +1270,7 @@ impl EngineHandle {
     }
 
     pub fn finish_close(&self) -> io::Result<bool> {
+        let _profile_updates = self.1.site_headers.lock().unwrap();
         let mut inner = self.0.lock().unwrap();
         if inner.lock.is_none() {
             return Ok(true);

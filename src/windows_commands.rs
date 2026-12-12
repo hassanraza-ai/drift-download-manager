@@ -369,7 +369,9 @@ fn runtime() -> io::Result<Runtime> {
         .build()
 }
 
-async fn read_message(source: &mut (impl AsyncRead + Unpin)) -> io::Result<Vec<u8>> {
+async fn read_message(
+    source: &mut (impl AsyncRead + Unpin),
+) -> io::Result<zeroize::Zeroizing<Vec<u8>>> {
     let mut prefix = [0; 4];
     source.read_exact(&mut prefix).await?;
     let len = u32::from_le_bytes(prefix) as usize;
@@ -379,7 +381,7 @@ async fn read_message(source: &mut (impl AsyncRead + Unpin)) -> io::Result<Vec<u
             "Message exceeds the size limit",
         ));
     }
-    let mut frame = vec![0; prefix.len() + len];
+    let mut frame = zeroize::Zeroizing::new(vec![0; prefix.len() + len]);
     frame[..prefix.len()].copy_from_slice(&prefix);
     source.read_exact(&mut frame[prefix.len()..]).await?;
     Ok(frame)
@@ -389,7 +391,7 @@ async fn write_message(
     destination: &mut (impl AsyncWrite + Unpin),
     encode: impl FnOnce(&mut Vec<u8>) -> io::Result<()>,
 ) -> io::Result<()> {
-    let mut frame = Vec::new();
+    let mut frame = zeroize::Zeroizing::new(Vec::new());
     encode(&mut frame)?;
     destination.write_all(&frame).await
 }

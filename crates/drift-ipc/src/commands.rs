@@ -20,6 +20,10 @@ pub enum Command {
         address: String,
         fingerprint: Option<String>,
     },
+    SetSiteHeaders {
+        address: String,
+        headers: Option<zeroize::Zeroizing<String>>,
+    },
     ListFtp {
         address: String,
     },

@@ -91,6 +91,7 @@ pub(crate) fn client(profile: &Profile, command: Command) -> Result<Reply, Failu
             | Command::SaveCategory { .. }
             | Command::SaveSchedule { .. }
             | Command::RemoveSchedule { .. }
+            | Command::SetSiteHeaders { .. }
     ) {
         let engine = profile
             .open(false)
@@ -126,6 +127,12 @@ pub(crate) fn execute(engine: &EngineHandle, command: Command) -> Reply {
             Err(error) => Reply::error(4, error.to_string()),
         },
         Command::InspectSftpHost { .. } => Reply::error(2, "Use the SFTP host inspection client."),
+        Command::SetSiteHeaders { address, headers } => {
+            match engine.configure_site_headers(&address, headers.as_deref().map(String::as_str)) {
+                Ok(()) => Reply::default(),
+                Err(error) => Reply::error(4, error.to_string()),
+            }
+        }
         Command::ListWebDav { .. } | Command::ListFtp { .. } => {
             Reply::error(2, "Use the directory listing client.")
         }

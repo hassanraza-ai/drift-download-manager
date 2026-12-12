@@ -86,6 +86,8 @@ Select **Browse server** to open a WebDAV collection or an anonymous FTP or FTPS
 
 Use **Site login** or `drift site-login save HTTPS_URL USERNAME` to save credentials in the operating system’s credential store. Drift uses the login for downloads and WebDAV only when that HTTPS origin issues a Basic or Digest authentication challenge. Use **Forget login** or `drift site-login forget HTTPS_URL` to remove it.
 
+Open **Site headers** or run `drift site-headers save SITE_URL` to save headers such as `Cookie`, `Referer`, `User-Agent`, or a bearer token. Drift keeps the values in the operating system’s credential store and applies them only to the specified HTTPS origin.
+
 Add a file with `sftp://user@host/path/file.zip` to download it over SSH. Open **SFTP host key** to inspect and save the fingerprint after verifying it with the server operator. The CLI equivalents are `drift sftp inspect SFTP_URL` and `drift sftp trust SFTP_URL SHA256:FINGERPRINT`. Drift supports SSH agent keys, standard keys in `~/.ssh`, and passwords saved under the SFTP server address with **Site login**. Resume uses the remote file size and modification time.
 
 Open **Site grabber** or use `drift site start URL NEW_PROJECT_DIR` to mirror an HTML site into `NEW_PROJECT_DIR/files`. Open `files/index.html` to browse the saved copy. The crawler follows robots.txt, stays on the starting origin, rewrites supported HTML and CSS links, and records progress in the project directory. Use `drift site status PROJECT_DIR` to view that progress and `drift site resume PROJECT_DIR` to continue. Use `drift site export PROJECT_DIR OUTPUT.zip` for a shareable offline copy.

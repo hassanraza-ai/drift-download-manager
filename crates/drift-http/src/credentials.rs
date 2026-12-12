@@ -86,7 +86,7 @@ fn entry(address: &Url) -> Result<keyring::Entry> {
     keyring::Entry::new(SERVICE, &scope).map_err(store_error)
 }
 
-fn store_error(_: keyring::Error) -> Error {
+pub(crate) fn store_error(_: keyring::Error) -> Error {
     Error::Message("Could not access the operating system's credential store.".into())
 }
 

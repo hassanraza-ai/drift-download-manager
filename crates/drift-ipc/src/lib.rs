@@ -51,7 +51,7 @@ fn read_frame<T: DeserializeOwned>(
             "Message exceeds the size limit",
         ));
     }
-    let mut payload = vec![0; length];
+    let mut payload = zeroize::Zeroizing::new(vec![0; length]);
     io.read_exact(&mut payload)?;
     serde_json::from_slice(&payload).map_err(io::Error::other)
 }
@@ -66,7 +66,7 @@ fn write_frame(
     max_size: usize,
     encode: fn(u32) -> [u8; 4],
 ) -> io::Result<()> {
-    let payload = serde_json::to_vec(value).map_err(io::Error::other)?;
+    let payload = zeroize::Zeroizing::new(serde_json::to_vec(value).map_err(io::Error::other)?);
     if payload.len() > max_size {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,

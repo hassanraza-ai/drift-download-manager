@@ -219,6 +219,12 @@ impl DesktopEngine {
                             drift_http::credentials::remove(&address)
                                 .map_err(|error| error.to_string())
                         }
+                        DesktopCommand::SetSiteHeaders { address, headers } => engine
+                            .configure_site_headers(
+                                &address,
+                                headers.as_deref().map(String::as_str),
+                            )
+                            .map_err(|error| error.to_string()),
                         DesktopCommand::BrowseResources { address, updates } => {
                             engine.browse_resources(address, updates);
                             Ok(())

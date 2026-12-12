@@ -33,6 +33,7 @@ pub const HELP: &str = "Usage: drift [--portable] [COMMAND]
   site resume PROJECT_DIR | site status PROJECT_DIR [--failures]
   site export PROJECT_DIR OUTPUT.zip | site export-warc PROJECT_DIR OUTPUT.warc
   site-login save SITE_URL USERNAME | site-login forget SITE_URL
+  site-headers save SITE_URL | site-headers forget SITE_URL
   sftp inspect SFTP_URL | sftp trust SFTP_URL SHA256:FINGERPRINT
   pause|resume|remove ID...
   pause-all | resume-all
@@ -90,6 +91,7 @@ pub fn run(
         Some("site") => site::run(args),
         Some("sftp") => sftp_host(args, execute),
         Some("site-login") => site_login(args),
+        Some("site-headers") => site_headers(args, execute),
         Some("webdav" | "ftp") => {
             let usage = || {
                 Failure::usage(format!(
@@ -276,6 +278,57 @@ fn site_login(mut args: impl Iterator<Item = OsString>) -> Result<(), Failure> {
         }
     };
     result.map_err(|error| Failure::unavailable(error.to_string()))
+}
+
+fn site_headers(
+    mut args: impl Iterator<Item = OsString>,
+    execute: impl FnOnce(Command) -> Result<Reply, Failure>,
+) -> Result<(), Failure> {
+    let operation = utf8(required(&mut args, "operation")?, "operation")?;
+    let address = utf8(required(&mut args, "site URL")?, "site URL")?;
+    let usage = || {
+        Failure::usage(
+            "Use drift site-headers save SITE_URL or drift site-headers forget SITE_URL.",
+        )
+    };
+    if args.next().is_some() {
+        return Err(usage());
+    }
+    let headers = match operation.as_str() {
+        "save" => {
+            drift_http::profiles::origin(&address)
+                .map_err(|error| Failure::usage(error.to_string()))?;
+            eprintln!("Enter one header per line. Submit an empty line to save.");
+            let mut headers = zeroize::Zeroizing::new(String::new());
+            loop {
+                let line =
+                    zeroize::Zeroizing::new(rpassword::prompt_password("Header: ").map_err(
+                        |_| Failure::unavailable("Could not read headers from the terminal."),
+                    )?);
+                if line.is_empty() {
+                    break;
+                }
+                if headers.len().saturating_add(line.len()).saturating_add(1) > 2048 {
+                    return Err(Failure::usage(
+                        "Saved request headers are limited to 2 KiB.",
+                    ));
+                }
+                headers.push_str(&line);
+                headers.push('\n');
+            }
+            Some(headers)
+        }
+        "forget" => None,
+        _ => return Err(usage()),
+    };
+    let reply = execute(Command::SetSiteHeaders { address, headers })?;
+    match reply.error {
+        Some(message) => Err(Failure {
+            code: reply.code,
+            message,
+        }),
+        None => Ok(()),
+    }
 }
 
 fn apply(

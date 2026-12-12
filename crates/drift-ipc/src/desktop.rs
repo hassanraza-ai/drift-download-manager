@@ -98,6 +98,10 @@ pub enum DesktopCommand {
         password: zeroize::Zeroizing<String>,
     },
     ForgetSiteLogin(String),
+    SetSiteHeaders {
+        address: String,
+        headers: Option<zeroize::Zeroizing<String>>,
+    },
     BrowseResources {
         address: String,
         updates: oneshot::Sender<WebDavResult>,

@@ -118,6 +118,11 @@ enum Dialog {
         username: String,
         password: zeroize::Zeroizing<String>,
     },
+    SiteHeaders {
+        address: String,
+        headers: zeroize::Zeroizing<String>,
+        reveal: bool,
+    },
     RemoteDirectory {
         address: String,
         resources: Vec<WebDavResource>,
@@ -529,6 +534,17 @@ impl Drift {
                             address: String::new(),
                             username: String::new(),
                             password: zeroize::Zeroizing::new(String::new()),
+                        });
+                    }
+                    if ui
+                        .add_enabled(!self.closing, egui::Button::new("Site headers"))
+                        .clicked()
+                    {
+                        self.form_error.clear();
+                        self.dialog = Some(Dialog::SiteHeaders {
+                            address: String::new(),
+                            headers: zeroize::Zeroizing::new(String::new()),
+                            reveal: false,
                         });
                     }
                 });
@@ -1467,6 +1483,60 @@ impl Drift {
                             .clicked()
                         {
                             let command = DesktopCommand::ForgetSiteLogin(address.to_owned());
+                            self.form_error = self
+                                .submit(queue, command, PendingAction::SiteLogin)
+                                .err()
+                                .unwrap_or_default();
+                        }
+                        if ui.button("Cancel").clicked() {
+                            keep = false;
+                        }
+                    });
+                }
+                Dialog::SiteHeaders {
+                    address,
+                    headers,
+                    reveal,
+                } => {
+                    ui.heading("Site headers");
+                    ui.label("HTTPS site");
+                    ui.add(egui::TextEdit::singleline(address).desired_width(470.0));
+                    ui.label("One request header per line");
+                    ui.add(
+                        egui::TextEdit::multiline(&mut **headers)
+                            .password(!*reveal)
+                            .desired_rows(5)
+                            .char_limit(2048)
+                            .desired_width(470.0),
+                    );
+                    ui.checkbox(reveal, "Show headers");
+                    ui.horizontal(|ui| {
+                        let available = !address.trim().is_empty();
+                        let update = if ui
+                            .add_enabled(
+                                available && !headers.trim().is_empty(),
+                                primary("Save headers"),
+                            )
+                            .clicked()
+                        {
+                            *reveal = false;
+                            Some(Some(std::mem::replace(
+                                headers,
+                                zeroize::Zeroizing::new(String::new()),
+                            )))
+                        } else if ui
+                            .add_enabled(available, egui::Button::new("Forget headers"))
+                            .clicked()
+                        {
+                            Some(None)
+                        } else {
+                            None
+                        };
+                        if let Some(headers) = update {
+                            let command = DesktopCommand::SetSiteHeaders {
+                                address: address.to_owned(),
+                                headers,
+                            };
                             self.form_error = self
                                 .submit(queue, command, PendingAction::SiteLogin)
                                 .err()

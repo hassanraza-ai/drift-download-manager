@@ -35,6 +35,8 @@ jobs:
       - run: node --test browser/background.test.cjs
       - run: packaging/build-deb.sh
       - run: packaging/build-rpm.sh
+      - name: Build and smoke-test the AppImage
+        run: bash ci/build-and-test-appimage.sh
       - name: Verify RPM contents
         run: |
           package=$(find dist -name '*.rpm' -print -quit)
@@ -90,6 +92,7 @@ jobs:
           path: |
             dist/*.deb
             dist/*.rpm
+            dist/*.AppImage
             dist/drift-chrome.zip
             dist/drift-firefox.xpi
           if-no-files-found: error

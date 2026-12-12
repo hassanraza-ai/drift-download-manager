@@ -40,6 +40,9 @@ jobs:
           packaging/build-deb.sh
           packaging/build-rpm.sh
           python3 browser/package.py extensions dist
+      - name: Build and smoke-test the Linux AppImage
+        if: runner.os == 'Linux'
+        run: bash ci/build-and-test-appimage.sh
       - name: Package Windows MSI and portable ZIP
         if: runner.os == 'Windows'
         shell: pwsh

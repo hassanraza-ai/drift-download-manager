@@ -63,6 +63,10 @@ pub enum Command {
         action: Action,
         all: bool,
     },
+    MoveToQueue {
+        ids: Vec<String>,
+        queue: String,
+    },
 }
 
 #[derive(Default, Deserialize, Serialize)]

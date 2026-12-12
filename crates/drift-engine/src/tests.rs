@@ -1778,8 +1778,17 @@ fn queue_limits_leave_room_for_other_queues_and_survive_reopen() {
     assert_eq!(initial[2].queue_id, drift_core::MAIN_QUEUE_ID);
 
     queue.action(&ids, Action::Pause).unwrap();
-    wait(&queue, 0, Status::Paused);
+    let paused = wait(&queue, 0, Status::Paused);
     wait(&queue, 1, Status::Paused);
+    assert!(
+        queue
+            .move_to_queue(&[ids[0].clone(), "missing".into()], "main")
+            .is_err()
+    );
+    assert_eq!(queue.snapshot().0[0].queue_id, named.id);
+    queue
+        .move_to_queue(std::slice::from_ref(&ids[0]), "main")
+        .unwrap();
     wait(&queue, 2, Status::Completed);
     queue.begin_close();
     assert!(queue.finish_close().unwrap());
@@ -1788,7 +1797,10 @@ fn queue_limits_leave_room_for_other_queues_and_survive_reopen() {
     let reopened = Queue::open(&tmp.0.join("state")).unwrap();
     let updates = reopened.subscribe();
     assert!(updates.borrow().queues.contains(&named));
-    assert_eq!(reopened.snapshot().0[1].queue_id, named.id);
+    let jobs = reopened.snapshot().0;
+    assert_eq!(jobs[0].queue_id, drift_core::MAIN_QUEUE_ID);
+    assert_eq!(jobs[0].stage(), paused.stage());
+    assert_eq!(jobs[1].queue_id, named.id);
 }
 
 #[test]

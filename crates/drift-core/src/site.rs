@@ -19,6 +19,8 @@ pub struct Project {
     pub allow_local: bool,
     #[serde(default)]
     pub record_warc: bool,
+    #[serde(default)]
+    pub use_site_login: bool,
 }
 
 impl Project {
@@ -35,11 +37,17 @@ impl Project {
             mime_allow: Vec::new(),
             allow_local: false,
             record_warc: false,
+            use_site_login: false,
         }
     }
 
     pub fn validate(&self) -> Result<Url> {
         let start = normalize_url(&self.start)?;
+        if self.use_site_login && start.scheme() != "https" {
+            return Err(Error::Message(
+                "Saved site logins require an HTTPS crawl address.".into(),
+            ));
+        }
         if !(1..=10_000).contains(&self.max_pages)
             || !(1..=20 * 1024 * 1024 * 1024).contains(&self.max_bytes)
             || self.levels > 16

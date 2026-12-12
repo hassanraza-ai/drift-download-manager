@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import re
 import shlex
+import sys
 from zipfile import ZIP_DEFLATED, ZipFile
 
 BROWSER = Path(__file__).resolve().parent
@@ -25,6 +26,23 @@ def load_manifests():
     if any(manifest["version"] != version for manifest in manifests.values()):
         raise ValueError("Both extension versions must match Cargo.toml.")
     return manifests
+
+
+def write_linux_user_hosts(root, app, manifests):
+    if not sys.platform.startswith("linux"):
+        raise ValueError("Linux browser registration must run on Linux.")
+    chrome, firefox = native_permissions(manifests)
+    data = xdg_directory("XDG_DATA_HOME", root / ".local/share")
+    config = xdg_directory("XDG_CONFIG_HOME", root / ".config")
+    host = write_posix_launcher(data, app)
+    for browser in ("google-chrome", "google-chrome-for-testing", "chromium", "microsoft-edge"):
+        write_host_manifest(config / browser / "NativeMessagingHosts" / f"{HOST}.json", str(host), chrome)
+    write_host_manifest(root / ".mozilla/native-messaging-hosts" / f"{HOST}.json", str(host), firefox)
+
+
+def xdg_directory(variable, default):
+    value = Path(os.environ.get(variable, ""))
+    return value if value.is_absolute() else default
 
 
 def write_extensions(output, manifests):
@@ -92,7 +110,7 @@ def write_hosts(root, manifests, app=None, windows=False):
             "usr/lib/mozilla/native-messaging-hosts": firefox,
         }
     else:
-        host_path = str(write_macos_launcher(root, app))
+        host_path = str(write_posix_launcher(root, app))
         registrations = {
             "Google/Chrome/NativeMessagingHosts": chrome,
             "Google/ChromeForTesting/NativeMessagingHosts": chrome,
@@ -110,7 +128,7 @@ def write_hosts(root, manifests, app=None, windows=False):
 
 
 
-def write_macos_launcher(root, app):
+def write_posix_launcher(root, app):
     app = app.resolve()
     if not app.is_file() or not os.access(app, os.X_OK):
         raise ValueError(f"Drift binary is missing or not executable: {app}")
@@ -125,17 +143,19 @@ def write_macos_launcher(root, app):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("mode", choices=("extensions", "hosts", "macos-hosts", "windows-hosts", "windows-manifests"))
+    parser.add_argument("mode", choices=("extensions", "hosts", "macos-hosts", "linux-user-hosts", "windows-hosts", "windows-manifests"))
     parser.add_argument("output", type=Path)
     parser.add_argument("--app", type=Path, help="executable Drift binary for user registration")
     arguments = parser.parse_args()
-    if (arguments.mode in {"macos-hosts", "windows-hosts"}) != (arguments.app is not None):
-        parser.error("macos-hosts and windows-hosts require --app")
+    if (arguments.mode in {"macos-hosts", "linux-user-hosts", "windows-hosts"}) != (arguments.app is not None):
+        parser.error("macos-hosts, linux-user-hosts and windows-hosts require --app")
     manifests = load_manifests()
     if arguments.mode == "extensions":
         write_extensions(arguments.output, manifests)
     elif arguments.mode == "windows-manifests":
         write_windows_manifests(arguments.output, manifests)
+    elif arguments.mode == "linux-user-hosts":
+        write_linux_user_hosts(arguments.output, arguments.app, manifests)
     else:
         write_hosts(arguments.output, manifests, arguments.app, arguments.mode == "windows-hosts")
 

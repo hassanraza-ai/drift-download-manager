@@ -115,7 +115,7 @@ fn send_to_desktop(directory: &Path, request: &Request) -> io::Result<Reply> {
             let queue_lock = lock_file(directory.join("queue.lock"))?;
             if queue_lock.try_lock().is_ok() {
                 queue_lock.unlock()?;
-                Command::new(std::env::current_exe()?)
+                Command::new(crate::executable::installed_path()?)
                     .stdin(Stdio::null())
                     .stdout(Stdio::null())
                     .stderr(Stdio::null())

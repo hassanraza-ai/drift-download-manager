@@ -92,6 +92,7 @@ pub(crate) fn client(profile: &Profile, command: Command) -> Result<Reply, Failu
             | Command::SaveSchedule { .. }
             | Command::RemoveSchedule { .. }
             | Command::SetSiteHeaders { .. }
+            | Command::MoveToQueue { .. }
     ) {
         let engine = profile
             .open(false)
@@ -195,6 +196,10 @@ pub(crate) fn execute(engine: &EngineHandle, command: Command) -> Reply {
                 ids: vec![queue.id],
                 ..Reply::default()
             },
+            Err(error) => Reply::error(4, error.to_string()),
+        },
+        Command::MoveToQueue { ids, queue } => match engine.move_to_queue(&ids, &queue) {
+            Ok(()) => Reply::default(),
             Err(error) => Reply::error(4, error.to_string()),
         },
         Command::Act {

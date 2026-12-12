@@ -24,7 +24,12 @@ pub struct SiteClient {
 }
 
 impl SiteClient {
-    pub fn new(url: &Url, allow_local: bool, delay: Duration) -> Result<Self> {
+    pub fn new(
+        url: &Url,
+        allow_local: bool,
+        delay: Duration,
+        use_site_login: bool,
+    ) -> Result<Self> {
         let mut builder = Client::builder().no_proxy();
         if !allow_local {
             builder = builder.dns_resolver(Arc::new(PublicDns));
@@ -35,7 +40,12 @@ impl SiteClient {
             local: allow_local,
             delay,
             next_request: Mutex::new(Instant::now()),
-            client: HttpClient::with_client(client, Default::default(), None, false),
+            client: HttpClient::with_client(
+                client,
+                Default::default(),
+                None,
+                use_site_login && url.scheme() == "https",
+            ),
         })
     }
 

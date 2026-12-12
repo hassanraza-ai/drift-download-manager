@@ -4,9 +4,11 @@
 mod browser;
 mod commands;
 mod desktop;
+mod executable;
 mod local_api;
 mod notifications;
 mod shortcut;
+mod startup;
 #[cfg(unix)]
 mod unix_peer;
 mod update;
@@ -114,7 +116,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 fn profile(portable: bool) -> std::io::Result<commands::Profile> {
     let directory = if portable {
-        std::env::current_exe()?
+        executable::installed_path()?
             .parent()
             .ok_or_else(|| std::io::Error::other("Drift could not locate its application folder."))?
             .canonicalize()?

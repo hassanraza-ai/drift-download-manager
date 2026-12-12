@@ -121,7 +121,15 @@ pub enum DesktopCommand {
         ids: Vec<String>,
         action: Action,
     },
+    MoveToQueue {
+        ids: Vec<String>,
+        queue: String,
+    },
     Close,
+    LoginStartup {
+        enabled: Option<bool>,
+        status: Sender<Result<bool, String>>,
+    },
 }
 
 pub trait DesktopConnection: Send + Sync {
@@ -130,5 +138,6 @@ pub trait DesktopConnection: Send + Sync {
     fn take_open_request(&self, can_open_dialog: bool) -> Option<OpenRequest>;
     fn update_status(&self) -> UpdateStatus;
     fn check_for_update(&self);
+    fn supports_login_startup(&self) -> bool;
     fn submit(&self, command: DesktopCommand) -> Result<CommandReply, String>;
 }

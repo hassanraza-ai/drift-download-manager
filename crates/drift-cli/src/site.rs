@@ -96,6 +96,7 @@ fn start(mut args: impl Iterator<Item = OsString>) -> Result<(Report, PathBuf), 
                 .mime_allow
                 .push(utf8(required(&mut args, "MIME filter")?, "MIME filter")?),
             Some("--allow-local") => project.allow_local = true,
+            Some("--use-site-login") => project.use_site_login = true,
             Some("--record-warc") => project.record_warc = true,
             _ => return Err(Failure::usage("Unknown site project option.")),
         }

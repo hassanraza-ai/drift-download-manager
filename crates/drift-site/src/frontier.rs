@@ -28,7 +28,13 @@ pub(crate) fn open(directory: &Path) -> Result<Connection> {
              bytes INTEGER NOT NULL DEFAULT 0,
              error TEXT
          );
-         CREATE INDEX IF NOT EXISTS frontier ON pages (state, level);",
+         CREATE INDEX IF NOT EXISTS frontier ON pages (state, level);
+         CREATE TABLE IF NOT EXISTS robots (
+             address TEXT PRIMARY KEY,
+             contents BLOB NOT NULL,
+             received INTEGER NOT NULL,
+             expires INTEGER NOT NULL
+         ) STRICT;",
         )
         .map_err(database)?;
     Ok(connection)

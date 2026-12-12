@@ -979,6 +979,52 @@ impl EngineHandle {
         Ok(true)
     }
 
+    pub fn move_to_queue(&self, ids: &[String], destination: &str) -> Result<(), Error> {
+        let mut inner = self.0.lock().unwrap();
+        if inner.closing {
+            return Err(Error::Message("Drift is closing.".into()));
+        }
+        let queue_id = find_queue(&inner.state.queues, destination)?.id.clone();
+        let ids: std::collections::HashSet<_> = ids.iter().map(String::as_str).collect();
+        let selected: Vec<_> = inner
+            .state
+            .jobs
+            .iter()
+            .enumerate()
+            .filter(|(_, job)| ids.contains(job.id.as_str()))
+            .map(|(index, job)| (index, job.queue_id.clone()))
+            .collect();
+        if selected.is_empty() || selected.len() != ids.len() {
+            return Err(Error::Message(
+                "One or more downloads could not be found.".into(),
+            ));
+        }
+        if selected.iter().any(|(index, _)| {
+            let job = &inner.state.jobs[*index];
+            job.browser_reserved
+                || matches!(
+                    job.status,
+                    Status::Downloading | Status::Pausing | Status::Cancelling
+                )
+        }) {
+            return Err(Error::Message(
+                "Pause active downloads before moving them to a different queue.".into(),
+            ));
+        }
+        for (index, _) in &selected {
+            inner.state.jobs[*index].queue_id.clone_from(&queue_id);
+        }
+        if let Err(error) = inner.save() {
+            for (index, previous) in selected {
+                inner.state.jobs[index].queue_id = previous;
+            }
+            return Err(error.into());
+        }
+        drop(inner);
+        self.dispatch();
+        Ok(())
+    }
+
     fn dispatch(&self) {
         let mut inner = self.0.lock().unwrap();
         if inner.closing

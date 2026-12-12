@@ -2,6 +2,7 @@ mod archive;
 mod css;
 mod frontier;
 mod links;
+mod robots;
 mod warc;
 
 pub use archive::export_zip;
@@ -22,7 +23,6 @@ use std::{
 use url::{Position, Url};
 
 const MAX_HTML: u64 = 4 * 1024 * 1024;
-const MAX_ROBOTS: u64 = 512 * 1024;
 const MAX_FILE: u64 = 2 * 1024 * 1024 * 1024;
 
 pub fn start(directory: &Path, project: Project) -> Result<Report> {
@@ -105,6 +105,7 @@ pub fn run_project(
                 &start,
                 project.allow_local,
                 Duration::from_millis(project.delay_ms),
+                project.use_site_login,
             )?,
             project: &project,
             filters,
@@ -199,7 +200,7 @@ impl Crawl<'_> {
         if frontier::next(database)?.is_none() {
             return Ok(());
         }
-        let robots = self.robots().await?;
+        let robots = self.robots(database).await?;
         if let Some(delay) = robots.crawl_delay() {
             self.client.increase_delay(delay);
         }
@@ -249,23 +250,34 @@ impl Crawl<'_> {
         Ok(())
     }
 
-    async fn robots(&self) -> Result<robotxt::Robots> {
+    async fn robots(&self, database: &Connection) -> Result<robotxt::Robots> {
         let url = self
             .start
             .join("/robots.txt")
             .expect("absolute robots path");
+        let key = url.to_string();
+        let allow_cache = !self.project.use_site_login;
+        if allow_cache && let Some(bytes) = robots::read(database, &key)? {
+            return Ok(robotxt::Robots::parse(&bytes, "Drift"));
+        }
         let (_, mut response) = self.client.fetch(url, |_| true, self.stop).await?;
-        match response.status().as_u16() {
+        let bytes = match response.status().as_u16() {
             200 if identity_encoding(response.headers()) => {
                 let mut bytes = Vec::new();
-                stream(&mut response, &mut bytes, MAX_ROBOTS, self.stop).await?;
-                Ok(robotxt::Robots::parse(&bytes, "Drift"))
+                stream(&mut response, &mut bytes, robots::MAX_BYTES, self.stop).await?;
+                bytes
             }
-            404 | 410 => Ok(robotxt::Robots::allow_all()),
-            status => Err(Error::Message(format!(
-                "Could not read robots.txt (HTTP {status})."
-            ))),
+            404 | 410 => Vec::new(),
+            status => {
+                return Err(Error::Message(format!(
+                    "Could not read robots.txt (HTTP {status})."
+                )));
+            }
+        };
+        if allow_cache {
+            robots::save(database, &key, &bytes, &response)?;
         }
+        Ok(robotxt::Robots::parse(&bytes, "Drift"))
     }
 
     async fn fetch(
@@ -499,6 +511,17 @@ mod tests {
         let report = start(&dir, project).unwrap();
         assert_eq!((report.saved, report.failed, report.pending), (4, 0, 0));
         server.join().unwrap();
+        let database = frontier::open(&dir).unwrap();
+        let robot_url = format!("{root}/robots.txt");
+        assert_eq!(
+            robots::read(&database, &robot_url).unwrap().as_deref(),
+            Some(b"User-agent: Drift\nDisallow: /blocked\n".as_slice())
+        );
+        database
+            .execute("UPDATE robots SET expires = 0", [])
+            .unwrap();
+        assert!(robots::read(&database, &robot_url).unwrap().is_none());
+        drop(database);
 
         let saved = dir.join("files");
         let start_url = Url::parse(&root).unwrap();

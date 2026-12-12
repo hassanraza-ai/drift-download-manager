@@ -18,6 +18,7 @@ pub(crate) struct DesktopEngine {
     updates: EngineUpdates,
     commands: SyncSender<CommandRequest>,
     update_checks: crate::update::UpdateChecks,
+    login_startup: bool,
 }
 
 struct CommandRequest {
@@ -38,6 +39,7 @@ impl DesktopEngine {
             .map_err(|error| error.to_string())?;
         let updates = engine.subscribe();
         let update_checks = crate::update::UpdateChecks::start(repaint.clone());
+        let login_startup = crate::startup::supported(profile.portable);
         if let Err(error) = crate::notifications::start(&engine, profile.portable) {
             eprintln!("Drift desktop notifications: {error}");
         }
@@ -239,6 +241,9 @@ impl DesktopEngine {
                         DesktopCommand::Act { ids, action } => engine
                             .action(&ids, action)
                             .map_err(|error| error.to_string()),
+                        DesktopCommand::MoveToQueue { ids, queue } => engine
+                            .move_to_queue(&ids, &queue)
+                            .map_err(|error| error.to_string()),
                         DesktopCommand::Close => {
                             engine.begin_close();
                             #[cfg(any(unix, windows))]
@@ -253,6 +258,18 @@ impl DesktopEngine {
                                 }
                             }
                         }
+                        DesktopCommand::LoginStartup { enabled, status } => {
+                            let result = if login_startup {
+                                enabled
+                                    .map_or(Ok(()), crate::startup::set)
+                                    .and_then(|()| crate::startup::enabled())
+                                    .map_err(|error| error.to_string())
+                            } else {
+                                Err("Login startup is unavailable for this desktop profile.".into())
+                            };
+                            let _ = status.send(result);
+                            Ok(())
+                        }
                     };
                     let _ = request.reply.send(result);
                     repaint();
@@ -264,6 +281,7 @@ impl DesktopEngine {
             updates,
             commands,
             update_checks,
+            login_startup,
         }))
     }
 }
@@ -287,6 +305,10 @@ impl DesktopConnection for DesktopEngine {
 
     fn check_for_update(&self) {
         self.update_checks.check();
+    }
+
+    fn supports_login_startup(&self) -> bool {
+        self.login_startup
     }
 
     fn submit(&self, command: DesktopCommand) -> Result<CommandReply, String> {

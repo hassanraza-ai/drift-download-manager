@@ -5,6 +5,7 @@ use drift_core::schedule::{
 mod clipboard;
 mod sftp;
 mod site;
+mod startup;
 
 use drift_core::{
     Action, CategoryRule, CollisionPolicy, ConnectionLimits, DownloadQueue, EngineSnapshot, Job,
@@ -143,6 +144,7 @@ enum Dialog {
         collision_policy: CollisionPolicy,
         watch_clipboard: bool,
         desktop_notifications: bool,
+        login_startup: startup::LoginStartup,
     },
     QueueSettings {
         name: String,
@@ -591,6 +593,7 @@ impl Drift {
                             collision_policy: settings.collision_policy,
                             watch_clipboard: settings.watch_clipboard,
                             desktop_notifications: settings.desktop_notifications,
+                            login_startup: startup::LoginStartup::load(queue),
                         });
                     }
                     if ui
@@ -1108,6 +1111,38 @@ impl Drift {
                             }
                         });
                     });
+                    let can_move = stable
+                        && !selected.is_empty()
+                        && selected.iter().all(|job| {
+                            !job.browser_reserved
+                                && !matches!(
+                                    job.status,
+                                    Status::Downloading | Status::Pausing | Status::Cancelling
+                                )
+                        });
+                    if queues.len() > 1 {
+                        ui.add_enabled_ui(can_move, |ui| {
+                            ui.menu_button("Move to queue", |ui| {
+                                for destination in queues {
+                                    if selected.iter().all(|job| job.queue_id == destination.id) {
+                                        continue;
+                                    }
+                                    if ui.button(&destination.name).clicked() {
+                                        let command = DesktopCommand::MoveToQueue {
+                                            ids: ids(),
+                                            queue: destination.id.clone(),
+                                        };
+                                        if let Err(error) =
+                                            self.submit(queue, command, PendingAction::Act)
+                                        {
+                                            self.dialog = Some(Dialog::Message(error));
+                                        }
+                                        ui.close();
+                                    }
+                                }
+                            });
+                        });
+                    }
                     let cancellable = [
                         Status::Queued,
                         Status::Downloading,
@@ -1896,6 +1931,7 @@ impl Drift {
                     collision_policy,
                     watch_clipboard,
                     desktop_notifications,
+                    login_startup,
                 } => {
                     ui.heading("Settings");
                     folder.render(ui, &self.home);
@@ -1984,6 +2020,7 @@ impl Drift {
                         desktop_notifications,
                         "Show desktop notifications when downloads finish",
                     );
+                    login_startup.show(ui, queue);
                     ui.collapsing("Scheduled bandwidth limits", |ui| {
                         let mut remove = None;
                         egui::ScrollArea::vertical()

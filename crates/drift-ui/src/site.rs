@@ -109,6 +109,10 @@ impl SiteDialog {
             }
             if !self.existing {
                 ui.checkbox(&mut self.project.record_warc, "Record HTTP for WARC export");
+                ui.checkbox(
+                    &mut self.project.use_site_login,
+                    "Use saved HTTPS site login",
+                );
                 ui.collapsing("Filters", |ui| {
                     ui.label("Include URL patterns (one regex per line)");
                     ui.add(

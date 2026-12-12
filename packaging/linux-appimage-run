@@ -1,0 +1,13 @@
+#!/bin/sh
+set -eu
+
+directory=${APPDIR:-$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)}
+if [ "${1:-}" = "--register-browser" ]; then
+    if [ "$#" -ne 1 ] || [ -z "${APPIMAGE:-}" ] || [ ! -f "$APPIMAGE" ]; then
+        echo "Run --register-browser from the Drift AppImage." >&2
+        exit 2
+    fi
+    exec python3 "$directory/usr/lib/drift/package.py" linux-user-hosts "$HOME" --app "$APPIMAGE"
+fi
+
+exec "$directory/usr/bin/drift" "$@"

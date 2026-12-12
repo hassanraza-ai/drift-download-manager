@@ -100,6 +100,8 @@ Open **Site grabber** or use `drift site start URL NEW_PROJECT_DIR` to mirror an
 
 Enable **Record HTTP for WARC export** when creating a site project, or pass `--record-warc`, to retain original response data. Use **Export WARC** or `drift site export-warc PROJECT_DIR OUTPUT.warc` to package the recorded requests and responses.
 
+For an authenticated HTTPS crawl, save the site credentials in **Site login** and enable **Use saved HTTPS site login** in the project, or pass `--use-site-login`. Site grabber uses the login on a Basic or Digest challenge from the starting origin. Public crawls reuse eligible robots.txt responses for up to 24 hours. [Robots Exclusion Protocol](https://www.rfc-editor.org/rfc/rfc9309.html)
+
 Open a `drift://add?url=ENCODED_URL` link to review a download in the desktop app or a `drift://grab?url=ENCODED_URL` link to prefill Site grabber. The Linux desktop package registers the `drift` URL scheme.
 
 To make a **Send to Drift** bookmarklet, save this as the address of a browser bookmark. Use it on the page whose address you want to review in Drift.
@@ -111,6 +113,8 @@ javascript:void(/^https?:$/.test(location.protocol)&&(location.href="drift://add
 On Windows, run `packaging/windows/build-msi.ps1` with WiX after building the release binaries. The per-user installer adds a Start menu entry, registers Drift links, and registers the native host for supported browsers. Right-click a `.url` Internet shortcut in File Explorer and choose **Download with Drift** to review its URL.
 
 On Linux, `packaging/build-deb.sh` and `packaging/build-rpm.sh` package the release binary with browser host registrations.
+
+Run `packaging/build-appimage.sh` with `appimagetool` installed to create a Linux AppImage. Keep the AppImage at its installed path, then run it with `--register-browser` to enable the native host for your browser account. The registration command uses Python 3. [AppImage packaging](https://docs.appimage.org/reference/appdir.html)
 
 On macOS, `packaging/macos/build-dmg.sh target/release/drift` creates a disk image with **Drift.app**. Pass both the Apple Silicon and Intel build paths for a universal image. For distribution, set `DRIFT_MACOS_SIGNING_IDENTITY` to a Developer ID Application identity and `DRIFT_NOTARY_PROFILE` to the keychain profile used by Apple’s notary tool. [Apple’s distribution instructions](https://developer.apple.com/documentation/xcode/packaging-mac-software-for-distribution)
 
@@ -124,7 +128,11 @@ A schedule that starts a queue can notify you when those downloads settle or clo
 
 Turn on **Show desktop notifications when downloads finish** in Drift’s settings to receive a notification for completed or failed transfers. On Windows, desktop notifications use the Start menu shortcut created by the MSI.
 
+Enable **Open Drift at login** in Settings to start Drift when you sign in. The setting applies as soon as you change it and is available in the regular desktop profile. On macOS, launch Drift from the installed app bundle and approve it in Login Items if prompted. [Apple login items](https://developer.apple.com/documentation/servicemanagement/smappservice)
+
 Search the queue by download name or category. Press **F1** to see keyboard shortcuts for adding downloads, searching, selecting, pausing, resuming, and removing entries.
+
+Select downloads and use **Move to queue** to change which queue controls them. Their destination folders and partial files stay in place. You can also use `drift move QUEUE ID...`.
 
 In **Settings**, choose what Drift does when a download finishes with a filename that already exists. **Keep both** adds a numbered suffix. **Replace existing file** publishes the new file in its place. **Skip download** records the job as skipped and keeps the original file.
 

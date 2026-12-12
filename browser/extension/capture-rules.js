@@ -1,6 +1,9 @@
 "use strict";
 
-function parseCaptureRules({ includeHosts = "", excludeHosts = "", extensions = "", minimumKiB = 0 }) {
+function parseCaptureRules({
+  includeHosts = "", excludeHosts = "", extensions = "", minimumKiB = 0, mode = "automatic",
+}) {
+  if (!["automatic", "ask", "manual"].includes(mode)) throw new Error("Select a capture mode.");
   const list = (value) => {
     if (typeof value !== "string" || value.length > 4096) throw new Error("A filter is too long.");
     return [...new Set(value.toLowerCase().split(/[\s,]+/).filter(Boolean))];
@@ -29,6 +32,7 @@ function parseCaptureRules({ includeHosts = "", excludeHosts = "", extensions = 
     throw new Error("Enter a whole number of KiB for the minimum size.");
   }
   return {
+    mode,
     includeHosts: list(includeHosts).map(site),
     excludeHosts: list(excludeHosts).map(site),
     extensions: suffixes,

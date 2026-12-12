@@ -42,6 +42,8 @@ Capture starts enabled. Use the extension popup to turn it off. Eligible downloa
 
 Open **Settings** in the extension popup to allow or block specific hosts, filter file extensions, or set a minimum size. Use `*.example.com` to match subdomains. Blocked hosts take precedence. With a minimum size configured, downloads whose size is unknown stay in the browser. The filters apply to automatic capture.
 
+**Capture mode** can take over eligible downloads automatically, show a toolbar badge and ask while the browser download is active, or capture only links you select. In ask mode, the browser continues downloading until you choose **Move to Drift** and the desktop app saves the queue entry.
+
 Firefox packaged as a Snap or Flatpak needs a working native-messaging portal or proxy. If Firefox prompts for permission to connect to Drift, allow it to use the integration. [Firefox native messaging on confined installations](https://firefox-source-docs.mozilla.org/toolkit/components/extensions/webextensions/native-messaging-portal-design.html)
 
 Right-click an HTTP or HTTPS link and choose **Download link with Drift**, or open the extension popup and select **Review page links** to review several links. Filter by text or file extensions, select the links you want, then choose **Add to Drift**. Drift accepts up to 100 selected links per batch and uses the configured categories and queues.

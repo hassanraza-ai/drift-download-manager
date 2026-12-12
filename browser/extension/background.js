@@ -58,46 +58,100 @@ async function sendSelectedLink(info, tab) {
 
 driftBrowser.contextMenus.onClicked.addListener((info, tab) => sendSelectedLink(info, tab).catch(() => {}));
 
-async function capture(item) {
-  const url = downloadUrl(item);
-  if (!url || item.paused) {
-    return;
-  }
+async function currentRules() {
   const { enabled = true, captureFilters = {} } = await driftBrowser.storage.local.get(["enabled", "captureFilters"]);
-  if (!enabled) {
-    return;
-  }
-  const filters = parseCaptureRules(captureFilters);
-  if (!matchesCaptureRules(filters, url, item)) return;
+  return enabled ? parseCaptureRules(captureFilters) : null;
+}
 
+function eligibleUrl(item, rules) {
+  const url = downloadUrl(item);
+  return url && url.length <= 8192 && !item.paused && matchesCaptureRules(rules, url, item) ? url : null;
+}
+
+const activeHandoffs = new Set();
+
+async function handoff(item, rules) {
+  const url = eligibleUrl(item, rules);
+  if (!url || activeHandoffs.has(item.id)) return false;
+  activeHandoffs.add(item.id);
+  try {
+    return await transfer(item, url, rules);
+  } finally {
+    activeHandoffs.delete(item.id);
+  }
+}
+
+async function transfer(item, url, rules) {
   const size = Number.isSafeInteger(item.totalBytes) && item.totalBytes > 0 ? item.totalBytes : null;
   const check = await sendToDrift({ action: "check", url, size });
-  if (check?.ok !== true) {
-    return;
-  }
+  if (check?.ok !== true) return false;
   const [current] = await driftBrowser.downloads.search({ id: item.id });
-  if (downloadUrl(current) !== url || current.paused || !matchesCaptureRules(filters, url, current)) {
-    return;
-  }
+  if (eligibleUrl(current, rules) !== url) return false;
   const reservation = await sendToDrift({ action: "reserve", url });
-  if (reservation?.ok !== true || typeof reservation.id !== "string") {
-    return;
-  }
+  if (reservation?.ok !== true || typeof reservation.id !== "string") return false;
   let start = false;
+  let finished;
   try {
     const [latest] = await driftBrowser.downloads.search({ id: item.id });
-    if (downloadUrl(latest) === url && !latest.paused && matchesCaptureRules(filters, url, latest)) {
+    if (eligibleUrl(latest, rules) === url) {
       await driftBrowser.downloads.cancel(item.id);
       start = true;
     }
   } finally {
-    await sendToDrift({ action: "finish", id: reservation.id, start });
+    finished = await sendToDrift({ action: "finish", id: reservation.id, start });
+  }
+  if (start && finished?.ok !== true) throw new Error("Drift saved the entry. Open the desktop app to resume it.");
+  return start;
+}
+
+async function capture(item) {
+  if (!downloadUrl(item) || item.paused) return;
+  const rules = await currentRules();
+  if (!rules || rules.mode === "manual" || !eligibleUrl(item, rules)) return;
+  if (rules.mode === "ask") {
+    await driftBrowser.action.setBadgeText({ text: "?" });
+  } else {
+    await handoff(item, rules);
   }
 }
 
+async function captureOffers() {
+  const rules = await currentRules();
+  const offers = [];
+  if (rules?.mode === "ask") {
+    const items = await driftBrowser.downloads.search({ state: "in_progress", limit: 40, orderBy: ["-startTime"] });
+    for (const item of items) {
+      const address = eligibleUrl(item, rules);
+      if (!address) continue;
+      const url = new URL(address);
+      const name = item.filename?.split(/[\\/]/).pop() || url.pathname.split("/").pop() || "Download";
+      offers.push({ id: item.id, name, host: url.hostname });
+    }
+  }
+  await driftBrowser.action.setBadgeText({ text: offers.length ? "?" : "" });
+  return { offers };
+}
+
+async function acceptCapture(id) {
+  const rules = await currentRules();
+  if (rules?.mode !== "ask" || !Number.isSafeInteger(id) || id < 0) return { ok: false };
+  const [item] = await driftBrowser.downloads.search({ id });
+  return { ok: await handoff(item, rules) };
+}
+
 driftBrowser.downloads.onCreated.addListener((item) => capture(item).catch(() => {}));
+driftBrowser.downloads.onChanged.addListener(({ state, paused }) => {
+  if (state || paused) captureOffers().catch(() => {});
+});
+driftBrowser.downloads.onErased.addListener(() => captureOffers().catch(() => {}));
 
 driftBrowser.runtime.onMessage.addListener((message, sender, respond) => {
+  if (message?.type === "drift-capture-offers" || message?.type === "drift-accept-capture") {
+    if (sender.url !== driftBrowser.runtime.getURL("popup.html")) return false;
+    const task = message.type === "drift-capture-offers" ? captureOffers() : acceptCapture(message.id);
+    task.then(respond, () => respond({ ok: false, error: "Could not hand off the download. Check the browser and Drift queues." }));
+    return true;
+  }
   if (message?.type !== "drift-youtube" || typeof message.url !== "string" ||
       sender.frameId !== 0 || sender.tab?.incognito ||
       !/^https:\/\/(?:www|m)\.youtube\.com\//.test(sender.url ?? "") ||

@@ -8,7 +8,8 @@ async function loadSettings() {
   const { captureFilters = {} } = await driftBrowser.storage.local.get("captureFilters");
   for (const [name, value] of Object.entries(captureFilters)) {
     const field = form.elements.namedItem(name);
-    if (field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement) field.value = value;
+    if (field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement ||
+        field instanceof HTMLSelectElement) field.value = value;
   }
   fields.disabled = false;
 }

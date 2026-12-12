@@ -15,6 +15,13 @@
       <p>Separate entries with commas or spaces. Use <code>*.example.com</code> to match subdomains. Blocked sites take precedence.</p>
       <form>
         <fieldset disabled>
+          <label>Capture mode
+            <select name="mode">
+              <option value="automatic">Take over automatically</option>
+              <option value="ask">Ask in the toolbar popup</option>
+              <option value="manual">Only capture links I select</option>
+            </select>
+          </label>
           <label>Allowed sites <textarea name="includeHosts" rows="2" maxlength="4096" placeholder="Any site"></textarea></label>
           <label>Blocked sites <textarea name="excludeHosts" rows="2" maxlength="4096"></textarea></label>
           <label>File extensions <input name="extensions" type="text" maxlength="4096" placeholder="Any file extension"></label>

@@ -43,6 +43,7 @@ function browserFixture(browser, options = {}) {
       setTitle: async () => {},
     },
     runtime: {
+      getURL: (file) => `test-extension://drift/${file}`,
       onInstalled: { addListener(callback) { install = callback; } },
       onMessage: { addListener(callback) { receiver = callback; } },
       async sendNativeMessage(name, message) {
@@ -72,7 +73,10 @@ function browserFixture(browser, options = {}) {
     },
     downloads: {
       onCreated: { addListener(callback) { listener = callback; } },
+      onChanged: { addListener() {} },
+      onErased: { addListener() {} },
       async search(query) {
+        if (query.state === "in_progress") return [{ ...current, ...options.offer }];
         assert.equal(query.id, current.id);
         searches += 1;
         return [{ ...current, ...(searches === 1 ? options.updated : options.afterReservation) }];
@@ -105,6 +109,9 @@ function browserFixture(browser, options = {}) {
       resolve(false);
     }
   });
+  run.captureMessage = (message, url = api.runtime.getURL("popup.html")) => new Promise((resolve) => {
+    if (!receiver(message, { url }, resolve)) resolve(false);
+  });
   run.menu = async (url, tab = { id: 1, incognito: false }) => {
     install();
     await menu({ menuItemId: "drift-download-link", linkUrl: url }, tab);
@@ -132,6 +139,26 @@ for (const browser of ["chrome", "browser"]) {
   });
   test(`${browser} starts Drift only after the browser copy is cancelled`, async () => {
     assert.deepEqual(await browserFixture(browser)(), ["check", "reserve", "cancel", "start"]);
+  });
+  test(`${browser} waits for a popup decision in ask mode`, async () => {
+    const run = browserFixture(browser, { filters: { mode: "ask" } });
+    assert.deepEqual(await run(), ["badge:?"]);
+    const offers = await run.captureMessage({ type: "drift-capture-offers" });
+    assert.equal(offers.offers[0].name, "file.zip");
+    assert.equal(offers.offers[0].host, "example.test");
+    const request = { type: "drift-accept-capture", id: download.id };
+    assert.equal(await run.captureMessage(request, download.url), false);
+    assert.equal((await run.captureMessage(request)).ok, true);
+    assert.deepEqual(await run(), ["badge:?", "badge:?", "check", "reserve", "cancel", "start", "badge:?"]);
+  });
+  test(`${browser} leaves completed offers and manual downloads in the browser`, async () => {
+    const request = { type: "drift-accept-capture", id: download.id };
+    const expired = browserFixture(browser, { filters: { mode: "ask" }, updated: { state: "complete" } });
+    assert.equal((await expired.captureMessage(request)).ok, false);
+    assert.deepEqual(await expired(), ["badge:?"]);
+    const manual = browserFixture(browser, { filters: { mode: "manual" } });
+    assert.equal((await manual.captureMessage(request)).ok, false);
+    assert.deepEqual(await manual(), []);
   });
 
   test(`${browser} leaves the browser copy alone if Drift is unavailable`, async () => {

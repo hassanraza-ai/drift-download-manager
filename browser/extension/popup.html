@@ -7,13 +7,18 @@
     <link rel="stylesheet" href="popup.css">
     <script src="common.js" defer></script>
     <script src="popup.js" defer></script>
+    <script src="popup-capture.js" defer></script>
     <script src="links.js" defer></script>
     <script src="popup-links.js" defer></script>
   </head>
   <body>
     <h1>Drift</h1>
-    <label><input type="checkbox" id="enabled" disabled> Capture downloads</label>
+    <label><input type="checkbox" id="enabled" disabled> Watch browser downloads</label>
     <p id="status" role="status">Checking the connection…</p>
+    <section id="capture-offers" aria-label="Downloads available for Drift" hidden>
+      <div id="capture-list"></div>
+      <p id="capture-message" role="status"></p>
+    </section>
     <div class="link-actions popup-actions">
       <button type="button" id="review-links">Review page links</button>
       <button type="button" id="review-media">Review media</button>

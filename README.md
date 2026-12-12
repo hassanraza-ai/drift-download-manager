@@ -102,7 +102,13 @@ Enable **Record HTTP for WARC export** when creating a site project, or pass `--
 
 Open a `drift://add?url=ENCODED_URL` link to review a download in the desktop app or a `drift://grab?url=ENCODED_URL` link to prefill Site grabber. The Linux desktop package registers the `drift` URL scheme.
 
-On Windows, run `packaging/windows/build-msi.ps1` with WiX after building the release binaries. The per-user installer adds a Start menu entry, registers Drift links, and registers the native host for supported browsers.
+To make a **Send to Drift** bookmarklet, save this as the address of a browser bookmark. Use it on the page whose address you want to review in Drift.
+
+```javascript
+javascript:void(/^https?:$/.test(location.protocol)&&(location.href="drift://add?url="+encodeURIComponent(location.href)))
+```
+
+On Windows, run `packaging/windows/build-msi.ps1` with WiX after building the release binaries. The per-user installer adds a Start menu entry, registers Drift links, and registers the native host for supported browsers. Right-click a `.url` Internet shortcut in File Explorer and choose **Download with Drift** to review its URL.
 
 On Linux, `packaging/build-deb.sh` and `packaging/build-rpm.sh` package the release binary with browser host registrations.
 
@@ -131,6 +137,8 @@ On Linux, macOS, and Windows, the open desktop app accepts `drift add URL`, `dri
 Use `drift import FILE --dry-run` to validate a URL list. Remove `--dry-run` to enqueue the links, or add `--later` to save them paused. `drift export FILE --status completed` writes the matching links to a new file. Drift recognizes `.json`, `.csv`, `.html`, and `.htm` extensions and uses plain text by default. CSV files need a `url` column. HTML import reads absolute HTTP, HTTPS, and anonymous FTP links from anchor elements.
 
 Run `drift serve` to use the [authenticated local API](docs/local-api.md) for queue commands and live progress.
+
+Configured release builds can check a [signed update feed](docs/update-feed.md) from **About Drift** or with `drift update check`.
 
 ## Build from source
 

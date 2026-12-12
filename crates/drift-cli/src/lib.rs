@@ -44,6 +44,7 @@ pub const HELP: &str = "Usage: drift [--portable] [COMMAND]
   schedule add NAME --at HH:MM --timezone REGION/CITY [--days Mon,Wed] [--queue NAME] [--action start|pause]
   Either schedule form accepts --missed run|skip|within-hour and --after none|notify|close.
   serve [--port PORT] [--token-file PATH]
+  update check | update verify FILE
   --help | --version
 ";
 

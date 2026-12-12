@@ -16,6 +16,8 @@ with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Classes\drift") as key:
     assert winreg.QueryValueEx(key, "URL Protocol")[0] == ""
 with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Classes\drift\shell\open\command") as key:
     assert winreg.QueryValue(key, None) == f'"{app}" "%1"'
+with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Classes\SystemFileAssociations\.url\shell\Drift\command") as key:
+    assert winreg.QueryValueEx(key, "")[0] == f'"{app}" --open-shortcut "%1"'
 
 for browser, manifest, permission in [
     (r"Google\Chrome", "chromium", "allowed_origins"),

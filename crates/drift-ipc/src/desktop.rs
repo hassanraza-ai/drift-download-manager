@@ -22,6 +22,16 @@ pub type BatchProbeUpdates = mpsc::UnboundedReceiver<(usize, ProbeResult)>;
 pub type WebDavResult = Result<Vec<WebDavResource>, String>;
 pub type WebDavUpdates = oneshot::Receiver<WebDavResult>;
 
+#[derive(Clone)]
+pub enum UpdateStatus {
+    Disabled,
+    Idle,
+    Checking,
+    Available { version: String, notes: String },
+    Current,
+    Unavailable(String),
+}
+
 pub fn webdav_channel() -> (oneshot::Sender<WebDavResult>, WebDavUpdates) {
     oneshot::channel()
 }
@@ -117,5 +127,7 @@ pub trait DesktopConnection: Send + Sync {
     fn subscribe(&self) -> EngineUpdates;
     fn take_completion(&self) -> Option<CompletionNotice>;
     fn take_open_request(&self, can_open_dialog: bool) -> Option<OpenRequest>;
+    fn update_status(&self) -> UpdateStatus;
+    fn check_for_update(&self);
     fn submit(&self, command: DesktopCommand) -> Result<CommandReply, String>;
 }

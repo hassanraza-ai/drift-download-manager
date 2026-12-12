@@ -6,8 +6,10 @@ mod commands;
 mod desktop;
 mod local_api;
 mod notifications;
+mod shortcut;
 #[cfg(unix)]
 mod unix_peer;
+mod update;
 
 use desktop::DesktopEngine;
 use drift_core::deep_link::OpenRequest;
@@ -53,6 +55,22 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 std::process::exit(i32::from(error.code));
             }
             return Ok(());
+        }
+        Some("update") => {
+            if let Err(error) = update::run(args) {
+                eprintln!("Drift: {error}");
+                std::process::exit(i32::from(error.code));
+            }
+            return Ok(());
+        }
+        Some("--open-shortcut") => {
+            let file = args
+                .next()
+                .filter(|_| args.next().is_none())
+                .ok_or_else(|| {
+                    std::io::Error::other("Open one Internet shortcut file at a time.")
+                })?;
+            open = shortcut::open(std::path::Path::new(&file))?;
         }
         Some(link)
             if link

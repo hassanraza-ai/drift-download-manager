@@ -17,6 +17,7 @@ pub(crate) struct DesktopEngine {
     engine: EngineHandle,
     updates: EngineUpdates,
     commands: SyncSender<CommandRequest>,
+    update_checks: crate::update::UpdateChecks,
 }
 
 struct CommandRequest {
@@ -36,6 +37,7 @@ impl DesktopEngine {
             .request_open(request)
             .map_err(|error| error.to_string())?;
         let updates = engine.subscribe();
+        let update_checks = crate::update::UpdateChecks::start(repaint.clone());
         if let Err(error) = crate::notifications::start(&engine, profile.portable) {
             eprintln!("Drift desktop notifications: {error}");
         }
@@ -259,6 +261,7 @@ impl DesktopEngine {
             engine: ui_engine,
             updates,
             commands,
+            update_checks,
         }))
     }
 }
@@ -274,6 +277,14 @@ impl DesktopConnection for DesktopEngine {
 
     fn take_open_request(&self, can_open_dialog: bool) -> Option<OpenRequest> {
         self.engine.take_open_request(can_open_dialog)
+    }
+
+    fn update_status(&self) -> drift_ipc::desktop::UpdateStatus {
+        self.update_checks.status()
+    }
+
+    fn check_for_update(&self) {
+        self.update_checks.check();
     }
 
     fn submit(&self, command: DesktopCommand) -> Result<CommandReply, String> {

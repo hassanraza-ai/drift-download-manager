@@ -19,7 +19,7 @@ use drift_core::{
 };
 use drift_ipc::desktop::{
     BatchProbeUpdates, CommandReply, DesktopCommand, DesktopConnection, EngineUpdates,
-    WebDavReceiveError, WebDavUpdates, batch_probe_channel, webdav_channel,
+    UpdateStatus, WebDavReceiveError, WebDavUpdates, batch_probe_channel, webdav_channel,
 };
 use eframe::egui::{self, Color32, RichText};
 use std::{
@@ -177,6 +177,7 @@ enum Dialog {
     },
     Cancel(Vec<String>),
     KeyboardShortcuts,
+    About,
     Message(String),
     CloseError(String),
 }
@@ -483,7 +484,13 @@ impl Drift {
         )
     }
 
-    fn sidebar(&mut self, ui: &mut egui::Ui, jobs: &[Job], settings: &Settings) {
+    fn sidebar(
+        &mut self,
+        ui: &mut egui::Ui,
+        jobs: &[Job],
+        settings: &Settings,
+        queue: &dyn DesktopConnection,
+    ) {
         egui::Panel::left("library")
             .resizable(false)
             .exact_size(192.0)
@@ -553,6 +560,17 @@ impl Drift {
                             .color(MUTED),
                     );
                     ui.add_space(7.0);
+                    let about = if matches!(queue.update_status(), UpdateStatus::Available { .. }) {
+                        "Update available"
+                    } else {
+                        "About Drift"
+                    };
+                    if ui
+                        .add_enabled(!self.closing, egui::Button::new(about))
+                        .clicked()
+                    {
+                        self.dialog = Some(Dialog::About);
+                    }
                     if ui
                         .add_enabled(!self.closing, egui::Button::new("Settings"))
                         .clicked()
@@ -2403,6 +2421,45 @@ impl Drift {
                         keep = false;
                     }
                 }
+                Dialog::About => {
+                    ui.heading("About Drift");
+                    ui.label(format!("Version {}", env!("CARGO_PKG_VERSION")));
+                    ui.label("Stable channel");
+                    let status = queue.update_status();
+                    match &status {
+                        UpdateStatus::Disabled => {
+                            ui.label("This build uses manual or package-manager updates.");
+                        }
+                        UpdateStatus::Idle => {}
+                        UpdateStatus::Checking => {
+                            ui.label("Checking for updates…");
+                        }
+                        UpdateStatus::Available { version, notes } => {
+                            ui.label(format!("Drift {version} is available."));
+                            ui.hyperlink_to("Release notes", notes);
+                        }
+                        UpdateStatus::Current => {
+                            ui.label("Drift is up to date for this platform.");
+                        }
+                        UpdateStatus::Unavailable(error) => {
+                            ui.label(error);
+                        }
+                    }
+                    ui.horizontal(|ui| {
+                        if ui
+                            .add_enabled(
+                                !matches!(status, UpdateStatus::Disabled | UpdateStatus::Checking),
+                                egui::Button::new("Check now"),
+                            )
+                            .clicked()
+                        {
+                            queue.check_for_update();
+                        }
+                        if ui.button("Close").clicked() {
+                            keep = false;
+                        }
+                    });
+                }
                 Dialog::ScheduledClose { message, deadline } => {
                     ui.heading("Scheduled downloads complete");
                     ui.label(&*message);
@@ -2529,7 +2586,7 @@ impl eframe::App for Drift {
                 _ => Dialog::Message(message),
             });
         }
-        self.sidebar(ui, jobs, settings);
+        self.sidebar(ui, jobs, settings, queue.as_ref());
         let notice = if save_error.is_empty() {
             storage_error.as_deref().unwrap_or_default()
         } else {

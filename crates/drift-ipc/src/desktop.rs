@@ -1,9 +1,10 @@
 use drift_core::schedule::{CompletionNotice, ScheduleRequest};
 use drift_core::{
-    Action, CategoryRule, EngineSnapshot, Settings, WebDavResource,
+    Action, CategoryRule, EngineSnapshot, Settings, Status, WebDavResource,
     batch::ProbeResult,
     checksum::Checksum,
     deep_link::OpenRequest,
+    queue_file::Format,
     site::{Project, Report},
 };
 use std::{
@@ -81,6 +82,18 @@ pub enum DesktopCommand {
         mirrors: Vec<String>,
         checksum: Option<Checksum>,
         video_height: Option<u16>,
+        later: bool,
+    },
+    PreviewQueueFile {
+        path: PathBuf,
+        format: Format,
+        urls: Sender<Vec<String>>,
+    },
+    ExportQueueFile {
+        path: PathBuf,
+        format: Format,
+        status: Option<Status>,
+        queue: Option<String>,
     },
     ProbeBatch {
         urls: Vec<String>,

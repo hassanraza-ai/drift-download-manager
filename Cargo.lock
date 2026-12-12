@@ -1190,6 +1190,7 @@ dependencies = [
  "drift-ipc",
  "drift-site",
  "drift-store",
+ "libc",
  "rpassword",
  "scraper",
  "serde",

@@ -144,6 +144,8 @@ Search the queue by download name or category. Press **F1** to see keyboard shor
 
 Select downloads and use **Move to queue** to change which queue controls them. Their destination folders and partial files stay in place. You can also use `drift move QUEUE ID...`.
 
+Choose **Import / export** or drop a TXT, CSV, JSON, or HTML link list onto the window. Internet shortcut files also open a download preview. Confirm the links, queue, and save folder before adding them. Export can filter by queue and status, and it writes to a new file.
+
 In **Settings**, choose what Drift does when a download finishes with a filename that already exists. **Keep both** adds a numbered suffix. **Replace existing file** publishes the new file in its place. **Skip download** records the job as skipped and keeps the original file.
 
 ## Command line

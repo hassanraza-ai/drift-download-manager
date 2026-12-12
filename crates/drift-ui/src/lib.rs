@@ -5,6 +5,7 @@ use drift_core::schedule::{
 mod appearance;
 mod clipboard;
 mod clipboard_settings;
+mod queue_file;
 mod sftp;
 mod site;
 mod startup;
@@ -91,7 +92,9 @@ enum Dialog {
         video_height: Option<u16>,
         mirrors: String,
         folder: FolderField,
+        later: bool,
     },
+    QueueFile(Box<queue_file::Form>),
     Batch {
         pattern: String,
         queue: Option<String>,
@@ -394,6 +397,7 @@ impl Drift {
             video_height: None,
             mirrors: String::new(),
             folder: FolderField::new(folder),
+            later: false,
         });
         self.form_error.clear();
         self.focus_links = true;
@@ -461,10 +465,15 @@ impl Drift {
         settings: &'a Settings,
         queues: &'a [DownloadQueue],
     ) -> (Option<String>, &'a Path) {
-        let selected = self
-            .queue_filter
-            .as_deref()
-            .and_then(|id| queues.iter().find(|queue| queue.id == id));
+        Self::download_target_for(self.queue_filter.as_deref(), settings, queues)
+    }
+
+    fn download_target_for<'a>(
+        queue_id: Option<&str>,
+        settings: &'a Settings,
+        queues: &'a [DownloadQueue],
+    ) -> (Option<String>, &'a Path) {
+        let selected = queue_id.and_then(|id| queues.iter().find(|queue| queue.id == id));
         let destination = selected.or_else(|| {
             queues
                 .iter()
@@ -485,6 +494,34 @@ impl Drift {
                 folder
             },
         )
+    }
+
+    fn handle_drop(
+        &mut self,
+        ctx: &egui::Context,
+        connection: &dyn DesktopConnection,
+        queues: &[DownloadQueue],
+    ) {
+        let files = ctx.input(|input| input.raw.dropped_files.clone());
+        match files.as_slice() {
+            [] => {}
+            [file]
+                if let Some(path) = &file.path
+                    && (drift_core::queue_file::Format::from_extension(path).is_some()
+                        || path
+                            .extension()
+                            .is_some_and(|extension| extension.eq_ignore_ascii_case("url"))) =>
+            {
+                let mut form = queue_file::Form::new(queues, self.queue_filter.clone());
+                form.start_import(connection, path.clone());
+                self.dialog = Some(Dialog::QueueFile(Box::new(form)));
+            }
+            _ => {
+                self.dialog = Some(Dialog::Message(
+                    "Drop one TXT, CSV, JSON, or HTML link list, or one Internet shortcut.".into(),
+                ));
+            }
+        }
     }
 
     fn sidebar(
@@ -727,6 +764,15 @@ impl Drift {
                         .clicked()
                     {
                         self.batch_dialog(settings, queues);
+                    }
+                    if ui
+                        .add_enabled(!self.closing, egui::Button::new("Import / export"))
+                        .clicked()
+                    {
+                        self.dialog = Some(Dialog::QueueFile(Box::new(queue_file::Form::new(
+                            queues,
+                            self.queue_filter.clone(),
+                        ))));
                     }
                     if ui
                         .add_enabled(!self.closing, egui::Button::new("Browse server"))
@@ -1504,7 +1550,13 @@ impl Drift {
         }
     }
 
-    fn show_dialog(&mut self, ctx: &egui::Context, queue: &dyn DesktopConnection) {
+    fn show_dialog(
+        &mut self,
+        ctx: &egui::Context,
+        queue: &dyn DesktopConnection,
+        settings: &Settings,
+        queues: &[DownloadQueue],
+    ) {
         let Some(mut dialog) = self.dialog.take() else {
             return;
         };
@@ -1525,6 +1577,7 @@ impl Drift {
                     mirrors,
                     folder,
                     queue: target_queue,
+                    later,
                 } => {
                     ui.heading("Download links");
                     ui.label(
@@ -1584,9 +1637,15 @@ impl Drift {
                     }
                     ui.add_space(9.0);
                     folder.render(ui, &self.home);
+                    ui.checkbox(later, "Start later");
                     error_text(ui, &self.form_error);
                     ui.horizontal(|ui| {
-                        if ui.add(primary(ui, "Start downloads")).clicked() {
+                        let action = if *later {
+                            "Add to queue"
+                        } else {
+                            "Start downloads"
+                        };
+                        if ui.add(primary(ui, action)).clicked() {
                             let expected = (!checksum.trim().is_empty())
                                 .then(|| checksum.parse())
                                 .transpose();
@@ -1605,6 +1664,7 @@ impl Drift {
                                             .collect(),
                                         checksum,
                                         video_height: if has_video { *video_height } else { None },
+                                        later: *later,
                                     },
                                     PendingAction::Add,
                                 ),
@@ -1617,6 +1677,25 @@ impl Drift {
                         }
                     });
                 }
+                Dialog::QueueFile(file) => match file.show(ui, queue) {
+                    queue_file::Outcome::Continue => {}
+                    queue_file::Outcome::Close => keep = false,
+                    queue_file::Outcome::Review { links, queue } => {
+                        let (target, folder) =
+                            Self::download_target_for(queue.as_deref(), settings, queues);
+                        self.dialog = Some(Dialog::Add {
+                            links,
+                            queue: target,
+                            checksum: String::new(),
+                            video_height: None,
+                            mirrors: String::new(),
+                            folder: FolderField::new(folder),
+                            later: true,
+                        });
+                        self.form_error.clear();
+                        keep = false;
+                    }
+                },
                 Dialog::Batch {
                     pattern,
                     wildcard,
@@ -1753,6 +1832,7 @@ impl Drift {
                                 links: preview.join("\n"),
                                 checksum: None,
                                 video_height: None,
+                                later: false,
                                 mirrors: Vec::new(),
                                 queue: target_queue.clone(),
                                 folder: folder_path(folder),
@@ -2047,6 +2127,7 @@ impl Drift {
                                 mirrors: Vec::new(),
                                 checksum: None,
                                 video_height: None,
+                                later: false,
                             };
                             self.form_error = self
                                 .submit(queue, command, PendingAction::Add)
@@ -2849,7 +2930,10 @@ impl eframe::App for Drift {
                     self.dialog = Some(Dialog::CloseError(error));
                 }
             } else if !self.closing {
-                self.global_shortcuts(&ctx, settings, queues);
+                self.handle_drop(&ctx, queue.as_ref(), queues);
+                if self.dialog.is_none() {
+                    self.global_shortcuts(&ctx, settings, queues);
+                }
             }
         }
         if !self.closing
@@ -2876,7 +2960,7 @@ impl eframe::App for Drift {
             save_error
         };
         self.main_panel(ui, jobs, queues, settings, notice, queue.as_ref());
-        self.show_dialog(&ctx, queue.as_ref());
+        self.show_dialog(&ctx, queue.as_ref(), settings, queues);
         if self.closing || self.pending.is_some() {
             ctx.request_repaint_after(Duration::from_millis(220));
         }

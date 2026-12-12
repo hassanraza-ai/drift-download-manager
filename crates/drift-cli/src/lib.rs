@@ -1,4 +1,4 @@
-mod queue_files;
+pub mod queue_files;
 mod schedules;
 mod site;
 

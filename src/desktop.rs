@@ -107,6 +107,7 @@ impl DesktopEngine {
                             mirrors,
                             checksum,
                             video_height,
+                            later,
                         } => engine
                             .enqueue(
                                 &links,
@@ -115,12 +116,52 @@ impl DesktopEngine {
                                     queue: queue.as_deref(),
                                     checksum,
                                     video_height,
+                                    later,
                                     mirrors: &mirrors,
-                                    ..AddOptions::default()
                                 },
                             )
                             .map(|_| ())
                             .map_err(|error| error.to_string()),
+                        DesktopCommand::PreviewQueueFile { path, format, urls } => {
+                            let links = if path
+                                .extension()
+                                .and_then(std::ffi::OsStr::to_str)
+                                .is_some_and(|extension| extension.eq_ignore_ascii_case("url"))
+                                && format == drift_core::queue_file::Format::Auto
+                            {
+                                crate::shortcut::open(&path)
+                                    .and_then(|open| match open {
+                                        drift_core::deep_link::OpenRequest::Download(link) => {
+                                            Ok(vec![link])
+                                        }
+                                        _ => Err(std::io::Error::other(
+                                            "The file has no download link.",
+                                        )),
+                                    })
+                                    .map_err(|error| error.to_string())
+                            } else {
+                                drift_cli::queue_files::load(&path, format)
+                                    .map_err(|error| error.to_string())
+                            };
+                            links.and_then(|links| {
+                                urls.send(links)
+                                    .map_err(|_| "The file preview was closed.".to_owned())
+                            })
+                        }
+                        DesktopCommand::ExportQueueFile {
+                            path,
+                            format,
+                            status,
+                            queue,
+                        } => {
+                            let mut jobs = engine.snapshot().0;
+                            jobs.retain(|job| {
+                                !job.browser_reserved
+                                    && queue.as_ref().is_none_or(|id| job.queue_id == *id)
+                            });
+                            drift_cli::queue_files::export(&path, format, jobs, status)
+                                .map_err(|error| error.to_string())
+                        }
                         DesktopCommand::ProbeBatch {
                             urls,
                             folder,

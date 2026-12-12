@@ -6,6 +6,7 @@ pub mod clipboard;
 pub mod deep_link;
 pub mod media;
 pub mod proxy;
+pub mod queue_file;
 pub mod schedule;
 pub mod sftp;
 pub mod site;

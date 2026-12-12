@@ -1,26 +1,17 @@
 //! Portable queue links. Signed query strings remain private on export.
 
 use crate::{Failure, parse_status, required, utf8};
-use drift_core::{Job, Status, validate_download_url, youtube};
+use drift_core::{Job, Status, queue_file::Format, validate_download_url, youtube};
 use drift_ipc::commands::{Command, Reply};
 use serde::{Deserialize, Serialize};
 use std::{
     ffi::OsString,
-    fs::{File, OpenOptions},
+    fs::OpenOptions,
     io::{self, Read, Write},
     path::{Path, PathBuf},
 };
 
 const MAX_IMPORT_BYTES: u64 = 1024 * 1024;
-
-#[derive(Clone, Copy, PartialEq)]
-enum Format {
-    Auto,
-    Text,
-    Json,
-    Csv,
-    Html,
-}
 
 #[derive(Deserialize, Serialize)]
 struct QueueFile {
@@ -77,20 +68,6 @@ pub(crate) fn run(
         }
     }
     let path = path.ok_or_else(|| Failure::usage("Supply a file path."))?;
-    if format == Format::Auto {
-        format = match path
-            .extension()
-            .and_then(std::ffi::OsStr::to_str)
-            .map(str::to_ascii_lowercase)
-            .as_deref()
-        {
-            Some("json") => Format::Json,
-            Some("csv") => Format::Csv,
-            Some("html" | "htm") => Format::Html,
-            _ => Format::Text,
-        };
-    }
-
     if importing {
         let urls = load(&path, format)?;
         if dry_run {
@@ -118,19 +95,27 @@ pub(crate) fn run(
     }
 }
 
-fn load(path: &Path, format: Format) -> Result<Vec<String>, Failure> {
+pub fn load(path: &Path, format: Format) -> Result<Vec<String>, Failure> {
+    let mut options = OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NONBLOCK);
+    }
+    let file = options.open(path).map_err(file_error)?;
+    if !file.metadata().map_err(file_error)?.is_file() {
+        return Err(Failure::usage("Choose a regular URL list file."));
+    }
     let mut contents = String::new();
-    File::open(path)
-        .and_then(|file| {
-            file.take(MAX_IMPORT_BYTES + 1)
-                .read_to_string(&mut contents)
-        })
+    file.take(MAX_IMPORT_BYTES + 1)
+        .read_to_string(&mut contents)
         .map_err(file_error)?;
     if contents.len() as u64 > MAX_IMPORT_BYTES {
         return Err(Failure::usage("The URL list exceeds 1 MiB."));
     }
     let contents = contents.trim_start_matches('\u{feff}');
-    let raw = match format {
+    let raw = match format.resolve(path) {
         Format::Json => {
             let file: QueueFile = serde_json::from_str(contents)
                 .map_err(|error| Failure::usage(error.to_string()))?;
@@ -176,7 +161,7 @@ fn load(path: &Path, format: Format) -> Result<Vec<String>, Failure> {
         .collect()
 }
 
-fn export(
+pub fn export(
     path: &Path,
     format: Format,
     jobs: Vec<Job>,
@@ -192,7 +177,7 @@ fn export(
             .filter(|url| !url.is_empty())
             .collect(),
     };
-    let bytes = match format {
+    let bytes = match format.resolve(path) {
         Format::Json => {
             serde_json::to_vec_pretty(&file).map_err(|error| Failure::usage(error.to_string()))?
         }
@@ -335,10 +320,15 @@ mod tests {
         let file = "https://example.test/file,part%22a&b.zip";
         let video = "https://www.youtube.com/watch?v=aqz-KE-bpKQ";
         for format in [Format::Csv, Format::Html] {
-            let path = std::env::temp_dir().join(format!("drift-export-{}", uuid::Uuid::new_v4()));
+            let extension = if format == Format::Csv { "csv" } else { "html" };
+            let path = std::env::temp_dir().join(format!(
+                "drift-export-{}.{}",
+                uuid::Uuid::new_v4(),
+                extension
+            ));
             export(
                 &path,
-                format,
+                Format::Auto,
                 vec![
                     job(&format!("{file}?signature=private"), Status::Completed),
                     job(&format!("{video}&tracking=private"), Status::Completed),
@@ -352,7 +342,7 @@ mod tests {
             if format == Format::Html {
                 assert!(exported.contains("part%22a&amp;b.zip"));
             }
-            let urls = load(&path, format)
+            let urls = load(&path, Format::Auto)
                 .map_err(|error| error.to_string())
                 .unwrap();
             std::fs::remove_file(path).unwrap();

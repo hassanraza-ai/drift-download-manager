@@ -9,7 +9,7 @@ use semver::Version;
 use serde::{Deserialize, Serialize};
 use std::{
     ffi::OsString,
-    fs::File,
+    fs::OpenOptions,
     io::{self, Read},
     path::Path,
     sync::{
@@ -23,6 +23,8 @@ use url::Url;
 
 const MAX_DOCUMENT: usize = 128 * 1024;
 const MAX_LIFETIME: u64 = 31 * 86_400;
+
+mod download;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -54,11 +56,11 @@ struct Artifact {
 }
 
 pub(crate) fn run(mut args: impl Iterator<Item = OsString>) -> Result<(), Failure> {
-    let usage = || Failure::usage("Use drift update check or drift update verify FILE.");
+    let usage = || Failure::usage("Use drift update check, download FILE, or verify FILE.");
     let operation = args.next().ok_or_else(usage)?;
-    let artifact_to_verify = match operation.to_str() {
+    let package_path = match operation.to_str() {
         Some("check") if args.next().is_none() => None,
-        Some("verify") => Some(
+        Some("download" | "verify") => Some(
             args.next()
                 .filter(|_| args.next().is_none())
                 .ok_or_else(usage)?,
@@ -68,12 +70,24 @@ pub(crate) fn run(mut args: impl Iterator<Item = OsString>) -> Result<(), Failur
     let unavailable = |error: io::Error| Failure::unavailable(error.to_string());
     let (manifest, current) = current_manifest().map_err(unavailable)?;
     let target = platform_artifact(&manifest, &current).map_err(unavailable)?;
-    if let Some(file) = artifact_to_verify {
+    if let Some(file) = package_path {
         let artifact = target.ok_or_else(|| {
             Failure::unavailable("No newer update is available for this platform.")
         })?;
-        verify_file(Path::new(&file), artifact).map_err(unavailable)?;
-        println!("Verified Drift {}.", manifest.version);
+        if operation == "download" {
+            let runtime = runtime().map_err(unavailable)?;
+            runtime
+                .block_on(download::package(
+                    Path::new(&file),
+                    artifact,
+                    manifest.expires_at,
+                ))
+                .map_err(unavailable)?;
+            println!("Downloaded and verified Drift {}.", manifest.version);
+        } else {
+            verify_file(Path::new(&file), artifact).map_err(unavailable)?;
+            println!("Verified Drift {}.", manifest.version);
+        }
     } else if let Some(artifact) = target {
         println!(
             "{}",
@@ -187,14 +201,17 @@ fn current_manifest() -> io::Result<(Manifest, Version)> {
     if key.len() != 32 {
         return Err(invalid("The update public key is invalid."));
     }
-    let runtime = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()?;
-    let bytes = runtime.block_on(fetch(address))?;
+    let bytes = runtime()?.block_on(fetch(address))?;
     let now = drift_core::schedule::unix_seconds();
     let manifest = verify_manifest(&bytes, &key, "stable", now)?;
     let current = Version::parse(env!("CARGO_PKG_VERSION")).expect("valid Cargo package version");
     Ok((manifest, current))
+}
+
+fn runtime() -> io::Result<tokio::runtime::Runtime> {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
 }
 
 fn platform_artifact<'a>(
@@ -311,7 +328,14 @@ fn verify_file(path: &Path, artifact: &Artifact) -> io::Result<()> {
     if !path.metadata()?.is_file() {
         return Err(invalid("Choose a regular update package file."));
     }
-    let file = File::open(path)?;
+    let mut options = OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NONBLOCK);
+    }
+    let file = options.open(path)?;
     let metadata = file.metadata()?;
     if !metadata.is_file() || metadata.len() != artifact.bytes {
         return Err(invalid(
@@ -330,16 +354,15 @@ fn verify_file(path: &Path, artifact: &Artifact) -> io::Result<()> {
         context.update(&buffer[..read]);
         length += read as u64;
     }
-    let digest =
-        context
-            .finish()
-            .as_ref()
-            .iter()
-            .fold(String::with_capacity(64), |mut output, byte| {
-                use std::fmt::Write as _;
-                write!(output, "{byte:02x}").unwrap();
-                output
-            });
+    verify_digest(context, length, artifact)
+}
+
+fn verify_digest(context: Context, length: u64, artifact: &Artifact) -> io::Result<()> {
+    let mut digest = String::with_capacity(64);
+    for byte in context.finish().as_ref() {
+        use std::fmt::Write as _;
+        write!(digest, "{byte:02x}").expect("writing to a String succeeds");
+    }
     if length != artifact.bytes || !digest.eq_ignore_ascii_case(&artifact.sha256) {
         return Err(invalid(
             "The package checksum differs from the signed manifest.",

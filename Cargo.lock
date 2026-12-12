@@ -1172,6 +1172,7 @@ dependencies = [
  "semver",
  "serde",
  "serde_json",
+ "tempfile",
  "tokio",
  "url",
  "uuid",

@@ -34,4 +34,4 @@ The manually dispatched **Drift release candidate packages** GitHub workflow bui
 
 Open **About Drift** to check for updates or review the release notes. Configured builds also check in the background shortly after startup and every 24 hours.
 
-Run `drift update check` for the current build and the available package, if any. Run `drift update verify FILE` after downloading that package. Drift verifies the feed signature, version, channel and expiry before checking the package size and checksum. The check and verification commands leave installation to the user or the system package manager.
+Run `drift update check` for the current build and the available package, if any. Run `drift update download FILE` to save a verified package to a new file or `drift update verify FILE` to check a package you already downloaded. Drift verifies the feed signature, version, channel, and expiry before checking the package size and checksum. Installation uses your package manager or the downloaded installer.

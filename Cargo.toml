@@ -73,6 +73,7 @@ reqwest.workspace = true
 semver = "1"
 serde.workspace = true
 serde_json.workspace = true
+tempfile = "3.27"
 tokio = { workspace = true, features = ["io-util", "macros", "net", "rt", "signal", "sync", "time"] }
 url.workspace = true
 uuid.workspace = true

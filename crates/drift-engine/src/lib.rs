@@ -44,6 +44,8 @@ struct Inner {
     state: QueueState,
     workers: Vec<Worker>,
     open_requests: VecDeque<OpenRequest>,
+    scheduled_runs: Vec<schedules::ScheduledRun>,
+    completions: VecDeque<drift_core::schedule::CompletionNotice>,
     save_error: String,
     storage_error: Option<String>,
     updates: watch::Sender<Arc<EngineSnapshot>>,
@@ -287,6 +289,8 @@ impl EngineHandle {
                 state,
                 workers: Vec::new(),
                 open_requests: VecDeque::new(),
+                scheduled_runs: Vec::new(),
+                completions: VecDeque::new(),
                 save_error: String::new(),
                 storage_error: None,
                 updates,
@@ -683,6 +687,78 @@ impl EngineHandle {
             .ok_or_else(|| Error::Message("Expected a single YouTube video URL.".into()))?;
         video::tool()?;
         self.enqueue(url.as_str(), AddOptions::default())?;
+        Ok(())
+    }
+
+    pub fn refresh_address(&self, id: &str, new_address: &str) -> Result<(), Error> {
+        let new_url = validate_url(new_address)?;
+        let existing = {
+            let inner = self.0.lock().unwrap();
+            inner
+                .state
+                .jobs
+                .iter()
+                .find(|job| job.id == id && job.can_refresh_address())
+                .cloned()
+                .ok_or_else(|| Error::Message("Select a paused or failed file download.".into()))?
+        };
+        let mut replacement = existing.clone();
+        replacement.url = new_url.to_string();
+        if !replacement.can_refresh_address() {
+            return Err(Error::Message(
+                "Enter a replacement link to the same file.".into(),
+            ));
+        }
+        let runtime =
+            self.1.runtime.as_ref().ok_or_else(|| {
+                Error::Message("Open Drift to verify a replacement address.".into())
+            })?;
+        let source = runtime.block_on(async {
+            tokio::time::timeout(
+                Duration::from_secs(20),
+                transfer::replacement_source(
+                    &self.1.client,
+                    new_url.clone(),
+                    &CancellationToken::new(),
+                ),
+            )
+            .await
+            .map_err(|_| Error::Transient("The replacement address timed out.".into()))?
+        })?;
+        if existing
+            .total
+            .is_some_and(|expected| source.size != Some(expected))
+        {
+            return Err(Error::Message(
+                "The replacement file size differs from the saved size.".into(),
+            ));
+        }
+        let mut inner = self.0.lock().unwrap();
+        let index = (!inner.closing)
+            .then(|| {
+                inner.state.jobs.iter().position(|job| {
+                    job.id == id
+                        && job.url == existing.url
+                        && job.status == existing.status
+                        && job.can_refresh_address()
+                        && !inner.workers.iter().any(|worker| worker.id == id)
+                })
+            })
+            .flatten()
+            .ok_or_else(|| {
+                Error::Message(
+                    "The download changed while checking its replacement address.".into(),
+                )
+            })?;
+        replacement.received = SparseFile::refresh_address(&replacement.stage(), &source)?;
+        replacement.total = source.size;
+        replacement.status = Status::Paused;
+        replacement.error.clear();
+        inner.state.jobs[index] = replacement;
+        if let Err(error) = inner.save() {
+            inner.state.jobs[index] = existing;
+            return Err(error.into());
+        }
         Ok(())
     }
 

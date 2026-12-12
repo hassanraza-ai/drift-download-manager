@@ -1,16 +1,77 @@
-use super::{EngineHandle, Worker};
+use super::{EngineHandle, Inner, Worker};
 use drift_core::{
     Status,
-    schedule::{self, Schedule, ScheduleAction, ScheduleRequest},
+    schedule::{
+        self, CompletionAction, CompletionNotice, Schedule, ScheduleAction, ScheduleRequest,
+    },
 };
-use std::{io, sync::Arc, time::Duration};
+use std::{collections::HashSet, io, sync::Arc, time::Duration};
+
+pub(crate) struct ScheduledRun {
+    schedule: String,
+    action: CompletionAction,
+    jobs: HashSet<String>,
+}
+
+impl Inner {
+    fn finish_scheduled_runs(&mut self) {
+        let mut notified = false;
+        self.scheduled_runs.retain(|run| {
+            let mut succeeded = 0;
+            let mut completed = 0;
+            for job in self
+                .state
+                .jobs
+                .iter()
+                .filter(|job| run.jobs.contains(&job.id))
+            {
+                match job.status {
+                    Status::Completed | Status::Skipped => succeeded += 1,
+                    Status::Failed | Status::Cancelled => {}
+                    _ => return true,
+                }
+                completed += 1;
+            }
+            if completed > 0 {
+                let unsuccessful = run.jobs.len() - succeeded;
+                if self.completions.len() == 16 {
+                    self.completions.pop_front();
+                }
+                self.completions.push_back(CompletionNotice {
+                    action: if unsuccessful == 0 {
+                        run.action
+                    } else {
+                        CompletionAction::Notify
+                    },
+                    schedule: run.schedule.clone(),
+                    succeeded,
+                    unsuccessful,
+                });
+                notified = true;
+            }
+            false
+        });
+        if notified {
+            self.updates.send_modify(|_| {});
+        }
+    }
+}
 
 impl EngineHandle {
+    pub fn take_completion(&self) -> Option<CompletionNotice> {
+        self.0.lock().unwrap().completions.pop_front()
+    }
+
     pub fn save_schedule(&self, request: ScheduleRequest) -> io::Result<()> {
         let name = request.name.trim();
         if name.is_empty() || name.len() > 80 || name.chars().any(char::is_control) {
             return Err(io::Error::other(
                 "Use a schedule name between 1 and 80 bytes without control characters.",
+            ));
+        }
+        if request.after != CompletionAction::None && request.action != ScheduleAction::Start {
+            return Err(io::Error::other(
+                "Completion actions apply to schedules that start downloads.",
             ));
         }
         let now = schedule::unix_seconds();
@@ -55,6 +116,7 @@ impl EngineHandle {
             name: name.to_owned(),
             queue_id: queue.id.clone(),
             action: request.action,
+            after: request.after,
             interval_minutes: request.interval_minutes,
             calendar: request.calendar,
             on_missed: request.on_missed,
@@ -73,6 +135,9 @@ impl EngineHandle {
             inner.state.settings.schedules = previous;
             return Err(error);
         }
+        inner
+            .scheduled_runs
+            .retain(|run| !run.schedule.eq_ignore_ascii_case(name));
         Ok(())
     }
 
@@ -91,6 +156,9 @@ impl EngineHandle {
             inner.state.settings.schedules.insert(index, removed);
             return Err(error);
         }
+        inner
+            .scheduled_runs
+            .retain(|run| !run.schedule.eq_ignore_ascii_case(name));
         Ok(())
     }
 
@@ -117,6 +185,9 @@ impl EngineHandle {
         let mut inner = self.0.lock().unwrap();
         if inner.closing || !inner.dispatch_enabled {
             return;
+        }
+        if inner.save_error.is_empty() && !inner.scheduled_runs.is_empty() {
+            inner.finish_scheduled_runs();
         }
         if !inner.state.settings.bandwidth_profiles.is_empty() {
             self.1
@@ -147,6 +218,7 @@ impl EngineHandle {
         let previous_schedules = inner.state.settings.schedules.clone();
         let previous_jobs = inner.state.jobs.clone();
         let mut stopping = Vec::new();
+        let mut scheduled = Vec::new();
         for (_, index, run) in due {
             let schedule = &mut inner.state.settings.schedules[index];
             schedule.consume(now);
@@ -155,6 +227,9 @@ impl EngineHandle {
             }
             let queue = schedule.queue_id.clone();
             let action = schedule.action;
+            let after = schedule.after;
+            let name = schedule.name.clone();
+            let mut started = HashSet::new();
             for job in inner
                 .state
                 .jobs
@@ -173,6 +248,19 @@ impl EngineHandle {
                     }
                     _ => {}
                 }
+                if after != CompletionAction::None
+                    && action == ScheduleAction::Start
+                    && matches!(job.status, Status::Queued | Status::Downloading)
+                {
+                    started.insert(job.id.clone());
+                }
+            }
+            if !started.is_empty() {
+                scheduled.push(ScheduledRun {
+                    schedule: name,
+                    action: after,
+                    jobs: started,
+                });
             }
         }
         if let Err(error) = inner.save() {
@@ -181,6 +269,12 @@ impl EngineHandle {
             inner.save_error = format!("Could not run scheduled downloads. {error}");
             inner.publish();
             return;
+        }
+        for run in scheduled {
+            inner
+                .scheduled_runs
+                .retain(|old| old.schedule != run.schedule);
+            inner.scheduled_runs.push(run);
         }
         for Worker { id, stop, .. } in &inner.workers {
             if stopping.contains(id) {

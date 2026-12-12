@@ -75,14 +75,21 @@ impl Project {
     }
 }
 
-#[derive(Clone, Debug, Default, Serialize)]
+#[derive(Clone, Debug, Serialize)]
+pub struct FailedResource {
+    pub address: String,
+    pub reason: String,
+}
 
+#[derive(Clone, Debug, Default, Serialize)]
 pub struct Report {
     pub pending: u64,
     pub saved: u64,
     pub failed: u64,
     pub skipped: u64,
     pub bytes: u64,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub failures: Vec<FailedResource>,
 }
 
 pub fn normalize_url(address: &str) -> Result<Url> {

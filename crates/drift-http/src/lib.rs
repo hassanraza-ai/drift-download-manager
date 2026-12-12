@@ -2,6 +2,7 @@ mod bandwidth;
 mod client;
 mod connection_limit;
 pub mod credentials;
+mod http_auth;
 pub mod site;
 pub mod webdav;
 

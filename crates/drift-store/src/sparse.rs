@@ -1,5 +1,5 @@
 use crate::{read_json, sync_directory, write_atomic, write_json};
-use drift_core::{CancellationToken, Result, Validator, check};
+use drift_core::{CancellationToken, Error, Result, SourceInfo, Validator, check, validate_url};
 use roaring::RoaringTreemap;
 use serde::{Deserialize, Serialize};
 use std::{
@@ -21,6 +21,8 @@ struct Manifest {
     version: u8,
     identity: (String, u64, Validator),
     generation: [u8; 16],
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    previous_address: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -48,7 +50,13 @@ impl SparseFile {
         let payload = stage.join("file.part");
         let existing = read_json::<Manifest>(&manifest_path)
             .ok()
-            .filter(|manifest| manifest.version == FORMAT && manifest.identity == identity);
+            .filter(|manifest| {
+                manifest.version == FORMAT
+                    && manifest.identity.1 == identity.1
+                    && manifest.identity.2 == identity.2
+                    && (manifest.identity.0 == identity.0
+                        || manifest.previous_address.as_ref() == Some(&identity.0))
+            });
 
         let opened = OpenOptions::new()
             .read(true)
@@ -62,6 +70,7 @@ impl SparseFile {
                     version: FORMAT,
                     identity,
                     generation: *Uuid::new_v4().as_bytes(),
+                    previous_address: None,
                 };
                 let temporary = stage.join("file.part.tmp");
                 let file = File::create(&temporary)?;
@@ -104,6 +113,41 @@ impl SparseFile {
             &self.checkpoint.lock().unwrap().blocks,
             self.manifest.identity.1,
         )
+    }
+
+    pub fn refresh_address(stage: &Path, source: &SourceInfo) -> Result<u64> {
+        let path = stage.join("manifest.json");
+        let mut manifest = match read_json::<Manifest>(&path) {
+            Ok(manifest) => manifest,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(0),
+            Err(error) => return Err(error.into()),
+        };
+        let old = validate_url(&manifest.identity.0)?;
+        if old.origin() != source.url.origin()
+            || old.path() != source.url.path()
+            || source.size != Some(manifest.identity.1)
+            || source.validator.as_ref() != Some(&manifest.identity.2)
+        {
+            return Err(Error::Message(
+                "The replacement address does not match the saved file size and validator.".into(),
+            ));
+        }
+        let received = match Self::checkpointed_progress(stage) {
+            Ok((received, _)) => received,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => 0,
+            Err(error) => return Err(error.into()),
+        };
+        let address = source.url.as_str();
+        if manifest.identity.0 != address {
+            // Keep both validated addresses so either queue state can recover if
+            // the process exits before the new URL is committed to the queue.
+            manifest.previous_address = Some(std::mem::replace(
+                &mut manifest.identity.0,
+                address.to_owned(),
+            ));
+            write_json(&path, &manifest)?;
+        }
+        Ok(received)
     }
 
     pub fn checkpointed_progress(stage: &Path) -> io::Result<(u64, u64)> {
@@ -364,6 +408,46 @@ fn set_sparse(_: &File) {}
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn refresh_keeps_verified_blocks_for_two_validated_addresses() {
+        let stage = std::env::temp_dir().join(format!("drift-refresh-{}", Uuid::new_v4()));
+        fs::create_dir(&stage).unwrap();
+        let mut address = validate_url("https://example.test/file?token=old").unwrap();
+        let validator = Validator("ETag".into(), "\"v1\"".into());
+        let file =
+            SparseFile::open(&stage, (address.to_string(), BLOCK_SIZE, validator.clone())).unwrap();
+        file.sink(0..BLOCK_SIZE)
+            .unwrap()
+            .write(&vec![7; BLOCK_SIZE as usize])
+            .unwrap();
+        file.checkpoint().unwrap();
+        drop(file);
+
+        let old_url = address.to_string();
+        address.set_query(Some("token=new"));
+        let source = SourceInfo {
+            url: address.clone(),
+            name: "file".into(),
+            size: Some(BLOCK_SIZE),
+            validator: Some(validator.clone()),
+        };
+        assert_eq!(
+            SparseFile::refresh_address(&stage, &source).unwrap(),
+            BLOCK_SIZE
+        );
+        for url in [old_url, address.to_string()] {
+            let resumed = SparseFile::open(&stage, (url, BLOCK_SIZE, validator.clone())).unwrap();
+            assert_eq!(resumed.received(), BLOCK_SIZE);
+            assert!(resumed.missing(1).is_empty());
+        }
+        let mismatch = SourceInfo {
+            size: Some(BLOCK_SIZE + 1),
+            ..source
+        };
+        assert!(SparseFile::refresh_address(&stage, &mismatch).is_err());
+        fs::remove_dir_all(stage).unwrap();
+    }
 
     #[test]
     fn reopens_previous_checkpoint_when_latest_bitmap_is_damaged() {

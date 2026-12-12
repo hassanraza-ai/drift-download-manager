@@ -13,6 +13,7 @@ cssparser = "0.38"
 drift-core.workspace = true
 drift-http.workspace = true
 drift-store.workspace = true
+percent-encoding.workspace = true
 regex = { version = "1", default-features = false, features = ["std", "perf", "unicode"] }
 robotxt = { version = "0.7", default-features = false, features = ["parser"] }
 rusqlite = { version = "0.43", features = ["bundled"] }

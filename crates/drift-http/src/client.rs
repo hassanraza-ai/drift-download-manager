@@ -1,7 +1,8 @@
 use crate::{
     bandwidth::Bandwidth,
     connection_limit::{ConnectionLimit, Permit},
-    credentials, header_text,
+    header_text,
+    http_auth::Challenges,
 };
 use drift_core::{
     CancellationToken, ConnectionLimits, Error, Result, Validator, check, proxy::ProxySettings,
@@ -18,6 +19,8 @@ use std::{
 use url::{Origin, Url};
 
 const TIMEOUT: Duration = Duration::from_secs(10);
+const PROPFIND_BODY: &str =
+    "<propfind xmlns=\"DAV:\"><prop><resourcetype/><getcontentlength/></prop></propfind>";
 const MAX_RETRIES: u32 = 3;
 const MAX_RETRY_WAIT: Duration = Duration::from_secs(30);
 
@@ -251,16 +254,17 @@ impl HttpClient {
             .client
             .read()
             .unwrap()
-            .request(method, url.clone())
+            .request(method.clone(), url.clone())
             .header(header::ACCEPT_ENCODING, "identity")
             .header(
                 header::USER_AGENT,
                 concat!("Drift/", env!("CARGO_PKG_VERSION")),
             );
         if webdav {
-            request = request.header("Depth", "1")
+            request = request
+                .header("Depth", "1")
                 .header(header::CONTENT_TYPE, "application/xml; charset=utf-8")
-                .body("<propfind xmlns=\"DAV:\"><prop><resourcetype/><getcontentlength/></prop></propfind>");
+                .body(PROPFIND_BODY);
         }
         if let Some((start, end)) = range {
             request = request.header(header::RANGE, format!("bytes={start}-{end}"));
@@ -276,12 +280,17 @@ impl HttpClient {
         let mut response = send_request(request, stop).await?;
         if response.status() == StatusCode::UNAUTHORIZED
             && let Some(retry) = retry
-            && credentials::offers_basic(response.headers())
+            && let Some(challenges) = Challenges::parse(response.headers())
         {
             let url = url.clone();
+            let body = if webdav {
+                PROPFIND_BODY.as_bytes()
+            } else {
+                b""
+            };
             let secret = tokio::select! {
                 _ = stop.cancelled() => return Err(Error::Paused),
-                found = tokio::task::spawn_blocking(move || credentials::authorization(&url)) => found,
+                found = tokio::task::spawn_blocking(move || challenges.authorization(&url, &method, body)) => found,
             };
             if let Ok(Ok(Some(value))) = secret {
                 drop(response);

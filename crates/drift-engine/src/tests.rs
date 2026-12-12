@@ -1935,6 +1935,7 @@ fn schedules_persist_their_next_run_and_skip_browser_reservations() {
                 interval_minutes: interval,
                 calendar: None,
                 on_missed: Default::default(),
+                after: Default::default(),
             })
             .unwrap();
     }
@@ -1985,6 +1986,7 @@ fn calendar_schedules_round_trip_and_advance_from_a_missed_run() {
             interval_minutes: None,
             calendar: Some(calendar.clone()),
             on_missed: Default::default(),
+            after: Default::default(),
         })
         .unwrap();
     let directory = tmp.0.join("state");
@@ -2025,6 +2027,7 @@ fn missed_run_policy_checks_the_latest_elapsed_occurrence() {
             interval_minutes: Some(5),
             calendar: None,
             on_missed: MissedPolicy::Skip,
+            after: Default::default(),
         })
         .unwrap();
     let directory = tmp.0.join("state");
@@ -2181,4 +2184,62 @@ fn run_live_fixture(save: bool) {
     assert!(!job.recording);
     verify(&job, if save { b"first" } else { b"firstsecond" });
     server.join().unwrap();
+}
+
+#[test]
+fn scheduled_queue_completion_closes_only_after_success() {
+    use drift_core::schedule::{CompletionAction, ScheduleAction, ScheduleRequest};
+
+    for (mode, status, action) in [
+        (Mode::Ranges, Status::Completed, CompletionAction::Close),
+        (
+            Mode::Status(http::StatusCode::FORBIDDEN, None),
+            Status::Failed,
+            CompletionAction::Notify,
+        ),
+    ] {
+        let (temp, queue, folder) = setup();
+        let server = Server::new(mode, Duration::ZERO);
+        queue
+            .enqueue(
+                &server.url,
+                AddOptions {
+                    folder: Some(&folder),
+                    later: true,
+                    ..AddOptions::default()
+                },
+            )
+            .unwrap();
+        queue
+            .save_schedule(ScheduleRequest {
+                name: "Overnight".into(),
+                queue: drift_core::main_queue_id(),
+                action: ScheduleAction::Start,
+                after: CompletionAction::Close,
+                delay_minutes: 1,
+                interval_minutes: None,
+                calendar: None,
+                on_missed: Default::default(),
+            })
+            .unwrap();
+        let saved = read_queue_snapshot(&temp.0.join("state")).unwrap();
+        let deadline = saved.settings.schedules[0].next_run.unwrap();
+        queue.run_schedules(deadline);
+        wait(&queue, 0, status);
+        queue.run_schedules(deadline + 1);
+
+        let completion = queue.take_completion().unwrap();
+        assert_eq!(completion.action, action);
+        assert_eq!(completion.schedule, "Overnight");
+        assert_eq!(
+            completion.succeeded,
+            usize::from(status == Status::Completed)
+        );
+        assert_eq!(
+            completion.unsuccessful,
+            usize::from(status == Status::Failed)
+        );
+        queue.run_schedules(deadline + 3);
+        assert!(queue.take_completion().is_none());
+    }
 }

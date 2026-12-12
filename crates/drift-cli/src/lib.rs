@@ -29,7 +29,7 @@ pub const HELP: &str = "Usage: drift [COMMAND]
   site start URL NEW_PROJECT_DIR [--levels N] [--max-pages N] [--max-mib N]
              [--path-prefix PREFIX] [--delay-ms MS] [--allow-local]
              [--include REGEX]... [--exclude REGEX]... [--mime TYPE]...
-  site resume PROJECT_DIR | site status PROJECT_DIR | site export PROJECT_DIR OUTPUT.zip
+  site resume PROJECT_DIR | site status PROJECT_DIR [--failures] | site export PROJECT_DIR OUTPUT.zip
   site-login save SITE_URL USERNAME | site-login forget SITE_URL
   sftp inspect SFTP_URL | sftp trust SFTP_URL SHA256:FINGERPRINT
   pause|resume|remove ID...
@@ -39,7 +39,7 @@ pub const HELP: &str = "Usage: drift [COMMAND]
   schedule list | schedule remove NAME
   schedule add NAME --in MINUTES [--every MINUTES] [--queue NAME] [--action start|pause]
   schedule add NAME --at HH:MM --timezone REGION/CITY [--days Mon,Wed] [--queue NAME] [--action start|pause]
-  Either schedule form accepts --missed run|skip|within-hour.
+  Either schedule form accepts --missed run|skip|within-hour and --after none|notify|close.
   --help | --version
 ";
 

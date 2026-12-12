@@ -235,6 +235,15 @@ fn is_false(value: &bool) -> bool {
 }
 
 impl Job {
+    pub fn can_refresh_address(&self) -> bool {
+        matches!(self.status, Status::Paused | Status::Failed)
+            && !self.browser_reserved
+            && validate_url(&self.url).is_ok_and(|url| {
+                let path = url.path().to_ascii_lowercase();
+                !youtube::youtube_host(&url) && !path.ends_with(".mpd") && !path.ends_with(".m3u8")
+            })
+    }
+
     pub fn stage(&self) -> PathBuf {
         self.folder.join(format!(".drift-{}.partial", self.id))
     }

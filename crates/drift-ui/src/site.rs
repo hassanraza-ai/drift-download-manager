@@ -175,6 +175,18 @@ impl SiteDialog {
                 report.failed,
                 bytes(report.bytes as f64),
             ));
+            if !report.failures.is_empty() {
+                ui.collapsing("Recent failed resources", |ui| {
+                    egui::ScrollArea::vertical()
+                        .max_height(132.0)
+                        .show(ui, |ui| {
+                            for failure in &report.failures {
+                                ui.label(&failure.address);
+                                ui.colored_label(super::RED, &failure.reason);
+                            }
+                        });
+                });
+            }
         }
         if let Some(path) = &self.exported {
             ui.label(format!("Saved {}", path.display()));

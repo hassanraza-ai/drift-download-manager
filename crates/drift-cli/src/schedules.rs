@@ -1,5 +1,7 @@
 use crate::{Failure, apply, number, required, utf8};
-use drift_core::schedule::{MissedPolicy, ScheduleAction, ScheduleRequest, unix_seconds};
+use drift_core::schedule::{
+    CompletionAction, MissedPolicy, ScheduleAction, ScheduleRequest, unix_seconds,
+};
 use drift_ipc::commands::{Command, Reply};
 use std::{ffi::OsString, path::Path};
 
@@ -24,12 +26,18 @@ pub(crate) fn run(
                                 },
                             )
                         };
+                        let after = if schedule.after == CompletionAction::None {
+                            String::new()
+                        } else {
+                            format!("  {}", schedule.after.label())
+                        };
                         println!(
-                            "{}  {}  {}  {}",
+                            "{}  {}  {}  {}{}",
                             schedule.name,
                             schedule.action.label(),
                             schedule.queue_id,
-                            next
+                            next,
+                            after
                         );
                     }
                 }
@@ -54,6 +62,7 @@ pub(crate) fn run(
                 interval_minutes: None,
                 calendar: None,
                 on_missed: MissedPolicy::RunNow,
+                after: Default::default(),
             };
             while let Some(arg) = args.next() {
                 match arg.to_str() {
@@ -80,6 +89,15 @@ pub(crate) fn run(
                             "skip" => MissedPolicy::Skip,
                             "within-hour" => MissedPolicy::WithinHour,
                             _ => return Err(Failure::usage("Choose run, skip, or within-hour.")),
+                        };
+                    }
+                    Some("--after") => {
+                        let action = utf8(required(&mut args, "--after")?, "completion action")?;
+                        request.after = match action.as_str() {
+                            "none" => CompletionAction::None,
+                            "notify" => CompletionAction::Notify,
+                            "close" => CompletionAction::Close,
+                            _ => return Err(Failure::usage("Choose none, notify, or close.")),
                         };
                     }
                     Some("--queue") => {

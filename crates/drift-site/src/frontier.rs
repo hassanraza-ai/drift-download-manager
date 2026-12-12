@@ -1,4 +1,7 @@
-use drift_core::{Error, Result, site::Report};
+use drift_core::{
+    Error, Result,
+    site::{FailedResource, Report},
+};
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use std::path::Path;
 
@@ -123,7 +126,7 @@ pub(crate) fn saved_addresses(connection: &Connection) -> Result<Vec<String>> {
 }
 
 pub(crate) fn report(connection: &Connection) -> Result<Report> {
-    connection
+    let mut report = connection
         .query_row(
             "SELECT count(*) FILTER (WHERE state = 0),
                 count(*) FILTER (WHERE state = 1),
@@ -139,10 +142,40 @@ pub(crate) fn report(connection: &Connection) -> Result<Report> {
                     failed: count(row, 2)?,
                     skipped: count(row, 3)?,
                     bytes: count(row, 4)?,
+                    failures: Vec::new(),
                 })
             },
         )
-        .map_err(database)
+        .map_err(database)?;
+    if report.failed > 0 {
+        let mut statement = connection
+            .prepare(
+                "SELECT address, error FROM pages WHERE state = ?1 ORDER BY rowid DESC LIMIT 50",
+            )
+            .map_err(database)?;
+        let failures = statement
+            .query_map([FAILED], |row| {
+                let address: String = row.get(0)?;
+                let address = drift_core::validate_url(&address)
+                    .map(|mut url| {
+                        url.set_query(None);
+                        url.set_fragment(None);
+                        url.to_string()
+                    })
+                    .unwrap_or_default();
+                Ok(FailedResource {
+                    address,
+                    reason: row
+                        .get::<_, Option<String>>(1)?
+                        .unwrap_or_else(|| "Could not fetch this resource.".into()),
+                })
+            })
+            .map_err(database)?;
+        report.failures = failures
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .map_err(database)?;
+    }
+    Ok(report)
 }
 
 fn count(row: &rusqlite::Row<'_>, index: usize) -> rusqlite::Result<u64> {

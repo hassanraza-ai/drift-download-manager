@@ -18,12 +18,19 @@ pub(super) fn run(mut args: impl Iterator<Item = OsString>) -> Result<(), Failur
         println!("{}", destination.display());
         return Ok(());
     }
+    let mut show_failures = false;
     let (report, path) = match operation.as_str() {
         "start" => start(args)?,
         "resume" | "status" => {
             let path = PathBuf::from(required(&mut args, "project directory")?);
-            if args.next().is_some() {
-                return Err(Failure::usage("Supply one site project directory."));
+            if let Some(flag) = args.next() {
+                if operation == "status" && flag == "--failures" && args.next().is_none() {
+                    show_failures = true;
+                } else {
+                    return Err(Failure::usage(
+                        "Use drift site status PROJECT_DIR [--failures] or drift site resume PROJECT_DIR.",
+                    ));
+                }
             }
             let report = if operation == "resume" {
                 drift_site::resume(&path)
@@ -43,6 +50,11 @@ pub(super) fn run(mut args: impl Iterator<Item = OsString>) -> Result<(), Failur
         "{} saved, {} pending, {} skipped, {} failed, {} bytes",
         report.saved, report.pending, report.skipped, report.failed, report.bytes
     );
+    if show_failures {
+        for failure in &report.failures {
+            println!("{}\t{}", failure.address, failure.reason);
+        }
+    }
     if report.saved > 0 && path.join("files/index.html").is_file() {
         println!("{}", path.join("files/index.html").display());
     }

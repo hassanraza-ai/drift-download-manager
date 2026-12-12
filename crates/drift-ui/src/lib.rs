@@ -1,5 +1,6 @@
 use drift_core::schedule::{
-    self, CalendarSchedule, MissedPolicy, Schedule, ScheduleAction, ScheduleRequest,
+    self, CalendarSchedule, CompletionAction, MissedPolicy, Schedule, ScheduleAction,
+    ScheduleRequest,
 };
 mod clipboard;
 mod sftp;
@@ -27,7 +28,7 @@ use std::{
     path::{Path, PathBuf},
     process::Command,
     sync::{Arc, mpsc::TryRecvError},
-    time::Duration,
+    time::{Duration, Instant},
 };
 use url::Url;
 
@@ -106,6 +107,10 @@ enum Dialog {
         probing: Option<(BatchProbeUpdates, CommandReply)>,
         folder: FolderField,
     },
+    RefreshAddress {
+        id: String,
+        address: String,
+    },
     SiteGrabber(Box<site::SiteDialog>),
     SftpHost(sftp::HostDialog),
     SiteLogin {
@@ -157,6 +162,12 @@ enum Dialog {
         repeat: u64,
         calendar: Option<CalendarSchedule>,
         on_missed: MissedPolicy,
+        after: CompletionAction,
+        confirm_close: bool,
+    },
+    ScheduledClose {
+        message: String,
+        deadline: Instant,
     },
     Cancel(Vec<String>),
     Message(String),
@@ -287,6 +298,7 @@ enum PendingAction {
     SaveQueue,
     SaveCategory,
     SaveSchedule,
+    RefreshAddress,
     SiteLogin,
     Act,
     Close,
@@ -615,6 +627,8 @@ impl Drift {
                             repeat: 0,
                             calendar: None,
                             on_missed: MissedPolicy::RunNow,
+                            after: CompletionAction::None,
+                            confirm_close: false,
                         });
                     }
                     if ui
@@ -917,6 +931,17 @@ impl Drift {
                     {
                         self.act(queue, &ids(), Action::SaveRecording);
                     }
+                    if stable
+                        && selected.len() == 1
+                        && selected[0].can_refresh_address()
+                        && ui.button("Change address").clicked()
+                    {
+                        self.form_error.clear();
+                        self.dialog = Some(Dialog::RefreshAddress {
+                            id: selected[0].id.clone(),
+                            address: String::new(),
+                        });
+                    }
                     ui.add_enabled_ui(stable && !selected.is_empty(), |ui| {
                         ui.menu_button("Priority", |ui| {
                             for priority in drift_core::Priority::VALUES {
@@ -1064,7 +1089,8 @@ impl Drift {
                 PendingAction::SaveQueue
                 | PendingAction::SaveCategory
                 | PendingAction::SaveSchedule
-                | PendingAction::SiteLogin,
+                | PendingAction::SiteLogin
+                | PendingAction::RefreshAddress,
                 Ok(()),
             ) => self.dialog = None,
             (PendingAction::Act, Ok(())) => {}
@@ -1078,7 +1104,8 @@ impl Drift {
                 | PendingAction::SaveQueue
                 | PendingAction::SaveCategory
                 | PendingAction::SaveSchedule
-                | PendingAction::SiteLogin,
+                | PendingAction::SiteLogin
+                | PendingAction::RefreshAddress,
                 Err(error),
             ) => self.form_error = error,
             (PendingAction::Act, Err(error)) => self.dialog = Some(Dialog::Message(error)),
@@ -1334,6 +1361,35 @@ impl Drift {
                             };
                             self.form_error = self
                                 .submit(queue, command, PendingAction::Add)
+                                .err()
+                                .unwrap_or_default();
+                        }
+                        if ui.button("Cancel").clicked() {
+                            keep = false;
+                        }
+                    });
+                }
+                Dialog::RefreshAddress { id, address } => {
+                    ui.heading("Change download address");
+                    ui.add(
+                        egui::TextEdit::singleline(address)
+                            .hint_text("New link to the same file")
+                            .desired_width(470.0),
+                    );
+                    ui.horizontal(|ui| {
+                        if ui
+                            .add_enabled(!address.trim().is_empty(), primary("Verify and save"))
+                            .clicked()
+                        {
+                            self.form_error = self
+                                .submit(
+                                    queue,
+                                    DesktopCommand::RefreshAddress {
+                                        id: id.to_owned(),
+                                        address: address.trim().to_owned(),
+                                    },
+                                    PendingAction::RefreshAddress,
+                                )
                                 .err()
                                 .unwrap_or_default();
                         }
@@ -1878,6 +1934,8 @@ impl Drift {
                     repeat,
                     calendar,
                     on_missed,
+                    after,
+                    confirm_close,
                 } => {
                     ui.heading("Download schedules");
                     if !existing.is_empty() {
@@ -1908,6 +1966,8 @@ impl Drift {
                                             *repeat = rule.interval_minutes.unwrap_or_default();
                                             calendar.clone_from(&rule.calendar);
                                             *on_missed = rule.on_missed;
+                                            *after = rule.after;
+                                            *confirm_close = rule.after == CompletionAction::Close;
                                         }
                                         if ui.button("Remove").clicked() {
                                             self.form_error = self
@@ -2009,9 +2069,27 @@ impl Drift {
                                 }
                             });
                     });
+                    if *action == ScheduleAction::Start {
+                        ui.horizontal(|ui| {
+                            ui.label("After the downloads finish");
+                            egui::ComboBox::from_id_salt("schedule_completion")
+                                .selected_text(after.label())
+                                .show_ui(ui, |ui| {
+                                    for choice in CompletionAction::VALUES {
+                                        ui.selectable_value(after, choice, choice.label());
+                                    }
+                                });
+                        });
+                        if *after == CompletionAction::Close {
+                            ui.checkbox(confirm_close, "Allow this schedule to close Drift");
+                        }
+                    }
                     error_text(ui, &self.form_error);
                     ui.horizontal(|ui| {
-                        if ui.add(primary("Save schedule")).clicked() {
+                        let ready = *action == ScheduleAction::Pause
+                            || *after != CompletionAction::Close
+                            || *confirm_close;
+                        if ui.add_enabled(ready, primary("Save schedule")).clicked() {
                             let request = ScheduleRequest {
                                 name: name.clone(),
                                 queue: queue_id.clone(),
@@ -2021,6 +2099,11 @@ impl Drift {
                                     .then_some(*repeat),
                                 calendar: calendar.clone(),
                                 on_missed: *on_missed,
+                                after: if *action == ScheduleAction::Start {
+                                    *after
+                                } else {
+                                    CompletionAction::None
+                                },
                             };
                             self.form_error = self
                                 .submit(
@@ -2048,6 +2131,24 @@ impl Drift {
                             keep = false;
                         }
                     });
+                }
+                Dialog::ScheduledClose { message, deadline } => {
+                    ui.heading("Scheduled downloads complete");
+                    ui.label(&*message);
+                    let remaining = deadline.saturating_duration_since(Instant::now());
+                    ui.label(format!(
+                        "Closing Drift in {} seconds",
+                        remaining.as_millis().div_ceil(1000)
+                    ));
+                    if ui.button("Keep Drift open").clicked() {
+                        keep = false;
+                    } else if remaining.is_zero() {
+                        self.closing = true;
+                        keep = false;
+                        ctx.request_repaint();
+                    } else {
+                        ctx.request_repaint_after(remaining.min(Duration::from_secs(1)));
+                    }
                 }
                 Dialog::Message(message) => {
                     ui.heading("Drift");
@@ -2158,6 +2259,23 @@ impl eframe::App for Drift {
                     self.add_dialog(settings, queues, String::new());
                 }
             }
+        }
+        if !self.closing
+            && self.dialog.is_none()
+            && self.pending.is_none()
+            && let Some(notice) = queue.take_completion()
+        {
+            let message = format!(
+                "{} finished with {} successful and {} unsuccessful downloads.",
+                notice.schedule, notice.succeeded, notice.unsuccessful
+            );
+            self.dialog = Some(match notice.action {
+                CompletionAction::Close => Dialog::ScheduledClose {
+                    message,
+                    deadline: Instant::now() + Duration::from_secs(60),
+                },
+                _ => Dialog::Message(message),
+            });
         }
         self.sidebar(ui, jobs, settings);
         let notice = if save_error.is_empty() {

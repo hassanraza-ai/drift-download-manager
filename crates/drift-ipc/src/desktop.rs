@@ -1,4 +1,4 @@
-use drift_core::schedule::ScheduleRequest;
+use drift_core::schedule::{CompletionNotice, ScheduleRequest};
 use drift_core::{
     Action, CategoryRule, EngineSnapshot, Settings, WebDavResource,
     batch::ProbeResult,
@@ -75,6 +75,10 @@ pub enum DesktopCommand {
         stop: drift_core::CancellationToken,
         updates: Sender<SiteEvent>,
     },
+    RefreshAddress {
+        id: String,
+        address: String,
+    },
     InspectSftpHost {
         address: String,
         fingerprint: Option<String>,
@@ -99,6 +103,7 @@ pub enum DesktopCommand {
 
 pub trait DesktopConnection: Send + Sync {
     fn subscribe(&self) -> EngineUpdates;
+    fn take_completion(&self) -> Option<CompletionNotice>;
     fn take_open_request(&self, can_open_dialog: bool) -> Option<OpenRequest>;
     fn submit(&self, command: DesktopCommand) -> Result<CommandReply, String>;
 }

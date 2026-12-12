@@ -156,6 +156,9 @@ impl DesktopEngine {
                             }
                             Ok(())
                         }
+                        DesktopCommand::RefreshAddress { id, address } => engine
+                            .refresh_address(&id, &address)
+                            .map_err(|error| error.to_string()),
                         DesktopCommand::InspectSftpHost {
                             address,
                             fingerprint,
@@ -227,6 +230,10 @@ impl DesktopEngine {
 impl DesktopConnection for DesktopEngine {
     fn subscribe(&self) -> EngineUpdates {
         self.updates.clone()
+    }
+
+    fn take_completion(&self) -> Option<drift_core::schedule::CompletionNotice> {
+        self.engine.take_completion()
     }
 
     fn take_open_request(&self, can_open_dialog: bool) -> Option<OpenRequest> {

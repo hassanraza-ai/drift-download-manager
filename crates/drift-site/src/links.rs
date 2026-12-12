@@ -1,5 +1,6 @@
 use aws_lc_rs::digest::{SHA256, digest};
 use drift_core::Result;
+use percent_encoding::{AsciiSet, CONTROLS, utf8_percent_encode};
 use scraper::{Html, Node};
 use url::Url;
 
@@ -23,6 +24,21 @@ pub(crate) fn local_name(url: &Url, start: &Url) -> String {
         .map(|byte| format!("{byte:02x}"))
         .collect();
     format!("{stem}-{key}.{extension}")
+}
+
+pub(crate) fn local_href(url: &Url, start: &Url) -> String {
+    const PATH_COMPONENT: &AsciiSet = &CONTROLS
+        .add(b' ')
+        .add(b'"')
+        .add(b'#')
+        .add(b'%')
+        .add(b'<')
+        .add(b'>')
+        .add(b'?')
+        .add(b'`')
+        .add(b'{')
+        .add(b'}');
+    utf8_percent_encode(&local_name(url, start), PATH_COMPONENT).to_string()
 }
 
 pub(crate) fn rewrite_html(

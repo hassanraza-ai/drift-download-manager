@@ -45,10 +45,7 @@ pub fn status(directory: &Path) -> Result<Report> {
     if !directory.join("frontier.sqlite").is_file() {
         return Ok(Report {
             pending: 1,
-            saved: 0,
-            failed: 0,
-            skipped: 0,
-            bytes: 0,
+            ..Report::default()
         });
     }
     frontier::report(&frontier::open(directory)?)
@@ -319,7 +316,7 @@ impl Crawl<'_> {
                 stream(&mut response, &mut raw, limit.min(MAX_HTML), self.stop).await?;
                 let mut map_link = |target: &Url, anchor| {
                     if target == &url {
-                        return Ok(Some(links::local_name(&original, self.start)));
+                        return Ok(Some(links::local_href(&original, self.start)));
                     }
                     let depth = page.level + u8::from(anchor);
                     if depth <= self.project.levels
@@ -331,7 +328,7 @@ impl Crawl<'_> {
                             self.project.max_pages,
                         )?
                     {
-                        return Ok(Some(links::local_name(target, self.start)));
+                        return Ok(Some(links::local_href(target, self.start)));
                     }
                     Ok(None)
                 };

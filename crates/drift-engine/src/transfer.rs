@@ -345,22 +345,7 @@ pub async fn download(
     if !matches!(status, 206 | 400 | 416 | 501) {
         return Err(Error::HttpStatus(status));
     }
-    let headers = probe.headers();
-    let source = if status == 206
-        && let Some((0, 0, size)) = bounds(headers)
-        && size > 0
-        && identity_encoding(headers)
-        && let Some(validator) = strong_validator(headers)
-    {
-        Some(SourceInfo {
-            name: filename(&url, Some(headers)),
-            url,
-            size: Some(size),
-            validator: Some(validator),
-        })
-    } else {
-        None
-    };
+    let source = ranged_source(url, &probe);
     drop(probe);
     if let Some(source) = source {
         match ranged(client, &source, stage, connections, stop, &report, &advance).await {
@@ -370,4 +355,44 @@ pub async fn download(
     }
     let response = client.request(original.clone(), None, None, stop).await?;
     full(client, original, response, stage, stop, &report, &advance).await
+}
+
+fn ranged_source(url: Url, probe: &HttpResponse) -> Option<SourceInfo> {
+    let headers = probe.headers();
+    if probe.status().as_u16() == 206
+        && let Some((0, 0, size)) = bounds(headers)
+        && size > 0
+        && identity_encoding(headers)
+        && let Some(validator) = strong_validator(headers)
+    {
+        return Some(SourceInfo {
+            name: filename(&url, Some(headers)),
+            url,
+            size: Some(size),
+            validator: Some(validator),
+        });
+    }
+    None
+}
+
+pub(crate) async fn replacement_source(
+    client: &HttpClient,
+    address: Url,
+    stop: &CancellationToken,
+) -> Result<SourceInfo> {
+    let (url, response) = client.request(address, Some((0, 0)), None, stop).await?;
+    if response.status().as_u16() == 200 && identity_encoding(response.headers()) {
+        return Ok(SourceInfo {
+            name: filename(&url, Some(response.headers())),
+            url,
+            size: length(response.headers()),
+            validator: None,
+        });
+    }
+    if !response.status().is_success() {
+        return Err(Error::HttpStatus(response.status().as_u16()));
+    }
+    ranged_source(url, &response).ok_or_else(|| {
+        Error::Message("The replacement address did not return a verifiable file.".into())
+    })
 }

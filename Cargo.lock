@@ -1076,6 +1076,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "digest_auth"
+version = "0.4.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2876f170832f2202830b796c115a0e6bf3bd84271c9ca69edb232eec9ffb0c67"
+dependencies = [
+ "digest",
+ "hex",
+ "md-5",
+ "rand",
+ "sha2",
+]
+
+[[package]]
 name = "dispatch"
 version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1212,6 +1225,7 @@ version = "0.4.0"
 dependencies = [
  "base64 0.22.1",
  "bytes",
+ "digest_auth",
  "drift-core",
  "http",
  "httpdate",
@@ -1262,6 +1276,7 @@ dependencies = [
  "drift-core",
  "drift-http",
  "drift-store",
+ "percent-encoding",
  "regex",
  "robotxt",
  "rusqlite",

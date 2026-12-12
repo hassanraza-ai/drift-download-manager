@@ -54,11 +54,41 @@ impl MissedPolicy {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CompletionAction {
+    #[default]
+    None,
+    Notify,
+    Close,
+}
+
+impl CompletionAction {
+    pub const VALUES: [Self; 3] = [Self::None, Self::Notify, Self::Close];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::None => "Do nothing",
+            Self::Notify => "Notify",
+            Self::Close => "Close Drift",
+        }
+    }
+}
+
+pub struct CompletionNotice {
+    pub action: CompletionAction,
+    pub schedule: String,
+    pub succeeded: usize,
+    pub unsuccessful: usize,
+}
+
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct Schedule {
     pub name: String,
     pub queue_id: String,
     pub action: ScheduleAction,
+    #[serde(default)]
+    pub after: CompletionAction,
     pub interval_minutes: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub calendar: Option<CalendarSchedule>,
@@ -72,6 +102,8 @@ pub struct ScheduleRequest {
     pub name: String,
     pub queue: String,
     pub action: ScheduleAction,
+    #[serde(default)]
+    pub after: CompletionAction,
     pub delay_minutes: u64,
     pub interval_minutes: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -253,6 +285,7 @@ mod tests {
             interval_minutes: None,
             calendar: Some(calendar),
             on_missed: MissedPolicy::RunNow,
+            after: Default::default(),
             next_run: Some(first),
         };
         let wake = timestamp("2026-11-01T06:00:00Z");

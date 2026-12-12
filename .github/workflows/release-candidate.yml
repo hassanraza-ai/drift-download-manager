@@ -1,0 +1,78 @@
+name: Drift release candidate packages
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    name: Package Drift (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, windows-latest, macos-latest]
+    env:
+      DRIFT_RELEASE_RUST: "1.100.1"
+      CARGO_BUILD_JOBS: 1
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Install Linux package tools
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y dpkg-dev rpm libegl1 libgl1 libxkbcommon0
+      - name: Build release binaries
+        shell: bash
+        run: |
+          set -euo pipefail
+          rustup toolchain install "$DRIFT_RELEASE_RUST" --profile minimal
+          rustup override set "$DRIFT_RELEASE_RUST"
+          export SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)
+          cargo build --release --locked -j 1
+      - name: Package Linux distributions and browser extensions
+        if: runner.os == 'Linux'
+        run: |
+          packaging/build-deb.sh
+          packaging/build-rpm.sh
+          python3 browser/package.py extensions dist
+      - name: Package Windows MSI and portable ZIP
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $Tools = Join-Path $env:RUNNER_TEMP "drift-wix"
+          dotnet tool install wix --version 5.0.2 --tool-path $Tools
+          if ($LASTEXITCODE -ne 0) { throw "WiX installation failed." }
+          packaging/windows/build-msi.ps1 -Wix (Join-Path $Tools "wix.exe")
+          packaging/windows/build-portable.ps1
+      - name: Package the macOS disk image
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          set -euo pipefail
+          image=$(packaging/macos/build-dmg.sh target/release/drift)
+          hdiutil verify "$image"
+      - name: Generate a CycloneDX SBOM
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo install cargo-cyclonedx --version 0.5.10 --locked -j 1
+          cargo cyclonedx --format json --spec-version 1.5 --target-in-filename
+          sbom=$(find . -maxdepth 1 -name '*.cdx.json' -type f -print -quit)
+          test -n "$sbom"
+          mv "$sbom" dist/
+      - name: Hash packages and SBOM
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 packaging/checksums.py dist
+      - uses: actions/upload-artifact@v7
+        with:
+          name: drift-candidate-${{ runner.os }}-${{ runner.arch }}
+          path: dist/
+          if-no-files-found: error

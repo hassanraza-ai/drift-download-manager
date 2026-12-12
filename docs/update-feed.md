@@ -30,6 +30,8 @@ The signing tool uses OpenSSL 3, writes the envelope to a new file, and prints t
 
 Use Unix timestamps, a lifetime of at most 31 days, and one package per platform and architecture pair. Set `bytes` and `sha256` from the final package. Common platform names are `windows`, `macos`, and `linux`. Use Rust architecture names such as `x86_64` and `aarch64`.
 
+The manually dispatched **Drift release candidate packages** GitHub workflow builds Linux, macOS, and Windows artifacts with a pinned Rust toolchain. Each runner uploads its packages, a CycloneDX SBOM, and a `SHA256SUMS` file as CI artifacts. Generate the public feed from the final signed distribution packages because signing changes the package checksums. [CycloneDX for Cargo](https://github.com/CycloneDX/cyclonedx-rust-cargo)
+
 Open **About Drift** to check for updates or review the release notes. Configured builds also check in the background shortly after startup and every 24 hours.
 
 Run `drift update check` for the current build and the available package, if any. Run `drift update verify FILE` after downloading that package. Drift verifies the feed signature, version, channel and expiry before checking the package size and checksum. The check and verification commands leave installation to the user or the system package manager.

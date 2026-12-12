@@ -13,11 +13,21 @@ const MAX_MESSAGE: usize = 16 * 1024;
 #[serde(tag = "action", rename_all = "snake_case")]
 pub enum BrowserRequest {
     Ping,
+    Status,
+    Open,
     Check { url: String, size: Option<u64> },
     Reserve { url: String },
     Batch { urls: Vec<String> },
     Finish { id: String, start: bool },
     Video { url: String },
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+pub struct BrowserDownload {
+    pub name: String,
+    pub status: String,
+    pub received: u64,
+    pub total: Option<u64>,
 }
 
 #[derive(Debug, Default, Deserialize, Serialize)]
@@ -31,6 +41,8 @@ pub struct BrowserReply {
     pub id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub downloads: Vec<BrowserDownload>,
 }
 
 pub fn read_browser_frame<T: DeserializeOwned>(io: impl Read) -> io::Result<T> {

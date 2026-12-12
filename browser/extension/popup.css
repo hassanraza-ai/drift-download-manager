@@ -41,6 +41,17 @@ button:disabled {
 .popup-actions {
   margin-top: 12px;
 }
+#desktop-downloads {
+  margin-top: 12px;
+}
+#desktop-download-list {
+  max-height: 140px;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+#desktop-download-list:not(:empty) {
+  margin-bottom: 8px;
+}
 #page-links {
   width: 380px;
   margin-top: 12px;

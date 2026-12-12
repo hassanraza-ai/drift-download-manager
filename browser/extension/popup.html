@@ -15,6 +15,10 @@
     <h1>Drift</h1>
     <label><input type="checkbox" id="enabled" disabled> Watch browser downloads</label>
     <p id="status" role="status">Checking the connection…</p>
+    <section id="desktop-downloads" aria-label="Active Drift downloads" hidden>
+      <div id="desktop-download-list"></div>
+      <button type="button" id="open-desktop">Open Drift</button>
+    </section>
     <section id="capture-offers" aria-label="Downloads available for Drift" hidden>
       <div id="capture-list"></div>
       <p id="capture-message" role="status"></p>

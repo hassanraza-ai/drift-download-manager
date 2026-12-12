@@ -4,12 +4,12 @@
 mod unix;
 #[cfg(windows)]
 use crate::commands::forward_browser as forward;
-use drift_core::validate_url;
+use drift_core::{Status, deep_link::OpenRequest, validate_url};
 use drift_engine::{AddOptions, EngineHandle as Queue};
 use drift_http::anonymous_download_available as can_download;
 use drift_ipc::{
-    BrowserReply as Reply, BrowserRequest as Request, read_browser_frame as read_frame,
-    write_browser_frame as write_frame,
+    BrowserDownload, BrowserReply as Reply, BrowserRequest as Request,
+    read_browser_frame as read_frame, write_browser_frame as write_frame,
 };
 use drift_store::data_dir;
 #[cfg(unix)]
@@ -37,7 +37,12 @@ pub fn run_host() -> io::Result<()> {
         Ok(Request::Ping) => Reply {
             ok: true,
             version: Some(env!("CARGO_PKG_VERSION").into()),
-            capabilities: vec!["batch".into(), "hls".into(), "dash".into()],
+            capabilities: vec![
+                "batch".into(),
+                "hls".into(),
+                "dash".into(),
+                "desktop-status".into(),
+            ],
             ..Reply::default()
         },
         Ok(Request::Check { url, size }) => Reply {
@@ -75,6 +80,7 @@ fn send_to_desktop(directory: &Path, request: &Request) -> io::Result<Reply> {
         Request::Reserve { .. }
             | Request::Batch { .. }
             | Request::Video { .. }
+            | Request::Open
             | Request::Finish { start: true, .. }
     ) {
         return Err(io::Error::new(
@@ -123,6 +129,36 @@ fn send_to_desktop(directory: &Path, request: &Request) -> io::Result<Reply> {
 
 pub(crate) fn execute(request: Request, queue: &Queue) -> Reply {
     match request {
+        Request::Open => Reply {
+            ok: queue.request_open(OpenRequest::Activate).is_ok(),
+            ..Reply::default()
+        },
+        Request::Status => {
+            let updates = queue.subscribe();
+            let snapshot = updates.borrow();
+            Reply {
+                ok: true,
+                downloads: snapshot
+                    .jobs
+                    .iter()
+                    .filter(|job| {
+                        !job.browser_reserved
+                            && matches!(
+                                job.status,
+                                Status::Downloading | Status::Queued | Status::Pausing
+                            )
+                    })
+                    .take(8)
+                    .map(|job| BrowserDownload {
+                        name: job.name.chars().take(180).collect(),
+                        status: job.status.label().into(),
+                        received: job.received,
+                        total: job.total,
+                    })
+                    .collect(),
+                ..Reply::default()
+            }
+        }
         Request::Video { url } => {
             match validate_url(&url).and_then(|url| queue.add_browser_video(url)) {
                 Ok(()) => Reply {
@@ -318,6 +354,27 @@ mod tests {
         assert!(!send_to_desktop(&root, &reserve).unwrap().ok);
         drop(bridge);
         assert!(queue.finish_close().unwrap());
+        drop(queue);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn desktop_status_reports_queued_files_and_open_requests_focus() {
+        let root = std::env::temp_dir().join(Uuid::new_v4().simple().to_string());
+        let queue = Queue::open_portable(&root, false).unwrap();
+        let url = "https://example.test/visible.zip?secret=opaque";
+        queue.enqueue(url, AddOptions::default()).unwrap();
+        queue
+            .reserve_browser_download(validate_url(url).unwrap())
+            .unwrap();
+
+        let reply = execute(Request::Status, &queue);
+        assert!(reply.ok);
+        assert_eq!(reply.downloads.len(), 1);
+        assert_eq!(reply.downloads[0].name, "visible.zip");
+        assert_eq!(reply.downloads[0].status, "Queued");
+        assert!(execute(Request::Open, &queue).ok);
+        assert_eq!(queue.take_open_request(false), Some(OpenRequest::Activate));
         drop(queue);
         fs::remove_dir_all(root).unwrap();
     }

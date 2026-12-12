@@ -5,13 +5,14 @@ use std::{
         atomic::{AtomicBool, Ordering::Relaxed},
     },
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 #[derive(Default)]
 struct ClipboardState {
     enabled: AtomicBool,
     links: Mutex<Option<String>>,
+    own_copy: Mutex<Option<(String, Instant)>>,
 }
 
 pub struct Clipboard(Arc<ClipboardState>);
@@ -33,7 +34,18 @@ impl Clipboard {
                         .and_then(|text| links_in(&text));
                     if links != previous {
                         previous.clone_from(&links);
-                        *state.links.lock().unwrap() = links;
+                        let mut own_copy = state.own_copy.lock().unwrap();
+                        let copied_by_drift = own_copy.as_ref().is_some_and(|(value, expires)| {
+                            Instant::now() <= *expires && links.as_ref() == Some(value)
+                        });
+                        if copied_by_drift
+                            || own_copy
+                                .as_ref()
+                                .is_some_and(|(_, expires)| Instant::now() > *expires)
+                        {
+                            own_copy.take();
+                        }
+                        *state.links.lock().unwrap() = if copied_by_drift { None } else { links };
                         repaint();
                     }
                 } else {
@@ -60,6 +72,12 @@ impl Clipboard {
 
     pub fn dismiss(&self) {
         self.0.links.lock().unwrap().take();
+    }
+
+    pub fn copied_from_app(&self, text: &str) {
+        *self.0.own_copy.lock().unwrap() =
+            links_in(text).map(|links| (links, Instant::now() + Duration::from_secs(3)));
+        self.dismiss();
     }
 }
 

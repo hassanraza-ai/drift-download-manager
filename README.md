@@ -44,6 +44,8 @@ Open **Settings** in the extension popup to allow or block specific hosts, filte
 
 **Capture mode** can take over eligible downloads automatically, show a toolbar badge and ask while the browser download is active, or capture only links you select. In ask mode, the browser continues downloading until you choose **Move to Drift** and the desktop app saves the queue entry.
 
+The extension popup shows active and queued Drift downloads and can open or focus the desktop app.
+
 Firefox packaged as a Snap or Flatpak needs a working native-messaging portal or proxy. If Firefox prompts for permission to connect to Drift, allow it to use the integration. [Firefox native messaging on confined installations](https://firefox-source-docs.mozilla.org/toolkit/components/extensions/webextensions/native-messaging-portal-design.html)
 
 Right-click an HTTP or HTTPS link and choose **Download link with Drift**, or open the extension popup and select **Review page links** to review several links. Filter by text or file extensions, select the links you want, then choose **Add to Drift**. Drift accepts up to 100 selected links per batch and uses the configured categories and queues.
@@ -115,6 +117,8 @@ Select **Change address** on a paused or failed file download when its link expi
 A schedule that starts a queue can notify you when those downloads settle or close Drift after a successful run. The close action gives you 60 seconds to cancel.
 
 Turn on **Show desktop notifications when downloads finish** in Drift’s settings to receive a notification for completed or failed transfers. On Windows, desktop notifications use the Start menu shortcut created by the MSI.
+
+Search the queue by download name or category. Press **F1** to see keyboard shortcuts for adding downloads, searching, selecting, pausing, resuming, and removing entries.
 
 In **Settings**, choose what Drift does when a download finishes with a filename that already exists. **Keep both** adds a numbered suffix. **Replace existing file** publishes the new file in its place. **Skip download** records the job as skipped and keeps the original file.
 

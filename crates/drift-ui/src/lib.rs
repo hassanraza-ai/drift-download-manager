@@ -176,6 +176,7 @@ enum Dialog {
         deadline: Instant,
     },
     Cancel(Vec<String>),
+    KeyboardShortcuts,
     Message(String),
     CloseError(String),
 }
@@ -324,6 +325,8 @@ struct Drift {
     pending: Option<(PendingAction, CommandReply)>,
     filter: Filter,
     queue_filter: Option<String>,
+    search: String,
+    focus_search: bool,
     selection: HashSet<String>,
     dialog: Option<Dialog>,
     form_error: String,
@@ -368,6 +371,8 @@ impl Drift {
             pending: None,
             filter: Filter::All,
             queue_filter: None,
+            search: String::new(),
+            focus_search: false,
             selection: HashSet::new(),
             dialog: None,
             form_error: String::new(),
@@ -388,6 +393,63 @@ impl Drift {
         });
         self.form_error.clear();
         self.focus_links = true;
+    }
+
+    fn batch_dialog(&mut self, settings: &Settings, queues: &[DownloadQueue]) {
+        self.form_error.clear();
+        let (queue, folder) = self.download_target(settings, queues);
+        self.dialog = Some(Dialog::Batch {
+            pattern: String::new(),
+            queue,
+            wildcard: Wildcard {
+                from: 1,
+                to: 10,
+                padding: 0,
+            },
+            preview: Vec::new(),
+            results: Vec::new(),
+            probing: None,
+            folder: FolderField::new(folder),
+        });
+    }
+
+    fn global_shortcuts(
+        &mut self,
+        ctx: &egui::Context,
+        settings: &Settings,
+        queues: &[DownloadQueue],
+    ) {
+        use egui::{Key, Modifiers};
+
+        let command = |key| ctx.input_mut(|input| input.consume_key(Modifiers::COMMAND, key));
+        if command(Key::Q) {
+            self.closing = true;
+        } else if command(Key::F) {
+            self.focus_search = true;
+        } else if command(Key::N) || command(Key::L) {
+            self.add_dialog(settings, queues, String::new());
+        } else if ctx.input_mut(|input| input.consume_key(Modifiers::NONE, Key::F1)) {
+            self.dialog = Some(Dialog::KeyboardShortcuts);
+        } else if !ctx.egui_wants_keyboard_input() {
+            let (batch, paste) = ctx.input_mut(|input| {
+                let batch = input.consume_key(Modifiers::COMMAND | Modifiers::SHIFT, Key::V);
+                let paste = input
+                    .events
+                    .iter()
+                    .position(|event| matches!(event, egui::Event::Paste(_)))
+                    .and_then(|index| match input.events.remove(index) {
+                        egui::Event::Paste(text) => clipboard::links_in(&text),
+                        _ => None,
+                    });
+                (batch, paste)
+            });
+            if batch {
+                self.batch_dialog(settings, queues);
+            } else if let Some(links) = paste {
+                self.clipboard.dismiss();
+                self.add_dialog(settings, queues, links);
+            }
+        }
     }
 
     fn download_target<'a>(
@@ -578,21 +640,7 @@ impl Drift {
                             .add_enabled(!self.closing, egui::Button::new("Batch download"))
                             .clicked()
                         {
-                            self.form_error.clear();
-                            let (queue, folder) = self.download_target(settings, queues);
-                            self.dialog = Some(Dialog::Batch {
-                                pattern: String::new(),
-                                queue,
-                                wildcard: Wildcard {
-                                    from: 1,
-                                    to: 10,
-                                    padding: 0,
-                                },
-                                preview: Vec::new(),
-                                results: Vec::new(),
-                                probing: None,
-                                folder: FolderField::new(folder),
-                            });
+                            self.batch_dialog(settings, queues);
                         }
                         if ui
                             .add_enabled(!self.closing, egui::Button::new("Browse server"))
@@ -758,11 +806,40 @@ impl Drift {
                 });
                 ui.add_space(16.0);
 
+                let search = ui.add(
+                    egui::TextEdit::singleline(&mut self.search)
+                        .id_salt("download_search")
+                        .hint_text("Search download names or categories")
+                        .desired_width(ui.available_width()),
+                );
+                if std::mem::take(&mut self.focus_search) {
+                    search.request_focus();
+                }
+                if search.changed() {
+                    self.selection.clear();
+                }
+                let query = self.search.trim().to_lowercase();
                 let visible: Vec<_> = jobs
                     .iter()
                     .rev()
                     .filter(|job| self.filter.contains(job.status))
+                    .filter(|job| {
+                        query.is_empty()
+                            || job.name.to_lowercase().contains(&query)
+                            || job.category.to_lowercase().contains(&query)
+                    })
                     .collect();
+                let shortcuts = !search.has_focus()
+                    && !self.closing
+                    && self.dialog.is_none()
+                    && self.pending.is_none();
+                if shortcuts
+                    && ui.input_mut(|input| {
+                        input.consume_key(egui::Modifiers::COMMAND, egui::Key::A)
+                    })
+                {
+                    self.selection = visible.iter().map(|job| job.id.clone()).collect();
+                }
                 egui::Frame::new()
                     .fill(PANEL)
                     .stroke(egui::Stroke::new(1.0, LINE))
@@ -817,16 +894,18 @@ impl Drift {
                                 }
                             });
                         } else {
+                            const ROW_PADDING: i8 = 4;
+                            let row_height = DOWNLOAD_ROW_HEIGHT + 2.0 * f32::from(ROW_PADDING);
                             egui::ScrollArea::vertical()
                                 .auto_shrink([false, false])
                                 .max_height(height - 40.0)
-                                .show(ui, |ui| {
-                                    for job in &visible {
+                                .show_rows(ui, row_height, visible.len(), |ui, rows| {
+                                    for job in &visible[rows] {
                                         let selected = self.selection.contains(&job.id);
                                         let fill = if selected { HOVER } else { PANEL };
                                         egui::Frame::new()
                                             .fill(fill)
-                                            .inner_margin(egui::Margin::symmetric(8, 4))
+                                            .inner_margin(egui::Margin::symmetric(8, ROW_PADDING))
                                             .show(ui, |ui| {
                                                 row(ui, &columns, |ui, index, size| {
                                                     if index == 0 {
@@ -855,7 +934,11 @@ impl Drift {
                                                                     .insert(job.id.clone());
                                                             }
                                                         }
-                                                        response.on_hover_text(&job.name);
+                                                        response
+                                                            .on_hover_text(&job.name)
+                                                            .context_menu(|ui| {
+                                                                self.job_menu(ui, queue, job);
+                                                            });
                                                         return;
                                                     }
                                                     if index == 2 {
@@ -934,6 +1017,24 @@ impl Drift {
                         .map(|job| job.id.clone())
                         .collect::<Vec<_>>()
                 };
+                if shortcuts && !selected.is_empty() {
+                    let command = ui.input_mut(|input| {
+                        if input.consume_key(egui::Modifiers::NONE, egui::Key::Delete) {
+                            Some(Action::Remove)
+                        } else if input.consume_key(egui::Modifiers::NONE, egui::Key::Space) {
+                            if statuses(Status::Queued) || statuses(Status::Downloading) {
+                                Some(Action::Pause)
+                            } else {
+                                Some(Action::Resume)
+                            }
+                        } else {
+                            None
+                        }
+                    });
+                    if let Some(action) = command {
+                        self.act(queue, &ids(), action);
+                    }
+                }
                 ui.horizontal(|ui| {
                     if ui
                         .add_enabled(
@@ -1088,6 +1189,50 @@ impl Drift {
         };
         if let Err(error) = self.submit(queue, command, PendingAction::Act) {
             self.dialog = Some(Dialog::Message(error));
+        }
+    }
+
+    fn job_menu(&mut self, ui: &mut egui::Ui, queue: &dyn DesktopConnection, job: &Job) {
+        if self.closing {
+            return;
+        }
+        if job.status == Status::Completed && ui.button("Open file").clicked() {
+            ui.close();
+            self.open_path(Path::new(&job.path));
+        }
+        if ui.button("Open folder").clicked() {
+            ui.close();
+            self.open_path(&job.folder);
+        }
+        if ui.button("Copy URL").clicked() {
+            self.clipboard.copied_from_app(&job.url);
+            ui.ctx().copy_text(job.url.clone());
+            ui.close();
+        }
+        if job.can_refresh_address() && ui.button("Change address").clicked() {
+            ui.close();
+            self.form_error.clear();
+            self.dialog = Some(Dialog::RefreshAddress {
+                id: job.id.clone(),
+                address: String::new(),
+            });
+        }
+        let command = match job.status {
+            Status::Queued | Status::Downloading => Some(("Pause", Action::Pause)),
+            Status::Paused | Status::Failed | Status::Skipped | Status::Cancelled => {
+                Some(("Resume / Retry", Action::Resume))
+            }
+            _ => None,
+        };
+        if let Some((label, action)) = command
+            && ui.button(label).clicked()
+        {
+            ui.close();
+            self.act(queue, std::slice::from_ref(&job.id), action);
+        }
+        if !job.status.busy() && ui.button("Remove from list").clicked() {
+            ui.close();
+            self.act(queue, std::slice::from_ref(&job.id), Action::Remove);
         }
     }
 
@@ -2226,6 +2371,38 @@ impl Drift {
                         }
                     });
                 }
+                Dialog::KeyboardShortcuts => {
+                    ui.heading("Keyboard shortcuts");
+                    let modifier = if cfg!(target_os = "macos") {
+                        "⌘"
+                    } else {
+                        "Ctrl+"
+                    };
+                    egui::Grid::new("keyboard_shortcuts").show(ui, |ui| {
+                        for (key, action) in [
+                            ("N", "Add downloads"),
+                            ("Shift+V", "Open batch download"),
+                            ("F", "Search downloads"),
+                            ("A", "Select shown downloads"),
+                            ("Q", "Exit Drift"),
+                        ] {
+                            ui.label(format!("{modifier}{key}"));
+                            ui.label(action);
+                            ui.end_row();
+                        }
+                        for (key, action) in [
+                            ("Space", "Pause or resume selection"),
+                            ("Delete", "Remove inactive downloads"),
+                        ] {
+                            ui.label(key);
+                            ui.label(action);
+                            ui.end_row();
+                        }
+                    });
+                    if ui.button("Close").clicked() {
+                        keep = false;
+                    }
+                }
                 Dialog::ScheduledClose { message, deadline } => {
                     ui.heading("Scheduled downloads complete");
                     ui.label(&*message);
@@ -2332,26 +2509,7 @@ impl eframe::App for Drift {
                     self.dialog = Some(Dialog::CloseError(error));
                 }
             } else if !self.closing {
-                let paste = ctx.input_mut(|input| {
-                    let index = input
-                        .events
-                        .iter()
-                        .position(|event| matches!(event, egui::Event::Paste(_)))?;
-                    match input.events.remove(index) {
-                        egui::Event::Paste(text) => Some(text),
-                        _ => None,
-                    }
-                });
-                if let Some(text) = paste
-                    && let Some(links) = clipboard::links_in(&text)
-                {
-                    self.clipboard.dismiss();
-                    self.add_dialog(settings, queues, links);
-                } else if ctx
-                    .input_mut(|input| input.consume_key(egui::Modifiers::COMMAND, egui::Key::L))
-                {
-                    self.add_dialog(settings, queues, String::new());
-                }
+                self.global_shortcuts(&ctx, settings, queues);
             }
         }
         if !self.closing
@@ -2385,6 +2543,8 @@ impl eframe::App for Drift {
     }
 }
 
+const DOWNLOAD_ROW_HEIGHT: f32 = 27.0;
+
 fn row(
     ui: &mut egui::Ui,
     columns: &[f32; 6],
@@ -2394,7 +2554,7 @@ fn row(
         ui.spacing_mut().item_spacing.x = 4.0;
         for (index, width) in columns.iter().enumerate() {
             ui.allocate_ui_with_layout(
-                egui::vec2(*width, 27.0),
+                egui::vec2(*width, DOWNLOAD_ROW_HEIGHT),
                 egui::Layout::left_to_right(egui::Align::Center),
                 |ui| {
                     cell(ui, index, egui::vec2(*width, 25.0));

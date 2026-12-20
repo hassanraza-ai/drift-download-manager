@@ -68,4 +68,4 @@ node --test browser/background.test.cjs
 
 ## License
 
-[Zero-Clause BSD (0BSD)](LICENSE) allows use, modification, and redistribution for any purpose without attribution. Third-party components retain their licenses.
+This project is licensed under the [MIT + NO CLAUDE License (MITNC-1.0)](LICENSE) (LicenseRef-MITNC-1.0). Third-party components retain their licenses.

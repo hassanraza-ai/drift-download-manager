@@ -68,4 +68,4 @@ node --test browser/background.test.cjs
 
 ## License
 
-This project is licensed under the [MIT + NO CLAUDE License (MITNC-1.0)](LICENSE) (LicenseRef-MITNC-1.0). Third-party components retain their licenses.
+Zero-Clause BSD (0BSD) + NO CLAUDE (see [LICENSE](LICENSE)). Third-party components retain their licenses.

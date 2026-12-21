@@ -1,0 +1,13 @@
+[package]
+name = "drift-testkit"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95"
+license = "0BSD"
+publish = false
+
+[dependencies]
+flate2 = "1"
+hyper = { version = "1", features = ["http1", "server"] }
+hyper-util = { version = "0.1", features = ["http1", "server-graceful", "tokio"] }
+tokio = { version = "1", features = ["macros", "net", "rt", "sync", "time"] }

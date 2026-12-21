@@ -1,0 +1,11 @@
+[package]
+name = "drift-core"
+version = "0.4.0"
+edition = "2024"
+rust-version = "1.95"
+description = "Shared transfer types for Drift Download Manager"
+license = "0BSD"
+repository = "https://github.com/hassanraza-ai/drift-download-manager"
+
+[dependencies]
+url = "2"

@@ -64,9 +64,53 @@ impl Filter {
     }
 }
 
+#[derive(Default)]
+struct Access {
+    login: String,
+    ssh_user: String,
+    ssh_host_key: String,
+}
+
+impl Access {
+    fn edit(&mut self, ui: &mut egui::Ui, sftp: bool) {
+        if sftp {
+            ui.horizontal(|ui| {
+                ui.label("SSH user");
+                ui.add(egui::TextEdit::singleline(&mut self.ssh_user).desired_width(150.0));
+                ui.label("Use an Ed25519 agent key");
+            });
+            ui.add(
+                egui::TextEdit::singleline(&mut self.ssh_host_key)
+                    .desired_width(490.0)
+                    .hint_text("Verified host fingerprint (SHA256:…)"),
+            );
+        } else {
+            ui.horizontal(|ui| {
+                ui.label("HTTPS login");
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.login)
+                        .desired_width(305.0)
+                        .hint_text("Optional saved profile name"),
+                )
+                .on_hover_text("Use the name from drift login set. Never paste passwords here.");
+            });
+        }
+    }
+    fn network(&self, sftp: bool, limit: u64) -> queue::Network {
+        queue::Network {
+            limit,
+            login: (!sftp && !self.login.trim().is_empty()).then(|| self.login.trim().to_owned()),
+            ssh_user: sftp.then(|| self.ssh_user.trim().to_owned()),
+            ssh_host_key: sftp.then(|| self.ssh_host_key.trim().to_owned()),
+            ..Default::default()
+        }
+    }
+}
+
 enum Dialog {
     Add {
         links: String,
+        access: Box<Access>,
         checksum: String,
         name: String,
         collision: queue::Collision,
@@ -273,6 +317,7 @@ impl Drift {
     fn add_dialog(&mut self, settings: &Settings, links: String) {
         self.dialog = Some(Dialog::Add {
             links,
+            access: Default::default(),
             checksum: String::new(),
             name: String::new(),
             collision: Default::default(),
@@ -939,6 +984,7 @@ impl Drift {
             match &mut dialog {
                 Dialog::Add {
                     links,
+                    access,
                     folder,
                     checksum,
                     name,
@@ -1070,6 +1116,8 @@ impl Drift {
                                 .on_hover_text("0 for highest quality");
                         }
                     });
+                    let sftp=links.lines().any(|url|url.trim_start().get(..7).is_some_and(|s|s.eq_ignore_ascii_case("sftp://")));
+                    access.edit(ui,sftp);
                     ui.checkbox(later, "Save paused for later");
                     folder.render(ui);
                     error_text(ui, &self.form_error);
@@ -1089,10 +1137,7 @@ impl Drift {
                                 max_height: (*height > 0).then_some(*height),
                                 queue: queue_name.clone(),
                                 priority: *priority,
-                                network: queue::Network {
-                                    limit: *limit * 1024,
-                                    ..Default::default()
-                                },
+                                network: access.network(sftp,*limit * 1024),
                                 explicit_folder: Path::new(folder.path.trim()) != default_folder,
                                 checksum: (!checksum.trim().is_empty())
                                     .then(|| checksum.trim().to_ascii_lowercase()),

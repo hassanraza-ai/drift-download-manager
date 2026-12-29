@@ -180,11 +180,12 @@ jobs:
           cargo build --workspace --locked
           python browser/package_test.py
           sudo apt-get update
-          sudo apt-get install -y ffmpeg
+          sudo apt-get install -y ffmpeg gnome-keyring dbus-daemon
           python tools/media_probe.py
           python browser/smoke.py
           python -m pip install pyftpdlib==2.2.0 pyopenssl==26.5.1 asyncssh==2.25.0
           python tools/file_probe.py
+          python tools/login_probe.py
       - name: Exercise per-user MSI, native host and uninstall
         if: runner.os == 'Windows'
         run: |

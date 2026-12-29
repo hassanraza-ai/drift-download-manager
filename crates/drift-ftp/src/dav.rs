@@ -13,14 +13,20 @@ pub struct Entry {
     pub modified: Option<String>,
 }
 
-pub fn list(address: &str) -> Result<Vec<Entry>> {
+pub fn list(address: &str, login: Option<String>) -> Result<Vec<Entry>> {
     let base = validate_url(address)?;
     if !base.path().ends_with('/') || base.fragment().is_some() || base.query().is_some() {
         return Err(message(
             "Use the WebDAV collection URL ending in / without query or fragment.",
         ));
     }
-    let profile = Profile::new(base.clone(), &Network::default())?;
+    let profile = Profile::new(
+        base.clone(),
+        &Network {
+            login,
+            ..Default::default()
+        },
+    )?;
     let bytes = RUNTIME.block_on(async {
         timeout(Duration::from_secs(60), profile.propfind())
             .await

@@ -19,10 +19,12 @@ pub const HELP: &str = r#"Usage: drift [COMMAND] [--json]
       [--collision number|skip|replace] [--checksum sha256:HEX] [--mirror URL]... [--limit-kib N]
       [--stream] [--max-height N] [--record-seconds N]
       [--proxy URL] [--no-proxy LIST] [--referer URL] [--user-agent UA]
+      [--login NAME]
       [--ssh-user USER --ssh-host-key SHA256:BASE64]
       [--connect-timeout SECONDS] [--stall-timeout SECONDS]
   batch PATTERN [--from N --to N] [--dry-run]
-  dav COLLECTION_URL [--json]
+  login set NAME HTTPS_ORIGIN --stdin | login forget NAME
+  dav COLLECTION_URL [--login NAME] [--json]
   grab PROJECT.json [--json]
   automation list | automation apply FILE
   list [--queue NAME] [--status STATUS] | show ID | status
@@ -202,12 +204,36 @@ fn send(cmd: Command) -> Result<Reply> {
 }
 
 pub fn run(args: Vec<String>) -> Result<()> {
-    if args.first().is_some_and(|s| s == "dav") {
-        let json = args.get(2).is_some_and(|s| s == "--json");
-        if args.len() != 2 + usize::from(json) {
-            return Err(usage("Use dav COLLECTION_URL [--json]"));
+    if args.first().is_some_and(|s| s == "login") {
+        use drift_engine::auth;
+        use std::io::IsTerminal;
+        match &args[1..] {
+            [op, name, origin, flag] if op == "set" && flag == "--stdin" => {
+                let url = queue::validate_url(origin).map_err(usage)?;
+                if std::io::stdin().is_terminal() {
+                    return Err(usage(
+                        "Pipe login JSON from a secret manager. Interactive input would echo the secret.",
+                    ));
+                }
+                auth::save(name, &url, std::io::stdin().lock()).map_err(unavailable)?;
+            }
+            [op, name] if op == "forget" => auth::forget(name).map_err(unavailable)?,
+            _ => {
+                return Err(usage(
+                    "Use login set NAME HTTPS_ORIGIN --stdin or login forget NAME",
+                ));
+            }
         }
-        let entries = drift_engine::dav::list(&args[1]).map_err(unavailable)?;
+        return Ok(());
+    }
+    if args.first().is_some_and(|s| s == "dav") {
+        let json = args.last().is_some_and(|s| s == "--json");
+        let (url, login) = match &args[1..args.len() - usize::from(json)] {
+            [url] => (url, None),
+            [url, flag, name] if flag == "--login" => (url, Some(name.clone())),
+            _ => return Err(usage("Use dav COLLECTION_URL [--login NAME] [--json]")),
+        };
+        let entries = drift_engine::dav::list(url, login).map_err(unavailable)?;
         if json {
             println!("{}", serde_json::to_string(&entries).map_err(unavailable)?);
         } else {
@@ -296,6 +322,7 @@ pub fn run(args: Vec<String>) -> Result<()> {
                 options.stream = true;
                 options.max_height = Some(next()?.parse().map_err(usage)?);
             }
+            "--login" => options.network.login = Some(next()?),
             "--ssh-user" => options.network.ssh_user = Some(next()?),
             "--ssh-host-key" => options.network.ssh_host_key = Some(next()?),
             "--proxy" => options.network.proxy = Some(next()?),

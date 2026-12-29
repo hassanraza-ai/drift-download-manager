@@ -1,0 +1,342 @@
+//! Only the opaque profile name is part of the queue. Secrets never implement Debug.
+use super::{Error, Url, header};
+use digest_auth::{AuthContext, HttpMethod, WwwAuthenticateHeader};
+use keyring::Entry;
+use reqwest::{RequestBuilder, Response};
+use serde::{Deserialize, Serialize};
+use std::{cell::RefCell, io::Read};
+use zeroize::{ZeroizeOnDrop, Zeroizing};
+
+const SERVICE: &str = "io.github.hassanraza_ai.drift.https.v1";
+const LIMIT: u64 = 16 * 1024;
+
+fn error(s: &str) -> Error {
+    Error::Message(s.into())
+}
+fn invalid() -> Error {
+    error("Invalid login data. Check the method and required fields.")
+}
+fn missing() -> Error {
+    error("Could not read the site login. Check the profile name and unlock the system keyring.")
+}
+pub fn validate_name(name: &str) -> Result<(), Error> {
+    if !(1..=64).contains(&name.len())
+        || !name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+    {
+        return Err(error(
+            "Use 1–64 letters, numbers, dots, underscores or hyphens for a login name.",
+        ));
+    }
+    Ok(())
+}
+fn entry(name: &str) -> Result<Entry, Error> {
+    validate_name(name)?;
+    if !cfg!(any(target_os = "linux", target_os = "macos", windows)) {
+        return Err(error("No supported keyring for this platform."));
+    }
+    Entry::new(SERVICE, name).map_err(|_| missing())
+}
+
+#[derive(Serialize, Deserialize, ZeroizeOnDrop)]
+#[serde(tag = "method", rename_all = "lowercase", deny_unknown_fields)]
+enum Credential {
+    Basic { username: String, password: String },
+    Digest { username: String, password: String },
+    Bearer { token: String },
+    Cookie { value: String },
+}
+#[derive(Serialize, Deserialize)]
+struct Saved {
+    origin: String,
+    credential: Credential,
+}
+
+fn store(entry: &Entry, origin: &Url, reader: impl Read) -> Result<(), Error> {
+    if origin.scheme() != "https"
+        || origin.path() != "/"
+        || origin.query().is_some()
+        || origin.fragment().is_some()
+        || !origin.username().is_empty()
+        || origin.password().is_some()
+    {
+        return Err(error(
+            "Specify an HTTPS origin without a path, query or login details.",
+        ));
+    }
+    let mut bytes = Zeroizing::new(Vec::new());
+    reader
+        .take(LIMIT + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|_| invalid())?;
+    if bytes.len() as u64 > LIMIT {
+        return Err(invalid());
+    }
+    let credential: Credential = serde_json::from_slice(&bytes).map_err(|_| invalid())?;
+    let valid = match &credential {
+        Credential::Basic { username, password } | Credential::Digest { username, password } => {
+            !username.is_empty()
+                && !username.contains([':', '"', '\\'])
+                && !password.is_empty()
+                && !username
+                    .chars()
+                    .chain(password.chars())
+                    .any(char::is_control)
+        }
+        Credential::Bearer { token } => {
+            !token.is_empty() && token.bytes().all(|b| b.is_ascii_graphic())
+        }
+        Credential::Cookie { value } => {
+            value.contains('=') && value.is_ascii() && !value.chars().any(char::is_control)
+        }
+    };
+    if !valid {
+        return Err(invalid());
+    }
+    let saved = Saved {
+        origin: origin.origin().ascii_serialization(),
+        credential,
+    };
+    let data = Zeroizing::new(serde_json::to_vec(&saved).map_err(|_| invalid())?);
+    entry.set_secret(&data).map_err(|_| {
+        error("Could not save login. Unlock the system keyring and check the secret size.")
+    })
+}
+
+pub fn save(name: &str, origin: &Url, reader: impl Read) -> Result<(), Error> {
+    store(&entry(name)?, origin, reader)
+}
+pub fn forget(name: &str) -> Result<(), Error> {
+    entry(name)?
+        .delete_credential()
+        .map_err(|_| error("Could not remove this login from the system keyring."))
+}
+
+pub(super) struct Login {
+    credential: Credential,
+    prompt: RefCell<Option<WwwAuthenticateHeader>>,
+}
+impl Login {
+    pub(super) fn load(name: &str, origin: &Url) -> Result<Self, Error> {
+        Self::read(&entry(name)?, origin)
+    }
+    fn read(entry: &Entry, origin: &Url) -> Result<Self, Error> {
+        let secret = Zeroizing::new(entry.get_secret().map_err(|_| missing())?);
+        let saved: Saved = serde_json::from_slice(&secret).map_err(|_| invalid())?;
+        if origin.scheme() != "https" || origin.origin().ascii_serialization() != saved.origin {
+            return Err(error("The site login belongs to a different HTTPS origin."));
+        }
+        Ok(Self {
+            credential: saved.credential,
+            prompt: RefCell::new(None),
+        })
+    }
+    fn authorize(
+        &self,
+        request: RequestBuilder,
+        url: &Url,
+        method: &str,
+    ) -> Result<RequestBuilder, Error> {
+        let (name, value) = match &self.credential {
+            Credential::Basic { username, password } => {
+                return Ok(request.basic_auth(username, Some(password)));
+            }
+            Credential::Bearer { token } => return Ok(request.bearer_auth(token)),
+            Credential::Cookie { value } => (header::COOKIE, value.to_owned()),
+            Credential::Digest { username, password } => {
+                let mut prompt = self.prompt.borrow_mut();
+                let Some(prompt) = prompt.as_mut() else {
+                    return Ok(request);
+                };
+                let target = &url[url::Position::BeforePath..url::Position::AfterQuery];
+                let context = AuthContext::new_with_method(
+                    username.as_str(),
+                    password.as_str(),
+                    target,
+                    None::<&[u8]>,
+                    HttpMethod(method.into()),
+                );
+                let response = prompt
+                    .respond(&context)
+                    .map_err(|_| error("Unsupported Digest authentication challenge."))?;
+                (header::AUTHORIZATION, response.to_string())
+            }
+        };
+        let mut header = header::HeaderValue::from_str(&value).map_err(|_| invalid())?;
+        header.set_sensitive(true);
+        Ok(request.header(name, header))
+    }
+}
+
+pub(super) async fn send(
+    req: RequestBuilder,
+    url: &Url,
+    method: &str,
+    login: Option<&Login>,
+) -> Result<Response, Error> {
+    let transport = |e: reqwest::Error| {
+        let desc = e.without_url().to_string();
+        if desc.contains("certificate") {
+            Error::Message(desc)
+        } else {
+            Error::Transient(desc, None)
+        }
+    };
+    let Some(login) = login else {
+        return req.send().await.map_err(transport);
+    };
+    let retry = req.try_clone();
+    let response = login
+        .authorize(req, url, method)?
+        .send()
+        .await
+        .map_err(transport)?;
+    if response.status() != 401 || !matches!(login.credential, Credential::Digest { .. }) {
+        return Ok(response);
+    }
+    let prompt = response
+        .headers()
+        .get_all(header::WWW_AUTHENTICATE)
+        .iter()
+        .filter_map(|h| h.to_str().ok())
+        .find(|h| {
+            h.split_whitespace()
+                .next()
+                .is_some_and(|v| v.eq_ignore_ascii_case("digest"))
+        })
+        .and_then(|v| digest_auth::parse(v).ok())
+        .ok_or_else(|| error("Expected a Digest authentication challenge."))?;
+    drop(response);
+    login.prompt.replace(Some(prompt));
+    login
+        .authorize(retry.ok_or_else(invalid)?, url, method)?
+        .send()
+        .await
+        .map_err(transport)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Profile, RUNTIME, tests::mock};
+    use drift_core::Network;
+    use keyring::mock::MockCredential;
+    use std::net::TcpListener;
+
+    fn mock_entry() -> Entry {
+        Entry::new_with_credential(Box::new(MockCredential::default()))
+    }
+
+    #[test]
+    fn credential_validation_origin_and_redaction() {
+        let entry = mock_entry();
+        let origin = Url::parse("https://files.test/").unwrap();
+        let input = br#"{"method":"bearer","token":"synthetic-test-value"}"#;
+        store(&entry, &origin, &input[..]).unwrap();
+        let job = Network {
+            login: Some("example".into()),
+            ..Default::default()
+        };
+        assert!(
+            !serde_json::to_string(&job)
+                .unwrap()
+                .contains("synthetic-test-value")
+        );
+        for addr in [
+            "https://other.test/",
+            "https://files.test:8443/",
+            "http://files.test/",
+        ] {
+            let url = Url::parse(addr).unwrap();
+            assert!(Login::read(&entry, &url).is_err());
+        }
+        let invalid = br#"{"method":"cookie","value":"synthetic-test-value=1\r\n"}"#;
+        let err = store(&entry, &origin, &invalid[..]).unwrap_err();
+        assert!(!err.to_string().contains("synthetic-test-value"));
+        Login::read(&entry, &origin).unwrap();
+        entry.delete_credential().unwrap();
+        assert!(Login::read(&entry, &origin).is_err());
+    }
+
+    fn fixture(input: &str) -> Login {
+        let entry = mock_entry();
+        let origin = Url::parse("https://files.test/").unwrap();
+        store(&entry, &origin, input.as_bytes()).unwrap();
+        Login::read(&entry, &origin).unwrap()
+    }
+
+    #[test]
+    fn redirects_strip_authorization_and_cookies() {
+        for (input, header) in [
+            (
+                r#"{"method":"basic","username":"alice","password":"demo"}"#,
+                "authorization: basic ",
+            ),
+            (
+                r#"{"method":"bearer","token":"fake-token"}"#,
+                "authorization: bearer fake-token",
+            ),
+            (
+                r#"{"method":"cookie","value":"session=fake"}"#,
+                "cookie: session=fake",
+            ),
+        ] {
+            let first = TcpListener::bind("127.0.0.1:0").unwrap();
+            let second = TcpListener::bind("127.0.0.1:0").unwrap();
+            let url = Url::parse(&format!("http://{}/file", first.local_addr().unwrap())).unwrap();
+            let first = mock(
+                first,
+                format!(
+                    "302 Found\r\nLocation: http://{}/other",
+                    second.local_addr().unwrap()
+                ),
+            );
+            let second = mock(second, "200 OK".into());
+            let mut profile = Profile::new(url.clone(), &Network::default()).unwrap();
+            // Synthetic fixture only. Loading a saved login for plaintext HTTP is forbidden.
+            profile.login = Some(fixture(input));
+            RUNTIME
+                .block_on(profile.request(url, false, None, None))
+                .unwrap();
+            assert!(first.join().unwrap().contains(header));
+            let redirected = second.join().unwrap();
+            assert!(!redirected.contains("authorization:") && !redirected.contains("cookie:"));
+        }
+    }
+
+    #[test]
+    fn digest_challenge_is_cached_only_for_this_profile() {
+        let server = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = Url::parse(&format!(
+            "http://{}/file?item=1",
+            server.local_addr().unwrap()
+        ))
+        .unwrap();
+        let mut profile = Profile::new(url.clone(), &Network::default()).unwrap();
+        profile.login = Some(fixture(
+            r#"{"method":"digest","username":"alice","password":"demo-password"}"#,
+        ));
+        let thread = std::thread::spawn(move || {
+            let challenge=mock(server.try_clone().unwrap(),"401 Unauthorized\r\nWWW-Authenticate: Digest realm=\"demo\", nonce=\"fixture\", qop=\"auth\", algorithm=SHA-256".into()).join().unwrap();
+            assert!(!challenge.contains("authorization:"));
+            for count in 1..=2 {
+                let request = mock(server.try_clone().unwrap(), "200 OK".into())
+                    .join()
+                    .unwrap();
+                assert!(
+                    request.contains("authorization: digest ")
+                        && request.contains("uri=\"/file?item=1\"")
+                );
+                assert!(request.contains(&format!("nc={count:08}")));
+                assert!(!request.contains("demo-password"));
+            }
+        });
+        for _ in 0..2 {
+            RUNTIME
+                .block_on(profile.request(url.clone(), false, None, None))
+                .unwrap();
+        }
+        thread.join().unwrap();
+    }
+}

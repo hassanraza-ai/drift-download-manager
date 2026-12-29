@@ -379,6 +379,7 @@ pub struct Network {
     pub limits: automation::Limits,
     #[serde(skip)]
     pub rate_profiles: Vec<automation::RateProfile>,
+    pub login: Option<String>,
     pub ssh_user: Option<String>,
     pub ssh_host_key: Option<String>,
     pub proxy: Option<String>,

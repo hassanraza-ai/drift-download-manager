@@ -3,3 +3,4 @@ pub mod checksum;
 pub mod queue;
 pub mod transfer;
 pub use drift_ftp::dav;
+pub use drift_http::auth;

@@ -1,4 +1,5 @@
 //! One Tokio reactor and connection pool shared by the desktop and CLI.
+pub mod auth;
 use drift_core::automation::Limits;
 use drift_core::{Error, Network, header_text, validate_url};
 use reqwest::{Client, redirect::Policy};
@@ -52,6 +53,9 @@ fn build_client(network: &Network) -> Result<Client, Error> {
 static CLIENT: LazyLock<Result<Client, Error>> =
     LazyLock::new(|| build_client(&Network::default()));
 pub fn validate(network: &Network) -> Result<(), Error> {
+    if let Some(name) = &network.login {
+        auth::validate_name(name)?;
+    }
     if let Some(proxy) = &network.proxy {
         let valid = Url::parse(proxy).is_ok_and(|p| {
             matches!(
@@ -104,6 +108,7 @@ pub fn validate(network: &Network) -> Result<(), Error> {
 }
 
 pub struct Profile {
+    login: Option<auth::Login>,
     group: Arc<Group>,
     restrict_origin: bool,
     client: Client,
@@ -128,7 +133,13 @@ impl Profile {
         } else {
             build_client(network)?
         };
+        let login = network
+            .login
+            .as_deref()
+            .map(|name| auth::Login::load(name, &origin))
+            .transpose()?;
         Ok(Self {
+            login,
             client,
             group: Group::shared(network.limits),
             restrict_origin: false,
@@ -312,11 +323,12 @@ impl Profile {
         use reqwest::Method;
         validate_url(self.origin.as_str())?;
         let _permits = self.permits(&self.origin).await;
-        let mut response=self.client.request(Method::from_bytes(b"PROPFIND").unwrap(),self.origin.clone())
+        let req=self.client.request(Method::from_bytes(b"PROPFIND").unwrap(),self.origin.clone())
             .header("Depth","1")
             .header(header::CONTENT_TYPE,"application/xml; charset=utf-8")
             .body(r#"<?xml version="1.0" encoding="utf-8"?><propfind xmlns="DAV:"><prop><resourcetype/><getcontentlength/><getlastmodified/><getetag/></prop></propfind>"#)
-            .send().await.map_err(|_|Error::Message("Could not open the WebDAV collection.".into()))?;
+            ;
+        let mut response = auth::send(req, &self.origin, "PROPFIND", self.login.as_ref()).await?;
         if response.status().as_u16() != 207 {
             return Err(Error::Message(format!(
                 "WebDAV returned status {}.",
@@ -374,14 +386,12 @@ impl Profile {
             if let Some(v) = validator {
                 req = req.header(header::IF_RANGE, v);
             }
-            let response = req.send().await.map_err(|e| {
-                let desc = e.without_url().to_string();
-                if desc.contains("certificate") {
-                    Error::Message(desc)
-                } else {
-                    Error::Transient(desc, None)
-                }
-            })?;
+            let login = if same_origin {
+                self.login.as_ref()
+            } else {
+                None
+            };
+            let response = auth::send(req, &url, if head { "HEAD" } else { "GET" }, login).await?;
             let code = response.status().as_u16();
             match code {
                 301 | 302 | 303 | 307 | 308 => {
@@ -473,7 +483,7 @@ mod tests {
         );
     }
 
-    fn mock(listener: TcpListener, response: String) -> std::thread::JoinHandle<String> {
+    pub(super) fn mock(listener: TcpListener, response: String) -> std::thread::JoinHandle<String> {
         std::thread::spawn(move || {
             let (mut stream, _) = listener.accept().unwrap();
             stream

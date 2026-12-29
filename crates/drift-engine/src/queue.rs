@@ -637,6 +637,9 @@ impl Inner {
             .map(|link| {
                 let url = transfer::transfer_url(link)?;
                 drift_ftp::validate(&url, &options)?;
+                if options.network.login.is_some() && (url.scheme()!="https" || !options.mirrors.is_empty() || crate::video::youtube_host(&url)) {
+                    return Err(Error::Message("A site login requires direct HTTPS links without mirrors or external video tools.".into()));
+                }
                 if matches!(url.scheme(), "http" | "https") {
                     crate::video::normalize(url)
                 } else {

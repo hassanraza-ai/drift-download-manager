@@ -2,7 +2,7 @@ use super::*;
 use std::cell::RefCell;
 
 #[derive(Default)]
-struct Fixture(RefCell<Vec<String>>);
+struct Fixture(RefCell<Vec<String>>, Option<String>);
 const PAGE: &str = r#"<head lang="en"><base href="/docs/"><link href="theme.css" rel="stylesheet"></head>
 <a href="guide?q=1#info">Guide</a><a href="guide?q=2">Two</a><a href="guide?q=1">Repeat</a>
 <a href="secret">Private</a><a href="out">Leave</a><a href="https://other.test/">Other</a>
@@ -19,7 +19,12 @@ impl Fetch for Fixture {
             bytes: vec![],
         };
         let body = match url.path() {
-            "/robots.txt" => "User-agent: Drift\nDisallow: /docs/secret\n",
+            "/robots.txt" if self.1.is_some() => {
+                res.code = 307;
+                res.location = self.1.clone();
+                ""
+            }
+            "/robots.txt" | "/static/robots" => "User-agent: Drift\nDisallow: /docs/secret\n",
             "/docs/" => PAGE,
             "/docs/theme.css" => {
                 res.mime = "text/css".into();
@@ -165,5 +170,29 @@ fn refuses_symlinked_site_directory() -> Result<()> {
     std::os::unix::fs::symlink(outside.path(), root.path().join("site"))?;
     assert!(crawl(&p, &Fixture::default(), false).is_err());
     assert!(outside.path().read_dir()?.next().is_none());
+    Ok(())
+}
+
+#[test]
+fn robots_redirects_are_scoped_and_bounded() -> Result<()> {
+    for target in [
+        "/static/robots",
+        "/robots.txt#loop",
+        "https://other.test/robots",
+        "https://user@example.test/rules",
+        "http://127.0.0.1/",
+    ] {
+        let dir = tempfile::tempdir()?;
+        let project = project(dir.path());
+        let fixture = Fixture(RefCell::default(), Some(target.into()));
+        let result = crawl(&project, &fixture, false);
+        if target == "/static/robots" {
+            assert_eq!(result?.skipped, 2);
+            assert_eq!(fixture.0.borrow()[1], "https://example.test/static/robots");
+        } else {
+            assert!(result.is_err());
+            assert_eq!(fixture.0.borrow().len(), 1);
+        }
+    }
     Ok(())
 }

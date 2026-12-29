@@ -254,8 +254,30 @@ impl Session<'_> {
             self.robots = rules;
             return Ok(());
         }
-        let url = self.rules.root.join("/robots.txt")?;
-        let response = self.request(db, &url, 512 * 1024)?;
+        let mut url = self.rules.root.join("/robots.txt")?;
+        let mut visited = std::collections::HashSet::new();
+        let response = loop {
+            ensure!(
+                visited.len() <= 5 && visited.insert(url.clone()),
+                "Too many robots.txt redirects"
+            );
+            let response = self.request(db, &url, 512 * 1024)?;
+            if !matches!(response.code, 301 | 302 | 303 | 307 | 308) {
+                break response;
+            }
+            let location = response
+                .location
+                .context("Missing robots.txt redirect target")?;
+            url = url.join(&location)?;
+            url.set_fragment(None);
+            ensure!(
+                url.origin() == self.rules.root.origin()
+                    && url.username().is_empty()
+                    && url.password().is_none()
+                    && url.as_str().len() <= 8192,
+                "Refusing unsafe robots.txt redirect"
+            );
+        };
         self.robots = match response.code {
             200 => String::from_utf8(response.bytes)?,
             404 | 410 => String::new(),

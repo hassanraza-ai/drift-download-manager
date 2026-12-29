@@ -38,7 +38,7 @@ Run `drift grab manual.json --json`. Run it again with the same settings to retr
 
 ## Limits
 
-Projects use a single public origin and ports 80 or 443. Drift pins public DNS answers, ignores proxy settings and rechecks scope and robots rules at each redirect. It follows up to ten redirects per resource. Robots rules are cached for 24 hours. A missing robots file (404 or 410) allows crawling. Other errors stop the project. Requests are sequential with a minimum delay of 200 ms. No credentials or cookie jar are used.
+Projects use a single public origin and ports 80 or 443. Drift pins public DNS answers, ignores proxy settings and rechecks scope and robots rules at each redirect. It follows up to ten redirects per resource. Drift follows up to five same-origin redirects to retrieve robots rules and caches them for 24 hours. A missing robots file (404 or 410) allows crawling. Other errors stop the project. Requests are sequential with a minimum delay of 200 ms. No credentials or cookie jar are used.
 
 The page limit includes assets, failures and skipped entries. Depth starts at zero and applies to assets too. The byte budget counts stored original bodies, excluding headers and robots. Files are buffered in memory with a default 32 MiB cap and 64 MiB maximum. Filters use Rust regular expressions against normalized URLs. `include` applies to discovered links. `exclude` applies to all project URLs.
 

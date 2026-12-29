@@ -1,0 +1,37 @@
+# Drift parity verification
+
+Development branch `parity/engine`. The [roadmap](idm-parity-plan.md#15-roadmap-and-delivery-plan) is the scope. The published 0.4.0 package does not include this development work. A passing build covers only the exercised paths. Track the [acceptance tests](idm-parity-plan.md#20-acceptance-test-catalog-release-gate) separately from release readiness.
+
+| Phase | Available in source | Remaining evidence or engineering |
+|---|---|---|
+| Foundations | Workspace, [engine commands and event subscriptions](adr/0002-engine-commands.md), [SQLite migration and bitmap recovery](adr/0001-transfer-recovery.md), range fault fixtures, three-OS test jobs | Stable throughput across runs, fuzz and dependency gates, remaining crate boundaries, versioned release |
+| Transfers | Dynamic ranges, HTTP profiles, retries, checksums, SHA-256 mirror gating, [queue scheduling](automation.md), CLI and local IPC, collision controls, storage pause | Auth profiles and keyring, non-HTTP protocols, adaptive host limits, global rate profiles, completion actions, real volume exhaustion and upgrade matrix |
+| Browser and media | Standalone native host, private-mode skip, capture exclusions, page link review, [streaming](streams.md), synthetic mux and playback checks | Session permissions, interrupted recordings, reservation recovery, 100-site capture study, browser matrix, store approval |
+| Site grabber | See the roadmap for project requirements | Frontier, link conversion, offline exports and ten-site verification |
+| Desktop | Virtualized history, filters and sorting, CLI, DEB, development MSI and DMG recipes | Desktop integration, settings, accessibility and locale testing, additional Linux formats, signed updates and rollback |
+| Hardening | Local transfer fault injection, Chromium integration, generated media, 10,000-job queue test | Independent security and legal reviews, hardware benchmarks, two-week beta with 200–500 participants, crash-rate and severity gates |
+| Launch | No release issued | Signing accounts, product decisions, store approvals, staged rollout and ongoing support |
+
+## Reproducible checks
+
+Run from the repository root. Tests use temporary profiles. Keep profiles, browser registrations and exports private because download URLs may contain secrets.
+
+```sh
+cargo fmt --all --check
+cargo clippy --workspace --all-targets --locked -- -D warnings
+cargo test --workspace --locked -- --test-threads=1
+cargo build --workspace --locked
+node --test browser/background.test.cjs
+python3 browser/package_test.py
+python3 tools/media_probe.py
+python3 tools/crash_probe.py
+python3 tools/crash_probe.py --mib 20480 --kills 200 --connections 8 --mbps 270 --seed 227
+```
+
+The last command needs more than 20 GiB of free space. Run it on an isolated machine. The rate cap is a simulator setting. The separate 100 Mbps throughput test is in the README. The [CI workflow](../.github/workflows/tests.yml) also installs a DEB and starts its desktop under Xvfb, exercises a Chromium popup with the real native host, tests the per-user MSI installation and removal and verifies the DMG.
+
+## Recorded runs
+
+- The initial 4 GiB Linux trial on the CLI and range engine survived three process kills and an injected disconnect. The slowest observed restart to first data was 0.182 seconds or less. The verified SHA-256 was `42ce036ac2ccbbccdd2232d1fd41bb786a07fb8576f6082f9e7ebb9d14c91235`.
+- [Cross-platform host and installer run](https://github.com/hassanraza-ai/drift-download-manager/actions/runs/52484510962) covers commit `35452eb`. Windows, macOS and Ubuntu 24.04 jobs passed. The Windows test builds and exercises an unsigned debug MSI on a disposable hosted runner. The macOS job verifies a debug disk image without notarization.
+- The 10,000-job fixture checks persistence and removal. Scrolling frame rate and screen-reader interaction still need separate measurements.

@@ -1,4 +1,4 @@
-use drift_core::Error;
+use drift_core::{Collision, Error};
 use serde::{Deserialize, Serialize};
 use std::{
     fs::{self, File},
@@ -37,6 +37,20 @@ pub fn prepare_stage(stage: &Path) -> Result<()> {
 }
 
 pub fn publish(stage: &Path, file: &Path, folder: &Path, name: &str) -> Result<PathBuf> {
+    publish_with(stage, file, folder, name, Collision::Number)?
+        .ok_or_else(|| Error::Message("Could not number the download.".into()))
+}
+
+pub fn publish_with(
+    stage: &Path,
+    file: &Path,
+    folder: &Path,
+    name: &str,
+    policy: Collision,
+) -> Result<Option<PathBuf>> {
+    if Path::new(name).file_name().is_none_or(|leaf| leaf != name) {
+        return Err(Error::Message("Invalid destination filename.".into()));
+    }
     let (stem, extension) = name.rsplit_once('.').unwrap_or((name, ""));
     let extension = if extension.is_empty() {
         String::new()
@@ -62,12 +76,43 @@ pub fn publish(stage: &Path, file: &Path, folder: &Path, name: &str) -> Result<P
                 staged: staged.clone(),
             },
         )?;
-        match fs::hard_link(file, &destination) {
+        let published = if policy == Collision::Replace {
+            // Rename another link rather than the staged payload. Recovery
+            // compares the retained file identity even after an abrupt exit.
+            let link = stage.join("replacement.tmp");
+            match fs::remove_file(&link) {
+                Ok(()) => (),
+                Err(e) if e.kind() == io::ErrorKind::NotFound => (),
+                Err(e) => return Err(e.into()),
+            }
+            if let Ok(entry) = destination.symlink_metadata()
+                && !entry.is_file()
+            {
+                return Err(Error::Message("Only regular files can be replaced.".into()));
+            }
+            fs::hard_link(file, &link)?;
+            fs::rename(&link, &destination)
+        } else {
+            fs::hard_link(file, &destination)
+        };
+        match published {
             Ok(()) => {
                 sync_directory(folder)?;
-                return Ok(destination);
+                return Ok(Some(destination));
             }
-            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => match policy {
+                Collision::Skip => return Ok(None),
+                Collision::Number => continue,
+                Collision::Replace => return Err(error.into()),
+            },
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    io::ErrorKind::StorageFull | io::ErrorKind::QuotaExceeded
+                ) =>
+            {
+                return Err(Error::NoSpace);
+            }
             Err(error) => {
                 return Err(Error::Message(format!(
                     "Could not save the finished file. Choose a folder that supports hard links. {error}"

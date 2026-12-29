@@ -295,7 +295,10 @@ impl EngineHandle {
         let mut changed = false;
         let mut cleanup = Vec::new();
         for job in &mut state.jobs {
-            if !matches!(job.status, Status::Completed | Status::Cancelled) {
+            if !matches!(
+                job.status,
+                Status::Skipped | Status::Completed | Status::Cancelled
+            ) {
                 if let Some(path) = transfer::recover_published(&job.stage(), &job.folder) {
                     job.status = Status::Completed;
                     job.name = path
@@ -318,7 +321,10 @@ impl EngineHandle {
                     changed = true;
                 }
             }
-            if matches!(job.status, Status::Completed | Status::Cancelled) {
+            if matches!(
+                job.status,
+                Status::Skipped | Status::Completed | Status::Cancelled
+            ) {
                 cleanup.push(job.stage());
             }
         }
@@ -359,6 +365,7 @@ impl Inner {
     fn serve(&mut self, rx: mpsc::Receiver<Command>) {
         let mut next = Instant::now();
         let mut schedule = next;
+        let mut space_check = next + Duration::from_secs(30);
         loop {
             let now = Instant::now();
             if now >= next {
@@ -366,6 +373,12 @@ impl Inner {
                 if self.sample() || self.progress_changed {
                     self.progress_changed = false;
                     self.dirty = true;
+                }
+                if now >= space_check && !self.idle {
+                    space_check = now + Duration::from_secs(30);
+                    self.retry_storage(|path| {
+                        fs2::available_space(path).is_ok_and(|n| n >= 16 * 1024 * 1024)
+                    });
                 }
                 if now >= schedule && !self.subscribers.is_empty() {
                     schedule = now + Duration::from_secs(1);
@@ -460,7 +473,10 @@ impl Inner {
             .map_err(io::Error::other)?;
         if self.state.jobs.iter().any(|j| {
             !config.has_queue(j.queue())
-                && !matches!(j.status, Status::Completed | Status::Cancelled)
+                && !matches!(
+                    j.status,
+                    Status::Skipped | Status::Completed | Status::Cancelled
+                )
         }) {
             return Err(io::Error::other("A queue still has unfinished jobs."));
         }
@@ -560,6 +576,16 @@ impl Inner {
         }
         if options.connections.is_some_and(|n| !(1..=32).contains(&n)) {
             return Err(Error::Message("Choose 1–32 connections.".into()));
+        }
+        if options.collision == Collision::Replace
+            && options
+                .name
+                .as_ref()
+                .is_none_or(|name| name.is_empty() || safe_name(name) != *name)
+        {
+            return Err(Error::Message(
+                "Replace requires an explicit, valid filename for one download.".into(),
+            ));
         }
         if let Some(name) = &mut options.name {
             *name = safe_name(name);
@@ -663,6 +689,7 @@ impl Inner {
             options.queue = Some(queue);
             options.category = category.map(|c| c.name.clone());
             new_jobs.push(Job {
+                storage_paused: false,
                 options: options.clone(),
                 id: Uuid::new_v4().simple().to_string(),
                 name: if let Some(name) = &options.name {
@@ -720,6 +747,10 @@ impl Inner {
             if !ids.contains(&job.id) {
                 return true;
             }
+            if job.storage_paused && !matches!(action, Action::Remove) {
+                job.storage_paused = false;
+                job.error.clear();
+            }
             match action {
                 Action::Pause if job.status == Status::Queued => job.status = Status::Paused,
                 Action::Pause if job.status == Status::Downloading => {
@@ -775,6 +806,48 @@ impl Inner {
         }
         self.dispatch();
         Ok(())
+    }
+
+    fn pause_storage(&mut self) {
+        for job in &mut self.state.jobs {
+            job.status = match job.status {
+                Status::Downloading => Status::Pausing,
+                Status::Queued => Status::Paused,
+                _ => continue,
+            };
+            job.storage_paused = true;
+            job.error = Error::NoSpace.to_string();
+            job.rate = 0.0;
+        }
+        for worker in &self.workers {
+            worker.stop.store(true, Relaxed);
+        }
+        if let Err(e) = self.save() {
+            self.save_error = format!("Could not persist disk pause. {e}");
+        }
+        self.dirty = true;
+    }
+
+    fn retry_storage(&mut self, available: impl Fn(&Path) -> bool) {
+        if self.closing || !self.workers.is_empty() {
+            return;
+        }
+        let mut folders = std::collections::HashSet::new();
+        let mut ids = Vec::new();
+        for job in self.state.jobs.iter().filter(|j| j.storage_paused) {
+            if folders.insert(&job.folder) && !available(&job.folder) {
+                return;
+            }
+            if job.status == Status::Paused {
+                ids.push(job.id.clone());
+            }
+        }
+        if !ids.is_empty()
+            && let Err(e) = self.action(&ids, Action::Resume)
+        {
+            self.save_error = format!("Could not resume after disk pause. {e}");
+            self.dirty = true;
+        }
     }
 
     fn dispatch(&mut self) {
@@ -930,6 +1003,7 @@ impl Inner {
     ) {
         self.sample();
         let mut clean = false;
+        let mut full = false;
         if let Some(current) = self
             .state
             .jobs
@@ -943,10 +1017,21 @@ impl Inner {
             } else if stop.load(Relaxed) || matches!(result, Err(Error::Paused)) {
                 current.status = Status::Paused;
             } else {
-                match result
-                    .and_then(|file| transfer::publish(&stage, &file, &job.folder, &current.name))
-                {
-                    Ok(path) => {
+                match result.and_then(|file| {
+                    transfer::publish_with(
+                        &stage,
+                        &file,
+                        &job.folder,
+                        &current.name,
+                        job.options.collision,
+                    )
+                }) {
+                    Ok(None) => {
+                        current.status = Status::Skipped;
+                        current.error = "Kept the existing file.".into();
+                        clean = true;
+                    }
+                    Ok(Some(path)) => {
                         current.status = Status::Completed;
                         current.total = Some(current.received);
                         current.name = path
@@ -956,6 +1041,12 @@ impl Inner {
                             .into_owned();
                         current.path = path.to_string_lossy().into_owned();
                         clean = true;
+                    }
+                    Err(Error::NoSpace) => {
+                        current.status = Status::Paused;
+                        current.error = Error::NoSpace.to_string();
+                        current.storage_paused = true;
+                        full = true;
                     }
                     Err(error) => {
                         current.status = if matches!(error, Error::NeedsRepair(_)) {
@@ -970,7 +1061,9 @@ impl Inner {
             current.rate = 0.0;
         }
         self.workers.retain(|worker| worker.id != job.id);
-        if let Err(error) = self.save_job(&job.id) {
+        if full {
+            self.pause_storage();
+        } else if let Err(error) = self.save_job(&job.id) {
             self.save_error = format!("Could not save the queue. {error}");
         } else if clean {
             let _ = fs::remove_dir_all(stage);
@@ -997,7 +1090,10 @@ impl Inner {
         }
         self.save()?;
         for job in &self.state.jobs {
-            if matches!(job.status, Status::Completed | Status::Cancelled) {
+            if matches!(
+                job.status,
+                Status::Skipped | Status::Completed | Status::Cancelled
+            ) {
                 let _ = fs::remove_dir_all(job.stage());
             }
         }
@@ -1015,4 +1111,42 @@ fn create_folder(path: &Path) -> io::Result<PathBuf> {
         .map_or_else(|_| path.to_path_buf(), |suffix| home().join(suffix));
     fs::create_dir_all(&path)?;
     path.canonicalize()
+}
+
+#[test]
+fn disk_pause_survives_restart_and_preserves_manual_pauses() {
+    let dir = std::env::temp_dir().join(Uuid::new_v4().simple().to_string());
+    let queue = Queue::open_idle(&dir).unwrap();
+    queue
+        .add("https://example.org/a\nhttps://example.org/b", &dir)
+        .unwrap();
+    queue
+        .enqueue("https://example.org/paused", &dir, true, Default::default())
+        .unwrap();
+    queue.call(|inner| {
+        let job = inner.state.jobs[0].clone();
+        let error: Error = io::Error::from(io::ErrorKind::StorageFull).into();
+        inner.finish(
+            job.clone(),
+            job.stage(),
+            Arc::new(AtomicBool::new(false)),
+            Err(error),
+        );
+    });
+    drop(queue);
+    let queue = Queue::open_idle(&dir).unwrap();
+    queue.call(|inner| inner.retry_storage(|_| false));
+    let jobs = queue.snapshot().0;
+    assert!(jobs.iter().all(|j| j.status == Status::Paused));
+    assert!(jobs[0].storage_paused && jobs[1].storage_paused && !jobs[2].storage_paused);
+    queue.call(|inner| inner.retry_storage(|_| true));
+    let jobs = queue.snapshot().0;
+    assert!(
+        jobs[..2]
+            .iter()
+            .all(|j| j.status == Status::Queued && !j.storage_paused)
+    );
+    assert_eq!(jobs[2].status, Status::Paused);
+    drop(queue);
+    fs::remove_dir_all(dir).unwrap();
 }

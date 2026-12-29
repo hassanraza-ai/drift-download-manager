@@ -58,11 +58,16 @@ Drift downloads one video per link and uses an available format with audio and v
 
 Drift shows a **Review links** prompt when it detects copied links while running. You can turn detection off in **Settings**. The prompt does not start a download until you confirm it.
 
+Source builds let you choose what to do if a file already exists. `--collision number` keeps both files and is the default. `--collision skip` keeps the original and discards the new payload at publication. `--collision replace --name report.pdf` replaces a regular file after a successful transfer. Replacement requires a valid, explicit filename and a single URL.
+
+If a transfer hits a full disk or storage quota, Drift pauses active and queued downloads, keeping partial data. While the engine is running it checks affected folders every 30 seconds and retries when they each report at least 16 MiB available. A separate user quota can still prevent writes. You can also use Resume after freeing space. Jobs that were already paused are left alone.
+
 The destination filesystem needs hard-link support so Drift can publish finished files atomically. New segmented downloads write into one sparse file. Drift records completed 64 KiB blocks after syncing the file. A changed source, fallback download or legacy conversion may need extra space. Servers with limited range support may require starting over when you resume. Signed URLs can be used as direct links, and those URLs are saved in the local queue file.
 
 ## Development branch
 
 These changes apply to source builds. The published 0.4.0 packages still use the earlier engine.
+See [implementation and verification status](docs/implementation-status.md) for tested features and remaining roadmap gates.
 
 - On first use, Drift copies a valid legacy queue to `queue.json.bak` and imports it into `drift.db`. The SQLite database becomes authoritative. Avoid alternating old and new builds against the same download folder. The old queue is a snapshot and will become stale.
 - Drift imports complete aligned blocks from matching legacy parts. Cancel or Remove discards the partial directory, including previous versions. Copy that directory first if you need to inspect a failed transfer.

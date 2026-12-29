@@ -17,6 +17,7 @@ pub enum Status {
     Cancelled,
     NeedsRepair,
     Failed,
+    Skipped,
     Completed,
 }
 
@@ -31,6 +32,7 @@ impl Status {
             Self::Cancelled => "Cancelled",
             Self::NeedsRepair => "Needs repair",
             Self::Failed => "Failed",
+            Self::Skipped => "Skipped",
             Self::Completed => "Completed",
         }
     }
@@ -60,6 +62,8 @@ pub fn clipboard_default() -> bool {
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct Job {
+    #[serde(default)]
+    pub storage_paused: bool,
     #[serde(default)]
     pub options: JobOptions,
     pub id: String,
@@ -125,6 +129,7 @@ pub fn data_dir() -> PathBuf {
 
 #[derive(Debug)]
 pub enum Error {
+    NoSpace,
     Paused,
     RangeMismatch,
     Transient(String, Option<std::time::Duration>),
@@ -134,13 +139,19 @@ pub enum Error {
 
 impl From<io::Error> for Error {
     fn from(error: io::Error) -> Self {
-        Self::Message(error.to_string())
+        match error.kind() {
+            io::ErrorKind::StorageFull | io::ErrorKind::QuotaExceeded => Self::NoSpace,
+            _ => Self::Message(error.to_string()),
+        }
     }
 }
 
 impl std::fmt::Display for Error {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
+            Self::NoSpace => formatter.write_str(
+                "Downloads paused. Free disk space or increase your storage quota to resume.",
+            ),
             Self::Paused => formatter.write_str("Transfer paused"),
             Self::RangeMismatch => {
                 formatter.write_str("The server returned an unexpected byte range.")
@@ -287,9 +298,19 @@ pub fn header_text<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
 }
 pub mod batch;
 
+#[derive(Copy, Clone, Default, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Collision {
+    #[default]
+    Number,
+    Skip,
+    Replace,
+}
+
 #[derive(Clone, Default, Debug, Deserialize, Serialize)]
 #[serde(default)]
 pub struct JobOptions {
+    pub collision: Collision,
     pub stream: bool,
     pub record_seconds: Option<u64>,
     pub max_height: Option<u64>,

@@ -650,3 +650,45 @@ fn engine_events_coalesce_and_async_replies_follow_commit() {
     assert!(events.borrow().jobs.is_empty());
     assert_eq!(paused.jobs.len(), 1);
 }
+
+#[test]
+fn collision_policy_never_uses_server_names_for_replacement() {
+    use crate::queue::{Collision, JobOptions};
+    let (tmp, queue, folder) = setup();
+    let target = folder.join("local.txt");
+    fs::write(&target, b"original").unwrap();
+    let replace = JobOptions {
+        collision: Collision::Replace,
+        ..Default::default()
+    };
+    assert!(
+        queue
+            .enqueue(
+                "https://example.org/local.txt",
+                &folder,
+                true,
+                replace.clone()
+            )
+            .is_err()
+    );
+    let stage = tmp.0.join("partial");
+    fs::create_dir(&stage).unwrap();
+    let source = stage.join("full");
+    fs::write(&source, b"new").unwrap();
+    assert!(
+        transfer::publish_with(&stage, &source, &folder, "local.txt", Collision::Skip)
+            .unwrap()
+            .is_none()
+    );
+    assert_eq!(fs::read(&target).unwrap(), b"original");
+    assert!(
+        transfer::publish_with(&stage, &source, &folder, "../local.txt", Collision::Replace)
+            .is_err()
+    );
+    assert_eq!(
+        transfer::publish_with(&stage, &source, &folder, "local.txt", Collision::Replace).unwrap(),
+        Some(target.clone())
+    );
+    assert_eq!(fs::read(&target).unwrap(), b"new");
+    assert_eq!(transfer::recover_published(&stage, &folder), Some(target));
+}

@@ -56,7 +56,7 @@ impl Filter {
             Self::All => true,
             Self::Active => status.busy(),
             Self::Paused => status == Status::Paused,
-            Self::Completed => status == Status::Completed,
+            Self::Completed => matches!(status, Status::Completed | Status::Skipped),
             Self::Failed => matches!(status, Status::Failed | Status::NeedsRepair),
             Self::Cancelled => status == Status::Cancelled,
         }
@@ -67,6 +67,8 @@ enum Dialog {
     Add {
         links: String,
         checksum: String,
+        name: String,
+        collision: queue::Collision,
         stream: bool,
         height: u64,
         queue_name: Option<String>,
@@ -262,6 +264,8 @@ impl Drift {
         self.dialog = Some(Dialog::Add {
             links,
             checksum: String::new(),
+            name: String::new(),
+            collision: Default::default(),
             stream: false,
             height: 0,
             queue_names: std::iter::once("Main".to_string())
@@ -915,6 +919,8 @@ impl Drift {
                     links,
                     folder,
                     checksum,
+                    name,
+                    collision,
                     stream,
                     height,
                     queue_name,
@@ -977,6 +983,39 @@ impl Drift {
                         ));
                     });
                     ui.add_space(9.0);
+                    ui.horizontal(|ui| {
+                        use queue::Collision;
+                        ui.add(
+                            egui::TextEdit::singleline(name)
+                                .desired_width(265.0)
+                                .hint_text("Filename for a single download"),
+                        );
+                        egui::ComboBox::from_id_salt("collision")
+                            .selected_text(match collision {
+                                Collision::Number => "Number duplicates",
+                                Collision::Skip => "Skip duplicates",
+                                Collision::Replace => "Replace existing file",
+                            })
+                            .show_ui(ui, |ui| {
+                                ui.selectable_value(
+                                    collision,
+                                    Collision::Number,
+                                    "Number duplicates",
+                                );
+                                ui.selectable_value(collision, Collision::Skip, "Skip duplicates");
+                                ui.selectable_value(
+                                    collision,
+                                    Collision::Replace,
+                                    "Replace existing file",
+                                );
+                            });
+                    });
+                    if *collision == queue::Collision::Replace {
+                        ui.colored_label(
+                            RED,
+                            "The named file will be replaced after a successful download.",
+                        );
+                    }
                     ui.add(
                         egui::TextEdit::singleline(checksum)
                             .desired_width(490.0)
@@ -1022,6 +1061,8 @@ impl Drift {
                             .clicked()
                         {
                             let options = queue::JobOptions {
+                                collision: *collision,
+                                name: (!name.is_empty()).then(|| name.clone()),
                                 stream: *stream,
                                 max_height: (*height > 0).then_some(*height),
                                 queue: queue_name.clone(),
@@ -1182,6 +1223,16 @@ impl eframe::App for Drift {
         self.sidebar(ui, jobs, settings);
         self.main_panel(ui, jobs, settings, &event.error, &queue);
         self.show_dialog(&ctx, &queue, &settings.folder);
+        if let Some(job) = jobs.iter().find(|j| j.storage_paused) {
+            egui::Area::new(egui::Id::unique("storage-warning"))
+                .anchor(egui::Align2::RIGHT_BOTTOM, [-20.0, -36.0])
+                .show(&ctx, |ui| {
+                    egui::Frame::popup(ui.style()).show(ui, |ui| {
+                        ui.colored_label(RED, &job.error);
+                        ui.label("Drift checks for space every 30 seconds.");
+                    });
+                });
+        }
         if self.closing || jobs.iter().any(|job| job.status.busy()) {
             ctx.request_repaint_after(Duration::from_millis(220));
         }

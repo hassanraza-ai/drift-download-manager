@@ -16,7 +16,7 @@ use std::{
 
 pub const HELP: &str = r#"Usage: drift [COMMAND] [--json]
   add URL... [--queue NAME] [--category NAME] [--priority 0-10] [--folder DIR] [--later] [--name NAME] [--connections N]
-      [--checksum sha256:HEX] [--mirror URL]... [--limit-kib N]
+      [--collision number|skip|replace] [--checksum sha256:HEX] [--mirror URL]... [--limit-kib N]
       [--stream] [--max-height N] [--record-seconds N]
       [--proxy URL] [--no-proxy LIST] [--referer URL] [--user-agent UA]
       [--connect-timeout SECONDS] [--stall-timeout SECONDS]
@@ -146,7 +146,10 @@ fn execute(queue: &Queue, cmd: Command) -> Result<Reply> {
                     Action::Pause => !matches!(j.status, Status::Queued | Status::Downloading),
                     Action::Cancel => matches!(
                         j.status,
-                        Status::Completed | Status::Cancelled | Status::Cancelling
+                        Status::Completed
+                            | Status::Skipped
+                            | Status::Cancelled
+                            | Status::Cancelling
                     ),
                 })
             {
@@ -182,7 +185,8 @@ fn send(cmd: Command) -> Result<Reply> {
             if !jobs.iter().any(|j| j.status.busy()) {
                 if let Some(j) = jobs.iter().find(|j| {
                     reply.ids.contains(&j.id)
-                        && matches!(j.status, Status::Failed | Status::NeedsRepair)
+                        && (j.storage_paused
+                            || matches!(j.status, Status::Failed | Status::NeedsRepair))
                 }) {
                     return Err(unavailable(&j.error));
                 }
@@ -215,6 +219,14 @@ pub fn run(args: Vec<String>) -> Result<()> {
             "--from" => from = Some(next()?),
             "--to" => to = Some(next()?),
             "--folder" | "/p" => folder = Some(std::path::absolute(next()?).map_err(usage)?),
+            "--collision" => {
+                options.collision = match next()?.as_str() {
+                    "skip" => queue::Collision::Skip,
+                    "number" => queue::Collision::Number,
+                    "replace" => queue::Collision::Replace,
+                    _ => return Err(usage("Choose number, skip or replace")),
+                }
+            }
             "--name" | "/f" => options.name = Some(next()?),
             "--connections" => options.connections = Some(next()?.parse().map_err(usage)?),
             "--checksum" => options.checksum = Some(next()?.to_ascii_lowercase()),

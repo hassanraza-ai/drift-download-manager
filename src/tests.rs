@@ -1,17 +1,13 @@
 use crate::{
     queue::{Action, Job, Queue, Status},
-    transfer::{filename, publish, read_json, validate_url, write_json},
+    transfer::{self, filename, publish, validate_url, write_json},
 };
+use drift_testkit::{Mode, Server, Source, payload};
 use serde_json::json;
 use std::{
     fs,
-    io::{BufRead, BufReader, Write},
-    net::{TcpListener, TcpStream},
     path::PathBuf,
-    sync::{
-        Arc, Mutex, OnceLock,
-        atomic::{AtomicBool, Ordering::Relaxed},
-    },
+    sync::{Arc, atomic::AtomicBool},
     thread,
     time::{Duration, Instant},
 };
@@ -31,182 +27,7 @@ impl Drop for Scratch {
     }
 }
 
-fn payload() -> Arc<Vec<u8>> {
-    static DATA: OnceLock<Arc<Vec<u8>>> = OnceLock::new();
-    DATA.get_or_init(|| {
-        Arc::new(
-            (0..6 * 1024 * 1024 + 71usize)
-                .map(|index| ((index ^ (index >> 7)).wrapping_mul(131) & 0xff) as u8)
-                .collect(),
-        )
-    })
-    .clone()
-}
-
-#[derive(Clone, Copy, PartialEq)]
-enum Mode {
-    Ranges,
-    Ignore,
-    Broken,
-    Unknown,
-    Truncated,
-}
-
-#[derive(Clone)]
-struct Source {
-    data: Arc<Vec<u8>>,
-    mode: Mode,
-    etag: &'static str,
-    delay: Duration,
-}
-
-type Requests = Arc<Mutex<Vec<(Option<(usize, usize)>, Option<String>)>>>;
-
-struct Server {
-    url: String,
-    state: Arc<Mutex<Source>>,
-    requests: Requests,
-    stop: Arc<AtomicBool>,
-    listener: Option<thread::JoinHandle<()>>,
-}
-
-impl Server {
-    fn new(mode: Mode, delay: Duration) -> Self {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let url = format!("http://{}", listener.local_addr().unwrap());
-        listener.set_nonblocking(true).unwrap();
-        let state = Arc::new(Mutex::new(Source {
-            data: payload(),
-            mode,
-            etag: "\"a\"",
-            delay,
-        }));
-        let requests = Requests::default();
-        let stop = Arc::new(AtomicBool::new(false));
-        let (state_clone, requests_clone, stop_clone) =
-            (state.clone(), requests.clone(), stop.clone());
-        let listener = thread::spawn(move || {
-            while !stop_clone.load(Relaxed) {
-                match listener.accept() {
-                    Ok((stream, _)) => {
-                        let state = state_clone.clone();
-                        let requests = requests_clone.clone();
-                        thread::spawn(move || {
-                            let _ = respond(stream, &state, &requests);
-                        });
-                    }
-                    Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
-                        thread::sleep(Duration::from_millis(1))
-                    }
-                    Err(error) => panic!("{error}"),
-                }
-            }
-        });
-        Self {
-            url,
-            state,
-            stop,
-            requests,
-            listener: Some(listener),
-        }
-    }
-}
-
-impl Drop for Server {
-    fn drop(&mut self) {
-        self.stop.store(true, Relaxed);
-        self.listener.take().unwrap().join().unwrap();
-    }
-}
-
-fn respond(
-    mut stream: TcpStream,
-    state: &Mutex<Source>,
-    requests: &Requests,
-) -> std::io::Result<()> {
-    stream.set_nonblocking(false)?;
-    stream.set_read_timeout(Some(Duration::from_secs(3)))?;
-    stream.set_write_timeout(Some(Duration::from_secs(3)))?;
-    let mut reader = BufReader::new(&stream);
-    let mut first = String::new();
-    reader.read_line(&mut first)?;
-    let mut range: Option<(usize, usize)> = None;
-    let mut validator = None;
-    loop {
-        let mut line = String::new();
-        if reader.read_line(&mut line)? == 0 || line == "\r\n" {
-            break;
-        }
-        if let Some((key, value)) = line.split_once(':') {
-            if key.eq_ignore_ascii_case("if-range") {
-                validator = Some(value.trim().to_owned());
-            } else if key.eq_ignore_ascii_case("range") {
-                range = value
-                    .trim()
-                    .strip_prefix("bytes=")
-                    .and_then(|range| range.split_once('-'))
-                    .and_then(|(start, end)| Some((start.parse().ok()?, end.parse().ok()?)));
-            }
-        }
-    }
-    requests.lock().unwrap().push((range, validator.clone()));
-    if first.contains(" /redirect ") || first.contains(" /unsupported ") {
-        let target = if first.contains(" /redirect ") {
-            "/file"
-        } else {
-            "ftp://example.test/file"
-        };
-        return write!(
-            stream,
-            "HTTP/1.1 302 Found\r\nLocation: {target}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
-        );
-    }
-    let source = state.lock().unwrap().clone();
-    let allowed = matches!(source.mode, Mode::Ranges | Mode::Broken)
-        && validator
-            .as_deref()
-            .is_none_or(|value| value == source.etag);
-    let mut body = source.data.as_slice();
-    if let Some((start, mut end)) = range.filter(|_| allowed) {
-        if source.mode == Mode::Broken && end > start {
-            end -= 1;
-        }
-        if end >= body.len() {
-            return write!(
-                stream,
-                "HTTP/1.1 416 Range Not Satisfiable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
-            );
-        }
-        write!(
-            stream,
-            "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes {start}-{end}/{}\r\n",
-            body.len()
-        )?;
-        body = &body[start..=end];
-    } else {
-        write!(stream, "HTTP/1.1 200 OK\r\n")?;
-    }
-    if source.mode != Mode::Unknown {
-        write!(stream, "Content-Length: {}\r\n", body.len())?;
-    }
-    write!(
-        stream,
-        "Connection: close\r\nETag: {}\r\nContent-Disposition: attachment; filename=\"sample.bin\"\r\n\r\n",
-        source.etag
-    )?;
-    if source.mode == Mode::Truncated {
-        body = &body[..1234];
-    }
-    for chunk in body.chunks(64 * 1024) {
-        stream.write_all(chunk)?;
-        if body.len() > 1 {
-            thread::sleep(source.delay);
-        }
-    }
-    Ok(())
-}
-
-fn eventually<T>(condition: impl Fn() -> Option<T>) -> T {
+fn eventually<T>(mut condition: impl FnMut() -> Option<T>) -> T {
     let deadline = Instant::now() + Duration::from_secs(20);
     loop {
         if let Some(result) = condition() {
@@ -400,11 +221,11 @@ fn cancel_removes_partial_but_remove_preserves_completed_file() {
 }
 
 #[test]
-fn recover_published_file_and_keep_python_queue_format() {
-    let (tmp, queue, folder) = setup();
-    queue.begin_close();
-    assert!(queue.finish_close().unwrap());
-    drop(queue);
+fn recover_published_file_and_preserve_legacy_backup() {
+    let tmp = Scratch::new();
+    let folder = tmp.0.join("files");
+    fs::create_dir(&folder).unwrap();
+    fs::create_dir(tmp.0.join("state")).unwrap();
     let queue_path = tmp.0.join("state/queue.json");
     let id = Uuid::new_v4().simple().to_string();
     let stage = folder.join(format!(".drift-{id}.partial"));
@@ -423,17 +244,22 @@ fn recover_published_file_and_keep_python_queue_format() {
     .unwrap();
     let queue = Queue::open(&tmp.0.join("state")).unwrap();
     verify(&wait(&queue, 0, Status::Completed), b"complete");
-    let persisted: serde_json::Value = read_json(&queue_path).unwrap();
+    assert_eq!(
+        fs::read(&queue_path).unwrap(),
+        fs::read(tmp.0.join("state/queue.json.bak")).unwrap()
+    );
+    let persisted =
+        serde_json::to_value(transfer::Database::open(&tmp.0.join("state")).unwrap().1).unwrap();
     assert_eq!(persisted["jobs"][0]["status"], "Completed");
     assert!(Queue::open(&tmp.0.join("state")).is_err());
 }
 
 #[test]
 fn resumes_data_written_by_the_python_release() {
-    let (tmp, queue, folder) = setup();
-    queue.begin_close();
-    assert!(queue.finish_close().unwrap());
-    drop(queue);
+    let tmp = Scratch::new();
+    let folder = tmp.0.join("files");
+    fs::create_dir(&folder).unwrap();
+    fs::create_dir(tmp.0.join("state")).unwrap();
     let server = Server::new(Mode::Ranges, Duration::ZERO);
     let id = Uuid::new_v4().simple().to_string();
     let stage = folder.join(format!(".drift-{id}.partial"));
@@ -479,7 +305,7 @@ fn paths_and_protocols_are_validated() {
     }
     let url = validate_url("https://example.test/CON.txt").unwrap();
     assert_eq!(filename(&url, None), "_CON.txt");
-    let mut headers = ureq::http::HeaderMap::new();
+    let mut headers = http::HeaderMap::new();
     headers.insert(
         "content-disposition",
         "attachment; filename=legacy.zip; filename*=UTF-8''caf%C3%A9.zip"
@@ -497,4 +323,171 @@ fn paths_and_protocols_are_validated() {
             .error
             .contains("unsupported URL")
     );
+}
+
+#[test]
+fn killed_transfer_recovers_from_durable_bitmap() {
+    const CHILD: &str = "DRIFT_TEST_CRASH_STAGE";
+    if let Some(path) = std::env::var_os(CHILD) {
+        transfer::download(
+            &std::env::var("DRIFT_TEST_URL").unwrap(),
+            &PathBuf::from(path),
+            2,
+            &AtomicBool::new(false),
+            |_, _| {},
+            |_| {},
+        )
+        .unwrap();
+        return;
+    }
+    let tmp = Scratch::new();
+    let stage = tmp.0.join("stage");
+    let server = Server::new(Mode::Ranges, Duration::from_millis(65));
+    let mut child = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "tests::killed_transfer_recovers_from_durable_bitmap",
+        ])
+        .env(CHILD, &stage)
+        .env("DRIFT_TEST_URL", &server.url)
+        .spawn()
+        .unwrap();
+    eventually(|| {
+        assert!(
+            child.try_wait().unwrap().is_none(),
+            "transfer ended before first checkpoint"
+        );
+        stage.join("ranges.bin").exists().then_some(())
+    });
+    child.kill().unwrap();
+    child.wait().unwrap();
+    server.state.lock().unwrap().delay = Duration::ZERO;
+    let resumed = std::cell::Cell::new(0);
+    let file = transfer::download(
+        &server.url,
+        &stage,
+        1,
+        &AtomicBool::new(false),
+        |_, count| resumed.set(count),
+        |_| {},
+    )
+    .unwrap();
+    assert!(resumed.get() > 0 && resumed.get() < payload().len() as u64);
+    assert_eq!(fs::read(file).unwrap(), *payload());
+}
+
+#[test]
+fn corrupt_bitmap_is_not_treated_as_complete() {
+    let tmp = Scratch::new();
+    let mut sink = transfer::SegmentSink::open(&tmp.0, transfer::BLOCK * 2).unwrap();
+    sink.write(0, &vec![12; transfer::BLOCK as usize]).unwrap();
+    sink.flush().unwrap();
+    drop(sink);
+    let path = tmp.0.join("ranges.bin");
+    let mut bytes = fs::read(&path).unwrap();
+    bytes[0] |= 2;
+    fs::write(path, bytes).unwrap();
+    assert!(matches!(
+        transfer::SegmentSink::open(&tmp.0, transfer::BLOCK * 2),
+        Err(transfer::Error::NeedsRepair(_))
+    ));
+    assert_eq!(fs::read(tmp.0.join("file.part")).unwrap()[0], 12);
+}
+
+#[test]
+fn invalid_legacy_queue_is_preserved_and_import_can_retry() {
+    let tmp = Scratch::new();
+    let path = tmp.0.join("queue.json");
+    fs::write(&path, b"{").unwrap();
+    assert!(Queue::open(&tmp.0).is_err());
+    assert_eq!(fs::read(&path).unwrap(), b"{");
+    write_json(
+        &path,
+        &json!({"settings":{"folder":tmp.0,"active":1,"connections":8},"jobs":[]}),
+    )
+    .unwrap();
+    let queue = Queue::open(&tmp.0).unwrap();
+    queue.configure(&tmp.0, 2, 32, false).unwrap();
+    drop(queue);
+    fs::write(&path, b"invalid stale queue").unwrap();
+    let queue = Queue::open(&tmp.0).unwrap();
+    assert_eq!(queue.snapshot().1.connections, 32);
+    assert!(!queue.snapshot().1.watch_clipboard);
+}
+
+#[test]
+fn transient_and_broken_sources_preserve_byte_identity() {
+    for mode in [
+        Mode::ResetOnce,
+        Mode::LimitedOnce,
+        Mode::BusyOnce,
+        Mode::GzipRange,
+        Mode::RangeIgnored,
+        Mode::Changed,
+    ] {
+        let tmp = Scratch::new();
+        let server = Server::new(mode, Duration::ZERO);
+        let path = transfer::download(
+            &server.url,
+            &tmp.0,
+            1,
+            &AtomicBool::new(false),
+            |_, _| {},
+            |_| {},
+        )
+        .unwrap();
+        assert_eq!(fs::read(path).unwrap(), *payload());
+        let requests = server.requests.lock().unwrap();
+        match mode {
+            Mode::ResetOnce => assert!(
+                requests
+                    .iter()
+                    .any(|(range, _)| range.is_some_and(|(s, _)| s == 131072))
+            ),
+            Mode::BusyOnce | Mode::LimitedOnce => assert_eq!(requests.len(), 2),
+            _ => assert!(requests.last().unwrap().0.is_none()),
+        }
+    }
+}
+
+#[test]
+fn permanent_errors_do_not_retry_or_disclose_query() {
+    for mode in [
+        Mode::Unauthorized,
+        Mode::Forbidden,
+        Mode::NotFound,
+        Mode::RedirectLoop,
+    ] {
+        let tmp = Scratch::new();
+        let server = Server::new(mode, Duration::ZERO);
+        let err = transfer::download(
+            &format!("{}/?secret=123", server.url),
+            &tmp.0,
+            1,
+            &AtomicBool::new(false),
+            |_, _| {},
+            |_| {},
+        )
+        .unwrap_err();
+        assert!(!err.to_string().contains("secret"));
+        assert_eq!(
+            server.requests.lock().unwrap().len(),
+            if mode == Mode::RedirectLoop { 11 } else { 1 }
+        );
+    }
+}
+
+#[test]
+fn stalled_probe_can_be_cancelled() {
+    let tmp = Scratch::new();
+    let server = Server::new(Mode::Stall, Duration::from_secs(5));
+    let stop = AtomicBool::new(false);
+    thread::scope(|s| {
+        let task = s.spawn(|| transfer::download(&server.url, &tmp.0, 1, &stop, |_, _| {}, |_| {}));
+        eventually(|| (!server.requests.lock().unwrap().is_empty()).then_some(()));
+        let now = Instant::now();
+        stop.store(true, std::sync::atomic::Ordering::Release);
+        assert!(matches!(task.join().unwrap(), Err(transfer::Error::Paused)));
+        assert!(now.elapsed() < Duration::from_secs(2));
+    });
 }

@@ -57,7 +57,7 @@ impl Filter {
             Self::Active => status.busy(),
             Self::Paused => status == Status::Paused,
             Self::Completed => status == Status::Completed,
-            Self::Failed => status == Status::Failed,
+            Self::Failed => matches!(status, Status::Failed | Status::NeedsRepair),
             Self::Cancelled => status == Status::Cancelled,
         }
     }
@@ -169,6 +169,9 @@ pub struct Drift {
     clipboard: crate::clipboard::Clipboard,
     queue: Result<Queue, String>,
     filter: Filter,
+    wildcard: [String; 2],
+    search: String,
+    sort: Option<(usize, bool)>,
     selection: HashSet<String>,
     dialog: Option<Dialog>,
     form_error: String,
@@ -218,6 +221,9 @@ impl Drift {
             clipboard,
             queue,
             filter: Filter::All,
+            wildcard: ["1".into(), "10".into()],
+            search: String::new(),
+            sort: None,
             selection: HashSet::new(),
             dialog: None,
             form_error: String::new(),
@@ -339,6 +345,18 @@ impl Drift {
                         {
                             self.add_dialog(settings, String::new());
                         }
+                        let search = ui.add(
+                            egui::TextEdit::singleline(&mut self.search)
+                                .id(egui::Id::unique("history-search"))
+                                .desired_width(185.0)
+                                .hint_text("Search files and sites"),
+                        );
+                        if ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::F)) {
+                            search.request_focus();
+                        }
+                        if search.changed() {
+                            self.selection.clear();
+                        }
                     });
                 });
                 if !self.closing
@@ -388,11 +406,44 @@ impl Drift {
                 });
                 ui.add_space(16.0);
 
-                let visible: Vec<_> = jobs
+                let query = self.search.trim().to_lowercase();
+                let mut visible: Vec<_> = jobs
                     .iter()
                     .rev()
                     .filter(|job| self.filter.contains(job.status))
+                    .filter(|job| {
+                        query.is_empty()
+                            || job.name.to_lowercase().contains(&query)
+                            || job
+                                .url
+                                .split(['?', '#'])
+                                .next()
+                                .unwrap_or_default()
+                                .to_lowercase()
+                                .contains(&query)
+                    })
                     .collect();
+                if let Some((column, reverse)) = self.sort {
+                    let progress = |j: &Job| j.received as f64 / j.total.unwrap_or(0).max(1) as f64;
+                    let time_left = |j: &Job| {
+                        if j.rate > 0.0 {
+                            j.total.unwrap_or(u64::MAX).saturating_sub(j.received) as f64 / j.rate
+                        } else {
+                            f64::INFINITY
+                        }
+                    };
+                    visible.sort_by(|a, b| {
+                        let order = match column {
+                            0 => a.name.cmp(&b.name),
+                            1 => a.status.label().cmp(b.status.label()),
+                            2 => progress(a).total_cmp(&progress(b)),
+                            3 => a.total.cmp(&b.total),
+                            4 => a.rate.total_cmp(&b.rate),
+                            _ => time_left(a).total_cmp(&time_left(b)),
+                        };
+                        if reverse { order.reverse() } else { order }
+                    });
+                }
                 egui::Frame::new()
                     .fill(PANEL)
                     .stroke(egui::Stroke::new(1.0, LINE))
@@ -407,24 +458,39 @@ impl Drift {
                             .inner_margin(egui::Margin::symmetric(8, 6))
                             .show(ui, |ui| {
                                 row(ui, &columns, |ui, index, size| {
-                                    ui.add_sized(
-                                        size,
-                                        egui::Label::new(
-                                            RichText::new(
-                                                [
-                                                    "File",
-                                                    "Status",
-                                                    "Progress",
-                                                    "Size",
-                                                    "Speed",
-                                                    "Time left",
-                                                ][index],
+                                    let name = [
+                                        "File",
+                                        "Status",
+                                        "Progress",
+                                        "Size",
+                                        "Speed",
+                                        "Time left",
+                                    ][index];
+                                    let title = match self.sort {
+                                        Some((column, desc)) if column == index => {
+                                            format!("{name} {}", if desc { "↓" } else { "↑" })
+                                        }
+                                        _ => name.to_string(),
+                                    };
+                                    if ui
+                                        .add_sized(
+                                            size,
+                                            egui::Button::new(
+                                                RichText::new(title).color(MUTED).strong(),
                                             )
-                                            .color(MUTED)
-                                            .strong(),
+                                            .frame(false)
+                                            .truncate(),
                                         )
-                                        .truncate(),
-                                    );
+                                        .clicked()
+                                    {
+                                        self.sort = match self.sort {
+                                            Some((column, true)) if column == index => None,
+                                            Some((column, false)) if column == index => {
+                                                Some((index, true))
+                                            }
+                                            _ => Some((index, false)),
+                                        };
+                                    }
                                 });
                             });
                         if visible.is_empty() {
@@ -450,8 +516,8 @@ impl Drift {
                             egui::ScrollArea::vertical()
                                 .auto_shrink([false, false])
                                 .max_height(height - 40.0)
-                                .show(ui, |ui| {
-                                    for job in &visible {
+                                .show_rows(ui, 35.0, visible.len(), |ui, rows| {
+                                    for job in &visible[rows] {
                                         let selected = self.selection.contains(&job.id);
                                         let fill = if selected { HOVER } else { PANEL };
                                         egui::Frame::new()
@@ -592,6 +658,7 @@ impl Drift {
                         Status::Pausing,
                         Status::Paused,
                         Status::Failed,
+                        Status::NeedsRepair,
                     ]
                     .into_iter()
                     .any(statuses);
@@ -716,6 +783,42 @@ impl Drift {
                         entry.request_focus();
                         ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaste);
                     }
+                    ui.horizontal(|ui| {
+                        if links.contains('*') {
+                            ui.label("* from");
+                            ui.add(
+                                egui::TextEdit::singleline(&mut self.wildcard[0])
+                                    .desired_width(50.0),
+                            );
+                            ui.label("to");
+                            ui.add(
+                                egui::TextEdit::singleline(&mut self.wildcard[1])
+                                    .desired_width(50.0),
+                            );
+                        }
+                        if ui
+                            .button("Expand batch")
+                            .on_hover_text(
+                                "Preview [001-100], [a-z], {1..12} or * in the link list",
+                            )
+                            .clicked()
+                        {
+                            match queue::batch::expand(
+                                links,
+                                Some((&self.wildcard[0], &self.wildcard[1])),
+                            ) {
+                                Ok(items) => {
+                                    *links = items.join("\n");
+                                    self.form_error.clear();
+                                }
+                                Err(e) => self.form_error = e.to_string(),
+                            }
+                        }
+                        ui.label(format!(
+                            "{} links",
+                            links.lines().filter(|l| !l.trim().is_empty()).count()
+                        ));
+                    });
                     ui.add_space(9.0);
                     folder.render(ui);
                     error_text(ui, &self.form_error);
@@ -751,7 +854,7 @@ impl Drift {
                     });
                     ui.horizontal(|ui| {
                         ui.label("Connections per file");
-                        ui.add(egui::DragValue::new(connections).range(1..=8));
+                        ui.add(egui::DragValue::new(connections).range(1..=32));
                     });
                     ui.checkbox(watch_clipboard, "Detect links on the clipboard");
                     error_text(ui, &self.form_error);
@@ -852,16 +955,20 @@ impl eframe::App for Drift {
                     Err(error) => self.dialog = Some(Dialog::CloseError(error.to_string())),
                 }
             } else if !self.closing {
-                let paste = ctx.input_mut(|input| {
-                    let index = input
-                        .events
-                        .iter()
-                        .position(|event| matches!(event, egui::Event::Paste(_)))?;
-                    match input.events.remove(index) {
-                        egui::Event::Paste(text) => Some(text),
-                        _ => None,
-                    }
-                });
+                let paste = (!ctx.memory(|m| m.has_focus(egui::Id::unique("history-search"))))
+                    .then(|| {
+                        ctx.input_mut(|input| {
+                            let index = input
+                                .events
+                                .iter()
+                                .position(|event| matches!(event, egui::Event::Paste(_)))?;
+                            match input.events.remove(index) {
+                                egui::Event::Paste(text) => Some(text),
+                                _ => None,
+                            }
+                        })
+                    })
+                    .flatten();
                 if let Some(text) = paste
                     && let Some(links) = crate::clipboard::links_in(&text)
                 {
@@ -934,7 +1041,7 @@ fn status_color(status: Status) -> Color32 {
         Status::Downloading => Color32::from_rgb(141, 187, 255),
         Status::Completed => ACCENT,
         Status::Paused => Color32::from_rgb(255, 210, 154),
-        Status::Failed => RED,
+        Status::Failed | Status::NeedsRepair => RED,
         _ => MUTED,
     }
 }

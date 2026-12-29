@@ -1,7 +1,7 @@
-use crate::transfer::{self, Error, Source};
-use serde::{Deserialize, Serialize};
+use crate::transfer::{self, Source};
+pub use drift_core::*;
 use std::{
-    env, fs,
+    fs,
     fs::{File, OpenOptions},
     io,
     path::{Path, PathBuf},
@@ -15,82 +15,6 @@ use std::{
 use url::Url;
 use uuid::Uuid;
 
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
-pub enum Status {
-    Queued,
-    Downloading,
-    Pausing,
-    Paused,
-    Cancelling,
-    Cancelled,
-    Failed,
-    Completed,
-}
-
-impl Status {
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Queued => "Queued",
-            Self::Downloading => "Downloading",
-            Self::Pausing => "Pausing",
-            Self::Paused => "Paused",
-            Self::Cancelling => "Cancelling",
-            Self::Cancelled => "Cancelled",
-            Self::Failed => "Failed",
-            Self::Completed => "Completed",
-        }
-    }
-
-    pub fn busy(self) -> bool {
-        matches!(
-            self,
-            Self::Queued | Self::Downloading | Self::Pausing | Self::Cancelling
-        )
-    }
-}
-
-#[derive(Clone, Debug, Deserialize, Serialize)]
-pub struct Settings {
-    pub folder: PathBuf,
-    pub active: usize,
-    pub connections: usize,
-    #[serde(default = "clipboard_default")]
-    pub watch_clipboard: bool,
-}
-
-fn clipboard_default() -> bool {
-    true
-}
-
-#[derive(Clone, Debug, Deserialize, Serialize)]
-pub struct Job {
-    pub id: String,
-    pub url: String,
-    pub folder: PathBuf,
-    pub name: String,
-    pub status: Status,
-    pub received: u64,
-    pub total: Option<u64>,
-    #[serde(default)]
-    pub path: String,
-    #[serde(default)]
-    pub error: String,
-    #[serde(skip)]
-    pub rate: f64,
-}
-
-impl Job {
-    pub fn stage(&self) -> PathBuf {
-        self.folder.join(format!(".drift-{}.partial", self.id))
-    }
-}
-
-#[derive(Clone, Debug, Deserialize, Serialize)]
-struct State {
-    settings: Settings,
-    jobs: Vec<Job>,
-}
-
 struct Worker {
     id: String,
     stop: Arc<AtomicBool>,
@@ -99,7 +23,7 @@ struct Worker {
 }
 
 struct Inner {
-    location: PathBuf,
+    database: drift_store::Database,
     lock: File,
     state: State,
     workers: Vec<Worker>,
@@ -108,8 +32,18 @@ struct Inner {
 }
 
 impl Inner {
+    fn append(&mut self, first: usize) -> io::Result<()> {
+        self.database.append(&self.state, first)
+    }
+    fn save_job(&self, id: &str) -> io::Result<()> {
+        if let Some(j) = self.state.jobs.iter().find(|j| j.id == id) {
+            self.database.update(j)?;
+        }
+        Ok(())
+    }
+
     fn save(&mut self) -> io::Result<()> {
-        transfer::write_json(&self.location, &self.state)?;
+        self.database.save(&self.state)?;
         self.save_error.clear();
         Ok(())
     }
@@ -117,34 +51,6 @@ impl Inner {
 
 #[derive(Clone)]
 pub struct Queue(Arc<Mutex<Inner>>);
-
-#[derive(Clone, Copy)]
-pub enum Action {
-    Pause,
-    Resume,
-    Cancel,
-    Remove,
-}
-
-pub fn home() -> PathBuf {
-    #[cfg(target_os = "windows")]
-    let value = env::var_os("USERPROFILE");
-    #[cfg(not(target_os = "windows"))]
-    let value = env::var_os("HOME");
-    value.map_or_else(|| PathBuf::from("."), PathBuf::from)
-}
-
-pub fn data_dir() -> PathBuf {
-    #[cfg(target_os = "windows")]
-    let base =
-        env::var_os("LOCALAPPDATA").map_or_else(|| home().join("AppData/Local"), PathBuf::from);
-    #[cfg(target_os = "macos")]
-    let base = home().join("Library/Application Support");
-    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
-    let base =
-        env::var_os("XDG_DATA_HOME").map_or_else(|| home().join(".local/share"), PathBuf::from);
-    base.join("Drift")
-}
 
 impl Queue {
     pub fn open(directory: &Path) -> io::Result<Self> {
@@ -165,35 +71,7 @@ impl Queue {
             io::Error::other(format!("Could not lock the download queue. {error}"))
         })?;
 
-        let location = directory.join("queue.json");
-        let mut state: State = match transfer::read_json(&location) {
-            Ok(state) => state,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => State {
-                settings: Settings {
-                    folder: home().join("Downloads"),
-                    active: 2,
-                    connections: 4,
-                    watch_clipboard: clipboard_default(),
-                },
-                jobs: Vec::new(),
-            },
-            Err(error) => {
-                return Err(io::Error::other(format!(
-                    "Could not read the saved download queue. {error}"
-                )));
-            }
-        };
-        if !(1..=5).contains(&state.settings.active)
-            || !(1..=8).contains(&state.settings.connections)
-            || state.jobs.iter().any(|job| {
-                !job.folder.is_absolute() || Uuid::parse_str(&job.id).is_err() || job.id.len() != 32
-            })
-        {
-            return Err(io::Error::other(
-                "The saved download queue has invalid settings or entries.",
-            ));
-        }
-
+        let (mut database, mut state) = drift_store::Database::open(directory)?;
         let mut changed = false;
         let mut cleanup = Vec::new();
         for job in &mut state.jobs {
@@ -225,13 +103,13 @@ impl Queue {
             }
         }
         if changed {
-            transfer::write_json(&location, &state)?;
+            database.save(&state)?;
         }
         for stage in cleanup {
             let _ = fs::remove_dir_all(stage);
         }
         let queue = Self(Arc::new(Mutex::new(Inner {
-            location,
+            database,
             lock,
             state,
             workers: Vec::new(),
@@ -262,9 +140,9 @@ impl Queue {
         connections: usize,
         watch_clipboard: bool,
     ) -> io::Result<()> {
-        if !(1..=5).contains(&active) || !(1..=8).contains(&connections) {
+        if !(1..=5).contains(&active) || !(1..=32).contains(&connections) {
             return Err(io::Error::other(
-                "Choose 1–5 simultaneous downloads and 1–8 connections.",
+                "Choose 1–5 simultaneous downloads and 1–32 connections.",
             ));
         }
         let folder = create_folder(folder)?;
@@ -326,7 +204,7 @@ impl Queue {
             error: String::new(),
             rate: 0.0,
         }));
-        if let Err(error) = inner.save() {
+        if let Err(error) = inner.append(first) {
             inner.state.jobs.truncate(first);
             return Err(error.into());
         }
@@ -358,6 +236,7 @@ impl Queue {
 
     pub fn action(&self, ids: &[String], action: Action) -> io::Result<()> {
         let mut inner = self.0.lock().unwrap();
+        let ids = ids.iter().collect::<std::collections::HashSet<_>>();
         let previous = inner.state.jobs.clone();
         let mut interrupted = Vec::new();
         let mut cleanup = Vec::new();
@@ -385,7 +264,10 @@ impl Queue {
                     interrupted.push(job.id.clone());
                 }
                 Action::Cancel
-                    if matches!(job.status, Status::Queued | Status::Paused | Status::Failed) =>
+                    if matches!(
+                        job.status,
+                        Status::Queued | Status::Paused | Status::Failed | Status::NeedsRepair
+                    ) =>
                 {
                     job.status = Status::Cancelled;
                     job.received = 0;
@@ -439,6 +321,17 @@ impl Queue {
             };
             job.status = Status::Downloading;
             let job = job.clone();
+            if let Err(error) = inner.database.update(&job) {
+                inner
+                    .state
+                    .jobs
+                    .iter_mut()
+                    .find(|j| j.id == job.id)
+                    .unwrap()
+                    .status = Status::Queued;
+                inner.save_error = format!("Could not save the queue. {error}");
+                break;
+            }
             let stop = Arc::new(AtomicBool::new(false));
             inner.workers.push(Worker {
                 id: job.id.clone(),
@@ -563,7 +456,11 @@ impl Queue {
                         clean = true;
                     }
                     Err(error) => {
-                        current.status = Status::Failed;
+                        current.status = if matches!(error, Error::NeedsRepair(_)) {
+                            Status::NeedsRepair
+                        } else {
+                            Status::Failed
+                        };
                         current.error = error.to_string();
                     }
                 }
@@ -571,7 +468,7 @@ impl Queue {
             current.rate = 0.0;
         }
         inner.workers.retain(|worker| worker.id != job.id);
-        if let Err(error) = inner.save() {
+        if let Err(error) = inner.save_job(&job.id) {
             inner.save_error = format!("Could not save the queue. {error}");
         } else if clean {
             let _ = fs::remove_dir_all(stage);

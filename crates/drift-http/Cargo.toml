@@ -1,0 +1,12 @@
+[package]
+name = "drift-http"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license-file.workspace = true
+
+[dependencies]
+drift-core.workspace = true
+reqwest.workspace = true
+tokio.workspace = true
+httpdate.workspace = true

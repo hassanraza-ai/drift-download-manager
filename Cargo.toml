@@ -10,19 +10,52 @@ repository = "https://github.com/hassanraza-ai/drift-download-manager"
 [dependencies]
 arboard = { version = "3.7", default-features = false, features = ["wayland-data-control"] }
 eframe = { version = "0.37", default-features = false, features = ["clipboard", "default_fonts", "glow", "wayland", "x11"] }
-httpdate = "1"
-percent-encoding = "2"
-serde = { version = "1", features = ["derive"] }
-serde_json = "1"
-ureq = { version = "3.4.1", default-features = false, features = ["rustls", "platform-verifier"] }
-url = "2"
-uuid = { version = "1", features = ["v4"] }
+drift-engine.workspace = true
+drift-ipc.workspace = true
+drift-http.workspace = true
+serde.workspace = true
+url.workspace = true
+
+[dev-dependencies]
+drift-testkit = { path = "crates/drift-testkit" }
+serde_json.workspace = true
+http.workspace = true
+uuid.workspace = true
 
 [profile.release]
 strip = "debuginfo"
 
-[target.'cfg(windows)'.dependencies]
-same-file = "1"
+[profile.dev]
+debug = 0
 
-[target.'cfg(unix)'.dependencies]
-libc = "0.2"
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.4.0"
+edition = "2024"
+rust-version = "1.95"
+license-file = "LICENSE"
+
+[workspace.dependencies]
+httpdate = "1"
+percent-encoding = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+url = "2"
+uuid = { version = "1", features = ["v4"] }
+
+http = "1"
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-native-roots", "http2", "socks"] }
+tokio = { version = "1", features = ["rt-multi-thread", "time", "sync", "macros"] }
+futures-util = "0.3"
+rusqlite = { version = "0.37", features = ["bundled"] }
+sha2 = "0.10"
+crc32fast = "1"
+drift-core = { path = "crates/drift-core" }
+drift-engine = { path = "crates/drift-engine" }
+drift-http = { path = "crates/drift-http" }
+drift-store = { path = "crates/drift-store" }
+drift-media = { path = "crates/drift-media" }
+drift-ipc = { path = "crates/drift-ipc" }

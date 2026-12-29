@@ -2,7 +2,7 @@
 
 Drift is a Rust desktop app for downloading files from direct HTTP and HTTPS links and individual YouTube video addresses. Paste several links, choose where to save them, and manage their progress from one window.
 
-- Run up to five downloads at once and use up to eight connections per file when the server supports validated byte ranges.
+- Run up to five downloads at once and configure 1–32 connections per file (currently limited to eight per origin and 16 globally) when the server supports validated byte ranges.
 - Pause, resume, cancel, and retry transfers. Drift saves the queue and compatible partial downloads locally.
 - See transfer speed, progress, and time remaining. Filter the queue and open completed files or their folders.
 - Keep existing files. Drift adds a numbered suffix when a filename is already taken.
@@ -46,7 +46,16 @@ Drift downloads one video per link and uses an available format with audio and v
 
 Drift shows a **Review links** prompt when it detects copied links while running. You can turn detection off in **Settings**. The prompt does not start a download until you confirm it.
 
-The destination filesystem needs hard-link support so Drift can publish finished files atomically. Segmented downloads temporarily need space for both the parts and the assembled file. Servers with limited range support may require starting over when you resume. Signed URLs can be used as direct links, and those URLs are saved in the local queue file.
+The destination filesystem needs hard-link support so Drift can publish finished files atomically. New segmented downloads write into one sparse file. Drift records completed 64 KiB blocks after syncing the file. A changed source, fallback download or legacy conversion may need extra space. Servers with limited range support may require starting over when you resume. Signed URLs can be used as direct links, and those URLs are saved in the local queue file.
+
+## Development branch
+
+These changes apply to source builds. The published 0.4.0 packages still use the earlier engine.
+
+- On first use, Drift copies a valid legacy queue to `queue.json.bak` and imports it into `drift.db`. The SQLite database becomes authoritative. Avoid alternating old and new builds against the same download folder. The old queue is a snapshot and will become stale.
+- Drift imports complete aligned blocks from matching legacy parts. Cancel or Remove discards the partial directory, including previous versions. Copy that directory first if you need to inspect a failed transfer.
+- Use **Ctrl+F** or **⌘F** to search file names and URLs. Click a column heading to sort, reverse, then restore newest-first order.
+- In **Add download**, select **Expand batch** to preview ranges like `https://example.org/[a-c]/file[001-010].zip`. Use `*` with the start and end fields. Review the expanded list before starting.
 
 ## Build from source
 
@@ -54,7 +63,7 @@ Requires Rust 1.95 or later and a desktop environment with OpenGL support.
 
 ```sh
 cargo run --locked -j 1
-cargo test --locked -j 1 -- --test-threads=1
+cargo test --workspace --locked -j 1 -- --test-threads=1
 ```
 
 To build a DEB on Debian or Ubuntu, install `dpkg-dev` and `python3`. The packaging script uses Python to collect third-party license notices at build time.

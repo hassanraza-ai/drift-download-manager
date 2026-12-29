@@ -1,0 +1,428 @@
+use drift_http::{Exchange, RUNTIME, Url, header, header::HeaderMap, request};
+use futures_util::{StreamExt, stream::FuturesUnordered};
+use serde::{Deserialize, Serialize};
+use std::{
+    cell::{Cell, RefCell},
+    fs::{self, File},
+    io::Write,
+    ops::Range,
+    path::{Path, PathBuf},
+    rc::Rc,
+    sync::atomic::AtomicBool,
+    time::{Duration, Instant},
+};
+use tokio::time::sleep;
+type Result<T> = std::result::Result<T, Error>;
+const MIB: u64 = 1024 * 1024;
+pub use drift_core::*;
+pub use drift_store::*;
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+struct Validator(String, String);
+
+pub struct Source {
+    url: Url,
+    pub name: String,
+    pub size: Option<u64>,
+    validator: Option<Validator>,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+struct Manifest {
+    identity: (String, u64, Validator),
+    count: usize,
+}
+
+fn strong_validator(headers: &HeaderMap) -> Option<Validator> {
+    if let Some(etag) = header_text(headers, "etag")
+        && let Some(inner) = etag
+            .strip_prefix('"')
+            .and_then(|value| value.strip_suffix('"'))
+        && inner
+            .bytes()
+            .all(|byte| byte == b'!' || (0x23..=0x7e).contains(&byte))
+    {
+        return Some(Validator("ETag".into(), etag.into()));
+    }
+    let modified = header_text(headers, "last-modified")?;
+    let date = httpdate::parse_http_date(header_text(headers, "date")?).ok()?;
+    let modified_at = httpdate::parse_http_date(modified).ok()?;
+    if date.duration_since(modified_at).ok()? >= Duration::from_secs(60) {
+        Some(Validator("Last-Modified".into(), modified.into()))
+    } else {
+        None
+    }
+}
+
+fn bounds(headers: &HeaderMap) -> Option<(u64, u64, u64)> {
+    let (unit, value) = header_text(headers, "content-range")?.split_once(' ')?;
+    if !unit.eq_ignore_ascii_case("bytes") {
+        return None;
+    }
+    let (interval, total) = value.split_once('/')?;
+    let (start, end) = interval.split_once('-')?;
+    Some((start.parse().ok()?, end.parse().ok()?, total.parse().ok()?))
+}
+
+fn length(headers: &HeaderMap) -> Option<u64> {
+    if headers.contains_key(header::TRANSFER_ENCODING) {
+        return None;
+    }
+    header_text(headers, "content-length")?.parse().ok()
+}
+
+fn identity_encoding(headers: &HeaderMap) -> bool {
+    header_text(headers, "content-encoding")
+        .is_none_or(|value| value.eq_ignore_ascii_case("identity"))
+}
+
+impl Source {
+    fn sink(&self, stage: &Path) -> Result<SegmentSink> {
+        let size = self.size.unwrap();
+        let identity = (self.url.to_string(), size, self.validator.clone().unwrap());
+        let manifest = stage.join("manifest.json");
+        if manifest.try_exists()? {
+            let old: Manifest = read_json(&manifest).map_err(|_| {
+                Error::NeedsRepair(
+                    "Unreadable resume manifest. Cancel and resume to restart.".into(),
+                )
+            })?;
+            if old.identity != identity {
+                // Never truncate bytes from another version during a restart.
+                let backup = stage.join(format!("previous-{}", uuid::Uuid::new_v4()));
+                fs::create_dir(&backup)?;
+                for name in ["ranges.bin", "file.part", "manifest.json"] {
+                    if stage.join(name).try_exists()? {
+                        fs::rename(stage.join(name), backup.join(name))?;
+                    }
+                }
+                sync_directory(stage)?;
+            }
+        }
+        if !manifest.try_exists()? {
+            if stage.join("ranges.bin").try_exists()? || stage.join("file.part").try_exists()? {
+                return Err(Error::NeedsRepair(
+                    "Missing identity for existing partial file.".into(),
+                ));
+            }
+            write_json(
+                &manifest,
+                &Manifest {
+                    identity: identity.clone(),
+                    count: 1,
+                },
+            )?;
+        }
+        let mut sink = SegmentSink::open(stage, size)?;
+        if !stage.join("ranges.bin").try_exists()?
+            && let Ok(old) = read_json::<Manifest>(&stage.join("parts.json"))
+            && (1..=8).contains(&old.count)
+            && old.identity == identity
+        {
+            let boundary = |i: usize| (i as u128 * size as u128 / old.count as u128) as u64;
+            for i in 0..old.count {
+                sink.import(
+                    &stage.join(format!("part-{i}")),
+                    boundary(i)..boundary(i + 1),
+                )?;
+            }
+            sink.flush()?;
+        }
+        Ok(sink)
+    }
+}
+
+async fn cancelled(stop: &AtomicBool) {
+    while check(stop).is_ok() {
+        sleep(Duration::from_millis(50)).await;
+    }
+}
+
+async fn full(
+    mut exchange: Exchange,
+    stage: &Path,
+    report: &impl Fn(&Source, u64),
+    advance: &impl Fn(u64),
+) -> Result<PathBuf> {
+    let response = &mut exchange.response;
+    if response.status() != 200 || !identity_encoding(response.headers()) {
+        return Err(Error::Message(format!(
+            "Unsupported file response (HTTP {})",
+            response.status()
+        )));
+    }
+    let source = Source {
+        url: response.url().clone(),
+        name: filename(response.url(), Some(response.headers())),
+        size: length(response.headers()),
+        validator: None,
+    };
+    report(&source, 0);
+    let path = stage.join("full");
+    let mut file = File::create(&path)?;
+    let mut received = 0;
+    while let Some(chunk) = response
+        .chunk()
+        .await
+        .map_err(|_| Error::Transient("Interrupted body".into(), None))?
+    {
+        received += chunk.len() as u64;
+        file.write_all(&chunk)?;
+        advance(chunk.len() as u64);
+    }
+    if source.size.is_some_and(|n| n != received) {
+        return Err(Error::Transient("Incomplete file".into(), None));
+    }
+    file.sync_all()?;
+    Ok(path)
+}
+
+// The coordinator and segment futures run on the same task. Shrinking an
+// active range cannot race a write, even if a response chunk spans the split.
+struct Segment {
+    offset: Cell<u64>,
+    end: Cell<u64>,
+    started: Instant,
+    start: u64,
+}
+impl Segment {
+    fn left(&self) -> u64 {
+        self.end.get() - self.offset.get()
+    }
+    fn rate(&self) -> f64 {
+        (self.offset.get() - self.start) as f64 / self.started.elapsed().as_secs_f64().max(0.001)
+    }
+}
+
+async fn fetch(
+    segment: Rc<Segment>,
+    source: &Source,
+    sink: &RefCell<SegmentSink>,
+    advance: &impl Fn(u64),
+) -> Result<Rc<Segment>> {
+    let validator = source.validator.as_ref().unwrap();
+    let end = segment.end.get() - 1;
+    let start = segment.start;
+    let mut exchange = request(
+        source.url.clone(),
+        false,
+        Some((start, end)),
+        Some(&validator.1),
+    )
+    .await?;
+    let response = &mut exchange.response;
+    let headers = response.headers();
+    if response.url() != &source.url
+        || response.status() != 206
+        || bounds(headers) != Some((start, end, source.size.unwrap()))
+        || !identity_encoding(headers)
+        || length(headers).is_some_and(|n| n != end - start + 1)
+        || header_text(headers, &validator.0).is_some_and(|v| v != validator.1)
+    {
+        return Err(Error::RangeMismatch);
+    }
+    while segment.left() != 0 {
+        let Some(chunk) = response
+            .chunk()
+            .await
+            .map_err(|_| Error::Transient("Interrupted segment".into(), None))?
+        else {
+            return Err(Error::RangeMismatch);
+        };
+        let n = segment.left().min(chunk.len() as u64);
+        let offset = segment.offset.get();
+        sink.borrow_mut().write(offset, &chunk[..n as usize])?;
+        segment.offset.set(offset + n);
+        advance(n);
+    }
+    Ok(segment)
+}
+
+fn split(span: Range<u64>) -> (Range<u64>, Range<u64>) {
+    let mid = span.start.midpoint(span.end) / BLOCK * BLOCK;
+    (span.start..mid, mid..span.end)
+}
+
+async fn schedule(
+    source: &Source,
+    sink: &RefCell<SegmentSink>,
+    connections: usize,
+    report: &impl Fn(&Source, u64),
+    advance: &impl Fn(u64),
+) -> Result<()> {
+    let mut pending = sink.borrow().missing();
+    let remaining = pending.iter().map(|s| s.end - s.start).sum::<u64>();
+    report(source, source.size.unwrap() - remaining);
+    let initial = connections.min((remaining / (2 * MIB)).max(1) as usize);
+    while pending.len() < initial || pending.iter().any(|s| s.end - s.start > 256 * MIB) {
+        let Some((index, span)) = pending
+            .iter()
+            .enumerate()
+            .max_by_key(|(_, s)| s.end - s.start)
+        else {
+            break;
+        };
+        if span.end - span.start < 2 * MIB {
+            break;
+        }
+        let (a, b) = split(pending.swap_remove(index));
+        pending.extend([a, b]);
+    }
+    let mut active = Vec::new();
+    let mut tasks = FuturesUnordered::new();
+    let mut next_split = Instant::now() + Duration::from_secs(2);
+    loop {
+        while tasks.len() < connections && !pending.is_empty() {
+            let i = pending
+                .iter()
+                .enumerate()
+                .max_by_key(|(_, s)| s.end - s.start)
+                .unwrap()
+                .0;
+            let span = pending.swap_remove(i);
+            let seg = Rc::new(Segment {
+                start: span.start,
+                offset: Cell::new(span.start),
+                end: Cell::new(span.end),
+                started: Instant::now(),
+            });
+            tasks.push(fetch(seg.clone(), source, sink, advance));
+            active.push(seg);
+        }
+        if tasks.is_empty() {
+            break;
+        }
+        tokio::select! {
+            result=tasks.next()=>{
+                let done=result.unwrap()?;
+                active.retain(|s|!Rc::ptr_eq(s,&done));
+            }
+            _=sleep(Duration::from_millis(500))=>{sink.borrow_mut().flush()?;}
+        }
+        if tasks.len() < connections && pending.is_empty() && Instant::now() >= next_split {
+            let mut rates = active.iter().map(|s| s.rate()).collect::<Vec<_>>();
+            rates.sort_by(f64::total_cmp);
+            if let Some(s) = active
+                .iter()
+                .filter(|s| {
+                    s.left() > 2 * MIB + BLOCK
+                        && (active.len() == 1 || s.rate() < rates[rates.len() / 2] * 0.6)
+                })
+                .max_by_key(|s| s.left())
+            {
+                let (a, b) = split(s.offset.get()..s.end.get());
+                s.end.set(a.end);
+                pending.push(b);
+                next_split = Instant::now() + Duration::from_secs(2);
+            }
+        }
+    }
+    Ok(())
+}
+
+async fn interruptible<T>(stop: &AtomicBool, task: impl Future<Output = Result<T>>) -> Result<T> {
+    tokio::select! {
+        result=task=>result,
+        _=cancelled(stop)=>Err(Error::Paused)
+    }
+}
+
+async fn attempt(
+    original: Url,
+    stage: &Path,
+    connections: usize,
+    stop: &AtomicBool,
+    report: &impl Fn(&Source, u64),
+    advance: &impl Fn(u64),
+) -> Result<PathBuf> {
+    let probe = interruptible(stop, request(original.clone(), false, Some((0, 0)), None)).await?;
+    let response = &probe.response;
+    match response.status().as_u16() {
+        200 => return interruptible(stop, full(probe, stage, report, advance)).await,
+        206 | 400 | 416 | 501 => (),
+        status => return Err(Error::Message(format!("Server returned HTTP {status}."))),
+    }
+    let headers = response.headers();
+    if response.status() == 206
+        && let Some((0, 0, size)) = bounds(headers)
+        && size > 0
+        && identity_encoding(headers)
+        && let Some(validator) = strong_validator(headers)
+    {
+        let source = Source {
+            url: response.url().clone(),
+            name: filename(response.url(), Some(headers)),
+            size: Some(size),
+            validator: Some(validator),
+        };
+        drop(probe);
+        let sink = RefCell::new(source.sink(stage)?);
+        let result = tokio::select! {
+            result=schedule(&source,&sink,connections,report,advance)=>result,
+            _=cancelled(stop)=>Err(Error::Paused)
+        };
+        let mut sink = sink.into_inner();
+        sink.flush()?;
+        match result {
+            Err(Error::RangeMismatch) => (),
+            Err(e) => return Err(e),
+            Ok(()) if sink.missing().is_empty() => return Ok(sink.path),
+            _ => return Err(Error::NeedsRepair("Incomplete bitmap".into())),
+        }
+    } else {
+        drop(probe)
+    }
+    interruptible(
+        stop,
+        full(
+            interruptible(stop, request(original, false, None, None)).await?,
+            stage,
+            report,
+            advance,
+        ),
+    )
+    .await
+}
+
+pub fn download(
+    url: &str,
+    stage: &Path,
+    connections: usize,
+    stop: &AtomicBool,
+    report: impl Fn(&Source, u64),
+    advance: impl Fn(u64),
+) -> Result<PathBuf> {
+    check(stop)?;
+    prepare_stage(stage)?;
+    let original = validate_url(url)?;
+    RUNTIME.block_on(async {
+        for retry in 0..=9 {
+            check(stop)?;
+            let task = attempt(
+                original.clone(),
+                stage,
+                connections.clamp(1, 32),
+                stop,
+                &report,
+                &advance,
+            );
+            let result = task.await;
+            match result {
+                Err(Error::Transient(reason, delay))
+                    if retry < 9
+                        && (!reason.starts_with("HTTP 5") || retry < 4)
+                        && !(reason == "Interrupted body" && retry >= 2) =>
+                {
+                    let jitter = uuid::Uuid::new_v4().as_u128() as u64 % 401 + 800;
+                    let wait =
+                        delay.unwrap_or(Duration::from_millis((1u64 << retry).min(60) * jitter));
+                    tokio::select! {
+                        _=sleep(wait.min(Duration::from_secs(86400)))=>(),
+                        _=cancelled(stop)=>return Err(Error::Paused)
+                    }
+                }
+                other => return other,
+            }
+        }
+        unreachable!()
+    })
+}

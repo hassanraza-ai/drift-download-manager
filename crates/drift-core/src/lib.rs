@@ -1,0 +1,278 @@
+use http::HeaderMap;
+use percent_encoding::percent_decode_str;
+use serde::{Deserialize, Serialize};
+use std::{
+    env, io,
+    path::PathBuf,
+    sync::atomic::{AtomicBool, Ordering::Relaxed},
+};
+use url::Url;
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub enum Status {
+    Queued,
+    Downloading,
+    Pausing,
+    Paused,
+    Cancelling,
+    Cancelled,
+    NeedsRepair,
+    Failed,
+    Completed,
+}
+
+impl Status {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Queued => "Queued",
+            Self::Downloading => "Downloading",
+            Self::Pausing => "Pausing",
+            Self::Paused => "Paused",
+            Self::Cancelling => "Cancelling",
+            Self::Cancelled => "Cancelled",
+            Self::NeedsRepair => "Needs repair",
+            Self::Failed => "Failed",
+            Self::Completed => "Completed",
+        }
+    }
+
+    pub fn busy(self) -> bool {
+        matches!(
+            self,
+            Self::Queued | Self::Downloading | Self::Pausing | Self::Cancelling
+        )
+    }
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct Settings {
+    pub folder: PathBuf,
+    pub active: usize,
+    pub connections: usize,
+    #[serde(default = "clipboard_default")]
+    pub watch_clipboard: bool,
+}
+
+pub fn clipboard_default() -> bool {
+    true
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct Job {
+    pub id: String,
+    pub url: String,
+    pub folder: PathBuf,
+    pub name: String,
+    pub status: Status,
+    pub received: u64,
+    pub total: Option<u64>,
+    #[serde(default)]
+    pub path: String,
+    #[serde(default)]
+    pub error: String,
+    #[serde(skip)]
+    pub rate: f64,
+}
+
+impl Job {
+    pub fn stage(&self) -> PathBuf {
+        self.folder.join(format!(".drift-{}.partial", self.id))
+    }
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct State {
+    pub settings: Settings,
+    pub jobs: Vec<Job>,
+}
+
+#[derive(Clone, Copy)]
+pub enum Action {
+    Pause,
+    Resume,
+    Cancel,
+    Remove,
+}
+
+pub fn home() -> PathBuf {
+    #[cfg(target_os = "windows")]
+    let value = env::var_os("USERPROFILE");
+    #[cfg(not(target_os = "windows"))]
+    let value = env::var_os("HOME");
+    value.map_or_else(|| PathBuf::from("."), PathBuf::from)
+}
+
+pub fn data_dir() -> PathBuf {
+    #[cfg(target_os = "windows")]
+    let base =
+        env::var_os("LOCALAPPDATA").map_or_else(|| home().join("AppData/Local"), PathBuf::from);
+    #[cfg(target_os = "macos")]
+    let base = home().join("Library/Application Support");
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+    let base =
+        env::var_os("XDG_DATA_HOME").map_or_else(|| home().join(".local/share"), PathBuf::from);
+    base.join("Drift")
+}
+
+#[derive(Debug)]
+pub enum Error {
+    Paused,
+    RangeMismatch,
+    Transient(String, Option<std::time::Duration>),
+    NeedsRepair(String),
+    Message(String),
+}
+
+impl From<io::Error> for Error {
+    fn from(error: io::Error) -> Self {
+        Self::Message(error.to_string())
+    }
+}
+
+impl std::fmt::Display for Error {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Paused => formatter.write_str("Transfer paused"),
+            Self::RangeMismatch => {
+                formatter.write_str("The server returned an unexpected byte range.")
+            }
+            Self::Message(message) | Self::Transient(message, _) | Self::NeedsRepair(message) => {
+                formatter.write_str(message)
+            }
+        }
+    }
+}
+
+type Result<T> = std::result::Result<T, Error>;
+
+pub fn validate_url(value: &str) -> Result<Url> {
+    let value = value.trim();
+    if value.is_ascii()
+        && !value
+            .bytes()
+            .any(|byte| byte.is_ascii_whitespace() || byte.is_ascii_control())
+        && let Ok(url) = Url::parse(value)
+        && matches!(url.scheme(), "http" | "https")
+        && url.has_host()
+        && url.username().is_empty()
+        && url.password().is_none()
+        && url.port() != Some(0)
+    {
+        return Ok(url);
+    }
+    Err(Error::Message(
+        "Enter a direct HTTP or HTTPS URL with spaces and Unicode percent-encoded.".into(),
+    ))
+}
+
+fn truncate(value: &str, limit: usize) -> &str {
+    &value[..value.floor_char_boundary(limit.min(value.len()))]
+}
+
+pub fn safe_name(value: &str) -> String {
+    let name: String = value
+        .chars()
+        .filter(
+            |character| !matches!(*character, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}'),
+        )
+        .map(|character| {
+            if character.is_control() || "<>:\"/\\|?*".contains(character) {
+                '_'
+            } else {
+                character
+            }
+        })
+        .collect();
+    let name = name.trim_matches(['.', ' ']);
+    if name.is_empty() {
+        return "download".into();
+    }
+    let reserved = name
+        .split('.')
+        .next()
+        .unwrap_or_default()
+        .trim_end()
+        .to_ascii_uppercase();
+    let prefix = if matches!(reserved.as_str(), "CON" | "PRN" | "AUX" | "NUL")
+        || reserved
+            .strip_prefix("COM")
+            .or_else(|| reserved.strip_prefix("LPT"))
+            .is_some_and(|suffix| suffix.chars().count() == 1 && "0123456789¹²³".contains(suffix))
+    {
+        "_"
+    } else {
+        ""
+    };
+    let (stem, suffix) = name.rsplit_once('.').unwrap_or((name, ""));
+    let suffix = truncate(suffix, 39);
+    let stem = truncate(stem, 180 - suffix.len() - prefix.len() - 1).trim_end_matches(['.', ' ']);
+    if suffix.is_empty() {
+        format!("{prefix}{stem}")
+    } else {
+        format!("{prefix}{stem}.{suffix}")
+    }
+}
+
+fn disposition_filename(value: &str) -> Option<String> {
+    let (mut quoted, mut escaped) = (false, false);
+    let mut plain = None;
+    for parameter in value
+        .split(|character| {
+            if escaped {
+                escaped = false;
+            } else if quoted && character == '\\' {
+                escaped = true;
+            } else if character == '"' {
+                quoted = !quoted;
+            } else if character == ';' && !quoted {
+                return true;
+            }
+            false
+        })
+        .skip(1)
+    {
+        let Some((key, value)) = parameter.trim().split_once('=') else {
+            continue;
+        };
+        let value = value.trim();
+        if key.trim().eq_ignore_ascii_case("filename*")
+            && let Some((encoding, rest)) = value.split_once('\'')
+            && encoding.eq_ignore_ascii_case("utf-8")
+            && let Some((_, encoded)) = rest.split_once('\'')
+            && let Ok(decoded) = percent_decode_str(encoded).decode_utf8()
+        {
+            return Some(decoded.into_owned());
+        }
+        if key.trim().eq_ignore_ascii_case("filename") && plain.is_none() {
+            plain = Some(
+                value
+                    .trim_matches('"')
+                    .replace("\\\"", "\"")
+                    .replace("\\\\", "\\"),
+            );
+        }
+    }
+    plain
+}
+
+pub fn filename(url: &Url, headers: Option<&HeaderMap>) -> String {
+    if let Some(value) = headers.and_then(|headers| header_text(headers, "content-disposition"))
+        && let Some(name) = disposition_filename(value)
+    {
+        return safe_name(name.rsplit(['/', '\\']).next().unwrap_or_default());
+    }
+    let part = url.path().rsplit('/').next().unwrap_or_default();
+    safe_name(&percent_decode_str(part).decode_utf8_lossy())
+}
+
+pub fn check(stop: &AtomicBool) -> Result<()> {
+    if stop.load(Relaxed) {
+        Err(Error::Paused)
+    } else {
+        Ok(())
+    }
+}
+
+pub fn header_text<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
+    headers.get(name)?.to_str().ok().map(str::trim)
+}
+pub mod batch;

@@ -4,11 +4,11 @@ use crate::{
     queue::{self, Action, Queue},
     transfer::validate_url,
 };
-use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use serde::{Deserialize, Serialize};
 use std::{
     collections::HashSet,
     fs::{self, File, OpenOptions},
-    io::{self, Read, Write},
+    io,
     os::unix::{
         fs::{DirBuilderExt, PermissionsExt},
         net::{UnixListener, UnixStream},
@@ -24,7 +24,7 @@ use std::{
 };
 use url::Url;
 
-const MAX_MESSAGE: usize = 16 * 1024;
+use drift_ipc::{read_frame, write_frame};
 const IPC_TIMEOUT: Duration = Duration::from_secs(2);
 const START_TIMEOUT: Duration = Duration::from_secs(6);
 const POLL_INTERVAL: Duration = Duration::from_millis(50);
@@ -50,34 +50,6 @@ struct Reply {
     error: Option<String>,
 }
 
-fn read_frame<T: DeserializeOwned>(mut io: impl Read) -> io::Result<T> {
-    let mut length = [0; 4];
-    io.read_exact(&mut length)?;
-    let length = u32::from_ne_bytes(length) as usize;
-    if length > MAX_MESSAGE {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            "Message exceeds the size limit",
-        ));
-    }
-    let mut payload = vec![0; length];
-    io.read_exact(&mut payload)?;
-    serde_json::from_slice(&payload).map_err(io::Error::other)
-}
-
-fn write_frame(mut io: impl Write, value: &impl Serialize) -> io::Result<()> {
-    let payload = serde_json::to_vec(value).map_err(io::Error::other)?;
-    if payload.len() > MAX_MESSAGE {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            "Message exceeds the size limit",
-        ));
-    }
-    io.write_all(&(payload.len() as u32).to_ne_bytes())?;
-    io.write_all(&payload)?;
-    io.flush()
-}
-
 pub fn run_host() -> io::Result<()> {
     let reply = match read_frame(io::stdin().lock()) {
         Ok(Request::Ping) => Reply {
@@ -96,23 +68,10 @@ pub fn run_host() -> io::Result<()> {
 }
 
 fn can_download(url: &Url, expected_size: Option<u64>) -> bool {
-    let agent: ureq::Agent = ureq::Agent::config_builder()
-        .timeout_global(Some(Duration::from_secs(4)))
-        .max_redirects(5)
-        .tls_config(
-            ureq::tls::TlsConfig::builder()
-                .root_certs(ureq::tls::RootCerts::PlatformVerifier)
-                .build(),
-        )
-        .build()
-        .into();
-    let Ok(response) = agent
-        .head(url.as_str())
-        .header("accept-encoding", "identity")
-        .call()
-    else {
+    let Ok(exchange) = drift_http::head(url.clone(), Duration::from_secs(4)) else {
         return false;
     };
+    let response = exchange.response;
     if response.status() != 200 {
         return false;
     }
@@ -315,7 +274,8 @@ fn handle_request(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::io::Cursor;
+    use drift_ipc::MAX_MESSAGE;
+    use std::io::{Cursor, Read, Write};
     use std::net::TcpListener;
     use uuid::Uuid;
 
@@ -384,7 +344,7 @@ mod tests {
         assert!(reply.ok);
         let id = reply.id.unwrap();
         let saved: serde_json::Value =
-            crate::transfer::read_json(&root.join("queue.json")).unwrap();
+            serde_json::to_value(crate::transfer::Database::open(&root).unwrap().1).unwrap();
         assert_eq!(saved["jobs"][0]["url"], url.as_str());
         assert_eq!(
             saved["jobs"][0]["folder"],

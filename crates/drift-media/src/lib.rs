@@ -1,4 +1,4 @@
-use crate::transfer::{self, Error};
+use drift_core::{self as transfer, Error};
 use std::{
     env, fs, io,
     path::{Path, PathBuf},
@@ -64,7 +64,7 @@ pub fn tool() -> Result<PathBuf, Error> {
 }
 
 fn find_executable(program: &str) -> Option<PathBuf> {
-    let home = crate::queue::home();
+    let home = drift_core::home();
     let candidates = [
         home.join(".local/bin"),
         home.join(".deno/bin"),
@@ -109,7 +109,7 @@ pub fn download(
     advance: impl Fn(u64),
 ) -> Result<PathBuf, Error> {
     transfer::check(stop)?;
-    transfer::prepare_stage(stage)?;
+    drift_store::prepare_stage(stage)?;
     let provider = tool()?;
     run_provider(&provider, url, stage, stop, report, advance)
 }
@@ -213,7 +213,7 @@ fn run_provider(
             .collect::<String>();
         return Err(Error::Message(reason));
     }
-    let title: String = transfer::read_json(&title)?;
+    let title: String = drift_store::read_json(&title)?;
     let mut files = stage
         .read_dir()?
         .filter_map(std::result::Result::ok)

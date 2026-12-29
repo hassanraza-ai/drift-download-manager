@@ -1,0 +1,30 @@
+use serde::{Serialize, de::DeserializeOwned};
+use std::io::{self, Read, Write};
+pub const MAX_MESSAGE: usize = 16 * 1024;
+pub fn read_frame<T: DeserializeOwned>(mut io: impl Read) -> io::Result<T> {
+    let mut length = [0; 4];
+    io.read_exact(&mut length)?;
+    let length = u32::from_ne_bytes(length) as usize;
+    if length > MAX_MESSAGE {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "Message exceeds the size limit",
+        ));
+    }
+    let mut payload = vec![0; length];
+    io.read_exact(&mut payload)?;
+    serde_json::from_slice(&payload).map_err(io::Error::other)
+}
+
+pub fn write_frame(mut io: impl Write, value: &impl Serialize) -> io::Result<()> {
+    let payload = serde_json::to_vec(value).map_err(io::Error::other)?;
+    if payload.len() > MAX_MESSAGE {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "Message exceeds the size limit",
+        ));
+    }
+    io.write_all(&(payload.len() as u32).to_ne_bytes())?;
+    io.write_all(&payload)?;
+    io.flush()
+}

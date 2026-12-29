@@ -67,6 +67,8 @@ enum Dialog {
     Add {
         links: String,
         checksum: String,
+        stream: bool,
+        height: u64,
         queue_name: Option<String>,
         queue_names: Vec<String>,
         priority: u8,
@@ -256,6 +258,8 @@ impl Drift {
         self.dialog = Some(Dialog::Add {
             links,
             checksum: String::new(),
+            stream: false,
+            height: 0,
             queue_names: std::iter::once("Main".to_string())
                 .chain(settings.automation.queues.keys().cloned())
                 .collect(),
@@ -825,6 +829,8 @@ impl Drift {
                     links,
                     folder,
                     checksum,
+                    stream,
+                    height,
                     queue_name,
                     queue_names,
                     priority,
@@ -909,6 +915,14 @@ impl Drift {
                         )
                         .on_hover_text("0 for unlimited");
                     });
+                    ui.horizontal(|ui| {
+                        ui.checkbox(stream, "Capture HLS or DASH (FFmpeg)");
+                        if *stream {
+                            ui.label("Max height");
+                            ui.add(egui::DragValue::new(height).range(0..=16384))
+                                .on_hover_text("0 for highest quality");
+                        }
+                    });
                     ui.checkbox(later, "Save paused for later");
                     folder.render(ui);
                     error_text(ui, &self.form_error);
@@ -922,6 +936,8 @@ impl Drift {
                             .clicked()
                         {
                             let options = queue::JobOptions {
+                                stream: *stream,
+                                max_height: (*height > 0).then_some(*height),
                                 queue: queue_name.clone(),
                                 priority: *priority,
                                 network: queue::Network {

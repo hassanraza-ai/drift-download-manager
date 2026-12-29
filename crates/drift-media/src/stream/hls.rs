@@ -1,0 +1,237 @@
+use super::*;
+use m3u8_rs::{AlternativeMediaType, ByteRange, KeyMethod, MediaPlaylist, Playlist};
+
+fn parse(data: &[u8]) -> Result<Playlist> {
+    let text = std::str::from_utf8(data).map_err(|_| invalid())?;
+    for line in text.lines().map(str::trim) {
+        if line.starts_with("#EXT-X-SESSION-KEY")
+            || (line.starts_with("#EXT-X-KEY:")
+                && (line.contains("SAMPLE-AES")
+                    || line.contains("KEYFORMAT=") && !line.contains("KEYFORMAT=\"identity\"")))
+        {
+            return Err(drm());
+        }
+    }
+    m3u8_rs::parse_playlist_res(data).map_err(|_| invalid())
+}
+
+fn set_range(part: &mut Part, range: ByteRange, previous: Option<&Part>) -> Result<()> {
+    let offset = range
+        .offset
+        .or_else(|| {
+            let last = previous.filter(|p| p.url == part.url)?;
+            last.range?.1.checked_add(1)
+        })
+        .ok_or_else(invalid)?;
+    part.range = Some((
+        offset,
+        offset
+            .checked_add(range.length.checked_sub(1).ok_or_else(invalid)?)
+            .ok_or_else(invalid)?,
+    ));
+    Ok(())
+}
+
+fn media(base: &Url, list: MediaPlaylist) -> Result<Track> {
+    if !list.end_list {
+        return Err(Error::Message(
+            "Live playlists require a recording duration.".into(),
+        ));
+    }
+    let mut track = Track::default();
+    let mut active = None;
+    for (index, segment) in list.segments.into_iter().enumerate() {
+        if let Some(key) = segment.key {
+            match key.method {
+                KeyMethod::None => active = None,
+                KeyMethod::AES128 if key.keyformat.as_deref().is_none_or(|v| v == "identity") => {
+                    let key_url = Part::new(base, &key.uri.ok_or_else(invalid)?)?.url;
+                    let iv = key
+                        .iv
+                        .map(|s| {
+                            u128::from_str_radix(
+                                s.trim_start_matches("0x").trim_start_matches("0X"),
+                                16,
+                            )
+                            .map(u128::to_be_bytes)
+                            .map_err(|_| invalid())
+                        })
+                        .transpose()?;
+                    active = Some((key_url, iv))
+                }
+                _ => return Err(drm()),
+            }
+        }
+        if let Some(map) = segment.map {
+            let mut init = Part::new(base, &map.uri)?;
+            if let Some(range) = map.byte_range {
+                set_range(&mut init, range, track.parts.last())?
+            }
+            if let Some((key, iv)) = &active {
+                init.encryption = Some(Encryption {
+                    key: key.clone(),
+                    iv: iv.ok_or_else(invalid)?,
+                })
+            }
+            track.parts.push(init);
+        }
+        let mut part = Part::new(base, &segment.uri)?;
+        if let Some(range) = segment.byte_range {
+            set_range(&mut part, range, track.parts.last())?
+        }
+        if let Some((key, iv)) = &active {
+            let sequence = list
+                .media_sequence
+                .checked_add(index as u64)
+                .ok_or_else(invalid)?;
+            part.encryption = Some(Encryption {
+                key: key.clone(),
+                iv: iv.unwrap_or((sequence as u128).to_be_bytes()),
+            });
+        }
+        track.duration += f64::from(segment.duration);
+        track.parts.push(part);
+    }
+    Ok(track)
+}
+
+pub(super) async fn tracks(
+    profile: &Profile,
+    url: &Url,
+    data: &[u8],
+    height: Option<u64>,
+) -> Result<Vec<Track>> {
+    let master = match parse(data)? {
+        Playlist::MediaPlaylist(list) => return Ok(vec![media(url, list)?]),
+        Playlist::MasterPlaylist(m) => m,
+    };
+    let variant = master
+        .variants
+        .iter()
+        .filter(|v| {
+            !v.is_i_frame
+                && v.resolution
+                    .as_ref()
+                    .is_none_or(|r| height.is_none_or(|max| r.height <= max))
+        })
+        .max_by_key(|v| v.bandwidth)
+        .ok_or_else(invalid)?;
+    let mut uris = vec![variant.uri.as_str()];
+    if let Some(group) = &variant.audio
+        && let Some(audio) = master
+            .alternatives
+            .iter()
+            .filter(|a| a.group_id == *group && matches!(a.media_type, AlternativeMediaType::Audio))
+            .max_by_key(|a| a.default)
+        && let Some(uri) = &audio.uri
+    {
+        uris.push(uri)
+    }
+    let mut tracks = Vec::new();
+    for uri in uris {
+        let part = Part::new(url, uri)?;
+        let bytes = get(profile, &part, MANIFEST).await?;
+        let Playlist::MediaPlaylist(list) = parse(&bytes)? else {
+            return Err(invalid());
+        };
+        tracks.push(media(&part.url, list)?);
+    }
+    Ok(tracks)
+}
+
+// Poll a media playlist, carrying the sequence cursor across sliding windows.
+// Keep the entire window during parsing so IV and implicit byte offsets remain valid.
+pub(super) async fn record(
+    profile: &Profile,
+    url: &Url,
+    root: &[u8],
+    duration: u64,
+    path: &Path,
+    advance: &impl Fn(u64),
+) -> Result<()> {
+    let mut data = root.to_vec();
+    let mut cursor = None;
+    let mut recorded = 0.;
+    let deadline = Instant::now() + Duration::from_secs(duration);
+    let mut file = File::create(path)?;
+    loop {
+        let Playlist::MediaPlaylist(mut list) = parse(&data)? else {
+            return Err(Error::Message(
+                "Select a direct HLS media playlist to record.".into(),
+            ));
+        };
+        let start = list.media_sequence;
+        let next = cursor.unwrap_or(start);
+        if next < start {
+            return Err(Error::Message(
+                "Missed live segments. Staged prefix retained.".into(),
+            ));
+        }
+        let delay = Duration::from_millis(list.target_duration.clamp(1, 60) * 500);
+        let ended = list.end_list;
+        let mut skip = 0;
+        let mut keep = 0;
+        for (i, segment) in list.segments.iter().enumerate() {
+            if start.checked_add(i as u64).ok_or_else(invalid)? < next {
+                skip += 1 + usize::from(segment.map.is_some());
+                keep += 1;
+                continue;
+            }
+            if !segment.duration.is_finite() || segment.duration <= 0. {
+                return Err(invalid());
+            }
+            if recorded + f64::from(segment.duration) > duration as f64 {
+                break;
+            }
+            recorded += f64::from(segment.duration);
+            keep += 1;
+        }
+        let capped = keep < list.segments.len() || recorded >= duration as f64;
+        list.segments.truncate(keep);
+        list.end_list = true;
+        let mut track = media(url, list)?;
+        track.parts.drain(..skip);
+        if !track.parts.is_empty() {
+            save_track(profile, track, &mut file, 4 * 1024 * 1024 * 1024, advance).await?;
+            cursor = Some(start.checked_add(keep as u64).ok_or_else(invalid)?);
+        }
+        if ended || capped || Instant::now() >= deadline {
+            break;
+        }
+        tokio::time::sleep(delay.min(deadline.saturating_duration_since(Instant::now()))).await;
+        if Instant::now() >= deadline {
+            break;
+        }
+        data = get(profile, &Part::new(url, url.as_str())?, MANIFEST).await?;
+    }
+    if file.metadata()?.len() == 0 {
+        return Err(Error::Message(
+            "No complete segment fit the recording duration.".into(),
+        ));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn byterange_and_default_iv() {
+        let Playlist::MediaPlaylist(p)=parse(b"#EXTM3U\n#EXT-X-TARGETDURATION:1\n#EXT-X-MEDIA-SEQUENCE:4\n#EXT-X-KEY:METHOD=AES-128,URI=\"key\"\n#EXTINF:1,\n#EXT-X-BYTERANGE:32@0\nfile\n#EXTINF:1,\n#EXT-X-BYTERANGE:16\nfile\n#EXT-X-ENDLIST\n").unwrap() else{panic!()};
+        let track = media(&Url::parse("https://example.test/a.m3u8").unwrap(), p).unwrap();
+        assert_eq!(track.parts[1].range, Some((32, 47)));
+        assert_eq!(
+            track.parts[1].encryption.as_ref().unwrap().iv,
+            5u128.to_be_bytes()
+        );
+    }
+    #[test]
+    fn protected_stream_is_refused() {
+        assert!(
+            parse(b"#EXTM3U\n#EXT-X-KEY:METHOD=SAMPLE-AES,URI=\"skd://x\"")
+                .unwrap_err()
+                .to_string()
+                .contains("DRM")
+        );
+    }
+}

@@ -323,3 +323,4 @@ printf '"A title / with a slash"\n' > video-title.json
         fs::remove_dir_all(root).unwrap();
     }
 }
+pub mod stream;

@@ -290,6 +290,9 @@ pub mod batch;
 #[derive(Clone, Default, Debug, Deserialize, Serialize)]
 #[serde(default)]
 pub struct JobOptions {
+    pub stream: bool,
+    pub record_seconds: Option<u64>,
+    pub max_height: Option<u64>,
     pub queue: Option<String>,
     pub category: Option<String>,
     pub priority: u8,

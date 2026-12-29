@@ -44,3 +44,4 @@ label { margin: 7px 0; }
 details { margin-top: 14px; border-top: 1px solid #384457; padding-top: 12px; }
 details label { justify-content: space-between; }
 details input { width: 185px; }
+[hidden] { display: none !important; }

@@ -296,6 +296,14 @@ impl Queue {
         mut options: JobOptions,
     ) -> Result<Vec<String>, Error> {
         drift_http::validate(&options.network)?;
+        if options
+            .record_seconds
+            .is_some_and(|v| !(1..=7200).contains(&v))
+        {
+            return Err(Error::Message(
+                "Choose a live recording duration of 1–7200 seconds.".into(),
+            ));
+        }
         if let Some(checksum) = &options.checksum {
             crate::checksum::validate(checksum)?;
         }
@@ -635,7 +643,9 @@ impl Queue {
         let stage = job.stage();
         let transfer_one = |address: &str| -> Result<PathBuf, Error> {
             let url = transfer::validate_url(address)?;
-            let path = if let Some(url) = crate::video::youtube_url(&url) {
+            let path = if job.options.stream {
+                crate::video::stream::capture(url, &stage, &job.options, &stop, report, advance)?
+            } else if let Some(url) = crate::video::youtube_url(&url) {
                 crate::video::download(&url, &stage, &stop, report, advance)?
             } else {
                 transfer::download_with(

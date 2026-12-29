@@ -103,6 +103,7 @@ pub fn validate(network: &Network) -> Result<(), Error> {
 }
 
 pub struct Profile {
+    restrict_origin: bool,
     client: Client,
     origin: Url,
     network: Network,
@@ -125,6 +126,7 @@ impl Profile {
         };
         Ok(Self {
             client,
+            restrict_origin: false,
             origin,
             network: network.clone(),
             next: std::cell::Cell::new(std::time::Instant::now()),
@@ -179,6 +181,10 @@ pub fn head(url: Url, timeout: Duration) -> Result<Exchange, Error> {
 }
 
 impl Profile {
+    pub fn same_origin_only(mut self) -> Self {
+        self.restrict_origin = true;
+        self
+    }
     pub async fn request(
         &self,
         mut url: Url,
@@ -189,6 +195,9 @@ impl Profile {
         let client = &self.client;
         let mut same_origin = url.origin() == self.origin.origin();
         for _ in 0..=10 {
+            if self.restrict_origin && !same_origin {
+                return Err(Error::Message("Redirect outside the media origin.".into()));
+            }
             let host = host_limit(&url).acquire_owned().await.unwrap();
             let global = GLOBAL.clone().acquire_owned().await.unwrap();
             let mut req = if head {

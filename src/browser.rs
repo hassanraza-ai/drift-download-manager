@@ -34,11 +34,29 @@ const POLL_INTERVAL: Duration = Duration::from_millis(50);
 enum Request {
     Ping,
     Hello,
-    Batch { urls: Vec<String>, later: bool },
-    Check { url: String, size: Option<u64> },
-    Reserve { url: String },
-    Finish { id: String, start: bool },
-    Video { url: String },
+    Stream {
+        url: String,
+        later: bool,
+        max_height: Option<u64>,
+    },
+    Batch {
+        urls: Vec<String>,
+        later: bool,
+    },
+    Check {
+        url: String,
+        size: Option<u64>,
+    },
+    Reserve {
+        url: String,
+    },
+    Finish {
+        id: String,
+        start: bool,
+    },
+    Video {
+        url: String,
+    },
 }
 
 #[derive(Debug, Default, Deserialize, Serialize)]
@@ -62,7 +80,7 @@ pub fn run_host() -> io::Result<()> {
             ok: true,
             proto: Some(2),
             version: Some(env!("CARGO_PKG_VERSION").into()),
-            caps: ["check", "reserve", "finish", "batch", "video"]
+            caps: ["check", "reserve", "finish", "batch", "video", "stream"]
                 .map(String::from)
                 .to_vec(),
             ..Default::default()
@@ -127,7 +145,10 @@ fn send_to_desktop(directory: &Path, request: &Request) -> io::Result<Reply> {
         Err(error)
             if !matches!(
                 request,
-                Request::Reserve { .. } | Request::Video { .. } | Request::Batch { .. }
+                Request::Reserve { .. }
+                    | Request::Video { .. }
+                    | Request::Batch { .. }
+                    | Request::Stream { .. }
             ) =>
         {
             return Err(error);
@@ -172,7 +193,14 @@ fn send_to_desktop(directory: &Path, request: &Request) -> io::Result<Reply> {
 
 fn exchange(mut stream: UnixStream, request: &Request) -> io::Result<Reply> {
     drift_ipc::local::check_peer(&stream)?;
-    stream.set_read_timeout(Some(IPC_TIMEOUT))?;
+    // A manual batch waits for folder creation and SQLite commit. Keep the
+    // automatic capture path short so the browser can retain its own copy.
+    let timeout = if matches!(request, Request::Batch { .. }) {
+        Duration::from_secs(20)
+    } else {
+        IPC_TIMEOUT
+    };
+    stream.set_read_timeout(Some(timeout))?;
     stream.set_write_timeout(Some(IPC_TIMEOUT))?;
     write_frame(&mut stream, request)?;
     read_frame(stream)
@@ -243,6 +271,28 @@ fn handle_request(
     stream.set_read_timeout(Some(IPC_TIMEOUT))?;
     stream.set_write_timeout(Some(IPC_TIMEOUT))?;
     let reply = match read_frame(&mut stream) {
+        Ok(Request::Stream {
+            url,
+            later,
+            max_height,
+        }) if url.len() <= 8192 && !url.contains(['\r', '\n']) && validate_url(&url).is_ok() => {
+            let options = queue::JobOptions {
+                stream: true,
+                max_height,
+                ..Default::default()
+            };
+            let folder = queue.snapshot().1.folder;
+            match queue.enqueue(&url, &folder, later, options) {
+                Ok(_) => Reply {
+                    ok: true,
+                    ..Default::default()
+                },
+                Err(e) => Reply {
+                    error: Some(e.to_string()),
+                    ..Default::default()
+                },
+            }
+        }
         Ok(Request::Batch { urls, later })
             if !urls.is_empty()
                 && urls.len() <= 500
@@ -385,7 +435,7 @@ mod tests {
         assert_eq!(saved["jobs"][0]["url"], url.as_str());
         assert_eq!(
             saved["jobs"][0]["folder"],
-            download_folder.to_str().unwrap()
+            download_folder.canonicalize().unwrap().to_str().unwrap()
         );
         assert_eq!(saved["jobs"][0]["status"], "Paused");
         let invalid = Request::Batch {

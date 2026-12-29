@@ -19,6 +19,7 @@ use std::{
 pub const HELP: &str = r#"Usage: drift [COMMAND] [--json]
   add URL... [--queue NAME] [--category NAME] [--priority 0-10] [--folder DIR] [--later] [--name NAME] [--connections N]
       [--checksum sha256:HEX] [--mirror URL]... [--limit-kib N]
+      [--stream] [--max-height N] [--record-seconds N]
       [--proxy URL] [--no-proxy LIST] [--referer URL] [--user-agent UA]
       [--connect-timeout SECONDS] [--stall-timeout SECONDS]
   batch PATTERN [--from N --to N] [--dry-run]
@@ -224,6 +225,15 @@ pub fn run(args: Vec<String>) -> Result<()> {
             "--queue" => options.queue = Some(next()?),
             "--category" => options.category = Some(next()?),
             "--priority" => options.priority = next()?.parse().map_err(usage)?,
+            "--stream" => options.stream = true,
+            "--record-seconds" => {
+                options.stream = true;
+                options.record_seconds = Some(next()?.parse().map_err(usage)?);
+            }
+            "--max-height" => {
+                options.stream = true;
+                options.max_height = Some(next()?.parse().map_err(usage)?);
+            }
             "--proxy" => options.network.proxy = Some(next()?),
             "--no-proxy" => options.network.no_proxy = Some(next()?),
             "--referer" => options.network.referer = Some(next()?),

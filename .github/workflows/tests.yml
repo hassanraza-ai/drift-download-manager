@@ -98,4 +98,8 @@ jobs:
           python -m pip install playwright==1.56.0
           python -m playwright install chromium
           cargo build --locked
+          python browser/package_test.py
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg
+          python tools/media_probe.py
           python browser/smoke.py

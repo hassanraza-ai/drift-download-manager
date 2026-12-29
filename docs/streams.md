@@ -1,0 +1,24 @@
+# Capture an authorized video stream
+
+Use this feature only for media you are authorized to save. Install FFmpeg separately and put the executable on your PATH. Drift refuses protected streams. It does not acquire licenses or bypass access controls.
+
+Choose **Capture HLS or DASH** when adding a manifest, or select one manifest in the extension's Media list. A maximum height chooses the highest advertised bitrate at or below that height. Leave the desktop limit at zero for the highest available variant. Ordinary file downloads still save the original bytes.
+
+```sh
+drift add https://example.org/video/master.m3u8 --stream --max-height 1080
+drift add https://example.org/video/movie.mpd --stream
+drift add https://example.org/live/channel.m3u8 --record-seconds 600
+```
+
+Recording accepts a direct HLS **media playlist** and a duration from 1 to 7,200 seconds. It follows media sequence numbers across playlist refreshes. The duration is an upper bound on the sum of complete segments. A 4 GiB payload cap also applies. The recorder does not yet finalize a manually interrupted prefix. An explicit pause or retry starts capture again. Copy any staged partial recordings before restarting.
+
+## Compatibility
+
+- HLS supports VOD master and media playlists, separate audio renditions, byte ranges, initialization maps, unencrypted segments and standard AES-128 playlists. SAMPLE-AES and nonidentity key formats are refused.
+- DASH supports single-period static MPDs, separate audio/video, inherited BaseURL, SegmentTemplate, SegmentTimeline, SegmentList and simple whole-file representations. Dynamic MPDs, multiple periods and subtitle selection are not implemented.
+- For both formats, segment, playlist, key and redirect targets must stay on the original origin. Multi-CDN playlists can fail. Manifest size is limited to 4 MiB and each media resource to 128 MiB. Partial files remain staged on errors. Muxing uses stream copy into MP4 and cannot convert incompatible codecs.
+- A successful stream capture may need roughly twice the final file size for tracks and the muxed file. HTTP file downloads use a separate sparse-file path.
+
+## Local verification
+
+Use `cargo build --locked` and `python3 tools/media_probe.py` with FFmpeg, ffprobe and a build of FFmpeg that includes libx264. The script generates four seconds of test video and silent audio, serves it on loopback and verifies the output duration and both tracks. It also checks that a protected manifest does not lead to a media request.

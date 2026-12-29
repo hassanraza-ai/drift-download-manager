@@ -41,6 +41,9 @@ byId("save").onclick = async () => {
 
 let candidates = [];
 const selected = new Set();
+function isStream(url) {
+  return /\.(m3u8|mpd)$/i.test(new URL(url).pathname);
+}
 function renderLinks() {
   const results = byId("results");
   results.replaceChildren();
@@ -65,8 +68,10 @@ function renderLinks() {
     label.append(box, parsed.host + parsed.pathname);
     results.append(label);
   }
-  byId("send").textContent = "Send " + selected.size + " to Drift";
-  byId("send").disabled = selected.size === 0;
+  const stream = [...selected].some(isStream);
+  byId("quality").hidden = !stream;
+  byId("send").textContent = stream ? (selected.size === 1 ? "Capture stream with FFmpeg" : "Select one stream at a time") : "Send " + selected.size + " to Drift";
+  byId("send").disabled = !selected.size || (stream && selected.size !== 1);
 }
 byId("filter").oninput = renderLinks;
 
@@ -81,7 +86,7 @@ function inspectPage(media) {
       add(node.currentSrc || node.src);
     }
     for (const entry of performance.getEntriesByType("resource")) {
-      if (/\.(mp4|webm|m4a|mp3|mov|ogg|flac)(?:[?#]|$)/i.test(entry.name)) add(entry.name);
+      if (/\.(m3u8|mpd|mp4|webm|m4a|mp3|mov|ogg|flac)(?:[?#]|$)/i.test(entry.name)) add(entry.name);
     }
   } else {
     for (const node of document.links) add(node.href);
@@ -118,7 +123,15 @@ for (const mode of ["links","media","recent"]) {
 byId("send").onclick = async () => {
   byId("send").disabled = true;
   try {
-    const count = await queueLinks([...selected],byId("later").checked);
+    const urls = [...selected];
+    const later = byId("later").checked;
+    let count = 1;
+    if (urls.length === 1 && isStream(urls[0])) {
+      const reply = await sendToDrift({action: "stream", url: urls[0], later, max_height: Number(byId("height").value) || null});
+      if (!reply?.ok) throw Error(reply?.error || "Update Drift to capture streams.");
+    } else {
+      count = await queueLinks(urls, later);
+    }
     selected.clear();
     feedback.textContent = count + " links sent to Drift.";
   } catch (error) {

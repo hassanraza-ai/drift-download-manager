@@ -110,6 +110,7 @@ pub struct Profile {
     origin: Url,
     network: Network,
     next: std::cell::Cell<std::time::Instant>,
+    rate_minute: std::cell::Cell<Option<(i64, u64)>>,
 }
 
 impl Profile {
@@ -133,14 +134,45 @@ impl Profile {
             restrict_origin: false,
             origin,
             network: network.clone(),
+            rate_minute: Default::default(),
             next: std::cell::Cell::new(std::time::Instant::now()),
         })
     }
 
     // One shared pacing clock for all ranges in this transfer. Reserve before
     // waiting so concurrently ready chunks cannot consume the same allowance.
-    pub async fn pace(&self, origin: &Url, bytes: u64) {
-        let limits = self.network.limits;
+    pub async fn pace(&self, origin: &Url, mut bytes: u64) {
+        let mut limits = self.network.limits;
+        if self.network.rate_profiles.is_empty() {
+            return self.pace_chunk(origin, bytes, limits).await;
+        }
+        while bytes > 0 {
+            let now = drift_core::automation::now();
+            let minute = now.as_second().div_euclid(60);
+            limits.global_kib = match self.rate_minute.get() {
+                Some((m, rate)) if m == minute => rate,
+                _ => {
+                    let rate = drift_core::automation::scheduled_rate(
+                        &self.network.rate_profiles,
+                        now,
+                        self.network.limits.global_kib,
+                    );
+                    self.rate_minute.set(Some((minute, rate)));
+                    rate
+                }
+            };
+            // Bound the global reservations which can straddle a schedule change.
+            let portion = if limits.global_kib == 0 {
+                bytes
+            } else {
+                bytes.min((limits.global_kib * 1024 / limits.global_connections as u64).max(1))
+            };
+            self.pace_chunk(origin, portion, limits).await;
+            bytes -= portion;
+        }
+    }
+
+    async fn pace_chunk(&self, origin: &Url, bytes: u64, limits: Limits) {
         let job = self.network.limit;
         if job == 0 && limits.global_kib == 0 && limits.host_kib == 0 {
             return;
@@ -154,6 +186,10 @@ impl Profile {
         }
         if limits.global_kib != 0 || limits.host_kib != 0 {
             let mut clocks = self.group.clocks.lock().unwrap();
+            if limits.global_kib != clocks.global_kib {
+                clocks.global = now;
+                clocks.global_kib = limits.global_kib;
+            }
             if limits.global_kib != 0 {
                 deadline = deadline.max(reserve(
                     &mut clocks.global,
@@ -190,6 +226,7 @@ fn reserve(
 }
 
 struct Clocks {
+    global_kib: u64,
     global: std::time::Instant,
     hosts: HashMap<String, std::time::Instant>,
 }
@@ -213,6 +250,7 @@ impl Group {
             global: Arc::new(Semaphore::new(limits.global_connections)),
             hosts: Default::default(),
             clocks: Mutex::new(Clocks {
+                global_kib: limits.global_kib,
                 global: std::time::Instant::now(),
                 hosts: Default::default(),
             }),

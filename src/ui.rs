@@ -84,6 +84,7 @@ enum Dialog {
         active: usize,
         connections: usize,
         watch_clipboard: bool,
+        limits: queue::automation::Limits,
     },
     Cancel(Vec<String>),
     Message(String),
@@ -404,6 +405,7 @@ impl Drift {
                             active: settings.active,
                             connections: settings.connections,
                             watch_clipboard: settings.watch_clipboard,
+                            limits: settings.automation.limits,
                         });
                     }
                 });
@@ -1113,6 +1115,7 @@ impl Drift {
                     active,
                     connections,
                     watch_clipboard,
+                    limits,
                 } => {
                     ui.heading("Settings");
                     folder.render(ui);
@@ -1126,6 +1129,32 @@ impl Drift {
                         ui.add(egui::DragValue::new(connections).range(1..=32));
                     });
                     ui.checkbox(watch_clipboard, "Detect links on the clipboard");
+                    ui.separator();
+                    ui.strong("Shared limits");
+                    ui.label("Pause active jobs before changing these limits. A speed of 0 is unlimited.");
+                    egui::Grid::new("shared-limits").spacing([20.0,6.0]).show(ui,|ui|{
+                        ui.label("Scope");
+                        ui.label("Connections");
+                        ui.label("Speed (KiB/s)");
+                        ui.end_row();
+                        ui.label("All downloads");
+                        ui.add(egui::DragValue::new(&mut limits.global_connections).range(1..=128));
+                        ui.add(egui::DragValue::new(&mut limits.global_kib).range(0..=1_048_576));
+                        ui.end_row();
+                        ui.label("Per origin");
+                        ui.add(egui::DragValue::new(&mut limits.host_connections).range(1..=32));
+                        ui.add(egui::DragValue::new(&mut limits.host_kib).range(0..=1_048_576));
+                        ui.end_row();
+                    });
+                    if let Some(events)=&self.events {
+                        let event=events.borrow();
+                        let profiles=&event.settings.automation.rate_profiles;
+                        if !profiles.is_empty() {
+                            let active=queue::automation::scheduled_rate(profiles,queue::automation::now(),limits.global_kib);
+                            let label=if active==0 {"Unlimited".into()} else {format!("{active} KiB/s")};
+                            ui.label(format!("Global speed with schedules applied · {label}"));
+                        }
+                    }
                     error_text(ui, &self.form_error);
                     ui.horizontal(|ui| {
                         if ui.add(primary("Save settings")).clicked() {
@@ -1134,6 +1163,7 @@ impl Drift {
                                 *active,
                                 *connections,
                                 *watch_clipboard,
+                                *limits,
                             ));
                         }
                         if ui.button("Cancel").clicked() {

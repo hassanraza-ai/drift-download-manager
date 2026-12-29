@@ -8,6 +8,7 @@ use std::{collections::BTreeMap, path::PathBuf};
 #[serde(default, deny_unknown_fields)]
 pub struct Automation {
     pub limits: Limits,
+    pub rate_profiles: Vec<RateProfile>,
     pub queues: BTreeMap<String, QueueRule>,
     pub categories: Vec<Category>,
     pub schedules: BTreeMap<String, Schedule>,
@@ -117,12 +118,84 @@ impl Schedule {
     }
 }
 
+/// Profiles are ordered. The first matching local wall-time window wins.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RateProfile {
+    pub name: String,
+    pub days: Vec<String>,
+    pub from: String,
+    pub to: String,
+    #[serde(default = "utc_zone")]
+    pub timezone: String,
+    pub global_kib: u64,
+}
+
+const WEEK: [&str; 7] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+
+fn minute(value: &str) -> Option<u16> {
+    let (h, m) = value.split_once(':')?;
+    if h.len() != 2 || m.len() != 2 || !h.bytes().chain(m.bytes()).all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let h = h.parse::<u16>().ok()?;
+    let m = m.parse::<u16>().ok()?;
+    (h < 24 && m < 60).then_some(h * 60 + m)
+}
+
+impl RateProfile {
+    fn valid(&self) -> bool {
+        !self.name.trim().is_empty()
+            && self.name.len() <= 80
+            && !self.name.contains(char::is_control)
+            && (1..=7).contains(&self.days.len())
+            && self.days.iter().all(|s| WEEK.contains(&s.as_str()))
+            && self.from != self.to
+            && minute(&self.from).is_some()
+            && minute(&self.to).is_some()
+            && TimeZone::get(&self.timezone).is_ok()
+            && self.global_kib <= 1_048_576
+    }
+    fn active(&self, instant: Timestamp) -> bool {
+        let (Some(start), Some(end), Ok(zone)) = (
+            minute(&self.from),
+            minute(&self.to),
+            TimeZone::get(&self.timezone),
+        ) else {
+            return false;
+        };
+        let wall = instant.to_zoned(zone);
+        let t = wall.hour() as u16 * 60 + wall.minute() as u16;
+        let mut day = wall.weekday().to_monday_zero_offset() as usize;
+        if start < end {
+            if !(start..end).contains(&t) {
+                return false;
+            }
+        } else if t < end {
+            day = (day + 6) % 7;
+        } else if t < start {
+            return false;
+        }
+        self.days.iter().any(|v| v == WEEK[day])
+    }
+}
+
+pub fn scheduled_rate(profiles: &[RateProfile], instant: Timestamp, default: u64) -> u64 {
+    profiles
+        .iter()
+        .find(|p| p.active(instant))
+        .map_or(default, |p| p.global_kib)
+}
+
 impl Automation {
     pub fn has_queue(&self, name: &str) -> bool {
         name == "Main" || self.queues.contains_key(name)
     }
     pub fn initialize(&mut self, now: Timestamp) -> Result<(), String> {
         self.limits.validate()?;
+        if self.rate_profiles.len() > 64 || !self.rate_profiles.iter().all(RateProfile::valid) {
+            return Err("Use up to 64 named rate profiles with Mon–Sun, distinct HH:MM boundaries, time zone and 0–1048576 KiB/s.".into());
+        }
         let valid = |name: &str| {
             !name.trim().is_empty() && name.len() <= 80 && !name.contains(char::is_control)
         };
@@ -247,6 +320,33 @@ impl Limits {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn rate_profiles_follow_wall_time_across_wake_dst_and_midnight() {
+        let profile = RateProfile {
+            name: "Weekend".into(),
+            days: vec!["Sat".into()],
+            from: "22:00".into(),
+            to: "03:30".into(),
+            timezone: "America/New_York".into(),
+            global_kib: 512,
+        };
+        assert!(profile.valid());
+        let mut invalid = profile.clone();
+        invalid.from = "24:00".into();
+        assert!(!invalid.valid());
+        let mut override_rate = profile.clone();
+        override_rate.global_kib = 0;
+        let rates = [override_rate, profile];
+        let rate = |time| scheduled_rate(&rates, at(time), 100);
+        assert_eq!(rate("2026-03-08T02:59:00Z"), 100);
+        assert_eq!(rate("2026-03-08T03:00:00Z"), 0);
+        assert_eq!(rate("2026-03-08T07:29:59Z"), 0);
+        assert_eq!(rate("2026-03-08T07:30:00Z"), 100);
+        assert_eq!(rate("2026-11-01T05:30:00Z"), 0);
+        assert_eq!(rate("2026-11-01T06:30:00Z"), 0);
+        assert_eq!(rate("2026-11-02T06:30:00Z"), 100);
+    }
+
     fn at(s: &str) -> Timestamp {
         s.parse().unwrap()
     }

@@ -45,3 +45,21 @@ Set `global_connections` to 1–128 and `host_connections` to 1–32. A host her
 The speed fields use KiB/s. Zero disables that level of pacing. All concurrent direct HTTP and native stream transfers share `global_kib`, and each origin shares `host_kib`. The per-job `--limit-kib` still applies across all ranges. The tightest applicable budget controls the pace. Short bursts can occur around timer boundaries. The external video downloader and site projects use separate network paths.
 
 Pause active jobs before applying a change to shared limits. The engine rejects a change while a transfer is still using the previous limits. Applying automation replaces the full document, so retain your existing queues and schedules.
+
+## Scheduled bandwidth
+
+Add a `rate_profiles` array alongside `limits` in the automation file. For example, this configuration sets a weekday cap of 2 MiB/s and removes the global cap overnight on Friday and Saturday.
+
+```json
+{
+  "limits": {"global_kib": 8192},
+  "rate_profiles": [
+    {"name":"Work hours","days":["Mon","Tue","Wed","Thu","Fri"],"from":"09:00","to":"18:00","timezone":"America/New_York","global_kib":2048},
+    {"name":"Weekend nights","days":["Fri","Sat"],"from":"22:00","to":"06:00","timezone":"America/New_York","global_kib":0}
+  ]
+}
+```
+
+The first match overrides the global rate. Host and individual job caps still apply. Times are local to the named zone and default to UTC. The start minute is included and the end minute is excluded. Overnight windows belong to their starting day. Repeated wall times use the same profile on both occurrences. On wake, active transfers use the current wall clock for new reservations. No missed changes are replayed.
+
+Up to 64 profiles are supported, with 1 to 1,048,576 KiB/s or zero for unlimited. Pause active jobs before replacing the profile definitions. Existing profiles take effect during transfers without a restart. The external video provider and site projects have separate controls.

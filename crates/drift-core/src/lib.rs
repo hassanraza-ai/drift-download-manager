@@ -377,6 +377,8 @@ pub struct JobOptions {
 pub struct Network {
     #[serde(skip)]
     pub limits: automation::Limits,
+    #[serde(skip)]
+    pub rate_profiles: Vec<automation::RateProfile>,
     pub ssh_user: Option<String>,
     pub ssh_host_key: Option<String>,
     pub proxy: Option<String>,

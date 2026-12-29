@@ -23,6 +23,7 @@ if __name__ == "__main__":
         ("--limit-kib", 100, 1),
         ("--host-kib", 1024, 10),
         ("--global-kib", 10240, 100),
+        ("--profile-kib", 2048, 20),
     ]:
         result = run("--mib", str(mib), flag, str(rate))
         if not 0.90 <= result["goodput_kib"] / rate <= 1.10:

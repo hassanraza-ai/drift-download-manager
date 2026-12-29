@@ -30,6 +30,7 @@ def main():
     parser.add_argument("--seed", type=int, default=1)
     parser.add_argument("--limit-kib", type=int, default=0)
     parser.add_argument("--global-kib", type=int, default=0)
+    parser.add_argument("--profile-kib", type=int, default=0)
     parser.add_argument("--host-kib", type=int, default=0)
     parser.add_argument("--host-connections", type=int, default=8)
     parser.add_argument("--expect-parallel", type=int, default=1)
@@ -155,12 +156,26 @@ def main():
         config.write_text(
             json.dumps(
                 {
+                    "rate_profiles": (
+                        [
+                            dict(
+                                name="test",
+                                days=["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"],
+                                to=end,
+                                global_kib=args.profile_kib,
+                                **{"from": start},
+                            )
+                            for start, end in [("00:00", "12:00"), ("12:00", "00:00")]
+                        ]
+                        if args.profile_kib
+                        else []
+                    ),
                     "limits": {
                         "global_connections": max(16, args.host_connections),
                         "host_connections": args.host_connections,
                         "host_kib": args.host_kib,
                         "global_kib": args.global_kib,
-                    }
+                    },
                 }
             )
         )
@@ -189,6 +204,7 @@ def main():
         recovery = []
         probes = []
         ranges = []
+        usage = os.times()
         start = time.monotonic()
         for attempt in range(args.kills + 1):
             generation = attempt
@@ -228,6 +244,13 @@ def main():
                     proc.kill()
                     proc.wait()
         elapsed = time.monotonic() - start
+        final = os.times()
+        cpu = (
+            final.children_user
+            + final.children_system
+            - usage.children_user
+            - usage.children_system
+        )
         server.shutdown()
         expected = hashlib.sha256()
         for i in range(args.mib):
@@ -248,6 +271,7 @@ def main():
                     range_seconds=ranges,
                     recovery_seconds=recovery,
                     elapsed=elapsed,
+                    cli_cpu_percent=100 * cpu / elapsed,
                     transferred=transferred,
                     goodput_mbps=size * 8 / 1e6 / elapsed,
                     sha256=actual.hexdigest(),

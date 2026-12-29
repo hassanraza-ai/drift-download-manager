@@ -195,7 +195,7 @@ impl EngineHandle {
         watch: bool,
     ) -> io::Result<()> {
         let folder = folder.to_owned();
-        self.call(move |inner| inner.configure(&folder, active, connections, watch))
+        self.call(move |inner| inner.configure(&folder, active, connections, watch, None))
     }
     pub fn add(&self, text: &str, folder: &Path) -> Result<(), Error> {
         self.enqueue(text, folder, false, JobOptions::default())
@@ -263,10 +263,11 @@ impl EngineHandle {
         active: usize,
         connections: usize,
         watch: bool,
+        limits: automation::Limits,
     ) -> Reply {
         self.post(move |inner| {
             inner
-                .configure(&folder, active, connections, watch)
+                .configure(&folder, active, connections, watch, Some(limits))
                 .map_err(|e| e.to_string())
         })
     }
@@ -487,7 +488,10 @@ impl Inner {
         }) {
             return Err(io::Error::other("A queue still has unfinished jobs."));
         }
-        if config.limits != self.state.settings.automation.limits && !self.workers.is_empty() {
+        if (config.limits != self.state.settings.automation.limits
+            || config.rate_profiles != self.state.settings.automation.rate_profiles)
+            && !self.workers.is_empty()
+        {
             return Err(io::Error::other(
                 "Pause active jobs before changing shared connection or speed limits.",
             ));
@@ -544,16 +548,27 @@ impl Inner {
         active: usize,
         connections: usize,
         watch_clipboard: bool,
+        limits: Option<automation::Limits>,
     ) -> io::Result<()> {
         if !(1..=5).contains(&active) || !(1..=32).contains(&connections) {
             return Err(io::Error::other(
                 "Choose 1–5 simultaneous downloads and 1–32 connections.",
             ));
         }
+        let mut automation = self.state.settings.automation.clone();
+        if let Some(limits) = limits {
+            limits.validate().map_err(io::Error::other)?;
+            if limits != automation.limits && !self.workers.is_empty() {
+                return Err(io::Error::other(
+                    "Pause active jobs before changing shared limits.",
+                ));
+            }
+            automation.limits = limits;
+        }
         let folder = create_folder(folder)?;
         let previous = self.state.settings.clone();
         self.state.settings = Settings {
-            automation: previous.automation.clone(),
+            automation,
             folder,
             active,
             connections,
@@ -954,6 +969,8 @@ impl Inner {
             let job = &mut self.state.jobs[index];
             job.status = Status::Downloading;
             let mut job = job.clone();
+            job.options.network.rate_profiles =
+                self.state.settings.automation.rate_profiles.clone();
             job.options.network.limits = self.state.settings.automation.limits;
             if let Err(error) = self.database.update(&job) {
                 self.state
@@ -1322,6 +1339,59 @@ fn browser_acknowledgements_survive_restart_and_do_not_override_user_actions() {
     assert!(
         jobs.iter()
             .any(|j| j.id == unrelated && j.status == Status::Paused)
+    );
+    drop(queue);
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn settings_limits_commit_atomically_and_keep_existing_queue_rules() {
+    let dir = std::env::temp_dir().join(Uuid::new_v4().simple().to_string());
+    let queue = Queue::open_idle(&dir).unwrap();
+    let mut rules = automation::Automation::default();
+    rules.queues.insert(
+        "Demo".into(),
+        automation::QueueRule {
+            active: 1,
+            fifo: true,
+            folder: None,
+        },
+    );
+    queue.automation(rules).unwrap();
+    let expected = automation::Limits {
+        global_connections: 8,
+        host_connections: 3,
+        global_kib: 2048,
+        host_kib: 1000,
+    };
+    queue
+        .request_settings(dir.clone(), 2, 4, false, expected)
+        .recv()
+        .unwrap()
+        .unwrap();
+    let invalid = automation::Limits {
+        global_connections: 0,
+        ..expected
+    };
+    assert!(
+        queue
+            .request_settings(dir.clone(), 1, 3, true, invalid)
+            .recv()
+            .unwrap()
+            .is_err()
+    );
+    drop(queue);
+    let queue = Queue::open_idle(&dir).unwrap();
+    let settings = queue.snapshot().1;
+    assert!(settings.automation.has_queue("Demo"));
+    assert_eq!(settings.automation.limits, expected);
+    assert_eq!(
+        (
+            settings.active,
+            settings.connections,
+            settings.watch_clipboard
+        ),
+        (2, 4, false)
     );
     drop(queue);
     fs::remove_dir_all(dir).unwrap();

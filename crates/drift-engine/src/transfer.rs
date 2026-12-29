@@ -1,4 +1,4 @@
-use drift_http::{Exchange, RUNTIME, Url, header, header::HeaderMap, request};
+use drift_http::{Exchange, Profile, RUNTIME, Url, header, header::HeaderMap};
 use futures_util::{StreamExt, stream::FuturesUnordered};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -138,6 +138,7 @@ async fn cancelled(stop: &AtomicBool) {
 }
 
 async fn full(
+    profile: &Profile,
     mut exchange: Exchange,
     stage: &Path,
     report: &impl Fn(&Source, u64),
@@ -165,6 +166,7 @@ async fn full(
         .await
         .map_err(|_| Error::Transient("Interrupted body".into(), None))?
     {
+        profile.pace(chunk.len() as u64).await;
         received += chunk.len() as u64;
         file.write_all(&chunk)?;
         advance(chunk.len() as u64);
@@ -194,6 +196,7 @@ impl Segment {
 }
 
 async fn fetch(
+    profile: &Profile,
     segment: Rc<Segment>,
     source: &Source,
     sink: &RefCell<SegmentSink>,
@@ -202,13 +205,14 @@ async fn fetch(
     let validator = source.validator.as_ref().unwrap();
     let end = segment.end.get() - 1;
     let start = segment.start;
-    let mut exchange = request(
-        source.url.clone(),
-        false,
-        Some((start, end)),
-        Some(&validator.1),
-    )
-    .await?;
+    let mut exchange = profile
+        .request(
+            source.url.clone(),
+            false,
+            Some((start, end)),
+            Some(&validator.1),
+        )
+        .await?;
     let response = &mut exchange.response;
     let headers = response.headers();
     if response.url() != &source.url
@@ -228,6 +232,7 @@ async fn fetch(
         else {
             return Err(Error::RangeMismatch);
         };
+        profile.pace(segment.left().min(chunk.len() as u64)).await;
         let n = segment.left().min(chunk.len() as u64);
         let offset = segment.offset.get();
         sink.borrow_mut().write(offset, &chunk[..n as usize])?;
@@ -243,6 +248,7 @@ fn split(span: Range<u64>) -> (Range<u64>, Range<u64>) {
 }
 
 async fn schedule(
+    profile: &Profile,
     source: &Source,
     sink: &RefCell<SegmentSink>,
     connections: usize,
@@ -285,7 +291,7 @@ async fn schedule(
                 end: Cell::new(span.end),
                 started: Instant::now(),
             });
-            tasks.push(fetch(seg.clone(), source, sink, advance));
+            tasks.push(fetch(profile, seg.clone(), source, sink, advance));
             active.push(seg);
         }
         if tasks.is_empty() {
@@ -327,6 +333,7 @@ async fn interruptible<T>(stop: &AtomicBool, task: impl Future<Output = Result<T
 }
 
 async fn attempt(
+    profile: &Profile,
     original: Url,
     stage: &Path,
     connections: usize,
@@ -334,10 +341,14 @@ async fn attempt(
     report: &impl Fn(&Source, u64),
     advance: &impl Fn(u64),
 ) -> Result<PathBuf> {
-    let probe = interruptible(stop, request(original.clone(), false, Some((0, 0)), None)).await?;
+    let probe = interruptible(
+        stop,
+        profile.request(original.clone(), false, Some((0, 0)), None),
+    )
+    .await?;
     let response = &probe.response;
     match response.status().as_u16() {
-        200 => return interruptible(stop, full(probe, stage, report, advance)).await,
+        200 => return interruptible(stop, full(profile, probe, stage, report, advance)).await,
         206 | 400 | 416 | 501 => (),
         status => return Err(Error::Message(format!("Server returned HTTP {status}."))),
     }
@@ -357,7 +368,7 @@ async fn attempt(
         drop(probe);
         let sink = RefCell::new(source.sink(stage)?);
         let result = tokio::select! {
-            result=schedule(&source,&sink,connections,report,advance)=>result,
+            result=schedule(profile,&source,&sink,connections,report,advance)=>result,
             _=cancelled(stop)=>Err(Error::Paused)
         };
         let mut sink = sink.into_inner();
@@ -374,7 +385,8 @@ async fn attempt(
     interruptible(
         stop,
         full(
-            interruptible(stop, request(original, false, None, None)).await?,
+            profile,
+            interruptible(stop, profile.request(original, false, None, None)).await?,
             stage,
             report,
             advance,
@@ -391,13 +403,34 @@ pub fn download(
     report: impl Fn(&Source, u64),
     advance: impl Fn(u64),
 ) -> Result<PathBuf> {
+    download_with(
+        url,
+        stage,
+        connections,
+        stop,
+        report,
+        advance,
+        &Network::default(),
+    )
+}
+pub fn download_with(
+    url: &str,
+    stage: &Path,
+    connections: usize,
+    stop: &AtomicBool,
+    report: impl Fn(&Source, u64),
+    advance: impl Fn(u64),
+    network: &Network,
+) -> Result<PathBuf> {
     check(stop)?;
     prepare_stage(stage)?;
     let original = validate_url(url)?;
     RUNTIME.block_on(async {
+        let profile = Profile::new(original.clone(), network)?;
         for retry in 0..=9 {
             check(stop)?;
             let task = attempt(
+                &profile,
                 original.clone(),
                 stage,
                 connections.clamp(1, 32),

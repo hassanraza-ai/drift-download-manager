@@ -18,7 +18,9 @@ use std::{
 
 pub const HELP: &str = r#"Usage: drift [COMMAND] [--json]
   add URL... [--folder DIR] [--later] [--name NAME] [--connections N]
-      [--checksum sha256:HEX] [--mirror URL]...
+      [--checksum sha256:HEX] [--mirror URL]... [--limit-kib N]
+      [--proxy URL] [--no-proxy LIST] [--referer URL] [--user-agent UA]
+      [--connect-timeout SECONDS] [--stall-timeout SECONDS]
   batch PATTERN [--from N --to N] [--dry-run]
   list [--status STATUS] | show ID | status
   pause|resume|cancel|remove ID... | pause-all | resume-all
@@ -34,7 +36,7 @@ enum Command {
         urls: Vec<String>,
         folder: Option<PathBuf>,
         later: bool,
-        options: JobOptions,
+        options: Box<JobOptions>,
     },
     List {
         status: Option<String>,
@@ -73,7 +75,7 @@ fn execute(queue: &Queue, cmd: Command) -> Result<Reply> {
                 return Err(usage("Invalid URL list"));
             }
             reply.ids = queue
-                .enqueue(&urls.join("\n"), &folder, later, options)
+                .enqueue(&urls.join("\n"), &folder, later, *options)
                 .map_err(usage)?;
         }
         Command::List { status, id } => {
@@ -204,6 +206,23 @@ pub fn run(args: Vec<String>) -> Result<()> {
             "--name" | "/f" => options.name = Some(next()?),
             "--connections" => options.connections = Some(next()?.parse().map_err(usage)?),
             "--checksum" => options.checksum = Some(next()?.to_ascii_lowercase()),
+            "--proxy" => options.network.proxy = Some(next()?),
+            "--no-proxy" => options.network.no_proxy = Some(next()?),
+            "--referer" => options.network.referer = Some(next()?),
+            "--user-agent" => options.network.user_agent = Some(next()?),
+            "--limit-kib" => {
+                options.network.limit = next()?
+                    .parse::<u64>()
+                    .map_err(usage)?
+                    .checked_mul(1024)
+                    .ok_or_else(|| usage("Rate exceeds limit"))?
+            }
+            "--connect-timeout" => {
+                options.network.connect_seconds = Some(next()?.parse().map_err(usage)?)
+            }
+            "--stall-timeout" => {
+                options.network.stall_seconds = Some(next()?.parse().map_err(usage)?)
+            }
             "--mirror" => options.mirrors.push(next()?),
             "/n" if verb == "/d" => (),
             s if s.starts_with('-') => return Err(usage(format!("Unknown option {s}"))),
@@ -247,7 +266,7 @@ pub fn run(args: Vec<String>) -> Result<()> {
                 urls,
                 folder,
                 later,
-                options,
+                options: Box::new(options),
             }
         }
         "list" | "status" | "show" | "export" => {
@@ -289,6 +308,7 @@ pub fn run(args: Vec<String>) -> Result<()> {
             job.url
                 .truncate(job.url.find(['?', '#']).unwrap_or(job.url.len()));
             job.options.mirrors.clear();
+            job.options.network = Default::default();
         }
         println!("{}", json!({"schema":1,"jobs":reply.jobs,"ids":reply.ids}))
     } else if verb == "status" {

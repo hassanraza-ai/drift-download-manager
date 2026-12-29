@@ -31,6 +31,11 @@ def main():
     parser.add_argument(
         "--mbps", type=float, default=0, help="aggregate Mbit/s, 0 for unlimited"
     )
+    parser.add_argument(
+        "--stable",
+        action="store_true",
+        help="Disable the injected connection reset for link benchmarks",
+    )
     args = parser.parse_args()
     size = args.mib * MIB
     rng = random.Random(args.seed)
@@ -39,6 +44,15 @@ def main():
     deadline = 0.0
     transferred = 0
     faults = 0
+
+    # Keep the source CPU work out of rate measurements. Distinct 64 KiB
+    # blocks contain a sequence number and a deterministic block body.
+    def payload(index):
+        if args.stable:
+            return b"".join(
+                (index * 16 + i).to_bytes(8, "little") * 8192 for i in range(16)
+            )
+        return block(index)
 
     class Source(http.server.BaseHTTPRequestHandler):
         def log_message(self, *_):
@@ -58,11 +72,11 @@ def main():
             self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
             self.end_headers()
             with lock:
-                reset = faults == 0 and end - start > MIB
+                reset = not args.stable and faults == 0 and end - start > MIB
                 if reset:
                     faults += 1
             while start <= end:
-                chunk = block(start // MIB)[start % MIB :][: end - start + 1]
+                chunk = payload(start // MIB)[start % MIB :][: end - start + 1]
                 if args.mbps:
                     with lock:
                         deadline = max(time.monotonic(), deadline) + len(chunk) * 8 / (
@@ -152,7 +166,7 @@ def main():
         server.shutdown()
         expected = hashlib.sha256()
         for i in range(args.mib):
-            expected.update(block(i))
+            expected.update(payload(i))
         with (Path(root) / "file").open("rb") as f:
             actual = hashlib.file_digest(f, "sha256")
         if actual.digest() != expected.digest():

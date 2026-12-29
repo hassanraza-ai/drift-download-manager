@@ -292,4 +292,17 @@ pub struct JobOptions {
     pub name: Option<String>,
     pub connections: Option<usize>,
     pub mirrors: Vec<String>,
+    pub network: Network,
+}
+
+#[derive(Clone, Default, Debug, Deserialize, Serialize)]
+#[serde(default)]
+pub struct Network {
+    pub proxy: Option<String>,
+    pub no_proxy: Option<String>,
+    pub connect_seconds: Option<u64>,
+    pub stall_seconds: Option<u64>,
+    pub user_agent: Option<String>,
+    pub referer: Option<String>,
+    pub limit: u64,
 }

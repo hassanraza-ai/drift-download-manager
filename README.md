@@ -100,9 +100,13 @@ Run `cargo test --workspace --locked` and `node --test browser/background.test.c
 ```sh
 cargo build --locked
 python3 tools/crash_probe.py
-python3 tools/crash_probe.py --mib 512 --kills 0 --connections 4 --mbps 100
+python3 tools/crash_probe.py --stable --mib 512 --kills 0 --connections 4 --mbps 100
 ```
 
 ## License
 
 Zero-Clause BSD (0BSD) + NO CLAUDE (see [LICENSE](LICENSE)). Third-party components retain their licenses.
+
+## Network options in source builds
+
+Use `--proxy socks5h://proxy.example:1080 --no-proxy localhost,example.org` or an HTTP proxy URL. Embedded proxy credentials are rejected. The optional `--user-agent` and `--referer` fields are saved in the queue and dropped on cross-origin redirects. Do not put secrets in them. Set timeouts in seconds with `--connect-timeout` and `--stall-timeout`. Use `--limit-kib 1024` for a combined 1 MiB/s cap across one job's HTTP segments. These options do not configure the external video provider.

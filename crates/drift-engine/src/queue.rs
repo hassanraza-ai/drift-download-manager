@@ -187,6 +187,7 @@ impl Queue {
         later: bool,
         mut options: JobOptions,
     ) -> Result<Vec<String>, Error> {
+        drift_http::validate(&options.network)?;
         if let Some(checksum) = &options.checksum {
             crate::checksum::validate(checksum)?;
         }
@@ -480,13 +481,14 @@ impl Queue {
             let path = if let Some(url) = crate::video::youtube_url(&url) {
                 crate::video::download(&url, &stage, &stop, report, advance)?
             } else {
-                transfer::download(
+                transfer::download_with(
                     address,
                     &stage,
                     job.options.connections.unwrap_or(connections),
                     &stop,
                     |source: &Source, bytes| report(&source.name, source.size, bytes),
                     advance,
+                    &job.options.network,
                 )?
             };
             if let Some(checksum) = &job.options.checksum {

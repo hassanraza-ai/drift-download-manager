@@ -66,6 +66,8 @@ impl Filter {
 enum Dialog {
     Add {
         links: String,
+        checksum: String,
+        later: bool,
         folder: FolderField,
     },
     Settings {
@@ -164,6 +166,8 @@ fn child_folders(path: &Path) -> Vec<PathBuf> {
 }
 
 pub struct Drift {
+    #[cfg(unix)]
+    cli: Option<drift_cli::Server>,
     #[cfg(target_os = "linux")]
     browser: Option<crate::browser::Bridge>,
     clipboard: crate::clipboard::Clipboard,
@@ -215,7 +219,16 @@ impl Drift {
                 }
             }
         });
+        #[cfg(unix)]
+        let cli = queue.as_ref().ok().and_then(|queue| {
+            let ctx = ctx.clone();
+            drift_cli::Server::start(&directory, queue.clone(), move || ctx.request_repaint())
+                .map_err(|e| eprintln!("CLI server: {e}"))
+                .ok()
+        });
         Self {
+            #[cfg(unix)]
+            cli,
             #[cfg(target_os = "linux")]
             browser,
             clipboard,
@@ -236,6 +249,8 @@ impl Drift {
     fn add_dialog(&mut self, settings: &Settings, links: String) {
         self.dialog = Some(Dialog::Add {
             links,
+            checksum: String::new(),
+            later: false,
             folder: FolderField::new(&settings.folder),
         });
         self.form_error.clear();
@@ -765,7 +780,12 @@ impl Drift {
         let modal = egui::Modal::new(egui::Id::unique("drift-dialog")).show(ctx, |ui| {
             ui.set_width(510.0);
             match &mut dialog {
-                Dialog::Add { links, folder } => {
+                Dialog::Add {
+                    links,
+                    folder,
+                    checksum,
+                    later,
+                } => {
                     ui.heading("Download links");
                     ui.label(
                         RichText::new("Paste one file or YouTube video link per line.")
@@ -820,11 +840,32 @@ impl Drift {
                         ));
                     });
                     ui.add_space(9.0);
+                    ui.add(
+                        egui::TextEdit::singleline(checksum)
+                            .desired_width(490.0)
+                            .hint_text("Optional checksum for one file, e.g. sha256:…"),
+                    );
+                    ui.checkbox(later, "Save paused for later");
                     folder.render(ui);
                     error_text(ui, &self.form_error);
                     ui.horizontal(|ui| {
-                        if ui.add(primary("Start downloads")).clicked() {
-                            match queue.add(links, Path::new(folder.path.trim())) {
+                        if ui
+                            .add(primary(if *later {
+                                "Save downloads"
+                            } else {
+                                "Start downloads"
+                            }))
+                            .clicked()
+                        {
+                            let options = queue::JobOptions {
+                                checksum: (!checksum.trim().is_empty())
+                                    .then(|| checksum.trim().to_ascii_lowercase()),
+                                ..Default::default()
+                            };
+                            match queue
+                                .enqueue(links, Path::new(folder.path.trim()), *later, options)
+                                .map(|_| ())
+                            {
                                 Ok(()) => {
                                     keep = false;
                                     self.clipboard.dismiss();
@@ -939,6 +980,8 @@ impl eframe::App for Drift {
             if !self.closing {
                 self.closing = true;
                 self.dialog = None;
+                #[cfg(unix)]
+                self.cli.take();
                 queue.begin_close();
                 #[cfg(target_os = "linux")]
                 self.browser.take();

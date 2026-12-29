@@ -123,7 +123,10 @@ fn respond(
     let mut validator = None;
     loop {
         let mut line = String::new();
-        if reader.read_line(&mut line)? == 0 || line == "\r\n" {
+        if reader.read_line(&mut line)? == 0 {
+            return Ok(());
+        }
+        if line == "\r\n" {
             break;
         }
         if let Some((key, value)) = line.split_once(':') {

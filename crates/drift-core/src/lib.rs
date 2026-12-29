@@ -58,6 +58,8 @@ pub fn clipboard_default() -> bool {
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct Job {
+    #[serde(default)]
+    pub options: JobOptions,
     pub id: String,
     pub url: String,
     pub folder: PathBuf,
@@ -102,6 +104,12 @@ pub fn home() -> PathBuf {
 }
 
 pub fn data_dir() -> PathBuf {
+    if let Ok(exe) = env::current_exe()
+        && let Some(root) = exe.parent()
+        && root.join("drift.portable").is_file()
+    {
+        return root.join("data");
+    }
     #[cfg(target_os = "windows")]
     let base =
         env::var_os("LOCALAPPDATA").map_or_else(|| home().join("AppData/Local"), PathBuf::from);
@@ -276,3 +284,12 @@ pub fn header_text<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
     headers.get(name)?.to_str().ok().map(str::trim)
 }
 pub mod batch;
+
+#[derive(Clone, Default, Debug, Deserialize, Serialize)]
+#[serde(default)]
+pub struct JobOptions {
+    pub checksum: Option<String>,
+    pub name: Option<String>,
+    pub connections: Option<usize>,
+    pub mirrors: Vec<String>,
+}

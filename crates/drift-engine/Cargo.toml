@@ -17,3 +17,6 @@ tokio.workspace = true
 serde.workspace = true
 sha2.workspace = true
 httpdate.workspace = true
+md-5 = "0.10"
+sha1 = "0.10"
+crc32fast.workspace = true

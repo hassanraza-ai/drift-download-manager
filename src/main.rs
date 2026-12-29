@@ -20,13 +20,17 @@ fn main() -> eframe::Result {
             return Ok(());
         }
         Some("--help" | "-h") => {
-            println!(
-                "Drift {}\n\nUsage: drift [--version | --help]",
-                env!("CARGO_PKG_VERSION")
-            );
+            println!("Drift {}\n\n{}", env!("CARGO_PKG_VERSION"), drift_cli::HELP);
             return Ok(());
         }
-        _ => {}
+        Some(_) => {
+            if let Err((code, message)) = drift_cli::run(std::env::args().skip(1).collect()) {
+                eprintln!("{message}");
+                std::process::exit(code.into());
+            }
+            return Ok(());
+        }
+        None => (),
     }
     let options = eframe::NativeOptions {
         viewport: eframe::egui::ViewportBuilder::default()

@@ -1,0 +1,17 @@
+[package]
+name = "drift-cli"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license-file.workspace = true
+
+[dependencies]
+drift-engine.workspace = true
+drift-ipc.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+csv = "1"
+scraper = { version="0.24", default-features=false }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"

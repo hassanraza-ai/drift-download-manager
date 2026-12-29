@@ -1,0 +1,309 @@
+//! File I/O for import/export stays in the invoking process. The desktop only
+//! handles typed queue operations over a private local socket.
+mod lists;
+#[cfg(unix)]
+mod socket;
+use drift_engine::queue::{self, Action, Job, JobOptions, Queue, Status};
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+#[cfg(unix)]
+pub use socket::Server;
+use std::{
+    fs::OpenOptions,
+    io::Write,
+    path::{Path, PathBuf},
+    thread,
+    time::Duration,
+};
+
+pub const HELP: &str = r#"Usage: drift [COMMAND] [--json]
+  add URL... [--folder DIR] [--later] [--name NAME] [--connections N]
+      [--checksum sha256:HEX] [--mirror URL]...
+  batch PATTERN [--from N --to N] [--dry-run]
+  list [--status STATUS] | show ID | status
+  pause|resume|cancel|remove ID... | pause-all | resume-all
+  import FILE [--format auto|json|csv|text|html|idm] [--dry-run] [--later]
+  export FILE [--format json|csv|text|html] [--status STATUS]
+  --help | --version
+Without the desktop, add and resume run in the foreground. Use --later to save paused jobs.
+Export writes full URLs, including query strings, to a new file."#;
+
+#[derive(Serialize, Deserialize)]
+enum Command {
+    Add {
+        urls: Vec<String>,
+        folder: Option<PathBuf>,
+        later: bool,
+        options: JobOptions,
+    },
+    List {
+        status: Option<String>,
+        id: Option<String>,
+    },
+    Change {
+        verb: String,
+        ids: Vec<String>,
+    },
+}
+#[derive(Default, Serialize, Deserialize)]
+struct Reply {
+    jobs: Vec<Job>,
+    ids: Vec<String>,
+    error: Option<(u8, String)>,
+}
+type Failure = (u8, String);
+type Result<T> = std::result::Result<T, Failure>;
+fn usage(s: impl ToString) -> Failure {
+    (2, s.to_string())
+}
+fn unavailable(s: impl ToString) -> Failure {
+    (5, s.to_string())
+}
+fn execute(queue: &Queue, cmd: Command) -> Result<Reply> {
+    let mut reply = Reply::default();
+    match cmd {
+        Command::Add {
+            urls,
+            folder,
+            later,
+            options,
+        } => {
+            let folder = folder.unwrap_or_else(|| queue.snapshot().1.folder);
+            if urls.len() > 10000 || urls.iter().any(|s| s.contains(['\n', '\r'])) {
+                return Err(usage("Invalid URL list"));
+            }
+            reply.ids = queue
+                .enqueue(&urls.join("\n"), &folder, later, options)
+                .map_err(usage)?;
+        }
+        Command::List { status, id } => {
+            reply.jobs = queue
+                .snapshot()
+                .0
+                .into_iter()
+                .filter(|j| {
+                    status
+                        .as_ref()
+                        .is_none_or(|s| s.eq_ignore_ascii_case(j.status.label()))
+                        && id.as_ref().is_none_or(|v| *v == j.id)
+                })
+                .collect();
+            if id.is_some() && reply.jobs.is_empty() {
+                return Err((3, "Job not found".into()));
+            }
+        }
+        Command::Change { verb, mut ids } => {
+            let jobs = queue.snapshot().0;
+            if verb == "pause-all" || verb == "resume-all" {
+                ids = jobs
+                    .iter()
+                    .filter(|j| {
+                        if verb == "pause-all" {
+                            matches!(j.status, Status::Queued | Status::Downloading)
+                        } else {
+                            j.status == Status::Paused
+                        }
+                    })
+                    .map(|j| j.id.clone())
+                    .collect();
+            } else if ids.is_empty() {
+                return Err(usage("Specify at least one job ID"));
+            } else if ids.iter().any(|id| !jobs.iter().any(|j| j.id == *id)) {
+                return Err((3, "Job not found".into()));
+            }
+            let action = match verb.as_str() {
+                "pause" | "pause-all" => Action::Pause,
+                "resume" | "resume-all" => Action::Resume,
+                "remove" => Action::Remove,
+                "cancel" => Action::Cancel,
+                _ => return Err(usage("Unknown command")),
+            };
+            if jobs
+                .iter()
+                .filter(|j| ids.contains(&j.id))
+                .any(|j| match action {
+                    Action::Remove => j.status.busy(),
+                    Action::Resume => !matches!(
+                        j.status,
+                        Status::Paused | Status::Failed | Status::Cancelled
+                    ),
+                    Action::Pause => !matches!(j.status, Status::Queued | Status::Downloading),
+                    Action::Cancel => matches!(
+                        j.status,
+                        Status::Completed | Status::Cancelled | Status::Cancelling
+                    ),
+                })
+            {
+                return Err((4, "Action conflicts with current job status".into()));
+            }
+            queue.action(&ids, action).map_err(unavailable)?;
+            reply.ids = ids;
+        }
+    }
+    Ok(reply)
+}
+
+fn send(cmd: Command) -> Result<Reply> {
+    let dir = queue::data_dir();
+    #[cfg(unix)]
+    if let Some(mut reply) = socket::forward(&dir, &cmd).map_err(unavailable)? {
+        if let Some(error) = reply.error.take() {
+            return Err(error);
+        }
+        return Ok(reply);
+    }
+    let run = matches!(&cmd, Command::Add { later: false, .. })
+        || matches!(&cmd,Command::Change{verb,..} if verb.starts_with("resume"));
+    let queue = Queue::open_idle(&dir).map_err(unavailable)?;
+    let reply = execute(&queue, cmd)?;
+    if run && !reply.ids.is_empty() {
+        queue.start();
+        #[cfg(unix)]
+        let _server = Server::start(&dir, queue.clone(), || {}).map_err(unavailable)?;
+        loop {
+            let (jobs, _, error) = queue.snapshot();
+            if !error.is_empty() {
+                return Err(unavailable(error));
+            }
+            if !jobs.iter().any(|j| j.status.busy()) {
+                if let Some(j) = jobs.iter().find(|j| {
+                    reply.ids.contains(&j.id)
+                        && matches!(j.status, Status::Failed | Status::NeedsRepair)
+                }) {
+                    return Err(unavailable(&j.error));
+                }
+                break;
+            }
+            thread::sleep(Duration::from_millis(100));
+        }
+    }
+    Ok(reply)
+}
+
+pub fn run(args: Vec<String>) -> Result<()> {
+    let mut args = args.into_iter();
+    let verb = args.next().ok_or_else(|| usage(HELP))?;
+    let mut items = Vec::new();
+    let (mut folder, mut status, mut format, mut from, mut to) = (None, None, None, None, None);
+    let (mut later, mut dry, mut json) = (false, false, false);
+    let mut options = JobOptions::default();
+    while let Some(arg) = args.next() {
+        let mut next = || {
+            args.next()
+                .ok_or_else(|| usage(format!("Missing value for {arg}")))
+        };
+        match arg.as_str() {
+            "--json" => json = true,
+            "--later" | "/q" => later = true,
+            "--dry-run" => dry = true,
+            "--status" => status = Some(next()?),
+            "--format" => format = Some(next()?),
+            "--from" => from = Some(next()?),
+            "--to" => to = Some(next()?),
+            "--folder" | "/p" => folder = Some(std::path::absolute(next()?).map_err(usage)?),
+            "--name" | "/f" => options.name = Some(next()?),
+            "--connections" => options.connections = Some(next()?.parse().map_err(usage)?),
+            "--checksum" => options.checksum = Some(next()?.to_ascii_lowercase()),
+            "--mirror" => options.mirrors.push(next()?),
+            "/n" if verb == "/d" => (),
+            s if s.starts_with('-') => return Err(usage(format!("Unknown option {s}"))),
+            _ => items.push(arg),
+        }
+    }
+    let one = || {
+        if items.len() == 1 {
+            Ok(items[0].clone())
+        } else {
+            Err(usage("Expected one argument"))
+        }
+    };
+    if dry && !matches!(verb.as_str(), "import" | "batch" | "add" | "/d") {
+        return Err(usage("Dry run requires add, import or batch"));
+    }
+    let mut export = None;
+    let cmd = match verb.as_str() {
+        "add" | "/d" | "batch" | "import" => {
+            let urls = match verb.as_str() {
+                "batch" => queue::batch::expand(&one()?, from.as_deref().zip(to.as_deref()))
+                    .map_err(usage)?,
+                "import" => lists::import(Path::new(&one()?), format.as_deref()).map_err(usage)?,
+                _ => items,
+            };
+            if urls.is_empty() {
+                return Err(usage("No URLs"));
+            }
+            for s in &urls {
+                queue::validate_url(s).map_err(usage)?;
+            }
+            if dry {
+                if json {
+                    println!("{}", json!({"schema":1,"urls":urls}))
+                } else {
+                    println!("{}", urls.join("\n"))
+                }
+                return Ok(());
+            }
+            Command::Add {
+                urls,
+                folder,
+                later,
+                options,
+            }
+        }
+        "list" | "status" | "show" | "export" => {
+            if verb == "export" {
+                export = Some(PathBuf::from(one()?));
+            }
+            let id = if verb == "show" { Some(one()?) } else { None };
+            Command::List { status, id }
+        }
+        "pause" | "resume" | "cancel" | "remove" | "pause-all" | "resume-all" => Command::Change {
+            verb: verb.clone(),
+            ids: items,
+        },
+        _ => return Err(usage(HELP)),
+    };
+    let mut reply = send(cmd)?;
+    if let Some(path) = export {
+        let urls = reply.jobs.iter().map(|j| j.url.clone()).collect::<Vec<_>>();
+        let data = lists::encode(&path, format.as_deref(), &urls).map_err(usage)?;
+        let mut opts = OpenOptions::new();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            opts.mode(0o600);
+        }
+        let mut file = opts
+            .create_new(true)
+            .write(true)
+            .open(path)
+            .map_err(|e| (4, e.to_string()))?;
+        file.write_all(&data)
+            .and_then(|_| file.sync_all())
+            .map_err(unavailable)?;
+        if json {
+            println!("{}", json!({"schema":1,"count":urls.len()}))
+        }
+    } else if json {
+        for job in &mut reply.jobs {
+            job.url
+                .truncate(job.url.find(['?', '#']).unwrap_or(job.url.len()));
+            job.options.mirrors.clear();
+        }
+        println!("{}", json!({"schema":1,"jobs":reply.jobs,"ids":reply.ids}))
+    } else if verb == "status" {
+        println!(
+            "{} jobs, {} active",
+            reply.jobs.len(),
+            reply.jobs.iter().filter(|j| j.status.busy()).count()
+        );
+    } else {
+        for j in reply.jobs {
+            println!("{}\t{}\t{}\t{}", j.id, j.status.label(), j.received, j.name)
+        }
+        for id in reply.ids {
+            println!("{id}")
+        }
+    }
+    Ok(())
+}

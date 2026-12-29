@@ -102,7 +102,9 @@ fn pause_reopen_and_resume_with_fewer_connections() {
         let job = &queue.snapshot().0[0];
         (job.received > 512 * 1024).then(|| job.id.clone())
     });
-    queue.action(&[id.clone()], Action::Pause).unwrap();
+    queue
+        .action(std::slice::from_ref(&id), Action::Pause)
+        .unwrap();
     let paused = wait(&queue, 0, Status::Paused);
     assert!(paused.received < payload().len() as u64);
     queue.begin_close();
@@ -138,7 +140,9 @@ fn changed_etag_discards_partial_data() {
         let job = &queue.snapshot().0[0];
         (job.received > 512 * 1024).then(|| job.id.clone())
     });
-    queue.action(&[id.clone()], Action::Pause).unwrap();
+    queue
+        .action(std::slice::from_ref(&id), Action::Pause)
+        .unwrap();
     wait(&queue, 0, Status::Paused);
     let replacement: Arc<Vec<u8>> = Arc::new(payload().iter().map(|byte| byte ^ 0xff).collect());
     *server.state.lock().unwrap() = Source {
@@ -490,4 +494,37 @@ fn stalled_probe_can_be_cancelled() {
         assert!(matches!(task.join().unwrap(), Err(transfer::Error::Paused)));
         assert!(now.elapsed() < Duration::from_secs(2));
     });
+}
+
+#[test]
+fn checksums_gate_publication_and_survive_reopen() {
+    let (tmp, queue, folder) = setup();
+    let server = Server::new(Mode::Ignore, Duration::ZERO);
+    server.state.lock().unwrap().data = Arc::new(b"abc".to_vec());
+    let add = |checksum: &str| {
+        queue
+            .enqueue(
+                &server.url,
+                &folder,
+                true,
+                crate::queue::JobOptions {
+                    checksum: Some(checksum.to_string()),
+                    name: Some("safe.bin".into()),
+                    ..Default::default()
+                },
+            )
+            .unwrap()
+            .remove(0)
+    };
+    let ids = [add("crc32:00000000"), add("crc32:352441c2")];
+    drop(queue);
+    let queue = Queue::open(&tmp.0.join("state")).unwrap();
+    queue.action(&ids[..1], Action::Resume).unwrap();
+    let failed = wait(&queue, 0, Status::NeedsRepair);
+    assert!(failed.error.contains("352441c2"));
+    assert_eq!(fs::read(failed.stage().join("full")).unwrap(), b"abc");
+    assert!(!folder.join("safe.bin").exists());
+    queue.action(&ids[1..], Action::Resume).unwrap();
+    verify(&wait(&queue, 1, Status::Completed), b"abc");
+    assert_eq!(fs::read(folder.join("safe.bin")).unwrap(), b"abc");
 }

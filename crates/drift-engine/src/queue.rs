@@ -29,6 +29,7 @@ struct Inner {
     workers: Vec<Worker>,
     save_error: String,
     closing: bool,
+    idle: bool,
 }
 
 impl Inner {
@@ -54,6 +55,17 @@ pub struct Queue(Arc<Mutex<Inner>>);
 
 impl Queue {
     pub fn open(directory: &Path) -> io::Result<Self> {
+        let queue = Self::open_idle(directory)?;
+        queue.start();
+        Ok(queue)
+    }
+
+    pub fn start(&self) {
+        self.0.lock().unwrap().idle = false;
+        self.dispatch();
+    }
+
+    pub fn open_idle(directory: &Path) -> io::Result<Self> {
         let mut initialize = fs::DirBuilder::new();
         #[cfg(unix)]
         {
@@ -115,8 +127,8 @@ impl Queue {
             workers: Vec::new(),
             save_error: String::new(),
             closing: false,
+            idle: true,
         })));
-        queue.dispatch();
         Ok(queue)
     }
 
@@ -164,6 +176,40 @@ impl Queue {
     }
 
     pub fn add(&self, text: &str, folder: &Path) -> Result<(), Error> {
+        self.enqueue(text, folder, false, JobOptions::default())
+            .map(|_| ())
+    }
+
+    pub fn enqueue(
+        &self,
+        text: &str,
+        folder: &Path,
+        later: bool,
+        mut options: JobOptions,
+    ) -> Result<Vec<String>, Error> {
+        if let Some(checksum) = &options.checksum {
+            crate::checksum::validate(checksum)?;
+        }
+        if options.connections.is_some_and(|n| !(1..=32).contains(&n)) {
+            return Err(Error::Message("Choose 1–32 connections.".into()));
+        }
+        if let Some(name) = &mut options.name {
+            *name = safe_name(name);
+        }
+        if !options.mirrors.is_empty() {
+            if !options
+                .checksum
+                .as_ref()
+                .is_some_and(|v| v.starts_with("sha256:"))
+            {
+                return Err(Error::Message(
+                    "Mirrors require a trusted SHA-256 checksum.".into(),
+                ));
+            }
+            for url in &options.mirrors {
+                validate_url(url)?;
+            }
+        }
         let urls: Vec<_> = text
             .lines()
             .filter(|line| !line.trim().is_empty())
@@ -172,8 +218,21 @@ impl Queue {
         if urls.is_empty() {
             return Err(Error::Message("Enter at least one URL.".into()));
         }
-        self.add_jobs(urls, folder, Status::Queued)?;
-        Ok(())
+        if urls.len() > 1 && (options.name.is_some() || options.checksum.is_some()) {
+            return Err(Error::Message(
+                "Use a single URL for a custom filename or checksum.".into(),
+            ));
+        }
+        self.add_jobs(
+            urls,
+            folder,
+            if later {
+                Status::Paused
+            } else {
+                Status::Queued
+            },
+            options,
+        )
     }
 
     fn add_jobs(
@@ -181,6 +240,7 @@ impl Queue {
         urls: Vec<Url>,
         folder: &Path,
         status: Status,
+        options: JobOptions,
     ) -> Result<Vec<String>, Error> {
         let folder = create_folder(folder)?;
         let mut inner = self.0.lock().unwrap();
@@ -189,8 +249,11 @@ impl Queue {
         }
         let first = inner.state.jobs.len();
         inner.state.jobs.extend(urls.into_iter().map(|url| Job {
+            options: options.clone(),
             id: Uuid::new_v4().simple().to_string(),
-            name: if crate::video::youtube_host(&url) {
+            name: if let Some(name) = &options.name {
+                name.clone()
+            } else if crate::video::youtube_host(&url) {
                 "YouTube video".into()
             } else {
                 transfer::filename(&url, None)
@@ -220,7 +283,7 @@ impl Queue {
     #[cfg(target_os = "linux")]
     pub fn reserve_browser_download(&self, url: Url) -> Result<String, Error> {
         let folder = self.0.lock().unwrap().state.settings.folder.clone();
-        self.add_jobs(vec![url], &folder, Status::Paused)
+        self.add_jobs(vec![url], &folder, Status::Paused, JobOptions::default())
             .map(|mut ids| ids.remove(0))
     }
 
@@ -230,7 +293,7 @@ impl Queue {
             .ok_or_else(|| Error::Message("Expected a single YouTube video URL.".into()))?;
         crate::video::tool()?;
         let folder = self.0.lock().unwrap().state.settings.folder.clone();
-        self.add_jobs(vec![url], &folder, Status::Queued)?;
+        self.add_jobs(vec![url], &folder, Status::Queued, JobOptions::default())?;
         Ok(())
     }
 
@@ -301,7 +364,7 @@ impl Queue {
 
     fn dispatch(&self) {
         let mut inner = self.0.lock().unwrap();
-        if inner.closing || !inner.save_error.is_empty() {
+        if inner.idle || inner.closing || !inner.save_error.is_empty() {
             return;
         }
         let mut slots = inner
@@ -371,7 +434,7 @@ impl Queue {
                 .iter_mut()
                 .find(|current| current.id == job.id)
             {
-                current.name = name.to_owned();
+                current.name = job.options.name.clone().unwrap_or_else(|| name.to_owned());
                 current.total = size;
                 current.received = received;
                 current.rate = 0.0;
@@ -412,20 +475,32 @@ impl Queue {
             }
         };
         let stage = job.stage();
-        let result = transfer::validate_url(&job.url).and_then(|url| {
-            if let Some(url) = crate::video::youtube_url(&url) {
-                crate::video::download(&url, &stage, &stop, report, advance)
+        let transfer_one = |address: &str| -> Result<PathBuf, Error> {
+            let url = transfer::validate_url(address)?;
+            let path = if let Some(url) = crate::video::youtube_url(&url) {
+                crate::video::download(&url, &stage, &stop, report, advance)?
             } else {
                 transfer::download(
-                    &job.url,
+                    address,
                     &stage,
-                    connections,
+                    job.options.connections.unwrap_or(connections),
                     &stop,
                     |source: &Source, bytes| report(&source.name, source.size, bytes),
                     advance,
-                )
+                )?
+            };
+            if let Some(checksum) = &job.options.checksum {
+                crate::checksum::verify(&path, checksum, &stop)?;
             }
-        });
+            Ok(path)
+        };
+        let mut result = transfer_one(&job.url);
+        for mirror in &job.options.mirrors {
+            if stop.load(Relaxed) || !matches!(result, Err(Error::Transient(..))) {
+                break;
+            }
+            result = transfer_one(mirror);
+        }
         let mut inner = self.0.lock().unwrap();
         let mut clean = false;
         if let Some(current) = inner

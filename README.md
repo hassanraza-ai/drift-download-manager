@@ -57,6 +57,24 @@ These changes apply to source builds. The published 0.4.0 packages still use the
 - Use **Ctrl+F** or **⌘F** to search file names and URLs. Click a column heading to sort, reverse, then restore newest-first order.
 - In **Add download**, select **Expand batch** to preview ranges like `https://example.org/[a-c]/file[001-010].zip`. Use `*` with the start and end fields. Review the expanded list before starting.
 
+## Command line
+
+Run `drift --help` for options. When the desktop is open, Linux and macOS forward commands through a same-user socket. With the desktop closed, downloads run in the foreground. On Windows close the desktop before running commands.
+
+```sh
+drift batch 'https://example.org/file[01-10].zip' --dry-run
+drift add https://example.org/file.zip --folder ./downloads --later
+drift list --json
+drift resume JOB_ID
+drift pause-all
+drift export jobs.csv --status Completed
+drift import jobs.csv --dry-run
+```
+
+**Export files contain full URLs** including signed query parameters. Keep them private. Exports use a new file and support plain text, JSON arrays, CSV and HTML links. Import also reads plain URL tokens from IDM text lists. For portable storage, place an empty `drift.portable` beside the executable and choose a download folder on the portable drive.
+
+To verify a single file before publishing it, enter an expected checksum in the Add dialog or pass `--checksum sha256:HEX` with the full digest. SHA-1, MD5 and CRC32 are available for legacy lists. A mismatch retains the staged file and marks the job for repair. For failover, add `--mirror URL` with a trusted SHA-256 digest. Drift tries mirrors after transient retries are exhausted.
+
 ## Build from source
 
 Requires Rust 1.95 or later and a desktop environment with OpenGL support.
@@ -73,6 +91,16 @@ cargo build --locked --release -j 1
 packaging/build-deb.sh
 python3 browser/package.py extensions dist
 node --test browser/background.test.cjs
+```
+
+## Test recovery
+
+Run `cargo test --workspace --locked` and `node --test browser/background.test.cjs`. The optional test below needs Python 3.11+, a non-portable debug build and at least 4 GiB of free space. It uses a temporary profile and a local range server, interrupts three processes and checks the final SHA-256.
+
+```sh
+cargo build --locked
+python3 tools/crash_probe.py
+python3 tools/crash_probe.py --mib 512 --kills 0 --connections 4 --mbps 100
 ```
 
 ## License

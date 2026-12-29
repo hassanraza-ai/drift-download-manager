@@ -34,12 +34,22 @@ def trial(connections, mib, curl=False):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("link", choices=["wan", "lan"])
+    parser.add_argument("link", choices=["wan", "lan", "wan-bbr", "clean"])
     args = parser.parse_args()
-    wan = args.link == "wan"
+    wan = args.link != "lan"
+    profiles = {
+        "lan": [8, 32],
+        "wan": [1, 2, 4, 6, 7, 8, 16, 24, 32],
+        "wan-bbr": [1, 4, 7],
+        "clean": [1, 4, 7],
+    }
+    tcp = Path("/proc/sys/net/ipv4/tcp_congestion_control").read_text().strip()
+    print(json.dumps(dict(profile=args.link, congestion_control=tcp)), flush=True)
+    if args.link == "wan-bbr" and tcp != "bbr":
+        raise SystemExit("BBR not active in test namespace")
     reference = trial(1, 96 if wan else 512, curl=True)
     results = []
-    for count in ([1, 2, 4, 6, 7, 8, 16] if wan else [8, 32]):
+    for count in profiles[args.link]:
         results.append(trial(count, 96 if wan else 512))
     if any(r["sha256"] != reference["sha256"] for r in results):
         raise SystemExit("File hashes differ")

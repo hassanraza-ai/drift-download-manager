@@ -38,12 +38,23 @@ jobs:
         run: |
           set -euo pipefail
           failed=0
-          for link in lan wan; do
+          profiles=(lan clean wan)
+          if sudo modprobe tcp_bbr; then
+            profiles+=(wan-bbr)
+          else
+            echo "::warning::Optional BBR comparison unavailable on this kernel"
+          fi
+          for link in "${profiles[@]}"; do
             sudo unshare --net bash -euc '
               ip link set dev lo mtu 1500 up
               ethtool -K lo tso off gso off gro off
-              if [ "$1" = wan ]; then
+              if [ "$1" = wan-bbr ]; then
+                sysctl -w net.ipv4.tcp_congestion_control=bbr
+              fi
+              if [ "$1" = wan ] || [ "$1" = wan-bbr ]; then
                 tc qdisc add dev lo root netem delay 20ms loss 0.5% rate 100mbit
+              elif [ "$1" = clean ]; then
+                tc qdisc add dev lo root netem delay 20ms rate 100mbit
               else
                 tc qdisc add dev lo root netem rate 1000mbit
               fi
@@ -58,6 +69,8 @@ jobs:
           name: link-measurements
           path: |
             wan.log
+            wan-bbr.log
+            clean.log
             lan.log
 
   dependencies:

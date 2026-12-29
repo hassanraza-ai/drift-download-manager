@@ -97,3 +97,12 @@ The first cached debug run took 18.3 ms at the median and 39.1 ms at p95. Search
 ## Launch behavior
 
 The simultaneous-launch test starts a second process entry point on a separate thread before the first desktop has finished opening its listener. It verifies exclusive profile ownership, forwarding, URI rejection, focus and an empty queue. A separate offscreen test checks that incoming links wait behind an existing dialog and open the correct form without starting a transfer. The Linux desktop entry passes desktop-file-validate. End-to-end OS handler selection and a native macOS URL handler remain open.
+
+[Second isolated link run](https://github.com/hassanraza-ai/drift-download-manager/actions/runs/52535477271) on `d9d9be9` passed the 900 Mbps LAN target. The eight-connection trial took 18.82% of one CPU core at 929.2 Mbps, approximately 2.03% per 100 Mbps. The WAN target remains open. All files passed SHA-256 comparison.
+
+| Test | curl, one stream | Drift connections | Drift Mbps |
+|---|---:|---|---|
+| LAN | 949.8 | 8, 32 | 929.2, 928.6 |
+| WAN | 7.5 | 1, 2, 4, 6, 7, 8, 16 | 6.5, 12.4, 24.0, 34.2, 38.3, 43.2, 66.9 |
+
+Additional experiments separate a 40 ms RTT link without loss from a lossy link and repeat the lossy test with BBR when the hosted kernel supports it. The alternate TCP setting is confined to the private test namespace. The ordinary lossy test still runs with the runner default and retains its original threshold. Drift cannot choose a remote origin's congestion controller.

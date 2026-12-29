@@ -658,7 +658,6 @@ dependencies = [
  "csv",
  "drift-engine",
  "drift-ipc",
- "libc",
  "scraper",
  "serde",
  "serde_json",
@@ -711,8 +710,10 @@ dependencies = [
 name = "drift-ipc"
 version = "0.4.0"
 dependencies = [
+ "libc",
  "serde",
  "serde_json",
+ "sha2",
 ]
 
 [[package]]

@@ -27,3 +27,20 @@ p {
   font-size: 13px;
   margin: 12px 0 0;
 }
+body { width: 340px; }
+nav { display: flex; gap: 8px; margin: 16px 0; }
+button, input:not([type=checkbox]) {
+  font: inherit; border: 1px solid #47596c; border-radius: 6px;
+  background: #202e40; color: inherit; padding: 7px 10px;
+}
+button, summary { cursor: pointer; }
+button:hover, summary:hover { color: #64e4c5; }
+button:disabled { opacity: .45; cursor: default; }
+#results { overflow-y: auto; max-height: 210px; }
+#results label { font-size: 12px; overflow-wrap: anywhere; padding: 6px 0; }
+#filter, #send { width: 100%; }
+#send { background: #64e4c5; color: #10252b; font-weight: bold; }
+label { margin: 7px 0; }
+details { margin-top: 14px; border-top: 1px solid #384457; padding-top: 12px; }
+details label { justify-content: space-between; }
+details input { width: 185px; }

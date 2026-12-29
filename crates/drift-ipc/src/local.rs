@@ -1,0 +1,92 @@
+//! Same-user local IPC with a short socket fallback for long home directories.
+use sha2::{Digest, Sha256};
+use std::{
+    fs, io,
+    os::unix::{
+        fs::{DirBuilderExt, FileTypeExt, MetadataExt},
+        net::UnixStream,
+    },
+    path::{Path, PathBuf},
+};
+
+pub fn socket_path(profile: &Path, name: &str) -> io::Result<PathBuf> {
+    let path = profile.join(name);
+    if path.as_os_str().len() < 100 {
+        return Ok(path);
+    }
+    let uid = unsafe { libc::geteuid() };
+    let digest = Sha256::digest(profile.as_os_str().as_encoded_bytes());
+    let hash = u128::from_le_bytes(digest[..16].try_into().unwrap());
+    let dir = PathBuf::from(format!("/tmp/drift-{uid}-{hash:032x}"));
+    match fs::DirBuilder::new().mode(0o700).create(&dir) {
+        Ok(()) => (),
+        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => (),
+        Err(e) => return Err(e),
+    }
+    let meta = dir.symlink_metadata()?;
+    if !meta.is_dir() || meta.uid() != uid || meta.mode() & 0o077 != 0 {
+        return Err(io::ErrorKind::PermissionDenied.into());
+    }
+    Ok(dir.join(name))
+}
+
+pub fn remove_stale(path: &Path) -> io::Result<()> {
+    match path.symlink_metadata() {
+        Ok(m) if m.file_type().is_socket() && m.uid() == unsafe { libc::geteuid() } => {
+            fs::remove_file(path)
+        }
+        Ok(_) => Err(io::ErrorKind::PermissionDenied.into()),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(e),
+    }
+}
+
+pub fn check_peer(stream: &UnixStream) -> io::Result<()> {
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    {
+        use std::os::fd::AsRawFd;
+        #[cfg(target_os = "linux")]
+        let uid = {
+            let mut cred = std::mem::MaybeUninit::<libc::ucred>::uninit();
+            let mut len = std::mem::size_of::<libc::ucred>() as libc::socklen_t;
+            // SAFETY: cred is initialized only on a complete successful SO_PEERCRED read.
+            unsafe {
+                if libc::getsockopt(
+                    stream.as_raw_fd(),
+                    libc::SOL_SOCKET,
+                    libc::SO_PEERCRED,
+                    cred.as_mut_ptr().cast(),
+                    &mut len,
+                ) != 0
+                    || len as usize != std::mem::size_of::<libc::ucred>()
+                {
+                    return Err(io::Error::last_os_error());
+                }
+                cred.assume_init().uid
+            }
+        };
+        #[cfg(target_os = "macos")]
+        let uid = {
+            let (mut uid, mut gid) = (0, 0);
+            // SAFETY: both outputs are valid uid_t and gid_t pointers.
+            if unsafe { libc::getpeereid(stream.as_raw_fd(), &mut uid, &mut gid) } != 0 {
+                return Err(io::Error::last_os_error());
+            }
+            uid
+        };
+        if uid != unsafe { libc::geteuid() } {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn long_profile_paths_are_short_and_distinct() {
+    let root = PathBuf::from("a".repeat(140));
+    let path = socket_path(&root, "engine.sock").unwrap();
+    let second = socket_path(&root.join("b"), "engine.sock").unwrap();
+    assert_ne!(path, second);
+    assert!(path.as_os_str().len() < 100);
+    assert_eq!(path, socket_path(&root, "engine.sock").unwrap());
+}

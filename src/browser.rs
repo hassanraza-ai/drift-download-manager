@@ -1,4 +1,4 @@
-//! Linux native messaging host and same-user queue endpoint.
+//! Unix native messaging host and same-user queue endpoint.
 
 use crate::{
     queue::{self, Action, Queue},
@@ -33,6 +33,8 @@ const POLL_INTERVAL: Duration = Duration::from_millis(50);
 #[serde(tag = "action", rename_all = "snake_case")]
 enum Request {
     Ping,
+    Hello,
+    Batch { urls: Vec<String>, later: bool },
     Check { url: String, size: Option<u64> },
     Reserve { url: String },
     Finish { id: String, start: bool },
@@ -43,6 +45,10 @@ enum Request {
 struct Reply {
     ok: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
+    proto: Option<u8>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    caps: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     version: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     id: Option<String>,
@@ -52,6 +58,15 @@ struct Reply {
 
 pub fn run_host() -> io::Result<()> {
     let reply = match read_frame(io::stdin().lock()) {
+        Ok(Request::Hello) => Reply {
+            ok: true,
+            proto: Some(2),
+            version: Some(env!("CARGO_PKG_VERSION").into()),
+            caps: ["check", "reserve", "finish", "batch", "video"]
+                .map(String::from)
+                .to_vec(),
+            ..Default::default()
+        },
         Ok(Request::Ping) => Reply {
             ok: true,
             version: Some(env!("CARGO_PKG_VERSION").into()),
@@ -106,10 +121,15 @@ fn lock_file(path: PathBuf) -> io::Result<File> {
 }
 
 fn send_to_desktop(directory: &Path, request: &Request) -> io::Result<Reply> {
-    let socket = directory.join("browser.sock");
+    let socket = drift_ipc::local::socket_path(directory, "browser.sock")?;
     match UnixStream::connect(&socket) {
         Ok(stream) => return exchange(stream, request),
-        Err(error) if !matches!(request, Request::Reserve { .. } | Request::Video { .. }) => {
+        Err(error)
+            if !matches!(
+                request,
+                Request::Reserve { .. } | Request::Video { .. } | Request::Batch { .. }
+            ) =>
+        {
             return Err(error);
         }
         Err(_) => (),
@@ -151,6 +171,7 @@ fn send_to_desktop(directory: &Path, request: &Request) -> io::Result<Reply> {
 }
 
 fn exchange(mut stream: UnixStream, request: &Request) -> io::Result<Reply> {
+    drift_ipc::local::check_peer(&stream)?;
     stream.set_read_timeout(Some(IPC_TIMEOUT))?;
     stream.set_write_timeout(Some(IPC_TIMEOUT))?;
     write_frame(&mut stream, request)?;
@@ -168,12 +189,8 @@ impl Bridge {
         queue: Queue,
         repaint: impl Fn() + Send + 'static,
     ) -> io::Result<Self> {
-        let socket = directory.join("browser.sock");
-        match fs::remove_file(&socket) {
-            Ok(()) => (),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => (),
-            Err(error) => return Err(error),
-        }
+        let socket = drift_ipc::local::socket_path(directory, "browser.sock")?;
+        drift_ipc::local::remove_stale(&socket)?;
         let listener = UnixListener::bind(&socket)?;
         fs::set_permissions(&socket, fs::Permissions::from_mode(0o600))?;
         listener.set_nonblocking(true)?;
@@ -222,9 +239,29 @@ fn handle_request(
     queue: &Queue,
     reservations: &mut HashSet<String>,
 ) -> io::Result<bool> {
+    drift_ipc::local::check_peer(&stream)?;
     stream.set_read_timeout(Some(IPC_TIMEOUT))?;
     stream.set_write_timeout(Some(IPC_TIMEOUT))?;
     let reply = match read_frame(&mut stream) {
+        Ok(Request::Batch { urls, later })
+            if !urls.is_empty()
+                && urls.len() <= 500
+                && urls.iter().all(|u| {
+                    u.len() <= 8192 && validate_url(u).is_ok() && !u.contains(['\n', '\r'])
+                }) =>
+        {
+            let folder = queue.snapshot().1.folder;
+            match queue.enqueue(&urls.join("\n"), &folder, later, Default::default()) {
+                Ok(_) => Reply {
+                    ok: true,
+                    ..Default::default()
+                },
+                Err(e) => Reply {
+                    error: Some(e.to_string()),
+                    ..Default::default()
+                },
+            }
+        }
         Ok(Request::Video { url }) => {
             match validate_url(&url).and_then(|url| queue.add_browser_video(url)) {
                 Ok(()) => Reply {
@@ -351,6 +388,12 @@ mod tests {
             download_folder.to_str().unwrap()
         );
         assert_eq!(saved["jobs"][0]["status"], "Paused");
+        let invalid = Request::Batch {
+            urls: vec!["https://example.org/".into(), "file:///etc/passwd".into()],
+            later: true,
+        };
+        assert!(!send_to_desktop(&root, &invalid).unwrap().ok);
+        assert_eq!(queue.snapshot().0.len(), 1);
         let unwanted = send_to_desktop(&root, &reserve).unwrap().id.unwrap();
         assert!(
             send_to_desktop(
@@ -378,6 +421,17 @@ mod tests {
             fs::read(download_folder.join("file.zip")).unwrap(),
             b"hello"
         );
+        let batch = Request::Batch {
+            urls: vec![
+                "https://example.test/1".into(),
+                "https://example.test/2".into(),
+            ],
+            later: true,
+        };
+        assert!(send_to_desktop(&root, &batch).unwrap().ok);
+        let jobs = queue.snapshot().0;
+        assert_eq!(jobs.len(), 3);
+        assert!(jobs[1..].iter().all(|j| j.status == queue::Status::Paused));
         queue.begin_close();
         assert!(!send_to_desktop(&root, &reserve).unwrap().ok);
         drop(bridge);

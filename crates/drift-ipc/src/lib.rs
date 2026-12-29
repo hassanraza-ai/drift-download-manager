@@ -1,6 +1,6 @@
 use serde::{Serialize, de::DeserializeOwned};
 use std::io::{self, Read, Write};
-pub const MAX_MESSAGE: usize = 16 * 1024;
+pub const MAX_MESSAGE: usize = 1024 * 1024;
 pub fn read_frame<T: DeserializeOwned>(mut io: impl Read) -> io::Result<T> {
     read_bounded(&mut io, MAX_MESSAGE)
 }
@@ -35,3 +35,5 @@ pub fn write_bounded(mut io: impl Write, value: &impl Serialize, limit: usize) -
     io.write_all(&payload)?;
     io.flush()
 }
+#[cfg(unix)]
+pub mod local;

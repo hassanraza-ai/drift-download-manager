@@ -6,7 +6,10 @@
   "permissions": [
     "downloads",
     "nativeMessaging",
-    "storage"
+    "storage",
+    "contextMenus",
+    "activeTab",
+    "scripting"
   ],
   "action": {
     "default_title": "Drift Download Capture",

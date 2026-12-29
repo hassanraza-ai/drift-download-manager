@@ -11,15 +11,7 @@ function downloadUrl(item) {
   if (/^(text\/html|application\/xhtml\+xml)(;|$)/i.test(item.mime ?? "")) {
     return null;
   }
-  try {
-    const url = new URL(item.finalUrl || item.url);
-    if (["http:", "https:"].includes(url.protocol) && !url.username && !url.password) {
-      return url.href;
-    }
-  } catch {
-    // The browser keeps downloads that have no direct URL.
-  }
-  return null;
+  return directUrl(item.finalUrl || item.url);
 }
 
 async function capture(item) {
@@ -27,8 +19,8 @@ async function capture(item) {
   if (!url || item.paused) {
     return;
   }
-  const { enabled = true } = await driftBrowser.storage.local.get("enabled");
-  if (!enabled) {
+  const settings = await driftBrowser.storage.local.get(["enabled", "excludedSites", "excludedTypes", "minKiB"]);
+  if (settings.enabled === false || !captureAllowed(item, url, settings)) {
     return;
   }
 
@@ -71,4 +63,25 @@ driftBrowser.runtime.onMessage.addListener((message, sender, respond) => {
     () => respond({ ok: false, error: "Could not reach Drift. Install the current Linux package." }),
   );
   return true;
+});
+
+driftBrowser.runtime.onInstalled?.addListener(() => {
+  driftBrowser.contextMenus.removeAll(() => {
+    driftBrowser.contextMenus.create({
+      id: "drift-send", title: "Download with Drift",
+      contexts: ["link", "image", "video", "audio", "page"],
+      documentUrlPatterns: ["http://*/*", "https://*/*"],
+    });
+  });
+});
+
+driftBrowser.contextMenus?.onClicked.addListener(async (info, tab) => {
+  if (info.menuItemId !== "drift-send" || !tab || tab.incognito) return;
+  const raw = info.linkUrl || info.srcUrl || info.pageUrl;
+  try {
+    await queueLinks([raw], false);
+    await driftBrowser.action.setBadgeText({ text: "✓", tabId: tab.id });
+  } catch {
+    await driftBrowser.action.setBadgeText({ text: "!", tabId: tab.id });
+  }
 });

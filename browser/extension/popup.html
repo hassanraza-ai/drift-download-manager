@@ -12,5 +12,19 @@
     <h1>Drift</h1>
     <label><input type="checkbox" id="enabled" disabled> Capture downloads</label>
     <p id="status" role="status">Checking the connection…</p>
+    <nav><button id="links">Page links</button><button id="media">Media</button><button id="recent">Recent</button></nav>
+    <section hidden id="review">
+      <input type="search" id="filter" placeholder="Filter by filename or site" aria-label="Filter results">
+      <label><input type="checkbox" id="select"> Select visible links</label>
+      <div id="results"></div>
+      <label><input type="checkbox" id="later" checked> Save paused</label>
+      <button id="send" disabled>Send to Drift</button>
+    </section>
+    <details><summary>Capture exclusions</summary>
+      <label>Sites <input id="excludedSites" placeholder="example.org, cdn.test"></label>
+      <label>Types <input id="excludedTypes" placeholder="pdf, jpg"></label>
+      <label>Minimum KiB <input id="minKiB" type="number" min="0" max="1073741824" value="0"></label>
+      <button id="save">Save rules</button>
+    </details>
   </body>
 </html>

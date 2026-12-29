@@ -1,7 +1,7 @@
 "use strict";
 
 const toggle = document.querySelector("#enabled");
-const status = document.querySelector("#status");
+const feedback = document.querySelector("#status");
 
 async function initialize() {
   const { enabled = true } = await driftBrowser.storage.local.get("enabled");
@@ -12,17 +12,117 @@ async function initialize() {
       await driftBrowser.storage.local.set({ enabled: toggle.checked });
     } catch {
       toggle.checked = !toggle.checked;
-      status.textContent = "Could not save the setting.";
+      feedback.textContent = "Could not save the setting.";
     }
   });
   try {
     const reply = await sendToDrift({ action: "ping" });
-    status.textContent = reply?.ok ? `Drift ${reply.version} is available.` : "Install the current Drift Linux package.";
+    feedback.textContent = reply?.ok ? `Drift ${reply.version} is available.` : "Install the Drift native host.";
   } catch {
-    status.textContent = "Install the current Drift Linux package.";
+    feedback.textContent = "Install the Drift native host.";
   }
 }
 
 initialize().catch(() => {
-  status.textContent = "Could not load settings.";
+  feedback.textContent = "Could not load settings.";
 });
+
+const byId = id => document.getElementById(id);
+const ruleKeys = ["excludedSites", "excludedTypes", "minKiB"];
+driftBrowser.storage.local.get(ruleKeys).then(values => {
+  for (const key of ruleKeys) if (key in values) byId(key).value = values[key];
+});
+byId("save").onclick = async () => {
+  if (!byId("minKiB").reportValidity()) return;
+  const options = Object.fromEntries(ruleKeys.map(key => [key, byId(key).value.trim()]));
+  await driftBrowser.storage.local.set(options);
+  feedback.textContent = "Capture rules saved.";
+};
+
+let candidates = [];
+const selected = new Set();
+function renderLinks() {
+  const results = byId("results");
+  results.replaceChildren();
+  const filter = byId("filter").value.toLowerCase();
+  const visible = candidates.filter(url => url.toLowerCase().includes(filter));
+  const select = byId("select");
+  select.checked = visible.length > 0 && visible.every(url => selected.has(url));
+  select.onchange = () => {
+    for (const url of visible) select.checked ? selected.add(url) : selected.delete(url);
+    renderLinks();
+  };
+  for (const url of visible) {
+    const label = document.createElement("label");
+    const box = document.createElement("input");
+    box.type = "checkbox";
+    box.checked = selected.has(url);
+    box.onchange = () => {
+      box.checked ? selected.add(url) : selected.delete(url);
+      renderLinks();
+    };
+    const parsed = new URL(url);
+    label.append(box, parsed.host + parsed.pathname);
+    results.append(label);
+  }
+  byId("send").textContent = "Send " + selected.size + " to Drift";
+  byId("send").disabled = selected.size === 0;
+}
+byId("filter").oninput = renderLinks;
+
+// This function is serialized by scripting.executeScript. Do not close over popup state.
+function inspectPage(media) {
+  const links = new Set();
+  const add = value => {
+    if (links.size < 500 && /^https?:\/\//i.test(value) && value.length <= 8192) links.add(value);
+  };
+  if (media) {
+    for (const node of document.querySelectorAll("video, audio, video source, audio source")) {
+      add(node.currentSrc || node.src);
+    }
+    for (const entry of performance.getEntriesByType("resource")) {
+      if (/\.(mp4|webm|m4a|mp3|mov|ogg|flac)(?:[?#]|$)/i.test(entry.name)) add(entry.name);
+    }
+  } else {
+    for (const node of document.links) add(node.href);
+  }
+  return [...links];
+}
+
+async function discover(mode) {
+  const [tab] = await driftBrowser.tabs.query({active: true, currentWindow: true});
+  if (!tab || tab.incognito) throw Error("Choose a non-private tab.");
+  let urls;
+  if (mode === "recent") {
+    const recent = await driftBrowser.downloads.search({limit: 100, state: "complete", orderBy: ["-startTime"]});
+    urls = recent.filter(item => !item.incognito && item.danger === "safe").map(item => item.finalUrl || item.url);
+  } else {
+    const [frame] = await driftBrowser.scripting.executeScript({
+      target: {tabId: tab.id}, func: inspectPage, args: [mode === "media"],
+    });
+    urls = frame.result;
+  }
+  candidates = [...new Set(urls.map(directUrl).filter(Boolean))];
+  selected.clear();
+  byId("filter").value = "";
+  byId("review").hidden = !candidates.length;
+  feedback.textContent = candidates.length ? candidates.length + " direct links found." : "No direct links found.";
+  renderLinks();
+}
+for (const mode of ["links","media","recent"]) {
+  byId(mode).onclick = () => discover(mode).catch(() => {
+    byId("review").hidden = true;
+    feedback.textContent = "Open a normal HTTP or HTTPS tab to review links.";
+  });
+}
+byId("send").onclick = async () => {
+  byId("send").disabled = true;
+  try {
+    const count = await queueLinks([...selected],byId("later").checked);
+    selected.clear();
+    feedback.textContent = count + " links sent to Drift.";
+  } catch (error) {
+    feedback.textContent = error.message;
+  }
+  renderLinks();
+};

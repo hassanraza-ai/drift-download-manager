@@ -23,7 +23,7 @@ function browserFixture(browser, options = {}) {
   let receiver;
   let searches = 0;
   const api = {
-    storage: { local: { get: async () => ({ enabled: options.enabled }) } },
+    storage: { local: { get: async () => ({ enabled: options.enabled, ...options.rules }) } },
     runtime: {
       onMessage: { addListener(callback) { receiver = callback; } },
       async sendNativeMessage(name, message) {
@@ -133,3 +133,41 @@ for (const browser of ["chrome", "browser"]) {
     }
   });
 }
+
+test("exclusions run before native handoff", async () => {
+  for (const rules of [
+    { excludedTypes: ".pdf, ZIP" },
+    { excludedSites: "test" },
+    { excludedSites: "unrelated, example.test" },
+    { minKiB: 2 },
+  ]) {
+    assert.deepEqual(await browserFixture("chrome", { rules })(), []);
+  }
+  assert.deepEqual(await browserFixture("browser", {
+    rules: { minKiB: 1, excludedSites: "ample.test" },
+  })(), ["check", "reserve", "cancel", "start"]);
+});
+
+test("1000 browser cancellation races each end with exactly one disposition", async () => {
+  for (const browser of ["chrome", "browser"]) {
+    for (let i = 0; i < 500; i++) {
+      const afterReservation = i % 3 === 0 ? {state: "complete"} : {};
+      const events = await browserFixture(browser, { afterReservation, cancelFails: i % 3 === 1 })();
+      assert.equal(events.filter(e => e === "start" || e === "discard").length, 1);
+      assert.equal(events.at(-1), i % 3 === 2 ? "start" : "discard");
+    }
+  }
+});
+
+test("manual links filter credentials, deduplicate fragments and preserve queries", async () => {
+  let received;
+  const context = vm.createContext({URL, TextEncoder, chrome: {runtime: {
+    async sendNativeMessage(name, message) {received = message;return {ok:true};}
+  }}});
+  vm.runInContext(fs.readFileSync(path.join(sources, "common.js"), "utf8"), context);
+  const count = await context.queueLinks(["file:///tmp/a","https://u:p@example.test/x",
+    "https://a.test/?t=1#anchor","https://a.test/?t=1#top","https://a.test/?t=2"],true);
+  assert.equal(count,2);
+  assert.equal(received.later,true);
+  assert.equal(received.urls.join(","),"https://a.test/?t=1,https://a.test/?t=2");
+});

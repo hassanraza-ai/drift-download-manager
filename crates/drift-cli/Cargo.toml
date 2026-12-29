@@ -12,6 +12,3 @@ serde.workspace = true
 serde_json.workspace = true
 csv = "1"
 scraper = { version="0.24", default-features=false }
-
-[target.'cfg(unix)'.dependencies]
-libc = "0.2"

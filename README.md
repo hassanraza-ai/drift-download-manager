@@ -30,6 +30,12 @@ Capture starts enabled. Use the extension popup to turn it off. Eligible downloa
 
 Firefox packaged as a Snap or Flatpak needs a working native-messaging portal or proxy. If Firefox prompts for permission to connect to Drift, allow it to use the integration. [Firefox native messaging on confined installations](https://firefox-source-docs.mozilla.org/toolkit/components/extensions/webextensions/native-messaging-portal-design.html)
 
+### Additional capture tools in source builds
+
+Use the extension popup to exclude sites, file extensions, or downloads under a minimum size. Choose **Page links** or **Media** to inspect the active tab on demand. **Recent** lists completed, safe browser downloads for re-queuing. Choose up to 500 items and review the **Save paused** setting. Lists are sent to the desktop only after confirmation. The context menu sends a direct URL immediately. These commands send URLs without session cookies. Private tabs are excluded.
+
+For the isolated Chromium test on Linux, install Python Playwright and its Chromium build. Run `cargo build --locked` followed by `python browser/smoke.py` where unpacked extensions are permitted.
+
 ## Download a YouTube video
 
 1. Install a current [yt-dlp standalone executable](https://github.com/yt-dlp/yt-dlp/releases/latest) on your PATH, for example at `~/.local/bin/yt-dlp` on Linux. Make it executable. Drift’s DEB runs without Python, and the standalone yt-dlp executable also needs no system Python.

@@ -172,7 +172,7 @@ fn child_folders(path: &Path) -> Vec<PathBuf> {
 pub struct Drift {
     #[cfg(unix)]
     cli: Option<drift_cli::Server>,
-    #[cfg(target_os = "linux")]
+    #[cfg(unix)]
     browser: Option<crate::browser::Bridge>,
     clipboard: crate::clipboard::Clipboard,
     queue: Result<Queue, String>,
@@ -211,7 +211,7 @@ impl Drift {
         let clipboard = crate::clipboard::Clipboard::start(watch_clipboard, move || {
             clipboard_ctx.request_repaint()
         });
-        #[cfg(target_os = "linux")]
+        #[cfg(unix)]
         let browser = queue.as_ref().ok().and_then(|queue| {
             let ctx = ctx.clone();
             match crate::browser::Bridge::start(&directory, queue.clone(), move || {
@@ -234,7 +234,7 @@ impl Drift {
         Self {
             #[cfg(unix)]
             cli,
-            #[cfg(target_os = "linux")]
+            #[cfg(unix)]
             browser,
             clipboard,
             queue,
@@ -1065,7 +1065,7 @@ impl eframe::App for Drift {
                 #[cfg(unix)]
                 self.cli.take();
                 queue.begin_close();
-                #[cfg(target_os = "linux")]
+                #[cfg(unix)]
                 self.browser.take();
             }
         }

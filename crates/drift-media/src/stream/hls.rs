@@ -130,11 +130,11 @@ pub(super) async fn tracks(
     let mut tracks = Vec::new();
     for uri in uris {
         let part = Part::new(url, uri)?;
-        let bytes = get(profile, &part, MANIFEST).await?;
+        let (base, bytes) = fetch(profile, &part, MANIFEST).await?;
         let Playlist::MediaPlaylist(list) = parse(&bytes)? else {
             return Err(invalid());
         };
-        tracks.push(media(&part.url, list)?);
+        tracks.push(media(&base, list)?);
     }
     Ok(tracks)
 }
@@ -150,6 +150,7 @@ pub(super) async fn record(
     advance: &impl Fn(u64),
 ) -> Result<()> {
     let mut data = root.to_vec();
+    let mut base = url.clone();
     let mut cursor = None;
     let mut recorded = 0.;
     let deadline = Instant::now() + Duration::from_secs(duration);
@@ -189,7 +190,7 @@ pub(super) async fn record(
         let capped = keep < list.segments.len() || recorded >= duration as f64;
         list.segments.truncate(keep);
         list.end_list = true;
-        let mut track = media(url, list)?;
+        let mut track = media(&base, list)?;
         track.parts.drain(..skip);
         if !track.parts.is_empty() {
             save_track(profile, track, &mut file, 4 * 1024 * 1024 * 1024, advance).await?;
@@ -202,7 +203,7 @@ pub(super) async fn record(
         if Instant::now() >= deadline {
             break;
         }
-        data = get(profile, &Part::new(url, url.as_str())?, MANIFEST).await?;
+        (base, data) = fetch(profile, &Part::new(url, url.as_str())?, MANIFEST).await?;
     }
     if file.metadata()?.len() == 0 {
         return Err(Error::Message(

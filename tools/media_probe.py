@@ -72,6 +72,11 @@ with TemporaryDirectory() as d:
 
     class Handler(SimpleHTTPRequestHandler):
         def do_GET(self):
+            if self.path == "/redirect/playlist.m3u8":
+                self.send_response(302)
+                self.send_header("Location", "/encrypted.m3u8")
+                self.end_headers()
+                return
             if self.path == "/live.m3u8" and self.path in requests:
                 (work / "live.m3u8").write_text(full.replace("#EXT-X-ENDLIST", ""))
             super().do_GET()
@@ -83,7 +88,13 @@ with TemporaryDirectory() as d:
         ("127.0.0.1", 0), functools.partial(Handler, directory=d)
     ) as server:
         threading.Thread(target=server.serve_forever, daemon=True).start()
-        for name in ["encrypted.m3u8", "live.m3u8", "separate.mpd", "protected.mpd"]:
+        for name in [
+            "encrypted.m3u8",
+            "redirect/playlist.m3u8",
+            "live.m3u8",
+            "separate.mpd",
+            "protected.mpd",
+        ]:
             url = f"http://127.0.0.1:{server.server_port}/{name}"
             result = subprocess.run(
                 [binary, "add", url, "--stream", "--folder", d]
@@ -93,7 +104,7 @@ with TemporaryDirectory() as d:
                 text=True,
                 timeout=30,
             )
-            output = work / Path(name).with_suffix(".mp4")
+            output = work / Path(name).with_suffix(".mp4").name
             if name == "protected.mpd":
                 assert (
                     result.returncode

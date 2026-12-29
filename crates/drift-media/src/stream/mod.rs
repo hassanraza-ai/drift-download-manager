@@ -60,6 +60,11 @@ struct Track {
 }
 
 async fn get(profile: &Profile, part: &Part, cap: usize) -> Result<Vec<u8>> {
+    fetch(profile, part, cap).await.map(|(_, data)| data)
+}
+
+// Resolve relative references against the final URL after a same-origin redirect.
+async fn fetch(profile: &Profile, part: &Part, cap: usize) -> Result<(Url, Vec<u8>)> {
     let mut exchange = profile
         .request(part.url.clone(), false, part.range, None)
         .await?;
@@ -101,7 +106,7 @@ async fn get(profile: &Profile, part: &Part, cap: usize) -> Result<Vec<u8>> {
     if data.is_empty() || expected.is_some_and(|n| n != data.len() as u64) {
         return Err(invalid());
     }
-    Ok(data)
+    Ok((res.url().clone(), data))
 }
 
 async fn save_track(
@@ -225,7 +230,7 @@ pub fn capture(
     let count = RUNTIME.block_on(async {
         let profile = Profile::new(url.clone(), &options.network)?.same_origin_only();
         let work = async {
-            let root = get(&profile, &Part::new(&url, url.as_str())?, MANIFEST).await?;
+            let (url, root) = fetch(&profile, &Part::new(&url, url.as_str())?, MANIFEST).await?;
             if let Some(duration) = options.record_seconds {
                 hls::record(
                     &profile,

@@ -447,14 +447,12 @@ impl Queue {
         Ok(ids)
     }
 
-    #[cfg(unix)]
     pub fn reserve_browser_download(&self, url: Url) -> Result<String, Error> {
         let folder = self.0.lock().unwrap().state.settings.folder.clone();
         self.add_jobs(vec![url], &folder, Status::Paused, JobOptions::default())
             .map(|mut ids| ids.remove(0))
     }
 
-    #[cfg(unix)]
     pub fn add_browser_video(&self, url: Url) -> Result<(), Error> {
         let url = crate::video::youtube_url(&url)
             .ok_or_else(|| Error::Message("Expected a single YouTube video URL.".into()))?;

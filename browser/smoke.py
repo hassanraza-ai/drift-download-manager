@@ -11,7 +11,7 @@ from package import load_manifests, write_extensions, write_hosts, HOST
 
 
 def main():
-    binary = Path(__file__).resolve().parents[1] / "target/debug/drift"
+    binary = Path(__file__).resolve().parents[1] / "target/debug/drift-browser-host"
     assert binary.is_file(), "Build Drift first"
     with TemporaryDirectory() as tmp, sync_playwright() as playwright:
         root = Path(tmp)
@@ -23,7 +23,7 @@ def main():
             zipfile.extractall(extension)
         script = root / "drift-host"
         script.write_text(
-            "#!/bin/sh\nexec " + shlex.quote(str(binary)) + " --native-messaging\n"
+            "#!/bin/sh\nexec " + shlex.quote(str(binary)) + "\n"
         )
         script.chmod(0o700)
         profile = root / "profile"

@@ -1,6 +1,5 @@
 #![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
 
-#[cfg(unix)]
 mod browser;
 mod clipboard;
 use drift_engine::{queue, transfer, video};
@@ -8,9 +7,8 @@ mod ui;
 
 fn main() -> eframe::Result {
     match std::env::args().nth(1).as_deref() {
-        #[cfg(unix)]
         Some("--native-messaging") => {
-            if let Err(error) = browser::run_host() {
+            if let Err(error) = drift_browser_host::run_host() {
                 eprintln!("Drift browser integration: {error}");
             }
             return Ok(());

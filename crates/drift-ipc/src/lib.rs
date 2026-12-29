@@ -37,3 +37,6 @@ pub fn write_bounded(mut io: impl Write, value: &impl Serialize, limit: usize) -
 }
 #[cfg(unix)]
 pub mod local;
+#[cfg(windows)]
+#[path = "pipe.rs"]
+pub mod local;

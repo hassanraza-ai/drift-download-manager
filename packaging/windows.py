@@ -1,0 +1,193 @@
+"""Build a per-user x64 MSI with WiX 5. Use --test only on a clean CI machine."""
+
+import argparse
+import json
+from pathlib import Path
+import struct
+import subprocess
+import sys
+import tempfile
+import xml.etree.ElementTree as ET
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "browser"))
+from package import HOST, load_manifests, origins
+
+BROWSERS = [
+    r"Google\Chrome",
+    "Chromium",
+    r"Microsoft\Edge",
+    r"BraveSoftware\Brave-Browser",
+    r"Opera Software",
+    "Mozilla",
+]
+
+
+def registrations():
+    for browser in BROWSERS:
+        key = rf"Software\{browser}\NativeMessagingHosts\{HOST}"
+        yield key, "Firefox" if browser == "Mozilla" else "Chromium"
+
+
+def prepare(stage, binaries):
+    manifests = load_manifests()
+    for name, allowed in zip(("Chromium", "Firefox"), origins(manifests)):
+        host = (
+            dict(
+                name=HOST,
+                description="Drift browser download handoff",
+                type="stdio",
+                path="drift-browser-host.exe",
+            )
+            | allowed
+        )
+        (stage / f"{name}.json").write_text(
+            json.dumps(host, indent=2) + "\n", encoding="utf8"
+        )
+    wix = ET.Element("Wix", xmlns="http://wixtoolset.org/schemas/v4/wxs")
+    package = ET.SubElement(
+        wix,
+        "Package",
+        Name="Drift Download Manager",
+        Manufacturer="hassanraza-ai",
+        Version=manifests["chrome"]["version"],
+        Scope="perUser",
+        UpgradeCode="9a1b22be-1e44-4bfc-85dc-e85071acb6d4",
+    )
+    ET.SubElement(
+        package,
+        "MajorUpgrade",
+        DowngradeErrorMessage="A newer version of Drift is installed.",
+    )
+    ET.SubElement(package, "MediaTemplate", EmbedCab="yes")
+    base = ET.SubElement(package, "StandardDirectory", Id="LocalAppDataFolder")
+    folder = ET.SubElement(base, "Directory", Id="INSTALLDIR", Name="DriftApp")
+    ET.SubElement(package, "StandardDirectory", Id="ProgramMenuFolder")
+    app = ET.SubElement(
+        folder, "Component", Id="Desktop", Guid="67A85CA8-4BD3-431E-965D-5AA0C0015F90"
+    )
+    ET.SubElement(
+        app,
+        "RegistryValue",
+        Root="HKCU",
+        Key=r"Software\Drift",
+        Name="InstallDir",
+        Value="[INSTALLDIR]",
+        Type="string",
+        KeyPath="yes",
+    )
+    for name, source in [
+        ("Drift", binaries / "drift.exe"),
+        ("Host", binaries / "drift-browser-host.exe"),
+        ("License", ROOT / "LICENSE"),
+        ("Notices", stage / "third-party-licenses.txt"),
+        ("Firefox", stage / "Firefox.json"),
+        ("Chromium", stage / "Chromium.json"),
+    ]:
+        ET.SubElement(app, "File", Id=name, Source=str(source))
+    ET.SubElement(
+        app,
+        "Shortcut",
+        Id="StartMenu",
+        Directory="ProgramMenuFolder",
+        Name="Drift Download Manager",
+        Target="[#Drift]",
+        WorkingDirectory="INSTALLDIR",
+    )
+    ET.SubElement(app, "RemoveFolder", Id="RemoveDrift", On="uninstall")
+    for key, name in registrations():
+        ET.SubElement(
+            app,
+            "RegistryValue",
+            Root="HKCU",
+            Key=key,
+            Value=f"[#{name}]",
+            Type="string",
+        )
+    feature = ET.SubElement(package, "Feature", Id="Main", Title="Drift", Level="1")
+    ET.SubElement(feature, "ComponentRef", Id="Desktop")
+    ET.indent(wix)
+    ET.ElementTree(wix).write(
+        stage / "Drift.wxs", encoding="utf-8", xml_declaration=True
+    )
+
+
+def test_install(msi):
+    import winreg
+
+    def registration(key):
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, key) as handle:
+            return Path(winreg.QueryValueEx(handle, None)[0])
+
+    for key, _ in registrations():
+        try:
+            registration(key)
+        except FileNotFoundError:
+            continue
+        raise RuntimeError("Run this test on a clean machine")
+    subprocess.run(["msiexec.exe", "/i", msi, "/qn", "/norestart"], check=True)
+    try:
+        for key, name in registrations():
+            path = registration(key)
+            assert path.name == name + ".json"
+            host = json.loads(path.read_text())
+            assert host["name"] == HOST
+            request = b'{"action":"hello"}'
+            reply = subprocess.check_output(
+                [path.parent / host["path"]],
+                input=struct.pack("=I", len(request)) + request,
+                timeout=15,
+            )
+            assert json.loads(reply[4:])["proto"] == 2
+    finally:
+        subprocess.run(["msiexec.exe", "/x", msi, "/qn", "/norestart"], check=True)
+    for key, _ in registrations():
+        try:
+            registration(key)
+        except FileNotFoundError:
+            continue
+        raise RuntimeError("Registration left after uninstall")
+    assert not path.exists()
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--test", action="store_true")
+    parser.add_argument("--debug", action="store_true")
+    args = parser.parse_args()
+    binaries = ROOT / "target" / ("debug" if args.debug else "release")
+    out = ROOT / "dist" / "Drift-x64.msi"
+    out.parent.mkdir(exist_ok=True)
+    with tempfile.TemporaryDirectory() as tmp:
+        stage = Path(tmp)
+        prepare(stage, binaries)
+        metadata = subprocess.check_output(
+            [
+                "cargo",
+                "metadata",
+                "--locked",
+                "--format-version",
+                "1",
+                "--filter-platform",
+                "x86_64-pc-windows-msvc",
+            ],
+            cwd=ROOT,
+        )
+        with (stage / "third-party-licenses.txt").open("wb") as notices:
+            subprocess.run(
+                [sys.executable, "-X", "utf8", ROOT / "packaging/licenses.py"],
+                input=metadata,
+                stdout=notices,
+                check=True,
+            )
+        subprocess.run(
+            ["wix", "build", "-arch", "x64", "Drift.wxs", "-o", out],
+            cwd=stage,
+            check=True,
+        )
+    if args.test:
+        test_install(out)
+
+
+if __name__ == "__main__":
+    main()

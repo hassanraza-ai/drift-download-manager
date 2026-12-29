@@ -1,4 +1,4 @@
-"""Collect third-party notices for the Linux binary from Cargo metadata."""
+"""Collect third-party notices for the binary from Cargo metadata."""
 
 import json
 from pathlib import Path

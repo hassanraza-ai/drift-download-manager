@@ -1,12 +1,10 @@
 //! File I/O for import/export stays in the invoking process. The desktop only
 //! handles typed queue operations over a private local socket.
 mod lists;
-#[cfg(unix)]
 mod socket;
 use drift_engine::queue::{self, Action, Job, JobOptions, Queue, Status};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
-#[cfg(unix)]
 pub use socket::Server;
 use std::{
     fs::OpenOptions,
@@ -163,7 +161,6 @@ fn execute(queue: &Queue, cmd: Command) -> Result<Reply> {
 
 fn send(cmd: Command) -> Result<Reply> {
     let dir = queue::data_dir();
-    #[cfg(unix)]
     if let Some(mut reply) = socket::forward(&dir, &cmd).map_err(unavailable)? {
         if let Some(error) = reply.error.take() {
             return Err(error);
@@ -176,7 +173,6 @@ fn send(cmd: Command) -> Result<Reply> {
     let reply = execute(&queue, cmd)?;
     if run && !reply.ids.is_empty() {
         queue.start();
-        #[cfg(unix)]
         let _server = Server::start(&dir, queue.clone(), || {}).map_err(unavailable)?;
         loop {
             let (jobs, _, error) = queue.snapshot();

@@ -36,7 +36,7 @@ Use the extension popup to exclude sites, file extensions, or downloads under a 
 
 For a per-user installation on Linux or macOS, run `python3 browser/package.py install-user /absolute/path/to/drift` from this checkout. This writes a launcher and native messaging registrations under your user profile for Chrome, Chromium, Edge, Brave, Opera and Firefox. Run it again if you move the binary. Use `python3 browser/package.py extensions dist` to generate matching extension archives.
 
-For the isolated Chromium test on Linux, install Python Playwright and its Chromium build. Run `cargo build --locked` followed by `python browser/smoke.py` where unpacked extensions are permitted.
+For the isolated Chromium test on Linux, install Python Playwright and its Chromium build. Run `cargo build --workspace --locked` followed by `python browser/smoke.py` where unpacked extensions are permitted.
 
 ## Capture a stream
 
@@ -73,7 +73,7 @@ These changes apply to source builds. The published 0.4.0 packages still use the
 
 See [queues, routing and schedules](docs/automation.md) for automation settings.
 
-Run `drift --help` for options. When the desktop is open, Linux and macOS forward commands through a same-user socket. With the desktop closed, downloads run in the foreground. On Windows close the desktop before running commands.
+Run `drift --help` for options. When the desktop is open, commands use a same-user Unix socket or a local Windows named pipe. With the desktop closed, downloads run in the foreground.
 
 ```sh
 drift batch 'https://example.org/file[01-10].zip' --dry-run
@@ -101,11 +101,13 @@ cargo test --workspace --locked -j 1 -- --test-threads=1
 To build a DEB on Debian or Ubuntu, install `dpkg-dev` and `python3`. The packaging script uses Python to collect third-party license notices at build time.
 
 ```sh
-cargo build --locked --release -j 1
+cargo build --workspace --locked --release -j 1
 packaging/build-deb.sh
 python3 browser/package.py extensions dist
 node --test browser/background.test.cjs
 ```
+
+On Windows x64, install WiX 5, build the workspace in release mode and run `python packaging/windows.py`. The per-user MSI includes the desktop, standalone browser host and native messaging registrations. On macOS run `packaging/build-dmg.sh` after the release build. Copy the app to Applications and use the per-user registration command above with `/Applications/Drift.app/Contents/MacOS/drift`. These development packages lack publisher signatures and notarization.
 
 ## Test recovery
 

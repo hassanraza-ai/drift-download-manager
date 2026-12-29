@@ -85,11 +85,13 @@ fn foreground_download() {
     assert_eq!(fs::read(tmp.0.join("saved")).unwrap(), *payload());
 }
 
-#[cfg(target_os = "linux")]
 #[test]
 fn forwards_to_running_engine() {
     use drift_engine::queue::Queue;
     let tmp = Sandbox::new();
+    #[cfg(target_os = "macos")]
+    let dir = tmp.0.join("Library/Application Support/Drift");
+    #[cfg(not(target_os = "macos"))]
     let dir = tmp.0.join("Drift");
     let q = Queue::open(&dir).unwrap();
     q.configure(&tmp.0, 1, 2, false).unwrap();

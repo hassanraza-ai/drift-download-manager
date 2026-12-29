@@ -677,17 +677,27 @@ name = "drift"
 version = "0.4.0"
 dependencies = [
  "arboard",
+ "drift-browser-host",
  "drift-cli",
  "drift-engine",
- "drift-http",
  "drift-ipc",
  "drift-testkit",
  "eframe",
  "http",
- "serde",
  "serde_json",
  "url",
  "uuid",
+]
+
+[[package]]
+name = "drift-browser-host"
+version = "0.4.0"
+dependencies = [
+ "drift-core",
+ "drift-http",
+ "drift-ipc",
+ "serde",
+ "url",
 ]
 
 [[package]]
@@ -753,6 +763,8 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
+ "tokio",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

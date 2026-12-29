@@ -90,3 +90,32 @@ fn long_profile_paths_are_short_and_distinct() {
     assert!(path.as_os_str().len() < 100);
     assert_eq!(path, socket_path(&root, "engine.sock").unwrap());
 }
+
+pub use std::os::unix::net::UnixStream as Stream;
+
+pub struct Listener {
+    socket: std::os::unix::net::UnixListener,
+    path: PathBuf,
+}
+impl Listener {
+    pub fn bind(path: &Path) -> io::Result<Self> {
+        use std::os::unix::fs::PermissionsExt;
+        remove_stale(path)?;
+        let socket = std::os::unix::net::UnixListener::bind(path)?;
+        fs::set_permissions(path, fs::Permissions::from_mode(0o600))?;
+        socket.set_nonblocking(true)?;
+        Ok(Self {
+            socket,
+            path: path.into(),
+        })
+    }
+
+    pub fn accept(&mut self) -> io::Result<Stream> {
+        self.socket.accept().map(|(stream, _)| stream)
+    }
+}
+impl Drop for Listener {
+    fn drop(&mut self) {
+        let _ = remove_stale(&self.path);
+    }
+}

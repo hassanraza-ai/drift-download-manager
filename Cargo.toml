@@ -13,8 +13,7 @@ eframe = { version = "0.37", default-features = false, features = ["clipboard", 
 drift-engine.workspace = true
 drift-cli = { path = "crates/drift-cli" }
 drift-ipc.workspace = true
-drift-http.workspace = true
-serde.workspace = true
+drift-browser-host = { path = "crates/drift-browser-host" }
 url.workspace = true
 
 [dev-dependencies]

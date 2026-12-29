@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
+umask 022
 
 cd -- "$(dirname -- "$0")/.."
 binary=$(realpath "${1:-target/release/drift}")
@@ -14,7 +15,9 @@ root="$stage/pkg"
 doc="$root/usr/share/doc/drift"
 
 install -Dm755 "$binary" "$root/usr/bin/drift"
-install -Dm755 packaging/native-host "$root/usr/lib/drift/native-host"
+install -Dm755 "$(dirname "$binary")/drift-browser-host" "$root/usr/bin/drift-browser-host"
+install -d "$root/usr/lib/drift"
+ln -s ../../bin/drift-browser-host "$root/usr/lib/drift/native-host"
 python3 browser/package.py hosts "$root"
 install -Dm644 "packaging/$icon.desktop" "$root/usr/share/applications/$icon.desktop"
 install -Dm644 "packaging/$icon.svg" "$root/usr/share/icons/hicolor/scalable/apps/$icon.svg"
@@ -33,7 +36,7 @@ Package: drift
 Architecture: any
 Description: Desktop download manager
 CONTROL
-shared=$(cd -- "$stage" && dpkg-shlibdeps -O -e "$root/usr/bin/drift")
+shared=$(cd -- "$stage" && dpkg-shlibdeps -O -e "$root/usr/bin/drift" -e "$root/usr/bin/drift-browser-host")
 dependencies=${shared#shlibs:Depends=}
 installed_size=$(du -sk "$root/usr" | cut -f1)
 cat > "$root/DEBIAN/control" <<CONTROL

@@ -1,0 +1,13 @@
+[package]
+name = "drift-browser-host"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license-file.workspace = true
+
+[dependencies]
+drift-core.workspace = true
+drift-ipc.workspace = true
+drift-http.workspace = true
+serde.workspace = true
+url.workspace = true

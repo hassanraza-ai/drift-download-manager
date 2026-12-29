@@ -24,7 +24,7 @@ jobs:
       - name: Select Rust
         run: rustup update stable && rustup default stable
       - run: cargo test --workspace --locked --release -j 1 -- --test-threads=1
-      - run: cargo build --locked --release -j 1
+      - run: cargo build --workspace --locked --release -j 1
       - run: node --test browser/background.test.cjs
       - run: packaging/build-deb.sh
       - run: python3 browser/package.py extensions dist
@@ -97,9 +97,21 @@ jobs:
           source "$RUNNER_TEMP/drift-playwright/bin/activate"
           python -m pip install playwright==1.56.0
           python -m playwright install chromium
-          cargo build --locked
+          cargo build --workspace --locked
           python browser/package_test.py
           sudo apt-get update
           sudo apt-get install -y ffmpeg
           python tools/media_probe.py
           python browser/smoke.py
+      - name: Exercise per-user MSI, native host and uninstall
+        if: runner.os == 'Windows'
+        run: |
+          cargo build --workspace --locked
+          dotnet tool install --global wix --version 5.0.2
+          python packaging/windows.py --debug --test
+      - name: Build and verify macOS disk image
+        if: runner.os == 'macOS'
+        run: |
+          cargo build --workspace --locked
+          python3 browser/package_test.py
+          packaging/build-dmg.sh target/debug

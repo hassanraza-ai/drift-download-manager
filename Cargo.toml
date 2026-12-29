@@ -12,6 +12,7 @@ arboard = { version = "3.7", default-features = false, features = ["wayland-data
 eframe = { version = "0.37", default-features = false, features = ["clipboard", "default_fonts", "glow", "wayland", "x11"] }
 drift-engine.workspace = true
 drift-cli = { path = "crates/drift-cli" }
+drift-grabber = { path = "crates/drift-grabber" }
 drift-ipc.workspace = true
 drift-browser-host = { path = "crates/drift-browser-host" }
 url.workspace = true

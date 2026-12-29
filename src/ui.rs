@@ -1,3 +1,4 @@
+mod grabber;
 use crate::queue::{self, Action, Job, Queue, Settings, Status};
 use eframe::egui::{self, Color32, RichText};
 use std::{
@@ -174,6 +175,7 @@ fn child_folders(path: &Path) -> Vec<PathBuf> {
 }
 
 pub struct Drift {
+    grabber: grabber::Grabber,
     cli: Option<drift_cli::Server>,
     browser: Option<crate::browser::Bridge>,
     clipboard: crate::clipboard::Clipboard,
@@ -238,7 +240,14 @@ impl Drift {
                 .map_err(|e| eprintln!("CLI server: {e}"))
                 .ok()
         });
+        let grabber = grabber::Grabber::new(
+            &events
+                .as_ref()
+                .map(|e| e.borrow().settings.folder.clone())
+                .unwrap_or_else(queue::home),
+        );
         Self {
+            grabber,
             cli,
             browser,
             clipboard,
@@ -374,6 +383,17 @@ impl Drift {
                             .color(MUTED),
                     );
                     ui.add_space(7.0);
+                    let title = if self.grabber.running() {
+                        "Site grabber • Active"
+                    } else {
+                        "Site grabber"
+                    };
+                    if ui
+                        .add_enabled(!self.closing, egui::Button::new(title))
+                        .clicked()
+                    {
+                        self.grabber.open = true;
+                    }
                     if ui
                         .add_enabled(!self.closing, egui::Button::new("Settings"))
                         .clicked()
@@ -1184,6 +1204,7 @@ impl eframe::App for Drift {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             if !self.closing {
                 self.closing = true;
+                self.grabber.pause();
                 self.dialog = None;
             }
         }
@@ -1222,6 +1243,12 @@ impl eframe::App for Drift {
         }
         self.sidebar(ui, jobs, settings);
         self.main_panel(ui, jobs, settings, &event.error, &queue);
+        if !self.closing
+            && let Some(path) = self.grabber.render(&ctx)
+            && path.is_dir()
+        {
+            self.open_path(&path);
+        }
         self.show_dialog(&ctx, &queue, &settings.folder);
         if let Some(job) = jobs.iter().find(|j| j.storage_paused) {
             egui::Area::new(egui::Id::unique("storage-warning"))

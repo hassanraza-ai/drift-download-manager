@@ -21,6 +21,7 @@ pub const HELP: &str = r#"Usage: drift [COMMAND] [--json]
       [--proxy URL] [--no-proxy LIST] [--referer URL] [--user-agent UA]
       [--connect-timeout SECONDS] [--stall-timeout SECONDS]
   batch PATTERN [--from N --to N] [--dry-run]
+  grab PROJECT.json [--json]
   automation list | automation apply FILE
   list [--queue NAME] [--status STATUS] | show ID | status
   pause|resume|cancel|remove ID... | pause-all | resume-all
@@ -199,6 +200,42 @@ fn send(cmd: Command) -> Result<Reply> {
 }
 
 pub fn run(args: Vec<String>) -> Result<()> {
+    if args.first().is_some_and(|s| s == "grab") {
+        let json = matches!(args.get(2),Some(flag) if flag=="--json");
+        if args.len() != 2 + usize::from(json) {
+            return Err(usage("Use grab PROJECT.json [--json]"));
+        }
+        let project =
+            serde_json::from_slice(&std::fs::read(&args[1]).map_err(usage)?).map_err(usage)?;
+        let result = drift_grabber::run(
+            &project,
+            &std::sync::atomic::AtomicBool::new(false),
+            |progress| {
+                if !json {
+                    eprint!(
+                        "\rSaved {}  Pending {}  Failed {}  Skipped {}  Bytes {}    ",
+                        progress.done,
+                        progress.pending,
+                        progress.failed,
+                        progress.skipped,
+                        progress.bytes
+                    );
+                }
+            },
+        )
+        .map_err(unavailable)?;
+        if json {
+            println!("{}", serde_json::to_string(&result).map_err(unavailable)?);
+        } else {
+            eprintln!();
+        }
+        if result.failed > 0 {
+            return Err(unavailable(
+                "Some pages failed. Review report.json and run again to retry.",
+            ));
+        }
+        return Ok(());
+    }
     let mut args = args.into_iter();
     let verb = args.next().ok_or_else(|| usage(HELP))?;
     let mut items = Vec::new();

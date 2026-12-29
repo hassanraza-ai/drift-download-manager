@@ -38,6 +38,10 @@ For a per-user installation on Linux or macOS, run `python3 browser/package.py i
 
 For the isolated Chromium test on Linux, install Python Playwright and its Chromium build. Run `cargo build --workspace --locked` followed by `python browser/smoke.py` where unpacked extensions are permitted.
 
+## Save a documentation site
+
+In a source build, choose **Site grabber** in the sidebar or run `drift grab PROJECT.json`. See [offline projects](docs/grabber.md) for the configuration, resume behavior, limits and archive formats.
+
 ## Capture a stream
 
 See [HLS, DASH and recording](docs/streams.md) for source-build instructions, supported formats and limitations.

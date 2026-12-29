@@ -1,0 +1,431 @@
+//! Resumable, single-origin offline documentation projects.
+mod export;
+mod network;
+mod rewrite;
+use anyhow::{Context, Result, bail, ensure};
+use network::{Fetch, Public, Response};
+use regex::RegexSet;
+use rusqlite::{Connection, OptionalExtension, params};
+use serde::{Deserialize, Serialize};
+use std::{
+    collections::HashMap,
+    fs::{self, File, OpenOptions},
+    path::{Path, PathBuf},
+    sync::atomic::{AtomicBool, Ordering},
+    time::{Duration, Instant},
+};
+use url::Url;
+
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Project {
+    pub name: String,
+    pub start_urls: Vec<String>,
+    pub output_dir: PathBuf,
+    pub levels: u32,
+    pub max_pages: u32,
+    pub max_bytes: u64,
+    pub max_file_bytes: usize,
+    pub path_prefix: String,
+    pub include: Vec<String>,
+    pub exclude: Vec<String>,
+    pub mime_allow: Vec<String>,
+    pub delay_ms: u64,
+    pub rewrite_links: bool,
+    pub respect_robots: bool,
+    pub same_host: bool,
+    pub zip: bool,
+    pub warc: bool,
+}
+impl Default for Project {
+    fn default() -> Self {
+        Self {
+            name: "Documentation".into(),
+            start_urls: vec![],
+            output_dir: PathBuf::new(),
+            levels: 5,
+            max_pages: 5000,
+            max_bytes: 2_000_000_000,
+            max_file_bytes: 32 * 1024 * 1024,
+            path_prefix: "/".into(),
+            include: vec![],
+            exclude: vec![],
+            mime_allow: vec![],
+            delay_ms: 500,
+            rewrite_links: true,
+            respect_robots: true,
+            same_host: true,
+            zip: false,
+            warc: false,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default, Serialize)]
+pub struct Progress {
+    pub done: u32,
+    pub failed: u32,
+    pub skipped: u32,
+    pub pending: u32,
+    pub bytes: u64,
+    pub last_error: Option<String>,
+}
+
+struct Rules {
+    root: Url,
+    include: RegexSet,
+    exclude: RegexSet,
+}
+impl Rules {
+    fn new(p: &Project) -> Result<Self> {
+        ensure!(
+            p.same_host && p.respect_robots,
+            "Public projects must respect robots.txt and stay on one origin"
+        );
+        ensure!(
+            !p.output_dir.as_os_str().is_empty(),
+            "Choose an output directory"
+        );
+        ensure!(
+            (1..=50000).contains(&p.max_pages)
+                && p.start_urls.len() <= p.max_pages as usize
+                && p.levels <= 64,
+            "Invalid page or depth limit"
+        );
+        ensure!(
+            (1..=20 * 1024 * 1024 * 1024).contains(&p.max_bytes)
+                && (1..=64 * 1024 * 1024).contains(&p.max_file_bytes),
+            "Invalid byte budget"
+        );
+        ensure!(
+            (200..=60000).contains(&p.delay_ms) && p.path_prefix.starts_with('/'),
+            "Choose a 200–60000 ms delay and an absolute prefix"
+        );
+        let root = drift_core::validate_url(p.start_urls.first().context("Missing start URL")?)?;
+        let rules = Self {
+            root,
+            include: RegexSet::new(&p.include)?,
+            exclude: RegexSet::new(&p.exclude)?,
+        };
+        for seed in &p.start_urls {
+            ensure!(
+                rules.scope(p, &drift_core::validate_url(seed)?),
+                "Start URL outside project scope"
+            );
+        }
+        Ok(rules)
+    }
+    fn scope(&self, p: &Project, url: &Url) -> bool {
+        url.origin() == self.root.origin()
+            && url.username().is_empty()
+            && url.password().is_none()
+            && url.as_str().len() <= 8192
+            && url.path().starts_with(&p.path_prefix)
+            && !self.exclude.is_match(url.as_str())
+    }
+    fn follows(&self, p: &Project, url: &Url) -> bool {
+        self.scope(p, url) && (self.include.is_empty() || self.include.is_match(url.as_str()))
+    }
+}
+
+fn regular_or_absent(path: &Path) -> Result<()> {
+    match path.symlink_metadata() {
+        Ok(m) => ensure!(m.is_file(), "Expected regular project file"),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
+        Err(e) => return Err(e.into()),
+    }
+    Ok(())
+}
+
+fn project_db(p: &Project) -> Result<(File, Connection)> {
+    let dir = &p.output_dir;
+    let mut builder = fs::DirBuilder::new();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        builder.mode(0o700);
+    }
+    builder.recursive(true).create(dir)?;
+    ensure!(
+        dir.symlink_metadata()?.is_dir(),
+        "Choose a real project directory"
+    );
+    let lock_path = dir.join(".drift.lock");
+    regular_or_absent(&lock_path)?;
+    let lock = OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(lock_path)?;
+    lock.try_lock().context("This project is already running")?;
+    let db = dir.join("project.sqlite");
+    for suffix in ["", "-journal", "-shm", "-wal"] {
+        regular_or_absent(&dir.join(format!("project.sqlite{suffix}")))?;
+    }
+    if !db.exists() {
+        for item in dir.read_dir()? {
+            ensure!(
+                item?.file_name() == ".drift.lock",
+                "Choose an empty project directory"
+            );
+        }
+    }
+    let mut conn = Connection::open(db)?;
+    let tx = conn.transaction()?;
+    tx.execute_batch("CREATE TABLE IF NOT EXISTS config(project TEXT NOT NULL,robots TEXT,expires INTEGER, retry INTEGER);
+        CREATE TABLE IF NOT EXISTS pages(url TEXT PRIMARY KEY,depth INTEGER NOT NULL,state TEXT NOT NULL,
+        base TEXT,mime TEXT,body BLOB,sha TEXT,stamp TEXT,reason TEXT);
+        CREATE INDEX IF NOT EXISTS frontier ON pages(state,depth);")?;
+    let config = serde_json::to_string(p)?;
+    if let Some(old) = tx
+        .query_row("SELECT project FROM config", [], |r| r.get::<_, String>(0))
+        .optional()?
+    {
+        ensure!(
+            old == config,
+            "Resume with the original project settings or use a new folder"
+        );
+        tx.execute(
+            "UPDATE pages SET state='pending' WHERE state IN ('fetching','failed')",
+            [],
+        )?;
+    } else {
+        tx.execute("INSERT INTO config(project) VALUES(?)", [config])?;
+        for seed in &p.start_urls {
+            let mut seed = Url::parse(seed)?;
+            seed.set_fragment(None);
+            tx.execute(
+                "INSERT OR IGNORE INTO pages(url,depth,state) VALUES(?,0,'pending')",
+                [seed.as_str()],
+            )?;
+        }
+    }
+    tx.commit()?;
+    Ok((lock, conn))
+}
+
+fn progress(db: &Connection) -> Result<Progress> {
+    Ok(db.query_row("SELECT count(*) FILTER (WHERE state='done'),count(*) FILTER (WHERE state='failed'),
+        count(*) FILTER (WHERE state='skipped'),count(*) FILTER (WHERE state IN ('pending','fetching')),
+        coalesce(sum(length(body)),0), (SELECT reason FROM pages WHERE state='failed' ORDER BY rowid DESC LIMIT 1) FROM pages",
+        [],|r|Ok(Progress{done:r.get(0)?,failed:r.get(1)?,skipped:r.get(2)?,pending:r.get(3)?,bytes:r.get(4)?,last_error:r.get(5)?}))?)
+}
+fn now() -> i64 {
+    chrono::Utc::now().timestamp()
+}
+
+struct Session<'a> {
+    p: &'a Project,
+    rules: Rules,
+    transport: &'a dyn Fetch,
+    stop: &'a AtomicBool,
+    next: Instant,
+    robots: String,
+    delay: Duration,
+}
+impl Session<'_> {
+    fn request(&mut self, db: &Connection, url: &Url, limit: usize) -> Result<Response> {
+        while Instant::now() < self.next && !self.stop.load(Ordering::Relaxed) {
+            std::thread::sleep(
+                (self.next.saturating_duration_since(Instant::now()))
+                    .min(Duration::from_millis(50)),
+            );
+        }
+        ensure!(!self.stop.load(Ordering::Relaxed), "Paused");
+        self.next = Instant::now() + self.delay;
+        let response = self.transport.get(url, limit)?;
+        if matches!(response.code, 429 | 503) {
+            let retry =
+                now().saturating_add(response.retry.unwrap_or(60).clamp(1, i64::MAX as u64) as i64);
+            db.execute("UPDATE config SET retry=?", [retry])?;
+            bail!("Site requested a delay. Resume after Unix time {retry}.");
+        }
+        Ok(response)
+    }
+
+    fn load_robots(&mut self, db: &Connection) -> Result<()> {
+        let (retry, robots) = db.query_row(
+            "SELECT coalesce(retry,0), CASE WHEN expires>? THEN robots END FROM config",
+            [now()],
+            |r| Ok((r.get::<_, i64>(0)?, r.get::<_, Option<String>>(1)?)),
+        )?;
+        ensure!(retry <= now(), "Retry after Unix time {retry}");
+        if let Some(rules) = robots {
+            self.robots = rules;
+            return Ok(());
+        }
+        let url = self.rules.root.join("/robots.txt")?;
+        let response = self.request(db, &url, 512 * 1024)?;
+        self.robots = match response.code {
+            200 => String::from_utf8(response.bytes)?,
+            404 | 410 => String::new(),
+            _ => bail!(
+                "Cannot establish robots.txt permission (HTTP {})",
+                response.code
+            ),
+        };
+        db.execute(
+            "UPDATE config SET robots=?,expires=?",
+            params![self.robots, now() + 86400],
+        )?;
+        Ok(())
+    }
+
+    fn fetch(
+        &mut self,
+        db: &Connection,
+        mut url: Url,
+        limit: usize,
+    ) -> Result<Option<(Url, Response)>> {
+        for hop in 0..=10 {
+            if !self.rules.scope(self.p, &url)
+                || !robotstxt::DefaultMatcher::default().one_agent_allowed_by_robots(
+                    &self.robots,
+                    "Drift",
+                    url.as_str(),
+                )
+            {
+                return Ok(None);
+            }
+            let response = self.request(db, &url, limit)?;
+            match response.code {
+                301 | 302 | 303 | 307 | 308 if hop < 10 => {
+                    url = url.join(
+                        response
+                            .location
+                            .as_deref()
+                            .context("Missing redirect target")?,
+                    )?;
+                    url.set_fragment(None);
+                }
+                200 => {
+                    if !self.p.mime_allow.is_empty()
+                        && !self.p.mime_allow.iter().any(|m| {
+                            m == &response.mime
+                                || m.strip_suffix('*')
+                                    .is_some_and(|prefix| response.mime.starts_with(prefix))
+                        })
+                    {
+                        return Ok(None);
+                    }
+                    ensure!(response.bytes.len() <= limit, "File exceeds budget");
+                    return Ok(Some((url, response)));
+                }
+                code => bail!("HTTP {code}"),
+            }
+        }
+        bail!("Too many redirects")
+    }
+
+    fn crawl(&mut self, db: &mut Connection, notify: &impl Fn(&Progress)) -> Result<Progress> {
+        let mut state = progress(db)?;
+        notify(&state);
+        if state.pending > 0 {
+            self.load_robots(db)?;
+        }
+        while state.pending > 0 && !self.stop.load(Ordering::Relaxed) {
+            let (url, depth) = db.query_row(
+                "SELECT url,depth FROM pages WHERE state='pending' ORDER BY depth,rowid LIMIT 1",
+                [],
+                |r| Ok((r.get::<_, String>(0)?, r.get::<_, u32>(1)?)),
+            )?;
+            let remaining = self.p.max_bytes.saturating_sub(state.bytes);
+            if remaining == 0 {
+                db.execute("UPDATE pages SET state='skipped',reason='Project byte limit' WHERE state='pending'",[])?;
+                break;
+            }
+            let limit = remaining.min(self.p.max_file_bytes as u64) as usize;
+            db.execute(
+                "UPDATE pages SET state='fetching',reason=NULL WHERE url=?",
+                [&url],
+            )?;
+            let result = self.fetch(db, Url::parse(&url)?, limit);
+            if self.stop.load(Ordering::Relaxed) {
+                break;
+            }
+            let tx = db.transaction()?;
+            match result {
+                Ok(Some((base, response))) => {
+                    let body = &response.bytes;
+                    tx.execute("UPDATE pages SET state='done',base=?,mime=?,body=?,sha=?,stamp=? WHERE url=?",
+                        params![base.as_str(),response.mime,body,rewrite::digest(body),chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs,true),url])?;
+                    let mut count = state.done + state.failed + state.skipped + state.pending;
+                    if depth < self.p.levels && count < self.p.max_pages {
+                        let (_, links) =
+                            rewrite::rewrite(base, &response.mime, body, &HashMap::new());
+                        for child in links {
+                            if self.rules.follows(self.p, &child) {
+                                count+=tx.execute("INSERT OR IGNORE INTO pages(url,depth,state) VALUES(?,?,'pending')",params![child.as_str(),depth+1])? as u32;
+                                if count >= self.p.max_pages {
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                }
+                Ok(None) => {
+                    tx.execute("UPDATE pages SET state='skipped',reason='Scope, robots or MIME policy' WHERE url=?",[&url])?;
+                }
+                Err(error) => {
+                    if tx.query_row("SELECT coalesce(retry,0) FROM config", [], |r| {
+                        r.get::<_, i64>(0)
+                    })? > now()
+                    {
+                        return Err(error);
+                    }
+                    tx.execute(
+                        "UPDATE pages SET state='failed',reason=? WHERE url=?",
+                        params![error.to_string(), url],
+                    )?;
+                }
+            }
+            tx.commit()?;
+            state = progress(db)?;
+            notify(&state);
+        }
+        let state = progress(db)?;
+        if !self.stop.load(Ordering::Relaxed) {
+            export::write(self.p, db, &state)?;
+        }
+        Ok(state)
+    }
+}
+
+pub fn run(p: &Project, stop: &AtomicBool, notify: impl Fn(&Progress)) -> Result<Progress> {
+    let rules = Rules::new(p)?;
+    let (_lock, mut db) = project_db(p)?;
+    if progress(&db)?.pending == 0 {
+        let result = progress(&db)?;
+        export::write(p, &db, &result)?;
+        return Ok(result);
+    }
+    let client = Public::new(&rules.root)?;
+    Session {
+        p,
+        rules,
+        transport: &client,
+        stop,
+        next: Instant::now(),
+        robots: String::new(),
+        delay: Duration::from_millis(p.delay_ms),
+    }
+    .crawl(&mut db, &notify)
+}
+
+#[cfg(test)]
+mod tests;
+
+/// Read settings without modifying the selected project or starting requests.
+pub fn load(dir: &Path) -> Result<Project> {
+    let path = dir.join("project.sqlite");
+    regular_or_absent(&path)?;
+    let conn = Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    let config = conn.query_row("SELECT project FROM config", [], |r| r.get::<_, String>(0))?;
+    let p: Project = serde_json::from_str(&config)?;
+    ensure!(
+        dir.canonicalize()? == p.output_dir.canonicalize()?,
+        "Project directory has changed"
+    );
+    Rules::new(&p)?;
+    Ok(p)
+}

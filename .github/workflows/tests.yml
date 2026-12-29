@@ -5,12 +5,30 @@ on:
     branches: [main, 'parity/**']
   pull_request:
   workflow_dispatch:
+    inputs:
+      public_docs:
+        description: Exercise ten public manual pages and their immediate assets
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
 jobs:
+  documentation:
+    if: github.event_name == 'workflow_dispatch' && inputs.public_docs
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: rustup update stable
+      - run: cargo build --locked
+      - run: python3 tools/docs_probe.py
+
   linux:
+    if: github.event_name != 'workflow_dispatch' || !inputs.public_docs
     name: Linux amd64 package and tests
     runs-on: ubuntu-22.04
     steps:
@@ -76,6 +94,7 @@ jobs:
           if-no-files-found: error
 
   test:
+    if: github.event_name != 'workflow_dispatch' || !inputs.public_docs
     name: Rust tests (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     strategy:

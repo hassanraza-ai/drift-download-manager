@@ -7,6 +7,7 @@ license-file.workspace = true
 
 [dependencies]
 drift-engine.workspace = true
+drift-grabber = { path = "../drift-grabber" }
 drift-ipc.workspace = true
 serde.workspace = true
 serde_json.workspace = true

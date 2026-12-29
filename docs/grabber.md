@@ -1,0 +1,45 @@
+# Save public documentation for offline use
+
+Choose **Site grabber** in the desktop sidebar. Enter an HTTP or HTTPS start address and choose an empty folder dedicated to this project. The path prefix restricts which pages and assets Drift can request. For example, `/manual/` includes its subdirectories but excludes stylesheets at `/assets/`. Choose `/` if the site needs assets from other directories. Only copy content you have permission to save.
+
+Choose the maximum depth, resource count, byte budget and time between requests. Start the project. Close the project window to keep working in Drift. Reopen it from the sidebar to see progress or pause. Pause takes effect between requests. A request may take up to 60 seconds, and DNS lookup or an export can take longer. To restart, select the original directory and choose **Load saved project from folder**, then **Start or resume**. Review the loaded URLs before starting.
+
+## Command line
+
+Save the following example outside the output directory as `manual.json`. Change the address and path for your site. Use an absolute output directory for consistent resumption from different working directories.
+
+```json
+{
+  "name": "Manual",
+  "start_urls": ["https://example.org/manual/"],
+  "path_prefix": "/manual/",
+  "output_dir": "./offline-manual",
+  "levels": 3,
+  "max_pages": 250,
+  "max_bytes": 100000000,
+  "max_file_bytes": 8388608,
+  "exclude": ["/private/", "[?&]print="],
+  "mime_allow": ["text/html", "text/css", "image/*", "font/*"],
+  "delay_ms": 500,
+  "rewrite_links": true,
+  "zip": true,
+  "warc": false
+}
+```
+
+Run `drift grab manual.json --json`. Run it again with the same settings to retry failures or finish an interrupted project. The CLI returns an error if pages failed. If the site responds with HTTP 429 or 503, Drift stops and saves the retry time. Wait until that time before resuming. A new configuration needs a new output directory.
+
+## Files
+
+- Open `site/index.html` for an HTML starting page. Assets get a fixed-length hash of the URL and a MIME-based extension. Different queries have different names. The first start URL must return HTML to create an index.
+- `project.sqlite` contains original response bodies, digests, settings, robots rules and the queue. Drift checks the original bytes against their SHA-256 before export. Resuming skips successful fetches. Use a new directory to refresh saved content.
+- `report.json` lists URLs, filenames, original digests, sizes, failures and policy exclusions. `site.zip` contains the offline copies. `site.warc` contains WARC 1.1 request and response records for successful resources, with normalized HTTP headers and original bodies. It omits cookies, redirect hops and raw session headers.
+- Keep projects private. URLs can contain sensitive query strings. The database, site and each optional archive take separate disk space. Allow additional space for SQLite transactions and temporary files. Rebuilding replaces generated outputs.
+
+## Limits
+
+Projects use a single public origin and ports 80 or 443. Drift pins public DNS answers, ignores proxy settings and rechecks scope and robots rules at each redirect. It follows up to ten redirects per resource. Robots rules are cached for 24 hours. A missing robots file (404 or 410) allows crawling. Other errors stop the project. Requests are sequential with a minimum delay of 200 ms. No credentials or cookie jar are used.
+
+The page limit includes assets, failures and skipped entries. Depth starts at zero and applies to assets too. The byte budget counts stored original bodies, excluding headers and robots. Files are buffered in memory with a default 32 MiB cap and 64 MiB maximum. Filters use Rust regular expressions against normalized URLs. `include` applies to discovered links. `exclude` applies to all project URLs.
+
+The exporter resolves links after crawling, so cycles can be resolved against the complete set of saved files. It targets UTF-8 static pages. It handles common HTML links, simple source sets and CSS imports and URLs. Escaped CSS, complex source sets, script-generated pages and cross-origin assets may need the original website. External links can open a network connection. Treat archived files as untrusted. The grabber does not run JavaScript.

@@ -1,0 +1,24 @@
+[package]
+name = "drift-grabber"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license-file.workspace = true
+
+[dependencies]
+anyhow = "1"
+chrono = "0.4"
+drift-core.workspace = true
+httpdate.workspace = true
+regex = "1"
+reqwest = { workspace = true, features = ["blocking"] }
+robotstxt = "0.3"
+rusqlite.workspace = true
+scraper = { version="0.24", default-features=false }
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+tempfile = "3"
+url.workspace = true
+uuid.workspace = true
+zip = { version = "4", default-features = false }

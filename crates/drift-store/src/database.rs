@@ -38,8 +38,10 @@ impl Database {
                     let backup = dir.join("queue.json.bak");
                     if !backup.try_exists()? {
                         let tmp = dir.join("queue.json.bak.tmp");
-                        fs::copy(&legacy, &tmp)?;
-                        fs::File::open(&tmp)?.sync_all()?;
+                        let mut copy = fs::File::create(&tmp)?;
+                        io::copy(&mut fs::File::open(&legacy)?, &mut copy)?;
+                        copy.sync_all()?;
+                        drop(copy);
                         fs::rename(tmp, backup)?;
                         sync_directory(dir)?;
                     }

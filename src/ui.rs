@@ -13,6 +13,7 @@ use std::{
 };
 use url::Url;
 
+use drift_platform::Launch;
 use drift_ui::{
     Palette,
     keys::{self, Command as Shortcut},
@@ -65,6 +66,7 @@ impl Filter {
 
 #[derive(Default)]
 struct Access {
+    referer: String,
     login: String,
     ssh_user: String,
     ssh_host_key: String,
@@ -93,11 +95,21 @@ impl Access {
                 )
                 .on_hover_text("Use the name from drift login set. Never paste passwords here.");
             });
+            ui.horizontal(|ui| {
+                ui.label("Referrer");
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.referer)
+                        .desired_width(390.)
+                        .hint_text("Optional HTTP(S) page without query or fragment"),
+                );
+            });
         }
     }
     fn network(&self, sftp: bool, limit: u64) -> queue::Network {
         queue::Network {
             limit,
+            referer: (!sftp && !self.referer.trim().is_empty())
+                .then(|| self.referer.trim().to_owned()),
             login: (!sftp && !self.login.trim().is_empty()).then(|| self.login.trim().to_owned()),
             ssh_user: sftp.then(|| self.ssh_user.trim().to_owned()),
             ssh_host_key: sftp.then(|| self.ssh_host_key.trim().to_owned()),
@@ -232,6 +244,7 @@ pub struct Drift {
     appearance: Option<(Palette, u16)>,
     shortcut: Option<Shortcut>,
     grabber: grabber::Grabber,
+    launches: Option<std::sync::mpsc::Receiver<Launch>>,
     cli: Option<drift_cli::Server>,
     browser: Option<crate::browser::Bridge>,
     clipboard: crate::clipboard::Clipboard,
@@ -253,10 +266,12 @@ pub struct Drift {
 }
 
 impl Drift {
-    pub fn new(ctx: &egui::Context) -> Self {
+    pub fn new(ctx: &egui::Context, queue: Result<Queue, String>, initial: Launch) -> Self {
         Palette::new(&Desktop::default(), false).apply(ctx);
         let directory = queue::data_dir();
-        let queue = Queue::open(&directory).map_err(|error| error.to_string());
+        if let Ok(queue) = &queue {
+            queue.start();
+        }
         let events = queue.as_ref().ok().map(|queue| {
             let ctx = ctx.clone();
             queue.subscribe(move || ctx.request_repaint())
@@ -280,13 +295,51 @@ impl Drift {
                 }
             }
         });
+        let (tx, rx) = std::sync::mpsc::sync_channel(8);
+        if initial != Launch::Focus {
+            let _ = tx.try_send(initial);
+        }
         let cli = queue.as_ref().ok().and_then(|queue| {
             let ctx = ctx.clone();
-            drift_cli::Server::start(&directory, queue.clone(), move || ctx.request_repaint())
-                .map_err(|e| eprintln!("CLI server: {e}"))
-                .ok()
+            let activate = ctx.clone();
+            drift_cli::Server::start_desktop(
+                &directory,
+                queue.clone(),
+                move || ctx.request_repaint(),
+                move |uri| {
+                    let launch = drift_platform::parse_launch(uri.as_deref())?;
+                    if launch != Launch::Focus {
+                        tx.try_send(launch).map_err(|_| {
+                            std::io::Error::other("Finish reviewing pending links first.")
+                        })?;
+                    }
+                    activate.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+                    activate.send_viewport_cmd(egui::ViewportCommand::Focus);
+                    Ok(())
+                },
+            )
+            .map_err(|e| eprintln!("CLI server: {e}"))
+            .ok()
         });
-        Self::with_services(queue, events, clipboard, browser, cli)
+        let mut desktop = Self::with_services(queue, events, clipboard, browser, cli);
+        desktop.launches = Some(rx);
+        desktop
+    }
+
+    fn external_review(&mut self, settings: &Settings) {
+        if self.dialog.is_some() || self.grabber.open || self.pending.is_some() || self.closing {
+            return;
+        }
+        match self.launches.as_ref().and_then(|rx| rx.try_recv().ok()) {
+            Some(Launch::Add { url, referer }) => {
+                self.add_dialog(settings, url);
+                if let Some(Dialog::Add { access, .. }) = &mut self.dialog {
+                    access.referer = referer.unwrap_or_default();
+                }
+            }
+            Some(Launch::Grab(url)) => self.grabber.review(url),
+            _ => (),
+        }
     }
 
     fn with_services(
@@ -309,6 +362,7 @@ impl Drift {
             first_row: None,
             shortcut: None,
             grabber,
+            launches: None,
             cli,
             browser,
             clipboard,
@@ -1423,6 +1477,7 @@ impl Drift {
         }
         self.shortcut = None;
         let jobs = &event.jobs;
+        self.external_review(settings);
         if ctx.input(|input| input.viewport().close_requested()) && !self.ready_to_close {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             if !self.closing {

@@ -19,6 +19,7 @@ struct Task {
 
 pub struct Grabber {
     pub open: bool,
+    pending: Option<String>,
     project: Project,
     folder: FolderField,
     task: Option<Task>,
@@ -34,6 +35,7 @@ impl Grabber {
         };
         Self {
             open: false,
+            pending: None,
             project,
             folder: FolderField::new(&folder.join("Offline documentation")),
             task: None,
@@ -43,6 +45,14 @@ impl Grabber {
         }
     }
 
+    pub fn review(&mut self, url: String) {
+        self.open = true;
+        if self.running() || self.project.start_urls.iter().any(|s| !s.is_empty()) {
+            self.pending = Some(url);
+        } else {
+            self.project.start_urls = vec![url];
+        }
+    }
     pub fn running(&self) -> bool {
         self.task.is_some()
     }
@@ -117,6 +127,26 @@ impl Grabber {
                     .color(colors.muted),
                 );
                 ui.add_space(8.);
+                if let Some(url) = self.pending.clone() {
+                    ui.strong("Review incoming start URL");
+                    ui.label(&url);
+                    ui.horizontal(|ui| {
+                        if ui
+                            .add_enabled(
+                                !self.running(),
+                                egui::Button::new("Replace start URLs in form"),
+                            )
+                            .clicked()
+                        {
+                            self.project.start_urls = vec![url];
+                            self.pending = None;
+                        }
+                        if ui.button("Dismiss").clicked() {
+                            self.pending = None;
+                        }
+                    });
+                    ui.separator();
+                }
                 ui.add_enabled_ui(!self.running(), |ui| {
                     self.folder.render(ui);
                     if ui.button("Load saved project from folder").clicked() {
@@ -191,7 +221,10 @@ impl Grabber {
                             self.message = "Waiting for the current request to stop…".into();
                         }
                     } else {
-                        if ui.add(primary(ui, "Start or resume")).clicked() {
+                        if ui
+                            .add_enabled(self.pending.is_none(), primary(ui, "Start or resume"))
+                            .clicked()
+                        {
                             self.start();
                         }
                         if ui.button("Open output folder").clicked() {
@@ -200,6 +233,9 @@ impl Grabber {
                     }
                 });
             });
+        if !open {
+            self.pending = None;
+        }
         self.open = open;
         show
     }

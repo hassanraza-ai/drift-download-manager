@@ -5,7 +5,7 @@ mod socket;
 use drift_engine::queue::{self, Action, Job, JobOptions, Queue, Status};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
-pub use socket::Server;
+pub use socket::{Server, forward_launch};
 use std::{
     fs::OpenOptions,
     io::Write,
@@ -31,12 +31,14 @@ pub const HELP: &str = r#"Usage: drift [COMMAND] [--json]
   pause|resume|cancel|remove ID... | pause-all | resume-all
   import FILE [--format auto|json|csv|text|html|idm] [--dry-run] [--later]
   export FILE [--format json|csv|text|html] [--status STATUS]
+  --open [DRIFT_URI]   Show the desktop and review a deep link
   --help | --version
 Without the desktop, add and resume run in the foreground. Use --later to save paused jobs.
 Export writes full URLs, including query strings, to a new file."#;
 
 #[derive(Serialize, Deserialize)]
 enum Command {
+    Launch(Option<String>),
     Automation(Option<Box<queue::automation::Automation>>),
     Add {
         urls: Vec<String>,
@@ -72,6 +74,7 @@ fn unavailable(s: impl ToString) -> Failure {
 fn execute(queue: &Queue, cmd: Command) -> Result<Reply> {
     let mut reply = Reply::default();
     match cmd {
+        Command::Launch(_) => return Err(unavailable("The foreground CLI has no desktop window.")),
         Command::Automation(next) => {
             if let Some(next) = next {
                 queue.automation(*next).map_err(usage)?;

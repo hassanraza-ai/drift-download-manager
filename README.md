@@ -146,3 +146,14 @@ Use [HTTPS site logins](docs/logins.md) for saved Basic, Digest, bearer or manua
 See [remote file transfers](docs/remote-files.md) for FTP, explicit and implicit FTPS, SFTP with an SSH agent, and WebDAV collection browsing.
 
 Use `--proxy socks5h://proxy.example:1080 --no-proxy localhost,example.org` or an HTTP proxy URL. Embedded proxy credentials are rejected. The optional `--user-agent` and `--referer` fields are saved in the queue and dropped on cross-origin redirects. Do not put secrets in them. Set timeouts in seconds with `--connect-timeout` and `--stall-timeout`. Use `--limit-kib 1024` for a combined 1 MiB/s cap across one job's HTTP segments. These options do not configure the external video provider.
+
+### Desktop launch links
+
+A second desktop launch focuses the existing window for the same profile. Use `drift --open` or pass a single link. The development MSI and DEB register the `drift` scheme. macOS currently supports invoking the binary directly.
+
+```sh
+drift --open 'drift://add?url=https%3A%2F%2Fexample.org%2Freport.pdf&referer=https%3A%2F%2Fexample.org%2F'
+drift --open 'drift://grab?url=https%3A%2F%2Fexample.org%2Fdocs%2F'
+```
+
+Percent-encode each complete parameter value. An add link may include a referrer without a query or fragment. Both forms require review in the desktop before any network request for the link. They accept only HTTP and HTTPS addresses and never select a destination, login or overwrite policy. Avoid putting secrets in launch arguments because other local tools can record them. A foreground CLI session holds the profile lock until its transfers finish.

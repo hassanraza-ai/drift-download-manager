@@ -133,3 +133,33 @@ fn history_render_budget() {
         assert!(search < Duration::from_millis(100));
     });
 }
+
+#[test]
+fn external_links_wait_for_the_active_dialog_and_never_start_a_transfer() {
+    with_desktop(|app, ctx, _| {
+        let (tx, rx) = std::sync::mpsc::sync_channel(8);
+        app.launches = Some(rx);
+        app.dialog = Some(Dialog::Message("Open dialog".into()));
+        tx.send(Launch::Add {
+            url: "https://example.org/a".into(),
+            referer: Some("https://example.org/".into()),
+        })
+        .unwrap();
+        tx.send(Launch::Grab("https://example.org/docs/".into()))
+            .unwrap();
+        let size = [1100., 700.];
+        frame(app, ctx, vec![], size);
+        assert!(matches!(app.dialog, Some(Dialog::Message(_))));
+        app.dialog = None;
+        frame(app, ctx, vec![], size);
+        let Some(Dialog::Add { links, access, .. }) = app.dialog.take() else {
+            panic!("missing review")
+        };
+        assert_eq!(links, "https://example.org/a");
+        assert_eq!(access.referer, "https://example.org/");
+        assert!(access.login.is_empty());
+        frame(app, ctx, vec![], size);
+        assert!(app.grabber.open && !app.grabber.running());
+        assert!(app.queue.as_ref().unwrap().snapshot().0.is_empty());
+    });
+}

@@ -327,7 +327,10 @@ impl EngineHandle {
             .write(true)
             .open(directory.join("queue.lock"))?;
         lock.try_lock().map_err(|error| {
-            io::Error::other(format!("Could not lock the download queue. {error}"))
+            io::Error::new(
+                io::Error::from(error).kind(),
+                "Could not lock the download queue.",
+            )
         })?;
 
         let (mut database, mut state) = drift_store::Database::open(directory)?;

@@ -93,3 +93,7 @@ Run `cargo test --locked --release -p drift --bin drift history_render_budget --
 Before caching the immutable event's row order and counts, a Linux debug build took 22.2 ms at the median and 65.4 ms at p95, with a 55.8 ms search. These are diagnostic debug results. The release test runs separately on the Linux packaging runner.
 
 The first cached debug run took 18.3 ms at the median and 39.1 ms at p95. Search took 130.3 ms on this run and the slowest frame took 874.6 ms. Both thresholds were missed on the shared machine.
+
+## Launch behavior
+
+The simultaneous-launch test starts a second process entry point on a separate thread before the first desktop has finished opening its listener. It verifies exclusive profile ownership, forwarding, URI rejection, focus and an empty queue. A separate offscreen test checks that incoming links wait behind an existing dialog and open the correct form without starting a transfer. The Linux desktop entry passes desktop-file-validate. End-to-end OS handler selection and a native macOS URL handler remain open.

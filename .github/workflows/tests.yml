@@ -141,7 +141,14 @@ jobs:
             trap "kill $pid 2>/dev/null || true" EXIT
             for ((attempt=0; attempt<40; attempt++)); do
               kill -0 "$pid" || { cat "$XDG_DATA_HOME/drift.log"; exit 1; }
-              if xwininfo -root -tree | grep -Fq "Drift"; then exit 0; fi
+              if xwininfo -root -tree | grep -Fq "Drift"; then
+                timeout 12 /usr/bin/drift
+                timeout 12 /usr/bin/drift --open "drift://add?url=https%3A%2F%2Fexample.org%2Ffile"
+                jobs=$(timeout 12 /usr/bin/drift list)
+                test -z "$jobs"
+                kill -0 "$pid"
+                exit 0
+              fi
               sleep 0.25
             done
             cat "$XDG_DATA_HOME/drift.log"

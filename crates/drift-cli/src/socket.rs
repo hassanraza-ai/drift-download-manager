@@ -39,6 +39,17 @@ pub fn forward(dir: &Path, cmd: &Command) -> io::Result<Option<Reply>> {
     }
 }
 
+/// A successful response acknowledges presentation to the desktop, never a queued download.
+pub fn forward_launch(dir: &Path, uri: Option<&str>) -> io::Result<bool> {
+    match forward(dir, &Command::Launch(uri.map(str::to_owned)))? {
+        None => Ok(false),
+        Some(reply) => match reply.error {
+            None => Ok(true),
+            Some((_, message)) => Err(io::Error::other(message)),
+        },
+    }
+}
+
 pub struct Server {
     stop: Arc<AtomicBool>,
     worker: Option<thread::JoinHandle<()>>,
@@ -46,6 +57,19 @@ pub struct Server {
 impl Server {
     /// Start after the queue lock is held. Only the owner can clear a stale socket.
     pub fn start(dir: &Path, queue: Queue, notify: impl Fn() + Send + 'static) -> io::Result<Self> {
+        Self::start_desktop(dir, queue, notify, |_| {
+            Err(io::Error::other(
+                "Drift is busy running a foreground command.",
+            ))
+        })
+    }
+
+    pub fn start_desktop(
+        dir: &Path,
+        queue: Queue,
+        notify: impl Fn() + Send + 'static,
+        launch: impl Fn(Option<String>) -> io::Result<()> + Send + 'static,
+    ) -> io::Result<Self> {
         let path = drift_ipc::local::socket_path(dir, "engine.sock")?;
         let mut listener = Listener::bind(&path)?;
         let stop = Arc::new(AtomicBool::new(false));
@@ -58,7 +82,13 @@ impl Server {
                             continue;
                         }
                         if let Ok(cmd) = read_bounded(&mut stream, LIMIT) {
-                            let reply = execute(&queue, cmd).unwrap_or_else(|e| Reply {
+                            let reply = match cmd {
+                                Command::Launch(uri) => launch(uri)
+                                    .map(|()| Reply::default())
+                                    .map_err(super::unavailable),
+                                other => execute(&queue, other),
+                            }
+                            .unwrap_or_else(|e| Reply {
                                 error: Some(e),
                                 ..Default::default()
                             });

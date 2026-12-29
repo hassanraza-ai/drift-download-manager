@@ -692,3 +692,42 @@ fn collision_policy_never_uses_server_names_for_replacement() {
     assert_eq!(fs::read(&target).unwrap(), b"new");
     assert_eq!(transfer::recover_published(&stage, &folder), Some(target));
 }
+
+#[test]
+fn simultaneous_launch_uses_the_locked_profile_and_waits_for_desktop_startup() {
+    let dir = Scratch::new();
+    let queue = super::open_or_forward(&dir.0, None).unwrap().unwrap();
+    let second = dir.0.clone();
+    let child = thread::spawn(move || {
+        super::open_or_forward(&second, Some("drift://add?url=https://example.org/report"))
+    });
+    thread::sleep(Duration::from_millis(160));
+    let (tx, rx) = std::sync::mpsc::channel();
+    let _server = drift_cli::Server::start_desktop(
+        &dir.0,
+        queue.clone(),
+        || {},
+        move |uri| {
+            tx.send(drift_platform::parse_launch(uri.as_deref())?)
+                .unwrap();
+            Ok(())
+        },
+    )
+    .unwrap();
+    assert!(child.join().unwrap().is_none());
+    assert_eq!(
+        rx.recv_timeout(Duration::from_secs(3)).unwrap(),
+        drift_platform::Launch::Add {
+            url: "https://example.org/report".into(),
+            referer: None
+        }
+    );
+    assert!(super::open_or_forward(&dir.0, None).is_none());
+    assert_eq!(
+        rx.recv_timeout(Duration::from_secs(3)).unwrap(),
+        drift_platform::Launch::Focus
+    );
+    assert!(drift_cli::forward_launch(&dir.0, Some("drift://add?url=file:///secret")).is_err());
+    assert!(rx.try_recv().is_err());
+    assert!(queue.snapshot().0.is_empty());
+}

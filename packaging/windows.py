@@ -13,6 +13,8 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "browser"))
 from package import HOST, load_manifests, origins
 
+PROTOCOL = r"Software\Classes\drift"
+OPEN = PROTOCOL + r"\shell\open\command"
 BROWSERS = [
     r"Google\Chrome",
     "Chromium",
@@ -104,6 +106,15 @@ def prepare(stage, binaries):
             Value=f"[#{name}]",
             Type="string",
         )
+    for key, name, value in [
+        (PROTOCOL, None, "URL:Drift"),
+        (PROTOCOL, "URL Protocol", ""),
+        (OPEN, None, '"[#Drift]" --open "%1"'),
+    ]:
+        attributes = dict(Root="HKCU", Key=key, Value=value, Type="string")
+        if name:
+            attributes["Name"] = name
+        ET.SubElement(app, "RegistryValue", **attributes)
     feature = ET.SubElement(package, "Feature", Id="Main", Title="Drift", Level="1")
     ET.SubElement(feature, "ComponentRef", Id="Desktop")
     ET.indent(wix)
@@ -119,7 +130,7 @@ def test_install(msi):
         with winreg.OpenKey(winreg.HKEY_CURRENT_USER, key) as handle:
             return Path(winreg.QueryValueEx(handle, None)[0])
 
-    for key, _ in registrations():
+    for key in [PROTOCOL, OPEN, *(k for k, _ in registrations())]:
         try:
             registration(key)
         except FileNotFoundError:
@@ -127,6 +138,11 @@ def test_install(msi):
         raise RuntimeError("Run this test on a clean machine")
     subprocess.run(["msiexec.exe", "/i", msi, "/qn", "/norestart"], check=True)
     try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, PROTOCOL) as handle:
+            assert winreg.QueryValueEx(handle, "URL Protocol")[0] == ""
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, OPEN) as handle:
+            command = winreg.QueryValueEx(handle, None)[0]
+            assert command.startswith('"') and command.endswith('drift.exe" --open "%1"')
         for key, name in registrations():
             path = registration(key)
             assert path.name == name + ".json"
@@ -141,7 +157,7 @@ def test_install(msi):
             assert json.loads(reply[4:])["proto"] == 2
     finally:
         subprocess.run(["msiexec.exe", "/x", msi, "/qn", "/norestart"], check=True)
-    for key, _ in registrations():
+    for key in [PROTOCOL, OPEN, *(k for k, _ in registrations())]:
         try:
             registration(key)
         except FileNotFoundError:

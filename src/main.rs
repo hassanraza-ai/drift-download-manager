@@ -6,7 +6,26 @@ use drift_engine::{queue, transfer, video};
 mod ui;
 
 fn main() -> eframe::Result {
-    match std::env::args().nth(1).as_deref() {
+    let mut external = None;
+    let mut args = std::env::args().skip(1);
+    match args.next().as_deref() {
+        Some("--open") => {
+            external = args.next();
+            if args.next().is_some() {
+                eprintln!("Expected a single Drift link.");
+                std::process::exit(2);
+            }
+        }
+        Some(uri)
+            if uri
+                .get(..8)
+                .is_some_and(|prefix| prefix.eq_ignore_ascii_case("drift://")) =>
+        {
+            if args.next().is_some() {
+                std::process::exit(2);
+            }
+            external = Some(uri.to_owned());
+        }
         Some("--native-messaging") => {
             if let Err(error) = drift_browser_host::run_host() {
                 eprintln!("Drift browser integration: {error}");
@@ -30,6 +49,13 @@ fn main() -> eframe::Result {
         }
         None => (),
     }
+    let initial = drift_platform::parse_launch(external.as_deref()).unwrap_or_else(|e| {
+        eprintln!("{e}");
+        std::process::exit(2)
+    });
+    let Some(queue) = open_or_forward(&queue::data_dir(), external.as_deref()) else {
+        return Ok(());
+    };
     let options = eframe::NativeOptions {
         viewport: eframe::egui::ViewportBuilder::default()
             .with_inner_size([1100.0, 700.0])
@@ -41,8 +67,33 @@ fn main() -> eframe::Result {
     eframe::run_native(
         "Drift · Download Manager",
         options,
-        Box::new(|cc| Ok(Box::new(ui::Drift::new(&cc.egui_ctx)))),
+        Box::new(move |cc| Ok(Box::new(ui::Drift::new(&cc.egui_ctx, queue, initial)))),
     )
+}
+
+// Acquire the queue first so that two concurrent launches cannot both create
+// windows. The lock owner may still be preparing its local IPC listener.
+fn open_or_forward(
+    dir: &std::path::Path,
+    uri: Option<&str>,
+) -> Option<Result<queue::Queue, String>> {
+    use std::time::{Duration, Instant};
+    let deadline = Instant::now() + Duration::from_secs(6);
+    loop {
+        match queue::Queue::open_idle(dir) {
+            Ok(queue) => return Some(Ok(queue)),
+            Err(error)
+                if error.kind() == std::io::ErrorKind::WouldBlock && Instant::now() < deadline =>
+            {
+                match drift_cli::forward_launch(dir, uri) {
+                    Ok(true) => return None,
+                    Ok(false) => std::thread::sleep(Duration::from_millis(80)),
+                    Err(e) => return Some(Err(e.to_string())),
+                }
+            }
+            Err(e) => return Some(Err(e.to_string())),
+        }
+    }
 }
 
 #[cfg(test)]

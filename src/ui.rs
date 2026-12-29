@@ -176,6 +176,9 @@ pub struct Drift {
     browser: Option<crate::browser::Bridge>,
     clipboard: crate::clipboard::Clipboard,
     queue: Result<Queue, String>,
+    events: Option<queue::Events>,
+    pending: Option<queue::Reply>,
+    shutdown: Option<queue::Reply>,
     filter: Filter,
     wildcard: [String; 2],
     queue_filter: Option<String>,
@@ -204,6 +207,10 @@ impl Drift {
         ctx.set_visuals(visuals);
         let directory = queue::data_dir();
         let queue = Queue::open(&directory).map_err(|error| error.to_string());
+        let events = queue.as_ref().ok().map(|queue| {
+            let ctx = ctx.clone();
+            queue.subscribe(move || ctx.request_repaint())
+        });
         let watch_clipboard = queue
             .as_ref()
             .is_ok_and(|queue| queue.snapshot().1.watch_clipboard);
@@ -234,6 +241,9 @@ impl Drift {
             browser,
             clipboard,
             queue,
+            events,
+            pending: None,
+            shutdown: None,
             filter: Filter::All,
             wildcard: ["1".into(), "10".into()],
             queue_filter: None,
@@ -785,8 +795,82 @@ impl Drift {
     }
 
     fn act(&mut self, queue: &Queue, ids: &[String], action: Action) {
-        if let Err(error) = queue.action(ids, action) {
-            self.dialog = Some(Dialog::Message(error.to_string()));
+        self.pending = Some(queue.request_action(ids.to_vec(), action));
+    }
+
+    fn poll_command(&mut self, ctx: &egui::Context) {
+        use std::sync::mpsc::TryRecvError;
+        let Some(reply) = self.pending.take() else {
+            return;
+        };
+        match reply.try_recv() {
+            Err(TryRecvError::Empty) => {
+                self.pending = Some(reply);
+                ctx.request_repaint_after(Duration::from_millis(30));
+            }
+            Err(TryRecvError::Disconnected) => {
+                self.dialog = Some(Dialog::Message("Engine stopped".into()))
+            }
+            Ok(Err(error)) => {
+                if matches!(
+                    self.dialog,
+                    Some(Dialog::Add { .. } | Dialog::Settings { .. })
+                ) {
+                    self.form_error = error;
+                } else {
+                    self.dialog = Some(Dialog::Message(error));
+                }
+            }
+            Ok(Ok(())) => match self.dialog.take() {
+                Some(Dialog::Add { .. }) => {
+                    self.clipboard.dismiss();
+                    self.filter = Filter::All;
+                    self.queue_filter = None;
+                    self.search.clear();
+                    self.selection.clear();
+                }
+                Some(Dialog::Settings {
+                    watch_clipboard, ..
+                }) => self.clipboard.set_enabled(watch_clipboard),
+                _ => (),
+            },
+        }
+    }
+
+    fn close(&mut self, ctx: &egui::Context, queue: Queue) {
+        use std::sync::mpsc::TryRecvError;
+        if self.shutdown.is_none() {
+            let (tx, rx) = std::sync::mpsc::channel();
+            self.shutdown = Some(rx);
+            let servers = (self.cli.take(), self.browser.take());
+            std::thread::spawn(move || {
+                queue.begin_close();
+                drop(servers);
+                let result = loop {
+                    match queue.finish_close() {
+                        Ok(true) => break Ok(()),
+                        Ok(false) => std::thread::sleep(Duration::from_millis(50)),
+                        Err(e) => break Err(e.to_string()),
+                    }
+                };
+                let _ = tx.send(result);
+            });
+        }
+        let result = match self.shutdown.as_ref().unwrap().try_recv() {
+            Err(TryRecvError::Empty) => {
+                ctx.request_repaint_after(Duration::from_millis(50));
+                return;
+            }
+            Err(TryRecvError::Disconnected) => Err("Engine stopped".to_owned()),
+            Ok(result) => result,
+        };
+        self.shutdown = None;
+        match result {
+            Ok(()) => {
+                self.ready_to_close = true;
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            }
+            Err(e) => self.dialog = Some(Dialog::CloseError(e)),
         }
     }
 
@@ -810,7 +894,15 @@ impl Drift {
         }
     }
 
-    fn show_dialog(&mut self, ctx: &egui::Context, queue: &Queue) {
+    fn show_dialog(&mut self, ctx: &egui::Context, queue: &Queue, default_folder: &Path) {
+        if self.pending.is_some() {
+            egui::Modal::new(egui::Id::unique("drift-wait")).show(ctx, |ui| {
+                ui.spinner();
+                ui.label("Saving changes…");
+            });
+            ctx.request_repaint_after(Duration::from_millis(30));
+            return;
+        }
         let Some(mut dialog) = self.dialog.take() else {
             return;
         };
@@ -938,26 +1030,17 @@ impl Drift {
                                     limit: *limit * 1024,
                                     ..Default::default()
                                 },
-                                explicit_folder: Path::new(folder.path.trim())
-                                    != queue.snapshot().1.folder,
+                                explicit_folder: Path::new(folder.path.trim()) != default_folder,
                                 checksum: (!checksum.trim().is_empty())
                                     .then(|| checksum.trim().to_ascii_lowercase()),
                                 ..Default::default()
                             };
-                            match queue
-                                .enqueue(links, Path::new(folder.path.trim()), *later, options)
-                                .map(|_| ())
-                            {
-                                Ok(()) => {
-                                    keep = false;
-                                    self.clipboard.dismiss();
-                                    self.filter = Filter::All;
-                                    self.queue_filter = None;
-                                    self.search.clear();
-                                    self.selection.clear();
-                                }
-                                Err(error) => self.form_error = error.to_string(),
-                            }
+                            self.pending = Some(queue.request_add(
+                                links.clone(),
+                                PathBuf::from(folder.path.trim()),
+                                *later,
+                                options,
+                            ));
                         }
                         if ui.button("Cancel").clicked() {
                             keep = false;
@@ -985,18 +1068,12 @@ impl Drift {
                     error_text(ui, &self.form_error);
                     ui.horizontal(|ui| {
                         if ui.add(primary("Save settings")).clicked() {
-                            match queue.configure(
-                                Path::new(folder.path.trim()),
+                            self.pending = Some(queue.request_settings(
+                                PathBuf::from(folder.path.trim()),
                                 *active,
                                 *connections,
                                 *watch_clipboard,
-                            ) {
-                                Ok(()) => {
-                                    self.clipboard.set_enabled(*watch_clipboard);
-                                    keep = false;
-                                }
-                                Err(error) => self.form_error = error.to_string(),
-                            }
+                            ));
                         }
                         if ui.button("Cancel").clicked() {
                             keep = false;
@@ -1039,7 +1116,7 @@ impl Drift {
                 }
             }
         });
-        if keep && (is_close_error || !modal.should_close()) {
+        if keep && (self.pending.is_some() || is_close_error || !modal.should_close()) {
             self.dialog = Some(dialog);
         }
     }
@@ -1058,35 +1135,20 @@ impl eframe::App for Drift {
                 return;
             }
         };
-        if let Err(e) = queue.tick()
-            && self.dialog.is_none()
-        {
-            self.dialog = Some(Dialog::Message(e.to_string()));
-        }
-        let (jobs, settings, save_error) = queue.snapshot();
-        if !settings.automation.schedules.is_empty() {
-            ctx.request_repaint_after(Duration::from_secs(5));
-        }
+        self.poll_command(&ctx);
+        let event = self.events.as_ref().unwrap().borrow().clone();
+        let settings = &event.settings;
+        let jobs = &event.jobs;
         if ctx.input(|input| input.viewport().close_requested()) && !self.ready_to_close {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             if !self.closing {
                 self.closing = true;
                 self.dialog = None;
-                self.cli.take();
-                queue.begin_close();
-                self.browser.take();
             }
         }
-        if self.dialog.is_none() {
+        if self.dialog.is_none() && self.pending.is_none() {
             if self.closing && !self.ready_to_close {
-                match queue.finish_close() {
-                    Ok(true) => {
-                        self.ready_to_close = true;
-                        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-                    }
-                    Ok(false) => (),
-                    Err(error) => self.dialog = Some(Dialog::CloseError(error.to_string())),
-                }
+                self.close(&ctx, queue.clone());
             } else if !self.closing {
                 let paste = (!ctx.memory(|m| m.has_focus(egui::Id::unique("history-search"))))
                     .then(|| {
@@ -1106,17 +1168,20 @@ impl eframe::App for Drift {
                     && let Some(links) = crate::clipboard::links_in(&text)
                 {
                     self.clipboard.dismiss();
-                    self.add_dialog(&settings, links);
+                    self.add_dialog(settings, links);
                 } else if ctx
                     .input_mut(|input| input.consume_key(egui::Modifiers::COMMAND, egui::Key::L))
                 {
-                    self.add_dialog(&settings, String::new());
+                    self.add_dialog(settings, String::new());
                 }
             }
         }
-        self.sidebar(ui, &jobs, &settings);
-        self.main_panel(ui, &jobs, &settings, &save_error, &queue);
-        self.show_dialog(&ctx, &queue);
+        if self.pending.is_some() || self.closing && self.dialog.is_none() {
+            ui.disable();
+        }
+        self.sidebar(ui, jobs, settings);
+        self.main_panel(ui, jobs, settings, &event.error, &queue);
+        self.show_dialog(&ctx, &queue, &settings.folder);
         if self.closing || jobs.iter().any(|job| job.status.busy()) {
             ctx.request_repaint_after(Duration::from_millis(220));
         }

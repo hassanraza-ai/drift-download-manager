@@ -32,6 +32,6 @@ The built-in Main queue follows global concurrency. Other queues can run 1 to 5 
 
 Use `drift add URL --queue Media --priority 8 --later` to save a paused job. Priorities run from 0 to 10, highest first. Queues alternate turns. Waiting jobs gain one credit each time another job starts, equivalent to one priority level every four turns. FIFO queues use insertion order.
 
-The desktop checks schedules at least every five seconds while awake. A schedule can start paused jobs, including manually paused jobs. Keep the desktop running for automatic starts and pauses. With the desktop closed, missed actions are evaluated the next time it opens. The standalone foreground CLI does not run the scheduler.
+The desktop checks schedules about once a second while awake. A schedule can start paused jobs, including manually paused jobs. Keep the desktop running for automatic starts and pauses. With the desktop closed, missed actions are evaluated the next time it opens. The standalone foreground CLI does not run the scheduler.
 
 Triggers accept a UTC instant such as `{"once":"2030-03-10T12:00:00Z"}`, an interval in seconds such as `{"every":3600}`, or a cron expression with seconds and an optional year. Time zones default to UTC. Nonexistent local times are skipped. Repeated times run on their first occurrence. Multiple missed intervals coalesce into one action. Omit `max_late_seconds` to run even after a long sleep. Use `disabled: true` to disable a rule. The other supported actions are `pause_all` and `resume_all`.

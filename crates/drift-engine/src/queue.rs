@@ -6,8 +6,9 @@ use std::{
     io,
     path::{Path, PathBuf},
     sync::{
-        Arc, Mutex,
-        atomic::{AtomicBool, Ordering::Relaxed},
+        Arc,
+        atomic::{AtomicBool, AtomicU64, Ordering::Relaxed},
+        mpsc,
     },
     thread,
     time::{Duration, Instant},
@@ -16,6 +17,7 @@ use url::Url;
 use uuid::Uuid;
 
 struct Worker {
+    pending: Arc<AtomicU64>,
     id: String,
     stop: Arc<AtomicBool>,
     sample: Instant,
@@ -23,6 +25,11 @@ struct Worker {
 }
 
 struct Inner {
+    tx: Sender,
+    quit: bool,
+    subscribers: Vec<Subscriber>,
+    dirty: bool,
+    progress_changed: bool,
     database: drift_store::Database,
     lock: File,
     state: State,
@@ -95,19 +102,175 @@ impl Inner {
     }
 }
 
-#[derive(Clone)]
-pub struct Queue(Arc<Mutex<Inner>>);
+type Command = Box<dyn FnOnce(&mut Inner) + Send>;
+type Sender = mpsc::Sender<Command>;
 
-impl Queue {
+/// The command thread owns all queue state and its database connection.
+struct Port {
+    tx: Sender,
+    worker: Option<thread::JoinHandle<()>>,
+}
+
+impl Drop for Port {
+    fn drop(&mut self) {
+        let _ = self.tx.send(Box::new(|engine| {
+            engine.begin_close();
+            engine.quit = true;
+        }));
+        if let Some(worker) = self.worker.take() {
+            let _ = worker.join();
+        }
+    }
+}
+
+#[derive(Clone)]
+pub struct EngineHandle(Arc<Port>);
+pub type Queue = EngineHandle;
+
+pub struct EngineEvent {
+    pub jobs: Vec<Job>,
+    pub settings: Settings,
+    pub error: String,
+}
+
+pub type Events = tokio::sync::watch::Receiver<Arc<EngineEvent>>;
+type Subscriber = (
+    tokio::sync::watch::Sender<Arc<EngineEvent>>,
+    Box<dyn Fn() + Send>,
+);
+
+/// The desktop polls replies without blocking the event loop on SQLite or file I/O.
+pub type Reply = mpsc::Receiver<Result<(), String>>;
+
+fn call<T: Send + 'static>(tx: &Sender, f: impl FnOnce(&mut Inner) -> T + Send + 'static) -> T {
+    let (out, input) = mpsc::sync_channel(1);
+    tx.send(Box::new(move |inner| {
+        let result = f(inner);
+        inner.publish();
+        let _ = out.send(result);
+    }))
+    .expect("engine command thread stopped");
+    input.recv().expect("engine dropped a reply")
+}
+
+impl EngineHandle {
+    fn call<T: Send + 'static>(&self, f: impl FnOnce(&mut Inner) -> T + Send + 'static) -> T {
+        call(&self.0.tx, f)
+    }
+
+    pub fn subscribe(&self, repaint: impl Fn() + Send + 'static) -> Events {
+        self.call(move |inner| {
+            let (tx, rx) = tokio::sync::watch::channel(inner.event());
+            inner.subscribers.push((tx, Box::new(repaint)));
+            rx
+        })
+    }
+
+    pub fn start(&self) {
+        self.call(|inner| {
+            inner.idle = false;
+            inner.dispatch()
+        })
+    }
+
+    pub fn snapshot(&self) -> (Vec<Job>, Settings, String) {
+        self.call(|inner| {
+            if inner.sample() {
+                inner.progress_changed = true;
+            }
+            inner.snapshot()
+        })
+    }
+    pub fn automation(&self, config: automation::Automation) -> io::Result<()> {
+        self.call(move |inner| inner.automation(config))
+    }
+    pub fn tick(&self) -> io::Result<bool> {
+        self.call(Inner::tick)
+    }
+    pub fn configure(
+        &self,
+        folder: &Path,
+        active: usize,
+        connections: usize,
+        watch: bool,
+    ) -> io::Result<()> {
+        let folder = folder.to_owned();
+        self.call(move |inner| inner.configure(&folder, active, connections, watch))
+    }
+    pub fn add(&self, text: &str, folder: &Path) -> Result<(), Error> {
+        self.enqueue(text, folder, false, JobOptions::default())
+            .map(|_| ())
+    }
+    pub fn enqueue(
+        &self,
+        text: &str,
+        folder: &Path,
+        later: bool,
+        options: JobOptions,
+    ) -> Result<Vec<String>, Error> {
+        let (text, folder) = (text.to_owned(), folder.to_owned());
+        self.call(move |inner| inner.enqueue(&text, &folder, later, options))
+    }
+    pub fn reserve_browser_download(&self, url: Url) -> Result<String, Error> {
+        self.call(move |inner| inner.reserve_browser_download(url))
+    }
+    pub fn add_browser_video(&self, url: Url) -> Result<(), Error> {
+        self.call(move |inner| inner.add_browser_video(url))
+    }
+    pub fn action(&self, ids: &[String], action: Action) -> io::Result<()> {
+        let ids = ids.to_vec();
+        self.call(move |inner| inner.action(&ids, action))
+    }
+    pub fn begin_close(&self) {
+        self.call(Inner::begin_close)
+    }
+    pub fn finish_close(&self) -> io::Result<bool> {
+        self.call(Inner::finish_close)
+    }
+
+    fn post(&self, f: impl FnOnce(&mut Inner) -> Result<(), String> + Send + 'static) -> Reply {
+        let (tx, rx) = mpsc::channel();
+        let _ = self.0.tx.send(Box::new(move |inner| {
+            let result = f(inner);
+            inner.publish();
+            let _ = tx.send(result);
+        }));
+        rx
+    }
+    pub fn request_add(
+        &self,
+        text: String,
+        folder: PathBuf,
+        later: bool,
+        options: JobOptions,
+    ) -> Reply {
+        self.post(move |inner| {
+            inner
+                .enqueue(&text, &folder, later, options)
+                .map(|_| ())
+                .map_err(|e| e.to_string())
+        })
+    }
+    pub fn request_action(&self, ids: Vec<String>, action: Action) -> Reply {
+        self.post(move |inner| inner.action(&ids, action).map_err(|e| e.to_string()))
+    }
+    pub fn request_settings(
+        &self,
+        folder: PathBuf,
+        active: usize,
+        connections: usize,
+        watch: bool,
+    ) -> Reply {
+        self.post(move |inner| {
+            inner
+                .configure(&folder, active, connections, watch)
+                .map_err(|e| e.to_string())
+        })
+    }
     pub fn open(directory: &Path) -> io::Result<Self> {
         let queue = Self::open_idle(directory)?;
         queue.start();
         Ok(queue)
-    }
-
-    pub fn start(&self) {
-        self.0.lock().unwrap().idle = false;
-        self.dispatch();
     }
 
     pub fn open_idle(directory: &Path) -> io::Result<Self> {
@@ -165,61 +328,157 @@ impl Queue {
         for stage in cleanup {
             let _ = fs::remove_dir_all(stage);
         }
-        let queue = Self(Arc::new(Mutex::new(Inner {
+        let (tx, rx) = mpsc::channel();
+        let mut inner = Inner {
             database,
             lock,
             state,
+            tx: tx.clone(),
             workers: Vec::new(),
             save_error: String::new(),
             closing: false,
             idle: true,
             last_queue: String::new(),
             ages: Default::default(),
-        })));
-        Ok(queue)
+            quit: false,
+            subscribers: Vec::new(),
+            dirty: false,
+            progress_changed: false,
+        };
+        let worker = thread::Builder::new()
+            .name("drift-engine".into())
+            .spawn(move || inner.serve(rx))?;
+        Ok(Self(Arc::new(Port {
+            tx,
+            worker: Some(worker),
+        })))
+    }
+}
+
+impl Inner {
+    fn serve(&mut self, rx: mpsc::Receiver<Command>) {
+        let mut next = Instant::now();
+        let mut schedule = next;
+        loop {
+            let now = Instant::now();
+            if now >= next {
+                next = now + Duration::from_millis(100);
+                if self.sample() || self.progress_changed {
+                    self.progress_changed = false;
+                    self.dirty = true;
+                }
+                if now >= schedule && !self.subscribers.is_empty() {
+                    schedule = now + Duration::from_secs(1);
+                    if let Err(e) = self.tick() {
+                        self.save_error = e.to_string();
+                        self.dirty = true;
+                    }
+                }
+                self.publish();
+            }
+            if self.quit && self.workers.is_empty() {
+                break;
+            }
+            match rx.recv_timeout(next.saturating_duration_since(Instant::now())) {
+                Ok(f) => f(self),
+                Err(mpsc::RecvTimeoutError::Timeout) => (),
+                Err(mpsc::RecvTimeoutError::Disconnected) => break,
+            }
+        }
     }
 
-    pub fn snapshot(&self) -> (Vec<Job>, Settings, String) {
-        let inner = self.0.lock().unwrap();
-        let mut jobs = inner.state.jobs.clone();
-        for worker in &inner.workers {
+    fn event(&self) -> Arc<EngineEvent> {
+        let (jobs, settings, error) = self.snapshot();
+        Arc::new(EngineEvent {
+            jobs,
+            settings,
+            error,
+        })
+    }
+    fn publish(&mut self) {
+        if !std::mem::take(&mut self.dirty) {
+            return;
+        }
+        self.subscribers.retain(|(tx, _)| !tx.is_closed());
+        if !self.subscribers.is_empty() {
+            let event = self.event();
+            for (tx, wake) in &self.subscribers {
+                tx.send_replace(event.clone());
+                wake();
+            }
+        }
+    }
+
+    fn sample(&mut self) -> bool {
+        let mut changed = false;
+        for w in &mut self.workers {
+            let bytes = w.pending.swap(0, Relaxed);
+            let elapsed = w.sample.elapsed();
+            if bytes == 0 && elapsed < Duration::from_millis(300) {
+                continue;
+            }
+            let Some(job) = self.state.jobs.iter_mut().find(|j| j.id == w.id) else {
+                continue;
+            };
+            if bytes > 0 {
+                w.bytes += bytes;
+                job.received += bytes;
+                changed = true;
+            }
+            if elapsed >= Duration::from_millis(300) && w.bytes > 0 {
+                let rate = w.bytes as f64 / elapsed.as_secs_f64();
+                job.rate = if job.rate == 0.0 {
+                    rate
+                } else {
+                    job.rate * 0.4 + rate * 0.6
+                };
+                w.sample = Instant::now();
+                w.bytes = 0;
+                changed = true;
+            } else if elapsed > Duration::from_secs(2) && job.rate != 0.0 {
+                job.rate = 0.0;
+                changed = true;
+            }
+        }
+        changed
+    }
+    fn snapshot(&self) -> (Vec<Job>, Settings, String) {
+        let mut jobs = self.state.jobs.clone();
+        for worker in &self.workers {
             if worker.sample.elapsed() > Duration::from_secs(2)
                 && let Some(job) = jobs.iter_mut().find(|job| job.id == worker.id)
             {
                 job.rate = 0.0;
             }
         }
-        (jobs, inner.state.settings.clone(), inner.save_error.clone())
+        (jobs, self.state.settings.clone(), self.save_error.clone())
     }
 
-    pub fn automation(&self, mut config: automation::Automation) -> io::Result<()> {
+    fn automation(&mut self, mut config: automation::Automation) -> io::Result<()> {
         config
             .initialize(automation::now())
             .map_err(io::Error::other)?;
-        let mut inner = self.0.lock().unwrap();
-        if inner.state.jobs.iter().any(|j| {
+        if self.state.jobs.iter().any(|j| {
             !config.has_queue(j.queue())
                 && !matches!(j.status, Status::Completed | Status::Cancelled)
         }) {
             return Err(io::Error::other("A queue still has unfinished jobs."));
         }
-        let previous = std::mem::replace(&mut inner.state.settings.automation, config);
-        if let Err(e) = inner.save() {
-            inner.state.settings.automation = previous;
+        let previous = std::mem::replace(&mut self.state.settings.automation, config);
+        if let Err(e) = self.save() {
+            self.state.settings.automation = previous;
             return Err(e);
         }
-        drop(inner);
         self.dispatch();
         Ok(())
     }
 
-    pub fn tick(&self) -> io::Result<bool> {
-        let mut inner = self.0.lock().unwrap();
-        if inner.closing {
+    fn tick(&mut self) -> io::Result<bool> {
+        if self.closing {
             return Ok(false);
         }
         let now = automation::now();
-        if !inner
+        if !self
             .state
             .settings
             .automation
@@ -229,16 +488,16 @@ impl Queue {
         {
             return Ok(false);
         }
-        let mut state = inner.state.clone();
+        let mut state = self.state.clone();
         state
             .settings
             .automation
             .evaluate(&mut state.jobs, now)
             .map_err(io::Error::other)?;
-        inner.database.save(&state)?;
-        inner.state = state;
-        for w in &inner.workers {
-            if inner
+        self.database.save(&state)?;
+        self.state = state;
+        for w in &self.workers {
+            if self
                 .state
                 .jobs
                 .iter()
@@ -247,13 +506,12 @@ impl Queue {
                 w.stop.store(true, Relaxed)
             }
         }
-        drop(inner);
         self.dispatch();
         Ok(true)
     }
 
-    pub fn configure(
-        &self,
+    fn configure(
+        &mut self,
         folder: &Path,
         active: usize,
         connections: usize,
@@ -265,31 +523,24 @@ impl Queue {
             ));
         }
         let folder = create_folder(folder)?;
-        let mut inner = self.0.lock().unwrap();
-        let previous = inner.state.settings.clone();
-        inner.state.settings = Settings {
+        let previous = self.state.settings.clone();
+        self.state.settings = Settings {
             automation: previous.automation.clone(),
             folder,
             active,
             connections,
             watch_clipboard,
         };
-        if let Err(error) = inner.save() {
-            inner.state.settings = previous;
+        if let Err(error) = self.save() {
+            self.state.settings = previous;
             return Err(error);
         }
-        drop(inner);
         self.dispatch();
         Ok(())
     }
 
-    pub fn add(&self, text: &str, folder: &Path) -> Result<(), Error> {
-        self.enqueue(text, folder, false, JobOptions::default())
-            .map(|_| ())
-    }
-
-    pub fn enqueue(
-        &self,
+    fn enqueue(
+        &mut self,
         text: &str,
         folder: &Path,
         later: bool,
@@ -353,18 +604,17 @@ impl Queue {
     }
 
     fn add_jobs(
-        &self,
+        &mut self,
         urls: Vec<Url>,
         folder: &Path,
         status: Status,
         options: JobOptions,
     ) -> Result<Vec<String>, Error> {
         let folder = create_folder(folder)?;
-        let mut inner = self.0.lock().unwrap();
-        if inner.closing {
+        if self.closing {
             return Err(Error::Message("Drift is closing.".into()));
         }
-        let config = &inner.state.settings.automation;
+        let config = &self.state.settings.automation;
         if options.priority > 10 || options.queue.as_ref().is_some_and(|q| !config.has_queue(q)) {
             return Err(Error::Message(
                 "Unknown queue or priority outside 0–10.".into(),
@@ -432,43 +682,41 @@ impl Queue {
                 rate: 0.0,
             });
         }
-        let first = inner.state.jobs.len();
-        inner.state.jobs.extend(new_jobs);
-        if let Err(error) = inner.append(first) {
-            inner.state.jobs.truncate(first);
+        let first = self.state.jobs.len();
+        self.state.jobs.extend(new_jobs);
+        if let Err(error) = self.append(first) {
+            self.state.jobs.truncate(first);
             return Err(error.into());
         }
-        let ids = inner.state.jobs[first..]
+        let ids = self.state.jobs[first..]
             .iter()
             .map(|job| job.id.clone())
             .collect();
-        drop(inner);
         self.dispatch();
         Ok(ids)
     }
 
-    pub fn reserve_browser_download(&self, url: Url) -> Result<String, Error> {
-        let folder = self.0.lock().unwrap().state.settings.folder.clone();
+    fn reserve_browser_download(&mut self, url: Url) -> Result<String, Error> {
+        let folder = self.state.settings.folder.clone();
         self.add_jobs(vec![url], &folder, Status::Paused, JobOptions::default())
             .map(|mut ids| ids.remove(0))
     }
 
-    pub fn add_browser_video(&self, url: Url) -> Result<(), Error> {
+    fn add_browser_video(&mut self, url: Url) -> Result<(), Error> {
         let url = crate::video::youtube_url(&url)
             .ok_or_else(|| Error::Message("Expected a single YouTube video URL.".into()))?;
         crate::video::tool()?;
-        let folder = self.0.lock().unwrap().state.settings.folder.clone();
+        let folder = self.state.settings.folder.clone();
         self.add_jobs(vec![url], &folder, Status::Queued, JobOptions::default())?;
         Ok(())
     }
 
-    pub fn action(&self, ids: &[String], action: Action) -> io::Result<()> {
-        let mut inner = self.0.lock().unwrap();
+    fn action(&mut self, ids: &[String], action: Action) -> io::Result<()> {
         let ids = ids.iter().collect::<std::collections::HashSet<_>>();
-        let previous = inner.state.jobs.clone();
+        let previous = self.state.jobs.clone();
         let mut interrupted = Vec::new();
         let mut cleanup = Vec::new();
-        inner.state.jobs.retain_mut(|job| {
+        self.state.jobs.retain_mut(|job| {
             if !ids.contains(&job.id) {
                 return true;
             }
@@ -510,14 +758,14 @@ impl Queue {
             }
             true
         });
-        if let Err(error) = inner.save() {
-            inner.state.jobs = previous;
+        if let Err(error) = self.save() {
+            self.state.jobs = previous;
             return Err(error);
         }
         for id in &ids {
-            inner.ages.remove(*id);
+            self.ages.remove(*id);
         }
-        for worker in &inner.workers {
+        for worker in &self.workers {
             if interrupted.contains(&worker.id) {
                 worker.stop.store(true, Relaxed);
             }
@@ -525,63 +773,83 @@ impl Queue {
         for stage in cleanup {
             let _ = fs::remove_dir_all(stage);
         }
-        drop(inner);
         self.dispatch();
         Ok(())
     }
 
-    fn dispatch(&self) {
-        let mut inner = self.0.lock().unwrap();
-        if inner.idle || inner.closing || !inner.save_error.is_empty() {
+    fn dispatch(&mut self) {
+        self.dirty = true;
+        if self.idle || self.closing || !self.save_error.is_empty() {
             return;
         }
-        let mut slots = inner
+        let mut slots = self
             .state
             .settings
             .active
-            .saturating_sub(inner.workers.len());
-        let connections = inner.state.settings.connections;
+            .saturating_sub(self.workers.len());
+        let connections = self.state.settings.connections;
         while slots > 0 {
-            let Some(index) = inner.candidate() else {
+            let Some(index) = self.candidate() else {
                 break;
             };
-            let job = &mut inner.state.jobs[index];
+            let job = &mut self.state.jobs[index];
             job.status = Status::Downloading;
             let job = job.clone();
-            if let Err(error) = inner.database.update(&job) {
-                inner
-                    .state
+            if let Err(error) = self.database.update(&job) {
+                self.state
                     .jobs
                     .iter_mut()
                     .find(|j| j.id == job.id)
                     .unwrap()
                     .status = Status::Queued;
-                inner.save_error = format!("Could not save the queue. {error}");
+                self.save_error = format!("Could not save the queue. {error}");
                 break;
             }
             let stop = Arc::new(AtomicBool::new(false));
-            inner.workers.push(Worker {
+            let pending = Arc::new(AtomicU64::new(0));
+            self.workers.push(Worker {
+                pending: pending.clone(),
                 id: job.id.clone(),
                 stop: Arc::clone(&stop),
                 bytes: 0,
                 sample: Instant::now(),
             });
-            let queue = self.clone();
+            let tx = self.tx.clone();
             let id = job.id.clone();
             if let Err(error) =
                 thread::Builder::new()
                     .name("drift-download".into())
                     .spawn(move || {
-                        queue.run(job, connections, stop);
+                        let backup = (tx.clone(), job.clone(), stop.clone());
+                        if std::panic::catch_unwind(move || {
+                            Self::run(tx, job, connections, stop, pending)
+                        })
+                        .is_err()
+                        {
+                            let (tx, job, stop) = backup;
+                            let _ = tx.send(Box::new(move |inner| {
+                                let stage = job.stage();
+                                inner.finish(
+                                job,
+                                stage,
+                                stop,
+                                Err(Error::NeedsRepair(
+                                    "Transfer worker stopped unexpectedly. Partial files retained."
+                                        .into(),
+                                )),
+                            );
+                                inner.publish();
+                            }));
+                        }
                     })
             {
-                inner.workers.retain(|worker| worker.id != id);
-                if let Some(job) = inner.state.jobs.iter_mut().find(|job| job.id == id) {
+                self.workers.retain(|worker| worker.id != id);
+                if let Some(job) = self.state.jobs.iter_mut().find(|job| job.id == id) {
                     job.status = Status::Failed;
                     job.error = format!("Could not start the transfer. {error}");
                 }
-                if let Err(error) = inner.save() {
-                    inner.save_error = format!("Could not save the queue. {error}");
+                if let Err(error) = self.save() {
+                    self.save_error = format!("Could not save the queue. {error}");
                     break;
                 }
             }
@@ -589,54 +857,33 @@ impl Queue {
         }
     }
 
-    fn run(&self, job: Job, connections: usize, stop: Arc<AtomicBool>) {
+    fn run(
+        tx: Sender,
+        job: Job,
+        connections: usize,
+        stop: Arc<AtomicBool>,
+        pending: Arc<AtomicU64>,
+    ) {
         let report = |name: &str, size, received| {
-            let mut inner = self.0.lock().unwrap();
-            if let Some(current) = inner
-                .state
-                .jobs
-                .iter_mut()
-                .find(|current| current.id == job.id)
-            {
-                current.name = job.options.name.clone().unwrap_or_else(|| name.to_owned());
-                current.total = size;
-                current.received = received;
-                current.rate = 0.0;
-            }
-            if let Some(worker) = inner.workers.iter_mut().find(|worker| worker.id == job.id) {
-                worker.sample = Instant::now();
-                worker.bytes = 0;
-            }
+            let name = job.options.name.clone().unwrap_or_else(|| name.to_owned());
+            let id = job.id.clone();
+            call(&tx, move |inner| {
+                if let Some(current) = inner.state.jobs.iter_mut().find(|j| j.id == id) {
+                    current.name = name;
+                    current.total = size;
+                    current.received = received;
+                    current.rate = 0.0;
+                }
+                if let Some(w) = inner.workers.iter_mut().find(|w| w.id == id) {
+                    w.pending.store(0, Relaxed);
+                    w.sample = Instant::now();
+                    w.bytes = 0;
+                }
+                inner.dirty = true;
+            });
         };
         let advance = |bytes| {
-            let mut inner = self.0.lock().unwrap();
-            let worker = inner
-                .workers
-                .iter_mut()
-                .find(|worker| worker.id == job.id)
-                .unwrap();
-            worker.bytes += bytes;
-            let elapsed = worker.sample.elapsed();
-            let rate = (elapsed >= Duration::from_millis(300)).then(|| {
-                let rate = worker.bytes as f64 / elapsed.as_secs_f64();
-                worker.sample = Instant::now();
-                worker.bytes = 0;
-                rate
-            });
-            let current = inner
-                .state
-                .jobs
-                .iter_mut()
-                .find(|current| current.id == job.id)
-                .unwrap();
-            current.received += bytes;
-            if let Some(rate) = rate {
-                current.rate = if current.rate == 0.0 {
-                    rate
-                } else {
-                    current.rate * 0.4 + rate * 0.6
-                };
-            }
+            pending.fetch_add(bytes, Relaxed);
         };
         let stage = job.stage();
         let transfer_one = |address: &str| -> Result<PathBuf, Error> {
@@ -668,9 +915,22 @@ impl Queue {
             }
             result = transfer_one(mirror);
         }
-        let mut inner = self.0.lock().unwrap();
+        let _ = tx.send(Box::new(move |inner| {
+            inner.finish(job, stage, stop, result);
+            inner.publish();
+        }));
+    }
+
+    fn finish(
+        &mut self,
+        job: Job,
+        stage: PathBuf,
+        stop: Arc<AtomicBool>,
+        result: Result<PathBuf, Error>,
+    ) {
+        self.sample();
         let mut clean = false;
-        if let Some(current) = inner
+        if let Some(current) = self
             .state
             .jobs
             .iter_mut()
@@ -709,41 +969,39 @@ impl Queue {
             }
             current.rate = 0.0;
         }
-        inner.workers.retain(|worker| worker.id != job.id);
-        if let Err(error) = inner.save_job(&job.id) {
-            inner.save_error = format!("Could not save the queue. {error}");
+        self.workers.retain(|worker| worker.id != job.id);
+        if let Err(error) = self.save_job(&job.id) {
+            self.save_error = format!("Could not save the queue. {error}");
         } else if clean {
             let _ = fs::remove_dir_all(stage);
         }
-        drop(inner);
         self.dispatch();
     }
 
-    pub fn begin_close(&self) {
-        let mut inner = self.0.lock().unwrap();
-        inner.closing = true;
-        for job in &mut inner.state.jobs {
+    fn begin_close(&mut self) {
+        self.closing = true;
+        self.dirty = true;
+        for job in &mut self.state.jobs {
             if job.status == Status::Downloading {
                 job.status = Status::Pausing;
             }
         }
-        for worker in &inner.workers {
+        for worker in &self.workers {
             worker.stop.store(true, Relaxed);
         }
     }
 
-    pub fn finish_close(&self) -> io::Result<bool> {
-        let mut inner = self.0.lock().unwrap();
-        if !inner.workers.is_empty() {
+    fn finish_close(&mut self) -> io::Result<bool> {
+        if !self.workers.is_empty() {
             return Ok(false);
         }
-        inner.save()?;
-        for job in &inner.state.jobs {
+        self.save()?;
+        for job in &self.state.jobs {
             if matches!(job.status, Status::Completed | Status::Cancelled) {
                 let _ = fs::remove_dir_all(job.stage());
             }
         }
-        inner.lock.unlock()?;
+        self.lock.unlock()?;
         Ok(true)
     }
 }

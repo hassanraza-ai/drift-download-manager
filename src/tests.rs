@@ -611,3 +611,42 @@ fn scale_ten_thousand_paused_jobs() {
     drop(queue);
     assert!(Queue::open_idle(&dir).unwrap().snapshot().0.is_empty());
 }
+
+#[test]
+fn engine_events_coalesce_and_async_replies_follow_commit() {
+    let (_tmp, queue, folder) = setup();
+    let (tx, rx) = std::sync::mpsc::channel();
+    let events = queue.subscribe(move || {
+        let _ = tx.send(());
+    });
+    let initial = events.borrow().clone();
+    let invalid = queue.request_add(
+        "file:///etc/passwd".into(),
+        folder.clone(),
+        true,
+        Default::default(),
+    );
+    assert!(invalid.recv().unwrap().is_err());
+    assert!(Arc::ptr_eq(&initial, &events.borrow()));
+    let reply = queue.request_add(
+        "https://example.test/a".into(),
+        folder,
+        true,
+        Default::default(),
+    );
+    reply
+        .recv_timeout(Duration::from_secs(10))
+        .unwrap()
+        .unwrap();
+    rx.recv_timeout(Duration::from_secs(1)).unwrap();
+    let paused = events.borrow().clone();
+    assert!(initial.jobs.is_empty());
+    assert_eq!(paused.jobs[0].status, Status::Paused);
+    queue
+        .request_action(vec![paused.jobs[0].id.clone()], Action::Remove)
+        .recv()
+        .unwrap()
+        .unwrap();
+    assert!(events.borrow().jobs.is_empty());
+    assert_eq!(paused.jobs.len(), 1);
+}

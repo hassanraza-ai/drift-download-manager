@@ -6,7 +6,7 @@ from zipfile import ZipFile
 import json
 import os
 import shlex
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import expect, sync_playwright
 from package import load_manifests, write_extensions, write_hosts, HOST
 
 
@@ -55,32 +55,23 @@ def main():
             assert worker.url.startswith(registration["allowed_origins"][0]), worker.url
             page = context.new_page()
             page.goto(registration["allowed_origins"][0] + "popup.html")
-            page.wait_for_function(
-                "!document.getElementById('enabled').disabled", timeout=5000
-            )
-            page.wait_for_function(
-                "!document.getElementById('status').textContent.startsWith('Checking')",
-                timeout=5000,
-            )
-            assert "is available" in page.locator("#status").inner_text(), page.locator(
-                "#status"
-            ).inner_text()
+            toggle = page.locator("#enabled")
+            status = page.locator("#status")
+            expect(toggle).to_be_enabled()
+            expect(status).to_contain_text("is available")
             result = page.evaluate("sendToDrift({action:'hello'})")
             assert result["proto"] == 2 and "batch" in result["caps"]
             page.locator("summary").click()
             page.locator("#excludedTypes").fill("zip, pdf")
             page.locator("#save").click()
-            page.wait_for_function(
-                "document.getElementById('status').textContent.includes('saved')"
-            )
+            expect(status).to_contain_text("saved")
             page.reload()
-            page.wait_for_function(
-                "document.getElementById('excludedTypes').value === 'zip, pdf'"
-            )
-            page.locator("#enabled").uncheck()
-            page.wait_for_function(
-                "async () => (await chrome.storage.local.get('enabled')).enabled === false"
-            )
+            expect(page.locator("#excludedTypes")).to_have_value("zip, pdf")
+            expect(toggle).to_be_checked()
+            toggle.uncheck()
+            page.reload()
+            expect(toggle).to_be_enabled()
+            expect(toggle).not_to_be_checked()
             print(
                 "Verified native ping, v2 negotiation, popup rules and capture toggle"
             )

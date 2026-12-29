@@ -100,7 +100,7 @@ async fn fetch(profile: &Profile, part: &Part, cap: usize) -> Result<(Url, Vec<u
         if data.len() + chunk.len() > cap {
             return Err(invalid());
         }
-        profile.pace(chunk.len() as u64).await;
+        profile.pace(res.url(), chunk.len() as u64).await;
         data.extend_from_slice(&chunk);
     }
     if data.is_empty() || expected.is_some_and(|n| n != data.len() as u64) {

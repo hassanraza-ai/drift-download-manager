@@ -480,6 +480,11 @@ impl Inner {
         }) {
             return Err(io::Error::other("A queue still has unfinished jobs."));
         }
+        if config.limits != self.state.settings.automation.limits && !self.workers.is_empty() {
+            return Err(io::Error::other(
+                "Pause active jobs before changing shared connection or speed limits.",
+            ));
+        }
         let previous = std::mem::replace(&mut self.state.settings.automation, config);
         if let Err(e) = self.save() {
             self.state.settings.automation = previous;
@@ -867,7 +872,8 @@ impl Inner {
             };
             let job = &mut self.state.jobs[index];
             job.status = Status::Downloading;
-            let job = job.clone();
+            let mut job = job.clone();
+            job.options.network.limits = self.state.settings.automation.limits;
             if let Err(error) = self.database.update(&job) {
                 self.state
                     .jobs

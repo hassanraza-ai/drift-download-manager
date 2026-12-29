@@ -330,6 +330,8 @@ pub struct JobOptions {
 #[derive(Clone, Default, Debug, Deserialize, Serialize)]
 #[serde(default)]
 pub struct Network {
+    #[serde(skip)]
+    pub limits: automation::Limits,
     pub proxy: Option<String>,
     pub no_proxy: Option<String>,
     pub connect_seconds: Option<u64>,

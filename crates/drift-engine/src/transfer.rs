@@ -166,7 +166,7 @@ async fn full(
         .await
         .map_err(|_| Error::Transient("Interrupted body".into(), None))?
     {
-        profile.pace(chunk.len() as u64).await;
+        profile.pace(response.url(), chunk.len() as u64).await;
         received += chunk.len() as u64;
         file.write_all(&chunk)?;
         advance(chunk.len() as u64);
@@ -232,7 +232,9 @@ async fn fetch(
         else {
             return Err(Error::RangeMismatch);
         };
-        profile.pace(segment.left().min(chunk.len() as u64)).await;
+        profile
+            .pace(response.url(), segment.left().min(chunk.len() as u64))
+            .await;
         let n = segment.left().min(chunk.len() as u64);
         let offset = segment.offset.get();
         sink.borrow_mut().write(offset, &chunk[..n as usize])?;

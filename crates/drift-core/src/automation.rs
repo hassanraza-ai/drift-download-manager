@@ -8,6 +8,7 @@ use std::{collections::BTreeMap, path::PathBuf};
 #[derive(Clone, Default, Debug, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Automation {
+    pub limits: Limits,
     pub queues: BTreeMap<String, QueueRule>,
     pub categories: Vec<Category>,
     pub schedules: BTreeMap<String, Schedule>,
@@ -119,6 +120,7 @@ impl Automation {
         name == "Main" || self.queues.contains_key(name)
     }
     pub fn initialize(&mut self, now: DateTime<Utc>) -> Result<(), String> {
+        self.limits.validate()?;
         let valid = |name: &str| {
             !name.trim().is_empty() && name.len() <= 80 && !name.contains(char::is_control)
         };
@@ -202,6 +204,40 @@ impl Automation {
 
 pub fn now() -> DateTime<Utc> {
     Utc::now()
+}
+
+#[derive(Copy, Clone, Debug, Eq, PartialEq, Hash, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Limits {
+    pub global_connections: usize,
+    pub host_connections: usize,
+    pub global_kib: u64,
+    pub host_kib: u64,
+}
+impl Default for Limits {
+    fn default() -> Self {
+        Self {
+            global_connections: 16,
+            host_connections: 8,
+            global_kib: 0,
+            host_kib: 0,
+        }
+    }
+}
+impl Limits {
+    pub fn validate(self) -> Result<(), String> {
+        if !(1..=128).contains(&self.global_connections)
+            || !(1..=32).contains(&self.host_connections)
+            || self.global_kib > 1 << 30
+            || self.host_kib > 1 << 30
+        {
+            return Err(
+                "Choose 1–128 total connections, 1–32 per origin and rates up to 2^30 KiB/s."
+                    .into(),
+            );
+        }
+        Ok(())
+    }
 }
 
 #[cfg(test)]

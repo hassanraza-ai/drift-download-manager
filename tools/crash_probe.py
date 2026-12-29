@@ -28,6 +28,11 @@ def main():
     parser.add_argument("--kills", type=int, default=3)
     parser.add_argument("--connections", type=int, default=8)
     parser.add_argument("--seed", type=int, default=1)
+    parser.add_argument("--limit-kib", type=int, default=0)
+    parser.add_argument("--global-kib", type=int, default=0)
+    parser.add_argument("--host-kib", type=int, default=0)
+    parser.add_argument("--host-connections", type=int, default=8)
+    parser.add_argument("--expect-parallel", type=int, default=1)
     parser.add_argument(
         "--mbps", type=float, default=0, help="aggregate Mbit/s, 0 for unlimited"
     )
@@ -45,6 +50,14 @@ def main():
     transferred = 0
     faults = 0
 
+    parallel = threading.Event()
+    active = peak = 0
+    first_request = {}
+    first_range = {}
+
+    class Server(http.server.ThreadingHTTPServer):
+        request_queue_size = 128
+
     # Keep the source CPU work out of rate measurements. Distinct 64 KiB
     # blocks contain a sequence number and a deterministic block body.
     def payload(index):
@@ -59,8 +72,30 @@ def main():
             pass
 
         def do_GET(self):
+            nonlocal active, peak
+            probe = self.headers.get("Range") == "bytes=0-0"
+            with lock:
+                current = generation
+                first_request.setdefault(current, time.monotonic())
+                if not probe:
+                    first_range.setdefault(current, time.monotonic())
+            if probe:
+                return self.send_range(current)
+            with lock:
+                active += 1
+                peak = max(peak, active)
+                if peak >= args.expect_parallel:
+                    parallel.set()
+            try:
+                if not parallel.wait(12):
+                    parallel.set()
+                return self.send_range(current)
+            finally:
+                with lock:
+                    active -= 1
+
+        def send_range(self, request_generation):
             nonlocal deadline, transferred, faults
-            request_generation = generation
             interval = re.fullmatch(r"bytes=(\d+)-(\d+)", self.headers.get("Range", ""))
             if not interval:
                 return self.send_error(400)
@@ -75,7 +110,7 @@ def main():
                 reset = not args.stable and faults == 0 and end - start > MIB
                 if reset:
                     faults += 1
-            while start <= end:
+            while start <= end and request_generation == generation:
                 chunk = payload(start // MIB)[start % MIB :][: end - start + 1]
                 if args.mbps:
                     with lock:
@@ -97,7 +132,7 @@ def main():
                 if reset:
                     return
 
-    with tempfile.TemporaryDirectory() as root, http.server.ThreadingHTTPServer(
+    with tempfile.TemporaryDirectory() as root, Server(
         ("127.0.0.1", 0), Source
     ) as server:
         threading.Thread(target=server.serve_forever, daemon=True).start()
@@ -116,6 +151,25 @@ def main():
         if binary.with_name("drift.portable").exists():
             raise SystemExit("Use a non-portable build to isolate test data")
         url = f"http://127.0.0.1:{server.server_port}/file"
+        config = Path(root) / "limits.json"
+        config.write_text(
+            json.dumps(
+                {
+                    "limits": {
+                        "global_connections": max(16, args.host_connections),
+                        "host_connections": args.host_connections,
+                        "host_kib": args.host_kib,
+                        "global_kib": args.global_kib,
+                    }
+                }
+            )
+        )
+        subprocess.run(
+            command("automation", "apply", str(config)),
+            env=env,
+            check=True,
+            stdout=subprocess.DEVNULL,
+        )
         job = subprocess.check_output(
             command(
                 "add",
@@ -125,12 +179,16 @@ def main():
                 root,
                 "--connections",
                 str(args.connections),
+                "--limit-kib",
+                str(args.limit_kib),
             ),
             env=env,
             text=True,
         ).strip()
         bitmap = Path(root) / f".drift-{job}.partial" / "ranges.bin"
         recovery = []
+        probes = []
+        ranges = []
         start = time.monotonic()
         for attempt in range(args.kills + 1):
             generation = attempt
@@ -144,6 +202,13 @@ def main():
                     if not data.wait(timeout=10):
                         raise RuntimeError("No transfer after resume")
                     recovery.append(time.monotonic() - before)
+                    probes.append(first_request[attempt] - before)
+                    ranges.append(first_range[attempt] - before)
+                    if recovery[-1] > 2:
+                        print(
+                            f"Slow restart {attempt}: probe={probes[-1]:.3f}s range={ranges[-1]:.3f}s data={recovery[-1]:.3f}s",
+                            flush=True,
+                        )
                 if attempt == args.kills:
                     if proc.wait(timeout=3600):
                         raise RuntimeError("Final transfer failed")
@@ -177,6 +242,10 @@ def main():
                     mib=args.mib,
                     kills=args.kills,
                     connections=args.connections,
+                    peak_parallel=peak,
+                    goodput_kib=size / 1024 / elapsed,
+                    probe_seconds=probes,
+                    range_seconds=ranges,
                     recovery_seconds=recovery,
                     elapsed=elapsed,
                     transferred=transferred,
@@ -185,6 +254,8 @@ def main():
                 )
             )
         )
+        if peak < args.expect_parallel:
+            raise SystemExit("Insufficient simultaneous requests")
         if any(t > 2 for t in recovery):
             raise SystemExit("Recovery exceeded two seconds")
 

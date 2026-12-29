@@ -5,7 +5,7 @@ Development branch `parity/engine`. The [roadmap](idm-parity-plan.md#15-roadmap-
 | Phase | Available in source | Remaining evidence or engineering |
 |---|---|---|
 | Foundations | Workspace, [engine commands and event subscriptions](adr/0002-engine-commands.md), [SQLite migration and bitmap recovery](adr/0001-transfer-recovery.md), range fault fixtures, three-OS test jobs | Stable throughput across runs, fuzz and dependency gates, remaining crate boundaries, versioned release |
-| Transfers | Dynamic ranges, HTTP profiles, retries, checksums, SHA-256 mirror gating, [queue scheduling](automation.md), CLI and local IPC, collision controls, storage pause | Auth profiles and keyring, non-HTTP protocols, adaptive host limits, global rate profiles, completion actions, real volume exhaustion and upgrade matrix |
+| Transfers | Dynamic ranges, HTTP profiles, shared connection and rate caps, retries, checksums, SHA-256 mirror gating, [queue scheduling](automation.md), CLI and local IPC, collision controls, storage pause | Auth profiles and keyring, non-HTTP protocols, adaptive host limits, timed rate profiles, completion actions, real volume exhaustion and upgrade matrix |
 | Browser and media | Standalone native host, private-mode skip, capture exclusions, page link review, [streaming](streams.md), synthetic mux and playback checks | Session permissions, interrupted recordings, reservation recovery, 100-site capture study, browser matrix, store approval |
 | Site grabber | [Resumable public projects](grabber.md), HTML and CSS rewriting, ZIP and WARC | Ten-site verification, larger streamed assets, advanced CSS and configurable parallelism |
 | Desktop | Virtualized history, filters and sorting, CLI, DEB, development MSI and DMG recipes | Desktop integration, settings, accessibility and locale testing, additional Linux formats, signed updates and rollback |
@@ -35,3 +35,17 @@ The last command needs more than 20 GiB of free space. Run it on an isolated mac
 - The initial 4 GiB Linux trial on the CLI and range engine survived three process kills and an injected disconnect. The slowest observed restart to first data was 0.182 seconds or less. The verified SHA-256 was `42ce036ac2ccbbccdd2232d1fd41bb786a07fb8576f6082f9e7ebb9d14c91235`.
 - [Cross-platform host and installer run](https://github.com/hassanraza-ai/drift-download-manager/actions/runs/52484510962) covers commit `35452eb`. Windows, macOS and Ubuntu 24.04 jobs passed. The Windows test builds and exercises an unsigned debug MSI on a disposable hosted runner. The macOS job verifies a debug disk image without notarization.
 - The 10,000-job fixture checks persistence and removal. Scrolling frame rate and screen-reader interaction still need separate measurements.
+- A 20 GiB Linux run against `35452eb` with an injected disconnect, 200 process kills, eight connections and a 270 Mbps simulated cap passed byte comparison. The SHA-256 was `12d6ea9d7053b37011ca736d1e2936fe170fe125aa5de6db74997976f44ecf1f`. Median time from process start to resumed payload was 0.289 s, with a 95th percentile of 0.736 s. Restarts 122–124 took 2.216, 2.689 and 4.077 s. The two-second maximum remains an open gate. The test now also reports probe and first range request timings to separate startup from payload delay.
+- [Engine command run](https://github.com/hassanraza-ai/drift-download-manager/actions/runs/52485355331) and [storage policy run](https://github.com/hassanraza-ai/drift-download-manager/actions/runs/52485941465) passed all four CI jobs. Quota testing used an injected storage error. A real constrained volume remains to be tested.
+
+## Connection and rate experiments
+
+Run `python3 tools/rate_probe.py` after a debug workspace build. This includes process startup, transfer, publication and exit in the measured interval. One series overlapped other work. The repeat ran without a competing build. Both 96 MiB range trials reached 32 simultaneous requests and produced identical files. A sustained 1 Gbps soak is still outstanding.
+
+| Limit (KiB/s) | First run (KiB/s) | Repeat (KiB/s) |
+|---|---:|---:|
+| Job, 100 | 84.8 | 97.2 |
+| Origin, 1,024 | 921.0 | 950.8 |
+| Global, 10,240 | 9,639.3 | 9,861.7 |
+
+The repeat met the ±10% target at all three rates. The first two limits missed it in the initial run. Measure on a dedicated machine before signing off.

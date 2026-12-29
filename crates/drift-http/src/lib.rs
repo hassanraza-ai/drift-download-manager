@@ -1,4 +1,5 @@
 //! One Tokio reactor and connection pool shared by the desktop and CLI.
+use drift_core::automation::Limits;
 use drift_core::{Error, Network, header_text, validate_url};
 use reqwest::{Client, redirect::Policy};
 pub use reqwest::{Response, Url, header};
@@ -103,6 +104,7 @@ pub fn validate(network: &Network) -> Result<(), Error> {
 }
 
 pub struct Profile {
+    group: Arc<Group>,
     restrict_origin: bool,
     client: Client,
     origin: Url,
@@ -113,6 +115,7 @@ pub struct Profile {
 impl Profile {
     pub fn new(origin: Url, network: &Network) -> Result<Self, Error> {
         validate(network)?;
+        network.limits.validate().map_err(Error::Message)?;
         let client = if network.proxy.is_none()
             && network.connect_seconds.is_none()
             && network.stall_seconds.is_none()
@@ -126,6 +129,7 @@ impl Profile {
         };
         Ok(Self {
             client,
+            group: Group::shared(network.limits),
             restrict_origin: false,
             origin,
             network: network.clone(),
@@ -135,40 +139,108 @@ impl Profile {
 
     // One shared pacing clock for all ranges in this transfer. Reserve before
     // waiting so concurrently ready chunks cannot consume the same allowance.
-    pub async fn pace(&self, bytes: u64) {
-        let rate = self.network.limit;
-        if rate == 0 {
+    pub async fn pace(&self, origin: &Url, bytes: u64) {
+        let limits = self.network.limits;
+        let job = self.network.limit;
+        if job == 0 && limits.global_kib == 0 && limits.host_kib == 0 {
             return;
         }
         let now = std::time::Instant::now();
-        let deadline = self.next.get().max(now - Duration::from_millis(50))
-            + Duration::from_secs_f64(bytes as f64 / rate as f64);
-        self.next.set(deadline);
+        let mut deadline = now;
+        if job != 0 {
+            let mut next = self.next.get();
+            deadline = reserve(&mut next, now, bytes, job);
+            self.next.set(next);
+        }
+        if limits.global_kib != 0 || limits.host_kib != 0 {
+            let mut clocks = self.group.clocks.lock().unwrap();
+            if limits.global_kib != 0 {
+                deadline = deadline.max(reserve(
+                    &mut clocks.global,
+                    now,
+                    bytes,
+                    limits.global_kib * 1024,
+                ));
+            }
+            if limits.host_kib != 0 {
+                clocks
+                    .hosts
+                    .retain(|_, t| *t + Duration::from_millis(50) > now);
+                let next = clocks
+                    .hosts
+                    .entry(origin.origin().ascii_serialization())
+                    .or_insert(now);
+                deadline = deadline.max(reserve(next, now, bytes, limits.host_kib * 1024));
+            }
+        }
         if deadline > now {
             tokio::time::sleep_until(deadline.into()).await;
         }
     }
 }
 
-static GLOBAL: LazyLock<Arc<Semaphore>> = LazyLock::new(|| Arc::new(Semaphore::new(16)));
-static HOSTS: LazyLock<Mutex<HashMap<String, Weak<Semaphore>>>> = LazyLock::new(Default::default);
+fn reserve(
+    next: &mut std::time::Instant,
+    now: std::time::Instant,
+    bytes: u64,
+    rate: u64,
+) -> std::time::Instant {
+    // A short credit window absorbs timer rounding instead of treating
+    // every late wakeup as lost throughput. Never accumulate idle credit.
+    let floor = now.checked_sub(Duration::from_millis(50)).unwrap_or(now);
+    *next = (*next).max(floor) + Duration::from_secs_f64(bytes as f64 / rate as f64);
+    *next
+}
+
+struct Clocks {
+    global: std::time::Instant,
+    hosts: HashMap<String, std::time::Instant>,
+}
+struct Group {
+    limits: Limits,
+    global: Arc<Semaphore>,
+    hosts: Mutex<HashMap<String, Weak<Semaphore>>>,
+    clocks: Mutex<Clocks>,
+}
+impl Group {
+    fn shared(limits: Limits) -> Arc<Self> {
+        static GROUPS: LazyLock<Mutex<HashMap<Limits, Weak<Group>>>> =
+            LazyLock::new(Default::default);
+        let mut groups = GROUPS.lock().unwrap();
+        if let Some(group) = groups.get(&limits).and_then(Weak::upgrade) {
+            return group;
+        }
+        groups.retain(|_, g| g.strong_count() > 0);
+        let group = Arc::new(Self {
+            limits,
+            global: Arc::new(Semaphore::new(limits.global_connections)),
+            hosts: Default::default(),
+            clocks: Mutex::new(Clocks {
+                global: std::time::Instant::now(),
+                hosts: Default::default(),
+            }),
+        });
+        groups.insert(limits, Arc::downgrade(&group));
+        group
+    }
+    fn host_limit(&self, url: &Url) -> Arc<Semaphore> {
+        let mut hosts = self.hosts.lock().unwrap();
+        let origin = url.origin().ascii_serialization();
+        if let Some(limit) = hosts.get(&origin).and_then(Weak::upgrade) {
+            return limit;
+        }
+        hosts.retain(|_, v| v.strong_count() > 0);
+        let limit = Arc::new(Semaphore::new(self.limits.host_connections));
+        hosts.insert(origin, Arc::downgrade(&limit));
+        limit
+    }
+}
 
 pub struct Exchange {
     pub response: Response,
+    _group: Arc<Group>,
     _host: OwnedSemaphorePermit,
     _global: OwnedSemaphorePermit,
-}
-
-fn host_limit(url: &Url) -> Arc<Semaphore> {
-    let mut hosts = HOSTS.lock().unwrap();
-    let origin = url.origin().ascii_serialization();
-    if let Some(limit) = hosts.get(&origin).and_then(Weak::upgrade) {
-        return limit;
-    }
-    hosts.retain(|_, v| v.strong_count() > 0);
-    let limit = Arc::new(Semaphore::new(8));
-    hosts.insert(origin, Arc::downgrade(&limit));
-    limit
 }
 
 pub fn head(url: Url, timeout: Duration) -> Result<Exchange, Error> {
@@ -198,8 +270,8 @@ impl Profile {
             if self.restrict_origin && !same_origin {
                 return Err(Error::Message("Redirect outside the media origin.".into()));
             }
-            let host = host_limit(&url).acquire_owned().await.unwrap();
-            let global = GLOBAL.clone().acquire_owned().await.unwrap();
+            let host = self.group.host_limit(&url).acquire_owned().await.unwrap();
+            let global = self.group.global.clone().acquire_owned().await.unwrap();
             let mut req = if head {
                 client.head(url.clone())
             } else {
@@ -261,6 +333,7 @@ impl Profile {
                 _ => {
                     return Ok(Exchange {
                         response,
+                        _group: self.group.clone(),
                         _host: host,
                         _global: global,
                     });
@@ -399,5 +472,57 @@ mod tests {
                 .unwrap()
                 .starts_with("get http://origin.invalid/f ")
         );
+    }
+}
+
+#[cfg(test)]
+mod governor_tests {
+    use super::*;
+
+    #[test]
+    fn simultaneous_jobs_share_origin_and_global_permits() {
+        let limits = Limits {
+            global_connections: 48,
+            host_connections: 32,
+            ..Default::default()
+        };
+        let same = Url::parse("https://example.test/a").unwrap();
+        let other = Url::parse("https://example.test:8443/a").unwrap();
+        let jobs = (0..10).map(|_| Group::shared(limits)).collect::<Vec<_>>();
+        let mut permits = vec![];
+        for i in 0..32 {
+            let group = &jobs[i % 10];
+            permits.push(group.host_limit(&same).try_acquire_owned().unwrap());
+            permits.push(group.global.clone().try_acquire_owned().unwrap());
+        }
+        assert!(jobs[0].host_limit(&same).try_acquire_owned().is_err());
+        for i in 0..16 {
+            let group = &jobs[i % 10];
+            permits.push(group.host_limit(&other).try_acquire_owned().unwrap());
+            permits.push(group.global.clone().try_acquire_owned().unwrap());
+        }
+        assert!(jobs[8].global.clone().try_acquire_owned().is_err());
+        drop(permits);
+        assert_eq!(jobs[7].host_limit(&same).available_permits(), 32);
+        assert_eq!(jobs[8].global.available_permits(), 48);
+    }
+
+    #[test]
+    fn pacing_preserves_credit_across_timer_rounding() {
+        for rate in [100 * 1024u64, 1024 * 1024, 10 * 1024 * 1024] {
+            let start = std::time::Instant::now();
+            let mut clock = start;
+            let mut now = start;
+            let mut bytes = 0;
+            while bytes < rate * 3 {
+                let n = 8192.min(rate * 3 - bytes);
+                let deadline = reserve(&mut clock, now, n, rate);
+                if deadline > now {
+                    now = deadline + Duration::from_millis(1);
+                }
+                bytes += n;
+            }
+            assert!((now.duration_since(start).as_secs_f64() - 3.0).abs() < 0.01);
+        }
     }
 }

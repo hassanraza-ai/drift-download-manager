@@ -131,3 +131,43 @@ pub fn appearance(ui: &mut Ui, d: &mut Desktop) {
             .text("Interface scale"),
     );
 }
+
+pub fn integration(ui: &mut Ui, d: &mut Desktop) {
+    use drift_core::desktop::CloseBehavior;
+    ui.checkbox(&mut d.floating, "Floating link drop window");
+    ui.checkbox(&mut d.tray, "Show a system tray icon");
+    ui.horizontal(|ui| {
+        ui.label("When closing the window");
+        ui.selectable_value(&mut d.close, CloseBehavior::Exit, "Quit");
+        ui.selectable_value(&mut d.close, CloseBehavior::Minimize, "Minimize");
+        if ui
+            .selectable_value(&mut d.close, CloseBehavior::Tray, "Hide to tray")
+            .clicked()
+        {
+            d.tray = true;
+        }
+    });
+    if !d.tray && d.close == CloseBehavior::Tray {
+        d.close = CloseBehavior::Minimize;
+    }
+    if d.close != CloseBehavior::Exit {
+        ui.label("Use Quit to exit. If a tray is unavailable, the window minimizes.");
+    }
+    ui.label(
+        "System notifications can appear on your lock screen. Drift omits URLs and file names.",
+    );
+    ui.horizontal(|ui| {
+        ui.checkbox(&mut d.notify_finished, "Download completed");
+        ui.add_enabled(
+            d.notify_finished,
+            egui::Checkbox::new(&mut d.sound_finished, "Play sound"),
+        );
+    });
+    ui.horizontal(|ui| {
+        ui.checkbox(&mut d.notify_failed, "Download failed");
+        ui.add_enabled(
+            d.notify_failed,
+            egui::Checkbox::new(&mut d.sound_failed, "Play sound"),
+        );
+    });
+}

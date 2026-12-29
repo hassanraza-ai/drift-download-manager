@@ -8,7 +8,7 @@ Development branch `parity/engine`. The [roadmap](idm-parity-plan.md#15-roadmap-
 | Transfers | Dynamic ranges, HTTP profiles, [keyring-backed logins](logins.md), [FTP, FTPS, SFTP and WebDAV](remote-files.md), scheduled rate caps, desktop limit controls, retries, checksums, SHA-256 mirror gating, [queue scheduling](automation.md), CLI and local IPC, collision controls, storage pause | Integrated enterprise authentication, form sessions, FTP directory browser, SFTP enrollment and password login, adaptive host limits, completion actions, real volume exhaustion and upgrade matrix |
 | Browser and media | Standalone native host, private-mode skip, durable browser reservations and acknowledgement retries, capture exclusions, page link review, [streaming](streams.md), synthetic mux and playback checks | Session permissions, interrupted recordings, 100-site capture study, browser matrix, store approval |
 | Site grabber | [Resumable public projects](grabber.md), HTML and CSS rewriting, ZIP and WARC | Full ten-site offline verification, larger streamed assets, advanced CSS and configurable parallelism |
-| Desktop | Virtualized history, filters and sorting, remappable shortcuts, themes, compact layout, interface scaling, CLI, DEB, development MSI and DMG recipes | Desktop integration, settings, accessibility and locale testing, additional Linux formats, signed updates and rollback |
+| Desktop | Virtualized history, filters and sorting, remappable shortcuts, themes, compact layout, interface scaling, AccessKit, tray, close preferences, optional notifications, floating drop target, file-manager review, CLI, DEB, development MSI and DMG recipes | Desktop integration, settings, accessibility and locale testing, additional Linux formats, signed updates and rollback |
 | Hardening | Local transfer fault injection, Chromium integration, generated media, 10,000-job queue test | Independent security and legal reviews, hardware benchmarks, two-week beta with 200–500 participants, crash-rate and severity gates |
 | Launch | No release issued | Signing accounts, product decisions, store approvals, staged rollout and ongoing support |
 
@@ -96,7 +96,7 @@ The first cached debug run took 18.3 ms at the median and 39.1 ms at p95. Search
 
 ## Launch behavior
 
-The simultaneous-launch test starts a second process entry point on a separate thread before the first desktop has finished opening its listener. It verifies exclusive profile ownership, forwarding, URI rejection, focus and an empty queue. A separate offscreen test checks that incoming links wait behind an existing dialog and open the correct form without starting a transfer. The Linux desktop entry passes desktop-file-validate. End-to-end OS handler selection and a native macOS URL handler remain open.
+The simultaneous-launch test starts a second process entry point on a separate thread before the first desktop has finished opening its listener. It verifies exclusive profile ownership, forwarding, URI rejection, focus and an empty queue. A separate offscreen test checks that incoming links wait behind an existing dialog and open the correct form without starting a transfer. The Linux desktop entry passes desktop-file-validate. The DMG now includes a Swift Launch Services adapter. End-to-end OS handler selection remains open.
 
 [Second isolated link run](https://github.com/hassanraza-ai/drift-download-manager/actions/runs/52535477271) on `d9d9be9` passed the 900 Mbps LAN target. The eight-connection trial took 18.82% of one CPU core at 929.2 Mbps, approximately 2.03% per 100 Mbps. The WAN target remains open. All files passed SHA-256 comparison.
 
@@ -106,3 +106,9 @@ The simultaneous-launch test starts a second process entry point on a separate t
 | WAN | 7.5 | 1, 2, 4, 6, 7, 8, 16 | 6.5, 12.4, 24.0, 34.2, 38.3, 43.2, 66.9 |
 
 Additional experiments separate a 40 ms RTT link without loss from a lossy link and repeat the lossy test with BBR when the hosted kernel supports it. The alternate TCP setting is confined to the private test namespace. The ordinary lossy test still runs with the runner default and retains its original threshold. Drift cannot choose a remote origin's congestion controller.
+
+## Desktop integration checks
+
+[Linux release history test](https://github.com/hassanraza-ai/drift-download-manager/actions/runs/52535466556/job/162539501497) on `d9d9be9` measured 0.382 ms median, 0.426 ms p95 and 0.466 ms maximum for layout and tessellation. Search took 1.418 ms. The macOS job on this run was cancelled. A [subsequent run](https://github.com/hassanraza-ai/drift-download-manager/actions/runs/52536429520) passed native tests on Ubuntu, Windows and macOS including Windows protocol registration. These measurements predate the AccessKit and tray changes.
+
+Linux tray fallback can be tested independently with `DRIFT_ISOLATED_BUS=1 dbus-run-session -- cargo test --workspace --locked missing_watcher -- --ignored`. The test uses an isolated D-Bus session with no watcher. Native tray visibility, notification actions, focus behavior, accessibility and real file associations still need manual verification on each desktop. The dependency inventory permits the Unlicense for the Linux StatusNotifier library ksni only.

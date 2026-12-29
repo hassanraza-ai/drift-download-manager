@@ -4,3 +4,4 @@ pub mod queue;
 pub mod transfer;
 pub use drift_ftp::dav;
 pub use drift_http::auth;
+pub use drift_http::session_cap;

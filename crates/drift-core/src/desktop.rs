@@ -23,6 +23,13 @@ pub enum Accent {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Desktop {
+    pub floating: bool,
+    pub close: CloseBehavior,
+    pub tray: bool,
+    pub notify_finished: bool,
+    pub notify_failed: bool,
+    pub sound_finished: bool,
+    pub sound_failed: bool,
     pub theme: Theme,
     pub accent: Accent,
     pub compact: bool,
@@ -32,6 +39,13 @@ pub struct Desktop {
 impl Default for Desktop {
     fn default() -> Self {
         Self {
+            close: Default::default(),
+            floating: false,
+            tray: false,
+            notify_finished: false,
+            notify_failed: false,
+            sound_finished: false,
+            sound_failed: false,
             theme: Theme::Dark,
             accent: Accent::Mint,
             compact: false,
@@ -39,4 +53,13 @@ impl Default for Desktop {
             shortcuts: Default::default(),
         }
     }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CloseBehavior {
+    #[default]
+    Exit,
+    Minimize,
+    Tray,
 }

@@ -13,17 +13,27 @@ install -m644 LICENSE "$app/Resources/"
 target=$(rustc -vV | sed -n 's/^host: //p')
 cargo metadata --locked --format-version 1 --filter-platform "$target" |
     python3 packaging/licenses.py > "$app/Resources/third-party-licenses.txt"
-python3 - "$version" "$app" <<'PY'
+review="$stage/Review Link in Drift.app/Contents"
+mkdir -p "$review/MacOS"
+MACOSX_DEPLOYMENT_TARGET=12.0 xcrun swiftc -swift-version 5 -O packaging/Review.swift -o "$review/MacOS/Review"
+python3 - "$version" "$app" "$review" <<'PY'
 from pathlib import Path
 import plistlib, sys
-version, folder = sys.argv[1:]
+version, folder, review = sys.argv[1:]
 info = dict(CFBundleName="Drift", CFBundleDisplayName="Drift Download Manager",
     CFBundleIdentifier="io.github.hassanraza_ai.Drift", CFBundleVersion=version,
     CFBundleShortVersionString=version, CFBundleExecutable="drift", CFBundlePackageType="APPL",
     NSHighResolutionCapable=True)
 (Path(folder)/"Info.plist").write_bytes(plistlib.dumps(info))
+info.update(CFBundleName="Review Link in Drift", CFBundleDisplayName="Review Link in Drift",
+    CFBundleIdentifier="io.github.hassanraza_ai.Drift.Review", CFBundleExecutable="Review",
+    LSMinimumSystemVersion="12.0",
+    CFBundleURLTypes=[dict(CFBundleURLName="Drift",CFBundleURLSchemes=["drift"],CFBundleTypeRole="Viewer")],
+    CFBundleDocumentTypes=[dict(CFBundleTypeName="Web shortcut", CFBundleTypeRole="Viewer",
+        LSHandlerRank="Alternate",CFBundleTypeExtensions=["webloc","url"])])
+(Path(review)/"Info.plist").write_bytes(plistlib.dumps(info))
 PY
-plutil -lint "$app/Info.plist"
+plutil -lint "$app/Info.plist" "$review/Info.plist"
 ln -s /Applications "$stage/Applications"
 out="dist/Drift-$version-$(uname -m).dmg"
 hdiutil create -ov -format UDZO -volname "Drift" -srcfolder "$stage" "$out"

@@ -1,5 +1,7 @@
+mod drop_zone;
 mod grabber;
 mod history;
+mod shell;
 #[cfg(test)]
 mod tests;
 use crate::queue::{self, Action, Job, Queue, Settings, Status};
@@ -238,6 +240,8 @@ fn child_folders(path: &Path) -> Vec<PathBuf> {
 }
 
 pub struct Drift {
+    drop_zone: drop_zone::DropZone,
+    shell: shell::Shell,
     history: history::History,
     #[cfg(test)]
     first_row: Option<String>,
@@ -313,8 +317,7 @@ impl Drift {
                             std::io::Error::other("Finish reviewing pending links first.")
                         })?;
                     }
-                    activate.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
-                    activate.send_viewport_cmd(egui::ViewportCommand::Focus);
+                    shell::show(&activate);
                     Ok(())
                 },
             )
@@ -356,6 +359,8 @@ impl Drift {
                 .unwrap_or_else(queue::home),
         );
         Self {
+            shell: Default::default(),
+            drop_zone: Default::default(),
             history: Default::default(),
             appearance: None,
             #[cfg(test)]
@@ -503,6 +508,13 @@ impl Drift {
                                     .color(colors.muted),
                             );
                             ui.add_space(7.0);
+                            if settings.desktop.close != queue::desktop::CloseBehavior::Exit
+                                && ui.button("Quit Drift").clicked()
+                            {
+                                self.closing = true;
+                                self.grabber.pause();
+                                ui.ctx().request_repaint();
+                            }
                             let title = if self.grabber.running() {
                                 "Site grabber • Active"
                             } else {
@@ -590,6 +602,12 @@ impl Drift {
                                 self.clipboard.dismiss();
                             }
                         });
+                    }
+                    if let Some(message) = self.shell.message() {
+                        ui.colored_label(colors.amber, message);
+                    }
+                    if self.shell.limit() != 0 {
+                        ui.label(format!("Temporary speed cap: {} KiB/s", self.shell.limit()));
                     }
                     ui.add_space(18.0);
                     let rate = self.history.rate;
@@ -1317,6 +1335,7 @@ impl Drift {
                     limits,
                 } => {
                     ui.heading("Settings");
+                    ui.collapsing("Desktop integration",|ui|drift_ui::integration(ui,desktop));
                     ui.collapsing("Appearance",|ui|drift_ui::appearance(ui,desktop));
                     ui.collapsing("Keyboard shortcuts",|ui|keys::editor(ui,desktop));
                     folder.render(ui);
@@ -1445,6 +1464,9 @@ impl Drift {
 }
 
 impl eframe::App for Drift {
+    fn logic(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
+        self.system(ctx);
+    }
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         self.render(ui);
     }
@@ -1480,7 +1502,7 @@ impl Drift {
         self.external_review(settings);
         if ctx.input(|input| input.viewport().close_requested()) && !self.ready_to_close {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
-            if !self.closing {
+            if !self.closing && !self.shell.hide(&ctx, settings.desktop.close) {
                 self.closing = true;
                 self.grabber.pause();
                 self.dialog = None;
@@ -1516,7 +1538,9 @@ impl Drift {
                 } else if self.shortcut == Some(Shortcut::Help) {
                     self.dialog = Some(Dialog::Message(keys::help(&settings.desktop)));
                 } else if self.shortcut == Some(Shortcut::Quit) {
-                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                    self.closing = true;
+                    self.grabber.pause();
+                    ctx.request_repaint();
                 } else if matches!(self.shortcut, Some(Shortcut::Batch | Shortcut::Paste)) {
                     self.add_dialog(settings, String::new());
                     ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaste);
@@ -1544,6 +1568,7 @@ impl Drift {
         {
             self.open_path(&path);
         }
+        self.drops(&ctx, settings);
         self.show_dialog(&ctx, &queue, &settings.folder);
         if let Some(index) = self.history.storage_warning {
             let job = &jobs[index];

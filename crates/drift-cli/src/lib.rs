@@ -32,6 +32,7 @@ pub const HELP: &str = r#"Usage: drift [COMMAND] [--json]
   import FILE [--format auto|json|csv|text|html|idm] [--dry-run] [--later]
   export FILE [--format json|csv|text|html] [--status STATUS]
   --open [DRIFT_URI]   Show the desktop and review a deep link
+  --review-file PATH   Review a single HTTP(S) shortcut or text file
   --help | --version
 Without the desktop, add and resume run in the foreground. Use --later to save paused jobs.
 Export writes full URLs, including query strings, to a new file."#;

@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Review link in Drift
+Comment=Review a web shortcut before downloading
+Exec=drift --review-file %f
+Icon=io.github.hassanraza_ai.Drift
+Terminal=false
+NoDisplay=true
+MimeType=application/x-mswinurl;application/x-apple-webloc;text/uri-list;
+Categories=Network;FileTransfer;

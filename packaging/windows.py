@@ -15,6 +15,8 @@ from package import HOST, load_manifests, origins
 
 PROTOCOL = r"Software\Classes\drift"
 OPEN = PROTOCOL + r"\shell\open\command"
+REVIEW = r"Software\Classes\SystemFileAssociations\.url\shell\DriftReview"
+REVIEW_COMMAND = REVIEW + r"\command"
 BROWSERS = [
     r"Google\Chrome",
     "Chromium",
@@ -107,6 +109,8 @@ def prepare(stage, binaries):
             Type="string",
         )
     for key, name, value in [
+        (REVIEW, None, "Review link in Drift"),
+        (REVIEW_COMMAND, None, '"[#Drift]" --review-file "%1"'),
         (PROTOCOL, None, "URL:Drift"),
         (PROTOCOL, "URL Protocol", ""),
         (OPEN, None, '"[#Drift]" --open "%1"'),
@@ -130,7 +134,13 @@ def test_install(msi):
         with winreg.OpenKey(winreg.HKEY_CURRENT_USER, key) as handle:
             return Path(winreg.QueryValueEx(handle, None)[0])
 
-    for key in [PROTOCOL, OPEN, *(k for k, _ in registrations())]:
+    for key in [
+        PROTOCOL,
+        OPEN,
+        REVIEW,
+        REVIEW_COMMAND,
+        *(k for k, _ in registrations()),
+    ]:
         try:
             registration(key)
         except FileNotFoundError:
@@ -138,11 +148,18 @@ def test_install(msi):
         raise RuntimeError("Run this test on a clean machine")
     subprocess.run(["msiexec.exe", "/i", msi, "/qn", "/norestart"], check=True)
     try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, REVIEW_COMMAND) as handle:
+            command = winreg.QueryValueEx(handle, None)[0]
+            assert command.startswith('"') and command.endswith(
+                'drift.exe" --review-file "%1"'
+            )
         with winreg.OpenKey(winreg.HKEY_CURRENT_USER, PROTOCOL) as handle:
             assert winreg.QueryValueEx(handle, "URL Protocol")[0] == ""
         with winreg.OpenKey(winreg.HKEY_CURRENT_USER, OPEN) as handle:
             command = winreg.QueryValueEx(handle, None)[0]
-            assert command.startswith('"') and command.endswith('drift.exe" --open "%1"')
+            assert command.startswith('"') and command.endswith(
+                'drift.exe" --open "%1"'
+            )
         for key, name in registrations():
             path = registration(key)
             assert path.name == name + ".json"
@@ -157,7 +174,13 @@ def test_install(msi):
             assert json.loads(reply[4:])["proto"] == 2
     finally:
         subprocess.run(["msiexec.exe", "/x", msi, "/qn", "/norestart"], check=True)
-    for key in [PROTOCOL, OPEN, *(k for k, _ in registrations())]:
+    for key in [
+        PROTOCOL,
+        OPEN,
+        REVIEW,
+        REVIEW_COMMAND,
+        *(k for k, _ in registrations()),
+    ]:
         try:
             registration(key)
         except FileNotFoundError:

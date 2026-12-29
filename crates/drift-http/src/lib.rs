@@ -155,6 +155,10 @@ impl Profile {
     pub async fn pace(&self, origin: &Url, mut bytes: u64) {
         let mut limits = self.network.limits;
         if self.network.rate_profiles.is_empty() {
+            limits.global_kib = tighter(
+                limits.global_kib,
+                SESSION_KIB.load(std::sync::atomic::Ordering::Relaxed),
+            );
             return self.pace_chunk(origin, bytes, limits).await;
         }
         while bytes > 0 {
@@ -172,6 +176,10 @@ impl Profile {
                     rate
                 }
             };
+            limits.global_kib = tighter(
+                limits.global_kib,
+                SESSION_KIB.load(std::sync::atomic::Ordering::Relaxed),
+            );
             // Bound the global reservations which can straddle a schedule change.
             let portion = if limits.global_kib == 0 {
                 bytes
@@ -616,5 +624,29 @@ mod governor_tests {
             }
             assert!((now.duration_since(start).as_secs_f64() - 3.0).abs() < 0.01);
         }
+    }
+}
+
+// A process-local cap for the desktop. It can only tighten the configured limit.
+static SESSION_KIB: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+pub fn session_cap(kib: u64) {
+    SESSION_KIB.store(kib.min(1 << 20), std::sync::atomic::Ordering::Relaxed);
+}
+
+fn tighter(a: u64, b: u64) -> u64 {
+    if a == 0 || b == 0 { a.max(b) } else { a.min(b) }
+}
+
+#[test]
+fn temporary_cap_never_overrides_a_lower_scheduled_limit() {
+    for (a, b, c) in [
+        (0, 0, 0),
+        (12, 0, 12),
+        (0, 25, 25),
+        (12, 25, 12),
+        (25, 12, 12),
+    ] {
+        assert_eq!(tighter(a, b), c);
     }
 }

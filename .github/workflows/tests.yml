@@ -116,6 +116,8 @@ jobs:
       - name: Select Rust
         run: rustup update stable && rustup default stable
       - run: cargo test --workspace --locked --release -j 1 -- --test-threads=1
+      - name: Check fallback in an isolated session without a tray
+        run: DRIFT_ISOLATED_BUS=1 dbus-run-session -- cargo test --workspace --locked --release missing_watcher -- --ignored
       - name: Measure 10,000-row layout and search without the GPU
         run: cargo test --locked --release -p drift --bin drift history_render_budget -- --ignored --nocapture
       - run: cargo build --workspace --locked --release -j 1
@@ -157,6 +159,8 @@ jobs:
               if xwininfo -root -tree | grep -Fq "Drift"; then
                 timeout 12 /usr/bin/drift
                 timeout 12 /usr/bin/drift --open "drift://add?url=https%3A%2F%2Fexample.org%2Ffile"
+                printf "%s\n" "[InternetShortcut]" "URL=https://example.org/page" > "$XDG_DATA_HOME/review.url"
+                timeout 12 /usr/bin/drift --review-file "$XDG_DATA_HOME/review.url"
                 jobs=$(timeout 12 /usr/bin/drift list)
                 test -z "$jobs"
                 kill -0 "$pid"

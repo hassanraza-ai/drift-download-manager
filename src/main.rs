@@ -9,6 +9,17 @@ fn main() -> eframe::Result {
     let mut external = None;
     let mut args = std::env::args().skip(1);
     match args.next().as_deref() {
+        Some("--review-file") => {
+            external = Some(
+                args.next()
+                    .filter(|_| args.next().is_none())
+                    .and_then(|path| drift_platform::shortcut_uri(std::path::Path::new(&path)).ok())
+                    .unwrap_or_else(|| {
+                        eprintln!("Expected one web shortcut file.");
+                        std::process::exit(2)
+                    }),
+            );
+        }
         Some("--open") => {
             external = args.next();
             if args.next().is_some() {

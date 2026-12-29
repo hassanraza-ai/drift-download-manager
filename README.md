@@ -123,7 +123,7 @@ python3 browser/package.py extensions dist
 node --test browser/background.test.cjs
 ```
 
-On Windows x64, install WiX 5, build the workspace in release mode and run `python packaging/windows.py`. The per-user MSI includes the desktop, standalone browser host and native messaging registrations. On macOS run `packaging/build-dmg.sh` after the release build. Copy the app to Applications and use the per-user registration command above with `/Applications/Drift.app/Contents/MacOS/drift`. These development packages lack publisher signatures and notarization.
+On Windows x64, install WiX 5, build the workspace in release mode and run `python packaging/windows.py`. The per-user MSI includes the desktop, standalone browser host and native messaging registrations. On macOS run `packaging/build-dmg.sh` after the release build. Copy both apps to the same Applications folder and use the per-user registration command above with `/Applications/Drift.app/Contents/MacOS/drift`. These development packages lack publisher signatures and notarization.
 
 ## Test recovery
 
@@ -149,7 +149,7 @@ Use `--proxy socks5h://proxy.example:1080 --no-proxy localhost,example.org` or a
 
 ### Desktop launch links
 
-A second desktop launch focuses the existing window for the same profile. Use `drift --open` or pass a single link. The development MSI and DEB register the `drift` scheme. macOS currently supports invoking the binary directly.
+A second desktop launch focuses the existing window for the same profile. Use `drift --open` or pass a single link. The development MSI and DEB register the `drift` scheme. The development DMG includes the optional **Review Link in Drift** helper for the URL scheme and Finder.
 
 ```sh
 drift --open 'drift://add?url=https%3A%2F%2Fexample.org%2Freport.pdf&referer=https%3A%2F%2Fexample.org%2F'
@@ -157,3 +157,11 @@ drift --open 'drift://grab?url=https%3A%2F%2Fexample.org%2Fdocs%2F'
 ```
 
 Percent-encode each complete parameter value. An add link may include a referrer without a query or fragment. Both forms require review in the desktop before any network request for the link. They accept only HTTP and HTTPS addresses and never select a destination, login or overwrite policy. Avoid putting secrets in launch arguments because other local tools can record them. A foreground CLI session holds the profile lock until its transfers finish.
+
+### Desktop integration on the development branch
+
+**Settings → Desktop integration** controls the tray, close behavior, floating window and notifications. All are optional. Closing exits by default. With Minimize or Hide to tray selected, use **Quit Drift** or the Quit shortcut to exit. On Linux, the tray needs a StatusNotifier host. Drift minimizes if no tray is available. The tray menu shows combined speed and schedule count and can pause all active jobs. A session cap can only tighten the shared transfer limit. Select **Use configured limits** to clear it. The cap also clears when you disable the tray or restart Drift.
+
+Notifications omit file names and addresses. Actions and sounds depend on the system notification service. **Open Drift** returns to the application. A single successful transfer also offers **Show in folder**. Desktop notification settings and Do Not Disturb may suppress delivery. At most four notifications wait for actions at once.
+
+The optional floating window accepts pasted links and shortcut files. It hides after the active queue goes idle. Window placement depends on the desktop compositor. Drop a file on either window or run `drift --review-file PATH`. Supported inputs are a single UTF-8 Windows Internet Shortcut, a Linux Type=Link desktop entry, a simple XML Apple web location or a text file with one HTTP(S) link. Maximum size is 32 KiB. Drift reads the URL only and displays it before adding a job. The Windows installer adds **Review link in Drift** to Internet Shortcuts. The DEB offers an Open With entry for recognized shortcut MIME types. On macOS install both apps from the disk image together and choose **Review Link in Drift** from Finder.

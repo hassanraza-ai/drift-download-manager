@@ -20,6 +20,7 @@ install -d "$root/usr/lib/drift"
 ln -s ../../bin/drift-browser-host "$root/usr/lib/drift/native-host"
 python3 browser/package.py hosts "$root"
 install -Dm644 "packaging/$icon.desktop" "$root/usr/share/applications/$icon.desktop"
+install -Dm644 "packaging/$icon.Review.desktop" "$root/usr/share/applications/$icon.Review.desktop"
 install -Dm644 "packaging/$icon.svg" "$root/usr/share/icons/hicolor/scalable/apps/$icon.svg"
 install -Dm644 LICENSE "$doc/copyright"
 cargo metadata --locked --format-version 1 --filter-platform "$target" |

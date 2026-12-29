@@ -103,3 +103,75 @@ fn only_prefill_review_fields() {
         .is_err()
     );
 }
+
+mod tray;
+pub use tray::{Tray, TrayAction};
+
+/// Offload desktop IPC and bound the number of outstanding native listeners.
+/// Some notification hosts never send a dismissal event.
+pub fn notify(
+    failed: bool,
+    count: usize,
+    sound: bool,
+    activate: impl FnOnce(bool) + Send + 'static,
+) {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    static LIVE: AtomicUsize = AtomicUsize::new(0);
+    struct Slot;
+    impl Drop for Slot {
+        fn drop(&mut self) {
+            LIVE.fetch_sub(1, Ordering::Relaxed);
+        }
+    }
+    let active = LIVE.fetch_add(1, Ordering::Relaxed);
+    let slot = Slot;
+    if active >= 4 {
+        return;
+    }
+    let _ = std::thread::Builder::new()
+        .name("drift-notification".into())
+        .spawn(move || {
+            let _slot = slot;
+            let title = match (failed, count) {
+                (true, 1) => "Download failed".to_string(),
+                (false, 1) => "Download complete".into(),
+                (true, _) => format!("{count} downloads failed"),
+                (false, _) => format!("{count} downloads complete"),
+            };
+            let mut notice = notify_rust::Notification::new();
+            notice
+                .appname("Drift")
+                .summary(&title)
+                .timeout(8000)
+                .action("show", "Open Drift");
+            if !failed && count == 1 {
+                notice.action("folder", "Show in folder");
+            }
+            #[cfg(target_os = "linux")]
+            {
+                notice.icon("io.github.hassanraza_ai.Drift");
+                if sound {
+                    notice.sound_name(if failed { "dialog-warning" } else { "complete" });
+                } else {
+                    notice.hint(notify_rust::Hint::SuppressSound(true));
+                }
+            }
+            #[cfg(target_os = "windows")]
+            if sound {
+                notice.sound_name("Default");
+            }
+            #[cfg(target_os = "macos")]
+            if sound {
+                notice.sound_name("Glass");
+            }
+            if let Ok(handle) = notice.show() {
+                handle.wait_for_action(move |action| match action {
+                    "folder" | "Show in folder" => activate(true),
+                    "show" | "default" | "Open Drift" => activate(false),
+                    _ => (),
+                });
+            }
+        });
+}
+mod shortcut;
+pub use shortcut::shortcut_uri;

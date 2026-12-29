@@ -49,6 +49,7 @@ impl Database {
                 }
                 Err(e) if e.kind() == io::ErrorKind::NotFound => State {
                     settings: Settings {
+                        desktop: Default::default(),
                         automation: Default::default(),
                         folder: home().join("Downloads"),
                         active: 2,

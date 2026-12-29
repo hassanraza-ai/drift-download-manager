@@ -79,6 +79,9 @@ See [implementation and verification status](docs/implementation-status.md) for 
 
 - On first use, Drift copies a valid legacy queue to `queue.json.bak` and imports it into `drift.db`. The SQLite database becomes authoritative. Avoid alternating old and new builds against the same download folder. The old queue is a snapshot and will become stale.
 - Drift imports complete aligned blocks from matching legacy parts. Cancel or Remove discards the partial directory, including previous versions. Copy that directory first if you need to inspect a failed transfer.
+- **Settings → Appearance** offers system, dark, light and high-contrast themes, three accent colors, compact rows and 100–200% interface scaling.
+- Press **F1** in the history view to see shortcuts. Edit them in **Settings → Keyboard shortcuts**. Use Ctrl for Command on macOS. The system clipboard shortcuts remain available. **Ctrl+L** still opens Add unless assigned to another command.
+- With a single paused, failed or cancelled file selected, **F2** changes its destination name. Renaming clears any prior permission to replace an existing file. Rename completed files in your file manager.
 - Use **Ctrl+F** or **⌘F** to search file names and URLs. Click a column heading to sort, reverse, then restore newest-first order.
 - In **Add download**, select **Expand batch** to preview ranges like `https://example.org/[a-c]/file[001-010].zip`. Use `*` with the start and end fields. Review the expanded list before starting.
 

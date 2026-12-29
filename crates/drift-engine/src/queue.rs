@@ -254,6 +254,40 @@ impl EngineHandle {
                 .map_err(|e| e.to_string())
         })
     }
+    pub fn request_rename(&self, id: String, name: String) -> Reply {
+        self.post(move |inner| {
+            if name.is_empty() || safe_name(&name) != name {
+                return Err("Choose a valid filename without path separators.".into());
+            }
+            let job = inner
+                .state
+                .jobs
+                .iter_mut()
+                .find(|j| j.id == id)
+                .ok_or("Download no longer exists.")?;
+            if !matches!(
+                job.status,
+                Status::Paused | Status::Failed | Status::Cancelled
+            ) || job.awaiting_browser()
+            {
+                return Err(
+                    "Pause the download first. Completed files can be renamed in their folder."
+                        .into(),
+                );
+            }
+            let mut updated = job.clone();
+            updated.name = name.clone();
+            updated.options.name = Some(name);
+            // An earlier overwrite decision never applies to a renamed destination.
+            if updated.options.collision == Collision::Replace {
+                updated.options.collision = Collision::Number;
+            }
+            inner.database.update(&updated).map_err(|e| e.to_string())?;
+            *job = updated;
+            inner.dirty = true;
+            Ok(())
+        })
+    }
     pub fn request_action(&self, ids: Vec<String>, action: Action) -> Reply {
         self.post(move |inner| inner.action(&ids, action).map_err(|e| e.to_string()))
     }
@@ -264,10 +298,11 @@ impl EngineHandle {
         connections: usize,
         watch: bool,
         limits: automation::Limits,
+        desktop: desktop::Desktop,
     ) -> Reply {
         self.post(move |inner| {
             inner
-                .configure(&folder, active, connections, watch, Some(limits))
+                .configure(&folder, active, connections, watch, Some((limits, desktop)))
                 .map_err(|e| e.to_string())
         })
     }
@@ -548,7 +583,7 @@ impl Inner {
         active: usize,
         connections: usize,
         watch_clipboard: bool,
-        limits: Option<automation::Limits>,
+        preferences: Option<(automation::Limits, desktop::Desktop)>,
     ) -> io::Result<()> {
         if !(1..=5).contains(&active) || !(1..=32).contains(&connections) {
             return Err(io::Error::other(
@@ -556,7 +591,12 @@ impl Inner {
             ));
         }
         let mut automation = self.state.settings.automation.clone();
-        if let Some(limits) = limits {
+        let mut desktop = self.state.settings.desktop.clone();
+        if let Some((limits, prefs)) = preferences {
+            if !(100..=200).contains(&prefs.zoom) {
+                return Err(io::Error::other("Use a scale of 100–200%."));
+            }
+            desktop = prefs;
             limits.validate().map_err(io::Error::other)?;
             if limits != automation.limits && !self.workers.is_empty() {
                 return Err(io::Error::other(
@@ -568,6 +608,7 @@ impl Inner {
         let folder = create_folder(folder)?;
         let previous = self.state.settings.clone();
         self.state.settings = Settings {
+            desktop,
             automation,
             folder,
             active,
@@ -1368,7 +1409,17 @@ fn settings_limits_commit_atomically_and_keep_existing_queue_rules() {
         host_kib: 1000,
     };
     queue
-        .request_settings(dir.clone(), 2, 4, false, expected)
+        .request_settings(
+            dir.clone(),
+            2,
+            4,
+            false,
+            expected,
+            desktop::Desktop {
+                zoom: 125,
+                ..Default::default()
+            },
+        )
         .recv()
         .unwrap()
         .unwrap();
@@ -1378,7 +1429,7 @@ fn settings_limits_commit_atomically_and_keep_existing_queue_rules() {
     };
     assert!(
         queue
-            .request_settings(dir.clone(), 1, 3, true, invalid)
+            .request_settings(dir.clone(), 1, 3, true, invalid, Default::default())
             .recv()
             .unwrap()
             .is_err()
@@ -1386,6 +1437,7 @@ fn settings_limits_commit_atomically_and_keep_existing_queue_rules() {
     drop(queue);
     let queue = Queue::open_idle(&dir).unwrap();
     let settings = queue.snapshot().1;
+    assert_eq!(settings.desktop.zoom, 125);
     assert!(settings.automation.has_queue("Demo"));
     assert_eq!(settings.automation.limits, expected);
     assert_eq!(
@@ -1396,6 +1448,54 @@ fn settings_limits_commit_atomically_and_keep_existing_queue_rules() {
         ),
         (2, 4, false)
     );
+    drop(queue);
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn rename_persists_and_cannot_transfer_overwrite_consent_or_escape_the_folder() {
+    let dir = std::env::temp_dir().join(Uuid::new_v4().simple().to_string());
+    let queue = Queue::open_idle(&dir).unwrap();
+    let id = queue
+        .enqueue(
+            "https://example.org/test",
+            &dir,
+            true,
+            JobOptions {
+                collision: Collision::Replace,
+                name: Some("test".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap()
+        .remove(0);
+    let rename = |name: &str| {
+        queue
+            .request_rename(id.clone(), name.to_owned())
+            .recv()
+            .unwrap()
+    };
+    for invalid in ["", "..", "../alias", "nested/file", "nested\\file"] {
+        assert!(rename(invalid).is_err(), "{invalid}");
+    }
+    rename("chapter one.pdf").unwrap();
+    let busy = queue
+        .enqueue("https://example.org/busy", &dir, false, Default::default())
+        .unwrap()
+        .remove(0);
+    assert!(
+        queue
+            .request_rename(busy, "new".into())
+            .recv()
+            .unwrap()
+            .is_err()
+    );
+    drop(queue);
+    let queue = Queue::open_idle(&dir).unwrap();
+    let job = queue.snapshot().0.into_iter().find(|j| j.id == id).unwrap();
+    assert_eq!(job.name, "chapter one.pdf");
+    assert_eq!(job.options.name.as_deref(), Some("chapter one.pdf"));
+    assert_eq!(job.options.collision, Collision::Number);
     drop(queue);
     fs::remove_dir_all(dir).unwrap();
 }

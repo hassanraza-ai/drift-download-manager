@@ -103,6 +103,8 @@ jobs:
       - name: Select Rust
         run: rustup update stable && rustup default stable
       - run: cargo test --workspace --locked --release -j 1 -- --test-threads=1
+      - name: Measure 10,000-row layout and search without the GPU
+        run: cargo test --locked --release -p drift --bin drift history_render_budget -- --ignored --nocapture
       - run: cargo build --workspace --locked --release -j 1
       - run: node --test browser/background.test.cjs
       - run: packaging/build-deb.sh

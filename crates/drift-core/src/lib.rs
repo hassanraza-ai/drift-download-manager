@@ -48,6 +48,8 @@ impl Status {
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct Settings {
     #[serde(default)]
+    pub desktop: desktop::Desktop,
+    #[serde(default)]
     pub automation: automation::Automation,
     pub folder: PathBuf,
     pub active: usize,
@@ -391,6 +393,7 @@ pub struct Network {
     pub limit: u64,
 }
 pub mod automation;
+pub mod desktop;
 impl Job {
     pub fn queue(&self) -> &str {
         self.options.queue.as_deref().unwrap_or("Main")

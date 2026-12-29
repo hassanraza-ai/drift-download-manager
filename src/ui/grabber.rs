@@ -1,4 +1,4 @@
-use super::{FolderField, MUTED, RED, egui, primary};
+use super::{FolderField, egui, primary};
 use drift_grabber::{Progress, Project};
 use std::{
     path::{Path, PathBuf},
@@ -101,6 +101,7 @@ impl Grabber {
 
     pub fn render(&mut self, ctx: &egui::Context) -> Option<PathBuf> {
         self.poll(ctx);
+        let colors = drift_ui::palette(ctx);
         let mut open = self.open;
         let mut show = None;
         egui::Window::new("Site grabber")
@@ -113,7 +114,7 @@ impl Grabber {
                     egui::RichText::new(
                         "One origin only. Drift respects robots.txt and skips external links.",
                     )
-                    .color(MUTED),
+                    .color(colors.muted),
                 );
                 ui.add_space(8.);
                 ui.add_enabled_ui(!self.running(), |ui| {
@@ -174,10 +175,10 @@ impl Grabber {
                 ));
                 ui.label(format!("{:.2} MiB stored", p.bytes as f64 / 1048576.));
                 if let Some(error) = &p.last_error {
-                    ui.colored_label(RED, error);
+                    ui.colored_label(colors.red, error);
                 }
                 if !self.error.is_empty() {
-                    ui.colored_label(RED, &self.error);
+                    ui.colored_label(colors.red, &self.error);
                 }
                 if !self.message.is_empty() {
                     ui.label(&self.message);
@@ -190,7 +191,7 @@ impl Grabber {
                             self.message = "Waiting for the current request to stop…".into();
                         }
                     } else {
-                        if ui.add(primary("Start or resume")).clicked() {
+                        if ui.add(primary(ui, "Start or resume")).clicked() {
                             self.start();
                         }
                         if ui.button("Open output folder").clicked() {

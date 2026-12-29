@@ -1,0 +1,133 @@
+//! Desktop presentation and keyboard bindings. No engine dependency.
+pub mod keys;
+use drift_core::desktop::{Accent, Desktop, Theme};
+use egui::{Color32, Context, Ui, Visuals};
+const fn rgb(r: u8, g: u8, b: u8) -> Color32 {
+    Color32::from_rgb(r, g, b)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct Palette {
+    pub bg: Color32,
+    pub side: Color32,
+    pub panel: Color32,
+    pub hover: Color32,
+    pub line: Color32,
+    pub text: Color32,
+    pub muted: Color32,
+    pub accent: Color32,
+    pub ink: Color32,
+    pub red: Color32,
+    pub blue: Color32,
+    pub amber: Color32,
+}
+impl Palette {
+    pub fn new(desktop: &Desktop, system_light: bool) -> Self {
+        let light =
+            desktop.theme == Theme::Light || (desktop.theme == Theme::System && system_light);
+        let mut colors = if light {
+            Self {
+                bg: rgb(239, 244, 248),
+                side: rgb(225, 234, 241),
+                panel: Color32::WHITE,
+                hover: rgb(203, 225, 238),
+                line: rgb(163, 181, 194),
+                text: rgb(19, 34, 45),
+                muted: rgb(51, 68, 84),
+                accent: rgb(0, 88, 72),
+                ink: Color32::WHITE,
+                red: rgb(151, 24, 37),
+                blue: rgb(15, 63, 142),
+                amber: rgb(113, 61, 0),
+            }
+        } else {
+            Self {
+                bg: rgb(16, 21, 30),
+                side: rgb(21, 28, 39),
+                panel: rgb(26, 35, 49),
+                hover: rgb(35, 51, 71),
+                line: rgb(42, 57, 75),
+                text: rgb(237, 244, 253),
+                muted: rgb(166, 184, 204),
+                accent: rgb(100, 228, 197),
+                ink: rgb(14, 41, 38),
+                red: rgb(255, 173, 174),
+                blue: rgb(141, 187, 255),
+                amber: rgb(255, 210, 154),
+            }
+        };
+        if desktop.theme == Theme::Contrast {
+            colors.bg = Color32::BLACK;
+            colors.side = Color32::BLACK;
+            colors.panel = Color32::BLACK;
+            colors.line = Color32::WHITE;
+            colors.text = Color32::WHITE;
+            colors.muted = Color32::WHITE;
+        }
+        colors.accent = match desktop.accent {
+            Accent::Mint => colors.accent,
+            Accent::Blue => colors.blue,
+            Accent::Amber => colors.amber,
+        };
+        colors
+    }
+
+    pub fn apply(self, ctx: &Context) {
+        let mut visuals = if self.ink == Color32::WHITE {
+            Visuals::light()
+        } else {
+            Visuals::dark()
+        };
+        visuals.panel_fill = self.bg;
+        visuals.window_fill = self.panel;
+        visuals.extreme_bg_color = self.bg;
+        visuals.override_text_color = Some(self.text);
+        visuals.widgets.inactive.bg_fill = self.panel;
+        visuals.widgets.inactive.weak_bg_fill = self.panel;
+        visuals.widgets.hovered.bg_fill = self.hover;
+        visuals.widgets.hovered.weak_bg_fill = self.hover;
+        visuals.selection.bg_fill = self.hover;
+        visuals.hyperlink_color = self.accent;
+        visuals.error_fg_color = self.red;
+        if self.bg == Color32::BLACK {
+            visuals.widgets.inactive.bg_stroke = egui::Stroke::new(1.0, self.line);
+            visuals.selection.stroke = egui::Stroke::new(2.0, self.accent);
+        }
+        ctx.data_mut(|d| d.insert_temp(egui::Id::unique("drift-colors"), self));
+        ctx.set_visuals(visuals);
+    }
+}
+pub fn palette(ctx: &Context) -> Palette {
+    ctx.data(|d| d.get_temp(egui::Id::unique("drift-colors")))
+        .unwrap_or_else(|| Palette::new(&Default::default(), false))
+}
+
+pub fn appearance(ui: &mut Ui, d: &mut Desktop) {
+    ui.horizontal(|ui| {
+        ui.label("Theme");
+        for (theme, label) in [
+            (Theme::Dark, "Dark"),
+            (Theme::Light, "Light"),
+            (Theme::System, "System"),
+            (Theme::Contrast, "High contrast"),
+        ] {
+            ui.selectable_value(&mut d.theme, theme, label);
+        }
+    });
+    ui.horizontal(|ui| {
+        ui.label("Accent");
+        for (accent, label) in [
+            (Accent::Mint, "Mint"),
+            (Accent::Blue, "Blue"),
+            (Accent::Amber, "Amber"),
+        ] {
+            ui.selectable_value(&mut d.accent, accent, label);
+        }
+        ui.checkbox(&mut d.compact, "Compact rows");
+    });
+    ui.add(
+        egui::Slider::new(&mut d.zoom, 100..=200)
+            .suffix("%")
+            .text("Interface scale"),
+    );
+}

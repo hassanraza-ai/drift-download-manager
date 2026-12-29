@@ -1,0 +1,145 @@
+//! Shortcuts are stored as platform-neutral key names. Ctrl maps to Command on macOS.
+use drift_core::desktop::Desktop;
+use egui::{Context, Key, Modifiers, Ui};
+use std::collections::HashSet;
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Command {
+    New,
+    Paste,
+    Batch,
+    Toggle,
+    Remove,
+    Search,
+    Rename,
+    All,
+    Quit,
+    Help,
+}
+use Command::*;
+const DEFAULTS: [(Command, &str, &str); 10] = [
+    (New, "New download", "Ctrl+N"),
+    (Paste, "Paste links", "Ctrl+V"),
+    (Batch, "Batch links", "Ctrl+Shift+V"),
+    (Toggle, "Pause or resume", "Space"),
+    (Remove, "Remove", "Delete"),
+    (Search, "Find downloads", "Ctrl+F"),
+    (Rename, "Rename pending file", "F2"),
+    (All, "Select all visible", "Ctrl+A"),
+    (Quit, "Quit", "Ctrl+Q"),
+    (Help, "Keyboard help", "F1"),
+];
+
+fn parse(raw: &str) -> Option<(Modifiers, Key)> {
+    let mut parts = raw.trim().split('+').map(str::trim);
+    let key = Key::from_name(parts.next_back()?)?;
+    let mut m = Modifiers::NONE;
+    for part in parts {
+        match part.to_ascii_lowercase().as_str() {
+            "ctrl" | "cmd" if !m.command => m.command = true,
+            "shift" if !m.shift => m.shift = true,
+            "alt" if !m.alt => m.alt = true,
+            _ => return None,
+        }
+    }
+    Some((m, key))
+}
+
+fn binding<'a>(d: &'a Desktop, label: &str, default: &'a str) -> &'a str {
+    d.shortcuts
+        .get(label)
+        .map(String::as_str)
+        .unwrap_or(default)
+}
+
+pub fn new_download(d: &Desktop) -> String {
+    let text = binding(d, DEFAULTS[0].1, DEFAULTS[0].2);
+    if cfg!(target_os = "macos") {
+        text.replace("Ctrl+", "⌘")
+    } else {
+        text.to_owned()
+    }
+}
+
+pub fn validate(d: &Desktop) -> Result<(), String> {
+    let mut seen = HashSet::new();
+    for (_, label, default) in DEFAULTS {
+        let binding = binding(d, label, default);
+        let Some((m, k)) = parse(binding) else {
+            return Err(format!("Check the shortcut for {label}."));
+        };
+        if m.command
+            && !m.alt
+            && !m.shift
+            && (matches!(k, Key::C | Key::X) || (k == Key::V && label != DEFAULTS[1].1))
+        {
+            return Err("The system reserves clipboard shortcuts.".into());
+        }
+        if !seen.insert((m.command, m.shift, m.alt, k)) {
+            return Err(format!("Duplicate shortcut for {label}."));
+        }
+    }
+    Ok(())
+}
+
+pub fn command(ctx: &Context, d: &Desktop) -> Option<Command> {
+    ctx.input_mut(|input| {
+        let m = input.modifiers;
+        for (action, label, default) in DEFAULTS {
+            let Some((mods, key)) = parse(binding(d, label, default)) else {
+                continue;
+            };
+            if (m.command, m.alt, m.shift) == (mods.command, mods.alt, mods.shift)
+                && input.events.iter().any(
+                    |e| matches!(e,egui::Event::Key{key:k,pressed:true,repeat:false,..} if *k==key),
+                )
+                && input.consume_key(mods, key)
+            {
+                return Some(action);
+            }
+        }
+        None
+    })
+}
+
+pub fn editor(ui: &mut Ui, d: &mut Desktop) {
+    ui.label("Use Ctrl, Shift or Alt with a key name. Ctrl maps to Command on macOS.");
+    egui::Grid::new("shortcut-map").show(ui, |ui| {
+        for (_, label, default) in DEFAULTS {
+            ui.label(label);
+            let mut value = binding(d, label, default).to_string();
+            if ui
+                .add(
+                    egui::TextEdit::singleline(&mut value)
+                        .desired_width(145.0)
+                        .char_limit(40),
+                )
+                .changed()
+            {
+                d.shortcuts.insert(label.into(), value);
+            }
+            ui.end_row();
+        }
+    });
+    if ui.button("Restore default shortcuts").clicked() {
+        d.shortcuts.clear();
+    }
+}
+pub fn help(d: &Desktop) -> String {
+    DEFAULTS
+        .iter()
+        .map(|(_, label, default)| format!("{}    {label}", binding(d, label, default)))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+#[test]
+fn defaults_are_distinct_and_invalid_edits_do_not_pass() {
+    let mut settings = Desktop::default();
+    validate(&settings).unwrap();
+    settings.shortcuts.insert("Quit".into(), "Cmd+N".into());
+    assert!(validate(&settings).is_err());
+    settings.shortcuts.insert("Quit".into(), "Alt+F4".into());
+    validate(&settings).unwrap();
+    assert!(parse("Control+Foo").is_none());
+    assert!(parse("Shift+Shift+V").is_none());
+}

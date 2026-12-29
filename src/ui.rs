@@ -1,4 +1,7 @@
 mod grabber;
+mod history;
+#[cfg(test)]
+mod tests;
 use crate::queue::{self, Action, Job, Queue, Settings, Status};
 use eframe::egui::{self, Color32, RichText};
 use std::{
@@ -10,16 +13,12 @@ use std::{
 };
 use url::Url;
 
-const BG: Color32 = Color32::from_rgb(16, 21, 30);
-const SIDE: Color32 = Color32::from_rgb(21, 28, 39);
-const PANEL: Color32 = Color32::from_rgb(26, 35, 49);
-const HOVER: Color32 = Color32::from_rgb(35, 51, 71);
-const LINE: Color32 = Color32::from_rgb(42, 57, 75);
-const TEXT: Color32 = Color32::from_rgb(237, 244, 253);
-const MUTED: Color32 = Color32::from_rgb(166, 184, 204);
-const ACCENT: Color32 = Color32::from_rgb(100, 228, 197);
-const INK: Color32 = Color32::from_rgb(14, 41, 38);
-const RED: Color32 = Color32::from_rgb(255, 173, 174);
+use drift_ui::{
+    Palette,
+    keys::{self, Command as Shortcut},
+    palette,
+};
+use queue::desktop::Desktop;
 
 #[derive(Clone, Copy, PartialEq)]
 enum Filter {
@@ -124,12 +123,15 @@ enum Dialog {
         folder: FolderField,
     },
     Settings {
+        desktop: Box<Desktop>,
         folder: FolderField,
         active: usize,
         connections: usize,
         watch_clipboard: bool,
         limits: queue::automation::Limits,
     },
+    Rename(String, String),
+    Remove(Vec<String>),
     Cancel(Vec<String>),
     Message(String),
     CloseError(String),
@@ -165,32 +167,36 @@ impl FolderField {
         if let Some((current, entries)) = &self.browsing {
             let mut navigate = None;
             let mut chosen = false;
-            egui::Frame::new().fill(BG).inner_margin(9).show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    if ui
-                        .add_enabled(current.parent().is_some(), egui::Button::new("Up"))
-                        .clicked()
-                    {
-                        navigate = current.parent().map(Path::to_path_buf);
-                    }
-                    ui.add(egui::Label::new(current.display().to_string()).truncate());
-                });
-                egui::ScrollArea::vertical()
-                    .id_salt("folders")
-                    .max_height(120.0)
-                    .show(ui, |ui| {
-                        for path in entries {
-                            let name = path.file_name().unwrap_or_default().to_string_lossy();
-                            if ui.selectable_label(false, name).clicked() {
-                                navigate = Some(path.clone());
-                            }
+            let colors = palette(ui.ctx());
+            egui::Frame::new()
+                .fill(colors.bg)
+                .inner_margin(9)
+                .show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        if ui
+                            .add_enabled(current.parent().is_some(), egui::Button::new("Up"))
+                            .clicked()
+                        {
+                            navigate = current.parent().map(Path::to_path_buf);
                         }
+                        ui.add(egui::Label::new(current.display().to_string()).truncate());
                     });
-                if ui.button("Use this folder").clicked() {
-                    self.path = current.to_string_lossy().into_owned();
-                    chosen = true;
-                }
-            });
+                    egui::ScrollArea::vertical()
+                        .id_salt("folders")
+                        .max_height(120.0)
+                        .show(ui, |ui| {
+                            for path in entries {
+                                let name = path.file_name().unwrap_or_default().to_string_lossy();
+                                if ui.selectable_label(false, name).clicked() {
+                                    navigate = Some(path.clone());
+                                }
+                            }
+                        });
+                    if ui.button("Use this folder").clicked() {
+                        self.path = current.to_string_lossy().into_owned();
+                        chosen = true;
+                    }
+                });
             if chosen {
                 self.browsing = None;
             } else if let Some(path) = navigate {
@@ -220,6 +226,11 @@ fn child_folders(path: &Path) -> Vec<PathBuf> {
 }
 
 pub struct Drift {
+    history: history::History,
+    #[cfg(test)]
+    first_row: Option<String>,
+    appearance: Option<(Palette, u16)>,
+    shortcut: Option<Shortcut>,
     grabber: grabber::Grabber,
     cli: Option<drift_cli::Server>,
     browser: Option<crate::browser::Bridge>,
@@ -243,17 +254,7 @@ pub struct Drift {
 
 impl Drift {
     pub fn new(ctx: &egui::Context) -> Self {
-        let mut visuals = egui::Visuals::dark();
-        visuals.panel_fill = BG;
-        visuals.window_fill = PANEL;
-        visuals.extreme_bg_color = BG;
-        visuals.override_text_color = Some(TEXT);
-        visuals.widgets.inactive.bg_fill = PANEL;
-        visuals.widgets.inactive.weak_bg_fill = PANEL;
-        visuals.widgets.hovered.bg_fill = HOVER;
-        visuals.widgets.hovered.weak_bg_fill = HOVER;
-        visuals.selection.bg_fill = HOVER;
-        ctx.set_visuals(visuals);
+        Palette::new(&Desktop::default(), false).apply(ctx);
         let directory = queue::data_dir();
         let queue = Queue::open(&directory).map_err(|error| error.to_string());
         let events = queue.as_ref().ok().map(|queue| {
@@ -285,6 +286,16 @@ impl Drift {
                 .map_err(|e| eprintln!("CLI server: {e}"))
                 .ok()
         });
+        Self::with_services(queue, events, clipboard, browser, cli)
+    }
+
+    fn with_services(
+        queue: Result<Queue, String>,
+        events: Option<queue::Events>,
+        clipboard: crate::clipboard::Clipboard,
+        browser: Option<crate::browser::Bridge>,
+        cli: Option<drift_cli::Server>,
+    ) -> Self {
         let grabber = grabber::Grabber::new(
             &events
                 .as_ref()
@@ -292,6 +303,11 @@ impl Drift {
                 .unwrap_or_else(queue::home),
         );
         Self {
+            history: Default::default(),
+            appearance: None,
+            #[cfg(test)]
+            first_row: None,
+            shortcut: None,
             grabber,
             cli,
             browser,
@@ -336,124 +352,130 @@ impl Drift {
         self.focus_links = true;
     }
 
-    fn sidebar(&mut self, ui: &mut egui::Ui, jobs: &[Job], settings: &Settings) {
+    fn sidebar(&mut self, ui: &mut egui::Ui, settings: &Settings) {
+        let colors = palette(ui.ctx());
         egui::Panel::left("library")
             .resizable(false)
             .exact_size(192.0)
-            .frame(egui::Frame::new().fill(SIDE).inner_margin(16))
+            .frame(egui::Frame::new().fill(colors.side).inner_margin(16))
             .show(ui, |ui| {
-                ui.add_space(9.0);
-                ui.horizontal(|ui| {
-                    let (rect, _) =
-                        ui.allocate_exact_size(egui::vec2(36.0, 36.0), egui::Sense::hover());
-                    ui.painter().rect_filled(rect, 7, ACCENT);
-                    let p = rect.min;
-                    ui.painter().line(
-                        vec![
-                            p + egui::vec2(18.0, 8.0),
-                            p + egui::vec2(18.0, 21.0),
-                            p + egui::vec2(12.0, 15.0),
-                            p + egui::vec2(18.0, 21.0),
-                            p + egui::vec2(24.0, 15.0),
-                        ],
-                        (2.0, INK),
-                    );
-                    ui.painter().line(
-                        vec![
-                            p + egui::vec2(10.0, 23.0),
-                            p + egui::vec2(10.0, 28.0),
-                            p + egui::vec2(26.0, 28.0),
-                            p + egui::vec2(26.0, 23.0),
-                        ],
-                        (2.0, INK),
-                    );
-                    ui.label(RichText::new("Drift").size(28.0).strong());
-                });
-                ui.add_space(28.0);
-                ui.label(RichText::new("LIBRARY").size(11.0).strong().color(MUTED));
-                ui.add_space(7.0);
-                if !settings.automation.queues.is_empty() {
-                    let previous = self.queue_filter.clone();
-                    egui::ComboBox::from_id_salt("queue-filter")
-                        .width(ui.available_width())
-                        .selected_text(self.queue_filter.as_deref().unwrap_or("All queues"))
-                        .show_ui(ui, |ui| {
-                            ui.selectable_value(&mut self.queue_filter, None, "All queues");
-                            for name in std::iter::once("Main")
-                                .chain(settings.automation.queues.keys().map(String::as_str))
+                let sidebar_height = ui.available_height().max(478.);
+                egui::ScrollArea::vertical()
+                    .id_salt("library-scroll")
+                    .show(ui, |ui| {
+                        ui.set_height(sidebar_height);
+                        ui.add_space(9.0);
+                        ui.horizontal(|ui| {
+                            let (rect, _) = ui
+                                .allocate_exact_size(egui::vec2(36.0, 36.0), egui::Sense::hover());
+                            ui.painter().rect_filled(rect, 7, colors.accent);
+                            let p = rect.min;
+                            ui.painter().line(
+                                vec![
+                                    p + egui::vec2(18.0, 8.0),
+                                    p + egui::vec2(18.0, 21.0),
+                                    p + egui::vec2(12.0, 15.0),
+                                    p + egui::vec2(18.0, 21.0),
+                                    p + egui::vec2(24.0, 15.0),
+                                ],
+                                (2.0, colors.ink),
+                            );
+                            ui.painter().line(
+                                vec![
+                                    p + egui::vec2(10.0, 23.0),
+                                    p + egui::vec2(10.0, 28.0),
+                                    p + egui::vec2(26.0, 28.0),
+                                    p + egui::vec2(26.0, 23.0),
+                                ],
+                                (2.0, colors.ink),
+                            );
+                            ui.label(RichText::new("Drift").size(28.0).strong());
+                        });
+                        ui.add_space(28.0);
+                        ui.label(
+                            RichText::new("LIBRARY")
+                                .size(11.0)
+                                .strong()
+                                .color(colors.muted),
+                        );
+                        ui.add_space(7.0);
+                        if !settings.automation.queues.is_empty() {
+                            let previous = self.queue_filter.clone();
+                            egui::ComboBox::from_id_salt("queue-filter")
+                                .width(ui.available_width())
+                                .selected_text(self.queue_filter.as_deref().unwrap_or("All queues"))
+                                .show_ui(ui, |ui| {
+                                    ui.selectable_value(&mut self.queue_filter, None, "All queues");
+                                    for name in std::iter::once("Main").chain(
+                                        settings.automation.queues.keys().map(String::as_str),
+                                    ) {
+                                        ui.selectable_value(
+                                            &mut self.queue_filter,
+                                            Some(name.to_string()),
+                                            name,
+                                        );
+                                    }
+                                });
+                            if previous != self.queue_filter {
+                                self.selection.clear();
+                            }
+                        } else {
+                            self.queue_filter = None;
+                        }
+                        for (filter, count) in Filter::ALL.into_iter().zip(self.history.counts) {
+                            let selected = self.filter == filter;
+                            let title = RichText::new(format!("{}    {count}", filter.label()))
+                                .color(if selected {
+                                    colors.accent
+                                } else {
+                                    colors.muted
+                                });
+                            if ui
+                                .add_sized(
+                                    [ui.available_width(), 33.0],
+                                    egui::Button::selectable(selected, title),
+                                )
+                                .clicked()
                             {
-                                ui.selectable_value(
-                                    &mut self.queue_filter,
-                                    Some(name.to_string()),
-                                    name,
-                                );
+                                self.filter = filter;
+                                self.selection.clear();
+                            }
+                        }
+                        ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
+                            let shortcut = keys::new_download(&settings.desktop);
+                            ui.label(
+                                RichText::new(format!("{shortcut}  Add links"))
+                                    .size(12.0)
+                                    .color(colors.muted),
+                            );
+                            ui.add_space(7.0);
+                            let title = if self.grabber.running() {
+                                "Site grabber • Active"
+                            } else {
+                                "Site grabber"
+                            };
+                            if ui
+                                .add_enabled(!self.closing, egui::Button::new(title))
+                                .clicked()
+                            {
+                                self.grabber.open = true;
+                            }
+                            if ui
+                                .add_enabled(!self.closing, egui::Button::new("Settings"))
+                                .clicked()
+                            {
+                                self.form_error.clear();
+                                self.dialog = Some(Dialog::Settings {
+                                    desktop: Box::new(settings.desktop.clone()),
+                                    folder: FolderField::new(&settings.folder),
+                                    active: settings.active,
+                                    connections: settings.connections,
+                                    watch_clipboard: settings.watch_clipboard,
+                                    limits: settings.automation.limits,
+                                });
                             }
                         });
-                    if previous != self.queue_filter {
-                        self.selection.clear();
-                    }
-                } else {
-                    self.queue_filter = None;
-                }
-                for filter in Filter::ALL {
-                    let count = jobs
-                        .iter()
-                        .filter(|job| {
-                            filter.contains(job.status)
-                                && self.queue_filter.as_ref().is_none_or(|q| job.queue() == q)
-                        })
-                        .count();
-                    let selected = self.filter == filter;
-                    let title = RichText::new(format!("{}    {count}", filter.label()))
-                        .color(if selected { ACCENT } else { MUTED });
-                    if ui
-                        .add_sized(
-                            [ui.available_width(), 33.0],
-                            egui::Button::selectable(selected, title),
-                        )
-                        .clicked()
-                    {
-                        self.filter = filter;
-                        self.selection.clear();
-                    }
-                }
-                ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
-                    let shortcut = if cfg!(target_os = "macos") {
-                        "⌘L"
-                    } else {
-                        "Ctrl+L"
-                    };
-                    ui.label(
-                        RichText::new(format!("{shortcut}  Add links"))
-                            .size(12.0)
-                            .color(MUTED),
-                    );
-                    ui.add_space(7.0);
-                    let title = if self.grabber.running() {
-                        "Site grabber • Active"
-                    } else {
-                        "Site grabber"
-                    };
-                    if ui
-                        .add_enabled(!self.closing, egui::Button::new(title))
-                        .clicked()
-                    {
-                        self.grabber.open = true;
-                    }
-                    if ui
-                        .add_enabled(!self.closing, egui::Button::new("Settings"))
-                        .clicked()
-                    {
-                        self.form_error.clear();
-                        self.dialog = Some(Dialog::Settings {
-                            folder: FolderField::new(&settings.folder),
-                            active: settings.active,
-                            connections: settings.connections,
-                            watch_clipboard: settings.watch_clipboard,
-                            limits: settings.automation.limits,
-                        });
-                    }
-                });
+                    });
             });
     }
 
@@ -465,403 +487,478 @@ impl Drift {
         save_error: &str,
         queue: &Queue,
     ) {
+        let colors = palette(ui.ctx());
         egui::CentralPanel::default()
-            .frame(egui::Frame::new().fill(BG).inner_margin(22))
+            .frame(egui::Frame::new().fill(colors.bg).inner_margin(22))
             .show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    ui.heading(RichText::new(self.filter.label()).size(29.0).strong());
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui
-                            .add_enabled(!self.closing, primary("+ Add download"))
-                            .clicked()
-                        {
-                            self.add_dialog(settings, String::new());
-                        }
-                        let search = ui.add(
-                            egui::TextEdit::singleline(&mut self.search)
-                                .id(egui::Id::unique("history-search"))
-                                .desired_width(185.0)
-                                .hint_text("Search files and sites"),
-                        );
-                        if ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::F)) {
-                            search.request_focus();
-                        }
-                        if search.changed() {
-                            self.selection.clear();
-                        }
-                    });
-                });
-                if !self.closing
-                    && self.dialog.is_none()
-                    && let Some(links) = self.clipboard.links()
-                {
+                let mut content = |ui: &mut egui::Ui| {
+                    ui.set_min_width(630.);
+                    ui.set_min_height(390.);
                     ui.horizontal(|ui| {
-                        let caption = if links.lines().count() == 1 {
-                            "Link copied to clipboard".into()
-                        } else {
-                            format!("{} links copied to clipboard", links.lines().count())
-                        };
-                        ui.label(RichText::new(caption).color(ACCENT));
-                        if ui.button("Review links").clicked() {
-                            self.clipboard.dismiss();
-                            self.add_dialog(settings, links);
-                        }
-                        if ui.button("Dismiss").clicked() {
-                            self.clipboard.dismiss();
-                        }
+                        ui.heading(RichText::new(self.filter.label()).size(29.0).strong());
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if ui
+                                .add_enabled(!self.closing, primary(ui, "+ Add download"))
+                                .clicked()
+                            {
+                                self.add_dialog(settings, String::new());
+                            }
+                            let search = ui.add(
+                                egui::TextEdit::singleline(&mut self.search)
+                                    .id(egui::Id::unique("history-search"))
+                                    .desired_width(185.0)
+                                    .hint_text("Search files and sites"),
+                            );
+                            if self.shortcut == Some(Shortcut::Search) {
+                                search.request_focus();
+                            }
+                            if search.changed() {
+                                self.selection.clear();
+                            }
+                        });
                     });
-                }
-                ui.add_space(18.0);
-                let downloading: Vec<_> = jobs
-                    .iter()
-                    .filter(|job| job.status == Status::Downloading)
-                    .collect();
-                let rate = downloading.iter().map(|job| job.rate).sum::<f64>();
-                let completed = jobs
-                    .iter()
-                    .filter(|job| job.status == Status::Completed)
-                    .count();
-                ui.columns(3, |tiles| {
-                    stat(
-                        &mut tiles[0],
-                        "Downloading",
-                        &downloading.len().to_string(),
-                        TEXT,
-                    );
-                    stat(
-                        &mut tiles[1],
-                        "Combined speed",
-                        &format!("{}/s", bytes(rate)),
-                        ACCENT,
-                    );
-                    stat(&mut tiles[2], "Completed", &completed.to_string(), TEXT);
-                });
-                ui.add_space(16.0);
+                    if !self.closing
+                        && self.dialog.is_none()
+                        && let Some(links) = self.clipboard.links()
+                    {
+                        ui.horizontal(|ui| {
+                            let caption = if links.lines().count() == 1 {
+                                "Link copied to clipboard".into()
+                            } else {
+                                format!("{} links copied to clipboard", links.lines().count())
+                            };
+                            ui.label(RichText::new(caption).color(colors.accent));
+                            if ui.button("Review links").clicked() {
+                                self.clipboard.dismiss();
+                                self.add_dialog(settings, links);
+                            }
+                            if ui.button("Dismiss").clicked() {
+                                self.clipboard.dismiss();
+                            }
+                        });
+                    }
+                    ui.add_space(18.0);
+                    let rate = self.history.rate;
+                    let completed = self.history.completed;
+                    ui.columns(3, |tiles| {
+                        stat(
+                            &mut tiles[0],
+                            "Downloading",
+                            &self.history.active.to_string(),
+                            colors.text,
+                        );
+                        stat(
+                            &mut tiles[1],
+                            "Combined speed",
+                            &format!("{}/s", bytes(rate)),
+                            colors.accent,
+                        );
+                        stat(
+                            &mut tiles[2],
+                            "Completed",
+                            &completed.to_string(),
+                            colors.text,
+                        );
+                    });
+                    ui.add_space(16.0);
 
-                let query = self.search.trim().to_lowercase();
-                let mut visible: Vec<_> = jobs
-                    .iter()
-                    .rev()
-                    .filter(|job| {
-                        self.filter.contains(job.status)
-                            && self.queue_filter.as_ref().is_none_or(|q| job.queue() == q)
-                    })
-                    .filter(|job| {
-                        query.is_empty()
-                            || job.name.to_lowercase().contains(&query)
-                            || job
-                                .url
-                                .split(['?', '#'])
-                                .next()
-                                .unwrap_or_default()
-                                .to_lowercase()
-                                .contains(&query)
-                    })
-                    .collect();
-                if let Some((column, reverse)) = self.sort {
-                    let progress = |j: &Job| j.received as f64 / j.total.unwrap_or(0).max(1) as f64;
-                    let time_left = |j: &Job| {
-                        if j.rate > 0.0 {
-                            j.total.unwrap_or(u64::MAX).saturating_sub(j.received) as f64 / j.rate
-                        } else {
-                            f64::INFINITY
-                        }
-                    };
-                    visible.sort_by(|a, b| {
-                        let order = match column {
-                            0 => a.name.cmp(&b.name),
-                            1 => a.status.label().cmp(b.status.label()),
-                            2 => progress(a).total_cmp(&progress(b)),
-                            3 => a.total.cmp(&b.total),
-                            4 => a.rate.total_cmp(&b.rate),
-                            _ => time_left(a).total_cmp(&time_left(b)),
-                        };
-                        if reverse { order.reverse() } else { order }
-                    });
-                }
-                egui::Frame::new()
-                    .fill(PANEL)
-                    .stroke(egui::Stroke::new(1.0, LINE))
-                    .corner_radius(6)
-                    .show(ui, |ui| {
-                        let height = (ui.available_height() - 65.0).max(110.0);
-                        let width = ui.available_width();
-                        ui.set_min_size(egui::vec2(width, height));
-                        let columns = [(width - 482.0).max(130.0), 91.0, 113.0, 69.0, 92.0, 68.0];
-                        egui::Frame::new()
-                            .fill(SIDE)
-                            .inner_margin(egui::Margin::symmetric(8, 6))
-                            .show(ui, |ui| {
-                                row(ui, &columns, |ui, index, size| {
-                                    let name = [
-                                        "File",
-                                        "Status",
-                                        "Progress",
-                                        "Size",
-                                        "Speed",
-                                        "Time left",
-                                    ][index];
-                                    let title = match self.sort {
-                                        Some((column, desc)) if column == index => {
-                                            format!("{name} {}", if desc { "↓" } else { "↑" })
-                                        }
-                                        _ => name.to_string(),
-                                    };
-                                    if ui
-                                        .add_sized(
-                                            size,
-                                            egui::Button::new(
-                                                RichText::new(title).color(MUTED).strong(),
-                                            )
-                                            .frame(false)
-                                            .truncate(),
-                                        )
-                                        .clicked()
-                                    {
-                                        self.sort = match self.sort {
-                                            Some((column, true)) if column == index => None,
-                                            Some((column, false)) if column == index => {
-                                                Some((index, true))
+                    let visible = self
+                        .history
+                        .rows(jobs, self.filter, &self.search, self.sort);
+                    egui::Frame::new()
+                        .fill(colors.panel)
+                        .stroke(egui::Stroke::new(1.0, colors.line))
+                        .corner_radius(6)
+                        .show(ui, |ui| {
+                            let height = (ui.available_height() - 65.0).max(110.0);
+                            let width = ui.available_width();
+                            ui.set_min_size(egui::vec2(width, height));
+                            let columns =
+                                [(width - 482.0).max(130.0), 91.0, 113.0, 69.0, 92.0, 68.0];
+                            egui::Frame::new()
+                                .fill(colors.side)
+                                .inner_margin(egui::Margin::symmetric(8, 6))
+                                .show(ui, |ui| {
+                                    row(ui, &columns, |ui, index, size| {
+                                        let name = [
+                                            "File",
+                                            "Status",
+                                            "Progress",
+                                            "Size",
+                                            "Speed",
+                                            "Time left",
+                                        ][index];
+                                        let title = match self.sort {
+                                            Some((column, desc)) if column == index => {
+                                                format!("{name} {}", if desc { "↓" } else { "↑" })
                                             }
-                                            _ => Some((index, false)),
+                                            _ => name.to_string(),
                                         };
+                                        if ui
+                                            .add_sized(
+                                                size,
+                                                egui::Button::new(
+                                                    RichText::new(title)
+                                                        .color(colors.muted)
+                                                        .strong(),
+                                                )
+                                                .frame(false)
+                                                .truncate(),
+                                            )
+                                            .clicked()
+                                        {
+                                            self.sort = match self.sort {
+                                                Some((column, true)) if column == index => None,
+                                                Some((column, false)) if column == index => {
+                                                    Some((index, true))
+                                                }
+                                                _ => Some((index, false)),
+                                            };
+                                        }
+                                    });
+                                });
+                            if visible.is_empty() {
+                                ui.add_space(((height - 99.0) / 2.0).max(3.0));
+                                ui.vertical_centered(|ui| {
+                                    ui.label(
+                                        RichText::new(if jobs.is_empty() {
+                                            "No downloads yet"
+                                        } else {
+                                            "No downloads in this view"
+                                        })
+                                        .size(20.0)
+                                        .strong(),
+                                    );
+                                    if jobs.is_empty() {
+                                        ui.label(
+                                            RichText::new(
+                                                "Add a direct link to start downloading.",
+                                            )
+                                            .color(colors.muted),
+                                        );
                                     }
                                 });
-                            });
-                        if visible.is_empty() {
-                            ui.add_space(((height - 99.0) / 2.0).max(3.0));
-                            ui.vertical_centered(|ui| {
-                                ui.label(
-                                    RichText::new(if jobs.is_empty() {
-                                        "No downloads yet"
-                                    } else {
-                                        "No downloads in this view"
-                                    })
-                                    .size(20.0)
-                                    .strong(),
-                                );
-                                if jobs.is_empty() {
-                                    ui.label(
-                                        RichText::new("Add a direct link to start downloading.")
-                                            .color(MUTED),
-                                    );
-                                }
-                            });
-                        } else {
-                            egui::ScrollArea::vertical()
-                                .auto_shrink([false, false])
-                                .max_height(height - 40.0)
-                                .show_rows(ui, 35.0, visible.len(), |ui, rows| {
-                                    for job in &visible[rows] {
-                                        let selected = self.selection.contains(&job.id);
-                                        let fill = if selected { HOVER } else { PANEL };
-                                        egui::Frame::new()
-                                            .fill(fill)
-                                            .inner_margin(egui::Margin::symmetric(8, 4))
-                                            .show(ui, |ui| {
-                                                row(ui, &columns, |ui, index, size| {
-                                                    if index == 0 {
-                                                        let response = ui.add_sized(
-                                                            size,
-                                                            egui::Button::selectable(
-                                                                selected, &job.name,
-                                                            )
-                                                            .truncate(),
-                                                        );
-                                                        if response.double_clicked()
-                                                            && job.status == Status::Completed
-                                                        {
-                                                            self.open_path(Path::new(&job.path));
-                                                        } else if response.clicked() {
-                                                            if ui.input(|input| {
-                                                                input.modifiers.command
-                                                            }) {
-                                                                if !self.selection.remove(&job.id) {
-                                                                    self.selection
-                                                                        .insert(job.id.clone());
-                                                                }
-                                                            } else {
-                                                                self.selection.clear();
-                                                                self.selection
-                                                                    .insert(job.id.clone());
-                                                            }
-                                                        }
-                                                        response.on_hover_text(&job.name);
-                                                        return;
-                                                    }
-                                                    if index == 2 {
-                                                        if let Some(total) =
-                                                            job.total.filter(|total| *total != 0)
-                                                        {
-                                                            ui.add_sized(
-                                                                size,
-                                                                egui::ProgressBar::new(
-                                                                    (job.received as f64
-                                                                        / total as f64)
-                                                                        .min(1.0)
-                                                                        as f32,
-                                                                )
-                                                                .show_percentage()
-                                                                .fill(ACCENT),
-                                                            );
+                            } else {
+                                egui::ScrollArea::vertical()
+                                    .auto_shrink([false, false])
+                                    .max_height(height - 40.0)
+                                    .show_rows(
+                                        ui,
+                                        if settings.desktop.compact { 29.0 } else { 35.0 },
+                                        visible.len(),
+                                        |ui, rows| {
+                                            #[cfg(test)]
+                                            {
+                                                self.first_row = visible
+                                                    .get(rows.start)
+                                                    .map(|&i| jobs[i].name.clone());
+                                            }
+                                            for &index in &visible[rows] {
+                                                let job = &jobs[index];
+                                                let selected = self.selection.contains(&job.id);
+                                                let fill = if selected {
+                                                    colors.hover
+                                                } else {
+                                                    colors.panel
+                                                };
+                                                egui::Frame::new()
+                                                    .fill(fill)
+                                                    .inner_margin(egui::Margin::symmetric(
+                                                        8,
+                                                        if settings.desktop.compact {
+                                                            1
                                                         } else {
-                                                            let text = if job.status
-                                                                == Status::Completed
-                                                            {
-                                                                "100%".into()
-                                                            } else {
-                                                                bytes(job.received as f64)
+                                                            4
+                                                        },
+                                                    ))
+                                                    .show(ui, |ui| {
+                                                        row(ui, &columns, |ui, index, size| {
+                                                            if index == 0 {
+                                                                let response = ui.add_sized(
+                                                                    size,
+                                                                    egui::Button::selectable(
+                                                                        selected, &job.name,
+                                                                    )
+                                                                    .truncate(),
+                                                                );
+                                                                if response.double_clicked()
+                                                                    && job.status
+                                                                        == Status::Completed
+                                                                {
+                                                                    self.open_path(Path::new(
+                                                                        &job.path,
+                                                                    ));
+                                                                } else if response.clicked() {
+                                                                    if ui.input(|input| {
+                                                                        input.modifiers.command
+                                                                    }) {
+                                                                        if !self
+                                                                            .selection
+                                                                            .remove(&job.id)
+                                                                        {
+                                                                            self.selection.insert(
+                                                                                job.id.clone(),
+                                                                            );
+                                                                        }
+                                                                    } else {
+                                                                        self.selection.clear();
+                                                                        self.selection
+                                                                            .insert(job.id.clone());
+                                                                    }
+                                                                }
+                                                                response.on_hover_text(&job.name);
+                                                                return;
+                                                            }
+                                                            if index == 2 {
+                                                                if let Some(total) = job
+                                                                    .total
+                                                                    .filter(|total| *total != 0)
+                                                                {
+                                                                    ui.add_sized(
+                                                                        size,
+                                                                        egui::ProgressBar::new(
+                                                                            (job.received as f64
+                                                                                / total as f64)
+                                                                                .min(1.0)
+                                                                                as f32,
+                                                                        )
+                                                                        .show_percentage()
+                                                                        .fill(colors.accent),
+                                                                    );
+                                                                } else {
+                                                                    let text = if job.status
+                                                                        == Status::Completed
+                                                                    {
+                                                                        "100%".into()
+                                                                    } else {
+                                                                        bytes(job.received as f64)
+                                                                    };
+                                                                    ui.add_sized(
+                                                                        size,
+                                                                        egui::Label::new(text)
+                                                                            .truncate(),
+                                                                    );
+                                                                }
+                                                                return;
+                                                            }
+                                                            let (value, color) = match index {
+                                                                1 => (
+                                                                    job.status.label().to_owned(),
+                                                                    status_color(
+                                                                        job.status, colors,
+                                                                    ),
+                                                                ),
+                                                                3 => (
+                                                                    job.total.map_or_else(
+                                                                        || "—".into(),
+                                                                        |size| bytes(size as f64),
+                                                                    ),
+                                                                    colors.muted,
+                                                                ),
+                                                                4 if job.rate > 0.0 => (
+                                                                    format!(
+                                                                        "{}/s",
+                                                                        bytes(job.rate)
+                                                                    ),
+                                                                    colors.text,
+                                                                ),
+                                                                5 => (eta(job), colors.muted),
+                                                                _ => ("—".into(), colors.muted),
                                                             };
                                                             ui.add_sized(
                                                                 size,
-                                                                egui::Label::new(text).truncate(),
+                                                                egui::Label::new(
+                                                                    RichText::new(value)
+                                                                        .size(12.0)
+                                                                        .color(color),
+                                                                )
+                                                                .truncate(),
                                                             );
-                                                        }
-                                                        return;
-                                                    }
-                                                    let (value, color) = match index {
-                                                        1 => (
-                                                            job.status.label().to_owned(),
-                                                            status_color(job.status),
-                                                        ),
-                                                        3 => (
-                                                            job.total.map_or_else(
-                                                                || "—".into(),
-                                                                |size| bytes(size as f64),
-                                                            ),
-                                                            MUTED,
-                                                        ),
-                                                        4 if job.rate > 0.0 => {
-                                                            (format!("{}/s", bytes(job.rate)), TEXT)
-                                                        }
-                                                        5 => (eta(job), MUTED),
-                                                        _ => ("—".into(), MUTED),
-                                                    };
-                                                    ui.add_sized(
-                                                        size,
-                                                        egui::Label::new(
-                                                            RichText::new(value)
-                                                                .size(12.0)
-                                                                .color(color),
-                                                        )
-                                                        .truncate(),
-                                                    );
-                                                });
-                                            });
-                                    }
-                                });
+                                                        });
+                                                    });
+                                            }
+                                        },
+                                    );
+                            }
+                        });
+                    ui.add_space(8.0);
+                    if self.shortcut == Some(Shortcut::All) {
+                        self.selection = visible.iter().map(|&i| jobs[i].id.clone()).collect();
+                    }
+                    let selected: Vec<_> = if self.selection.is_empty() {
+                        Vec::new()
+                    } else {
+                        visible
+                            .iter()
+                            .map(|&i| &jobs[i])
+                            .filter(|job| self.selection.contains(&job.id))
+                            .collect()
+                    };
+                    let statuses = |status| selected.iter().any(|job| job.status == status);
+                    let stable = !self.closing && self.dialog.is_none() && self.pending.is_none();
+                    let ids = || {
+                        selected
+                            .iter()
+                            .map(|job| job.id.clone())
+                            .collect::<Vec<_>>()
+                    };
+                    if stable && !selected.is_empty() {
+                        match self.shortcut {
+                            Some(Shortcut::Toggle)
+                                if statuses(Status::Queued) || statuses(Status::Downloading) =>
+                            {
+                                self.act(queue, &ids(), Action::Pause)
+                            }
+                            Some(Shortcut::Toggle) => {
+                                let ready = selected
+                                    .iter()
+                                    .filter(|job| !job.awaiting_browser())
+                                    .map(|job| job.id.clone())
+                                    .collect::<Vec<_>>();
+                                if !ready.is_empty() {
+                                    self.act(queue, &ready, Action::Resume)
+                                }
+                            }
+                            Some(Shortcut::Remove) => {
+                                let available = selected
+                                    .iter()
+                                    .filter(|job| !job.status.busy())
+                                    .map(|j| j.id.clone())
+                                    .collect::<Vec<_>>();
+                                if !available.is_empty() {
+                                    self.dialog = Some(Dialog::Remove(available));
+                                }
+                            }
+                            Some(Shortcut::Rename) if selected.len() == 1 => {
+                                let job = selected[0];
+                                self.form_error.clear();
+                                self.dialog =
+                                    Some(Dialog::Rename(job.id.clone(), job.name.clone()));
+                            }
+                            _ => (),
+                        }
+                    }
+                    ui.horizontal(|ui| {
+                        if ui
+                            .add_enabled(
+                                stable
+                                    && (statuses(Status::Queued) || statuses(Status::Downloading)),
+                                egui::Button::new("Pause"),
+                            )
+                            .clicked()
+                        {
+                            self.act(queue, &ids(), Action::Pause);
+                        }
+                        if ui
+                            .add_enabled(
+                                stable
+                                    && (statuses(Status::Paused)
+                                        || statuses(Status::Failed)
+                                        || statuses(Status::Cancelled)),
+                                egui::Button::new("Resume / Retry"),
+                            )
+                            .clicked()
+                        {
+                            self.act(queue, &ids(), Action::Resume);
+                        }
+                        let cancellable = [
+                            Status::Queued,
+                            Status::Downloading,
+                            Status::Pausing,
+                            Status::Paused,
+                            Status::Failed,
+                            Status::NeedsRepair,
+                        ]
+                        .into_iter()
+                        .any(statuses);
+                        if ui
+                            .add_enabled(stable && cancellable, egui::Button::new("Cancel"))
+                            .clicked()
+                        {
+                            self.dialog = Some(Dialog::Cancel(ids()));
+                        }
+                        if ui
+                            .add_enabled(
+                                stable && selected.len() == 1 && statuses(Status::Completed),
+                                egui::Button::new("Open file"),
+                            )
+                            .clicked()
+                        {
+                            self.open_path(Path::new(&selected[0].path));
+                        }
+                        if ui
+                            .add_enabled(
+                                stable && selected.len() == 1,
+                                egui::Button::new("Open folder"),
+                            )
+                            .clicked()
+                        {
+                            self.open_path(&selected[0].folder);
+                        }
+                        if ui
+                            .add_enabled(
+                                stable && selected.iter().any(|job| !job.status.busy()),
+                                egui::Button::new("Remove"),
+                            )
+                            .clicked()
+                        {
+                            self.dialog = Some(Dialog::Remove(
+                                selected
+                                    .iter()
+                                    .filter(|j| !j.status.busy())
+                                    .map(|j| j.id.clone())
+                                    .collect(),
+                            ));
                         }
                     });
-                ui.add_space(8.0);
-                let selected: Vec<_> = visible
-                    .into_iter()
-                    .filter(|job| self.selection.contains(&job.id))
-                    .collect();
-                let statuses = |status| selected.iter().any(|job| job.status == status);
-                let stable = !self.closing;
-                let ids = || {
-                    selected
-                        .iter()
-                        .map(|job| job.id.clone())
-                        .collect::<Vec<_>>()
-                };
-                ui.horizontal(|ui| {
-                    if ui
-                        .add_enabled(
-                            stable && (statuses(Status::Queued) || statuses(Status::Downloading)),
-                            egui::Button::new("Pause"),
-                        )
-                        .clicked()
-                    {
-                        self.act(queue, &ids(), Action::Pause);
-                    }
-                    if ui
-                        .add_enabled(
-                            stable
-                                && (statuses(Status::Paused)
-                                    || statuses(Status::Failed)
-                                    || statuses(Status::Cancelled)),
-                            egui::Button::new("Resume / Retry"),
-                        )
-                        .clicked()
-                    {
-                        self.act(queue, &ids(), Action::Resume);
-                    }
-                    let cancellable = [
-                        Status::Queued,
-                        Status::Downloading,
-                        Status::Pausing,
-                        Status::Paused,
-                        Status::Failed,
-                        Status::NeedsRepair,
-                    ]
-                    .into_iter()
-                    .any(statuses);
-                    if ui
-                        .add_enabled(stable && cancellable, egui::Button::new("Cancel"))
-                        .clicked()
-                    {
-                        self.dialog = Some(Dialog::Cancel(ids()));
-                    }
-                    if ui
-                        .add_enabled(
-                            stable && selected.len() == 1 && statuses(Status::Completed),
-                            egui::Button::new("Open file"),
-                        )
-                        .clicked()
-                    {
-                        self.open_path(Path::new(&selected[0].path));
-                    }
-                    if ui
-                        .add_enabled(
-                            stable && selected.len() == 1,
-                            egui::Button::new("Open folder"),
-                        )
-                        .clicked()
-                    {
-                        self.open_path(&selected[0].folder);
-                    }
-                    if ui
-                        .add_enabled(
-                            stable && selected.iter().any(|job| !job.status.busy()),
-                            egui::Button::new("Remove"),
-                        )
-                        .clicked()
-                    {
-                        self.act(queue, &ids(), Action::Remove);
-                    }
-                });
 
-                ui.add_space(5.0);
-                let detail = if !save_error.is_empty() {
-                    save_error.to_owned()
-                } else if self.closing {
-                    "Pausing transfers before closing…".into()
-                } else if let [job] = selected.as_slice() {
-                    if job.error.is_empty() {
-                        let host = Url::parse(&job.url)
-                            .ok()
-                            .and_then(|url| url.host_str().map(str::to_owned))
-                            .unwrap_or_default();
-                        let path = if job.path.is_empty() {
-                            job.folder.display().to_string()
+                    ui.add_space(5.0);
+                    let detail = if !save_error.is_empty() {
+                        save_error.to_owned()
+                    } else if self.closing {
+                        "Pausing transfers before closing…".into()
+                    } else if let [job] = selected.as_slice() {
+                        if job.error.is_empty() {
+                            let host = Url::parse(&job.url)
+                                .ok()
+                                .and_then(|url| url.host_str().map(str::to_owned))
+                                .unwrap_or_default();
+                            let path = if job.path.is_empty() {
+                                job.folder.display().to_string()
+                            } else {
+                                job.path.clone()
+                            };
+                            format!(
+                                "{host}   ·   {} received   ·   {path}",
+                                bytes(job.received as f64)
+                            )
                         } else {
-                            job.path.clone()
-                        };
-                        format!(
-                            "{host}   ·   {} received   ·   {path}",
-                            bytes(job.received as f64)
-                        )
+                            job.error.clone()
+                        }
+                    } else if selected.len() > 1 {
+                        format!("{} downloads selected", selected.len())
                     } else {
-                        job.error.clone()
-                    }
-                } else if selected.len() > 1 {
-                    format!("{} downloads selected", selected.len())
-                } else {
-                    format!("Download folder   {}", settings.folder.display())
-                };
-                ui.add(egui::Label::new(RichText::new(&detail).size(12.0).color(MUTED)).truncate())
+                        format!("Download folder   {}", settings.folder.display())
+                    };
+                    ui.add(
+                        egui::Label::new(RichText::new(&detail).size(12.0).color(colors.muted))
+                            .truncate(),
+                    )
                     .on_hover_text(detail);
+                };
+                let scroll = [ui.available_width() < 630., ui.available_height() < 390.];
+                if scroll.into_iter().any(|v| v) {
+                    egui::ScrollArea::new(scroll)
+                        .id_salt("small-screen")
+                        .auto_shrink([false, false])
+                        .show(ui, |ui| {
+                            ui.set_width(ui.available_width().max(630.));
+                            ui.set_height(ui.available_height().max(390.));
+                            content(ui);
+                        });
+                } else {
+                    content(ui);
+                }
             });
     }
 
@@ -885,7 +982,7 @@ impl Drift {
             Ok(Err(error)) => {
                 if matches!(
                     self.dialog,
-                    Some(Dialog::Add { .. } | Dialog::Settings { .. })
+                    Some(Dialog::Add { .. } | Dialog::Settings { .. } | Dialog::Rename(..))
                 ) {
                     self.form_error = error;
                 } else {
@@ -979,7 +1076,9 @@ impl Drift {
         };
         let mut keep = true;
         let is_close_error = matches!(dialog, Dialog::CloseError(_));
+        let colors = palette(ctx);
         let modal = egui::Modal::new(egui::Id::unique("drift-dialog")).show(ctx, |ui| {
+            let mut body = |ui: &mut egui::Ui| {
             ui.set_width(510.0);
             match &mut dialog {
                 Dialog::Add {
@@ -1000,7 +1099,7 @@ impl Drift {
                     ui.heading("Download links");
                     ui.label(
                         RichText::new("Paste one file or YouTube video link per line.")
-                            .color(MUTED),
+                            .color(colors.muted),
                     );
                     let entry = ui.add(
                         egui::TextEdit::multiline(links)
@@ -1080,7 +1179,7 @@ impl Drift {
                     });
                     if *collision == queue::Collision::Replace {
                         ui.colored_label(
-                            RED,
+                            colors.red,
                             "The named file will be replaced after a successful download.",
                         );
                     }
@@ -1123,7 +1222,7 @@ impl Drift {
                     error_text(ui, &self.form_error);
                     ui.horizontal(|ui| {
                         if ui
-                            .add(primary(if *later {
+                            .add(primary(ui, if *later {
                                 "Save downloads"
                             } else {
                                 "Start downloads"
@@ -1156,6 +1255,7 @@ impl Drift {
                     });
                 }
                 Dialog::Settings {
+                    desktop,
                     folder,
                     active,
                     connections,
@@ -1163,6 +1263,8 @@ impl Drift {
                     limits,
                 } => {
                     ui.heading("Settings");
+                    ui.collapsing("Appearance",|ui|drift_ui::appearance(ui,desktop));
+                    ui.collapsing("Keyboard shortcuts",|ui|keys::editor(ui,desktop));
                     folder.render(ui);
                     ui.add_space(9.0);
                     ui.horizontal(|ui| {
@@ -1202,13 +1304,18 @@ impl Drift {
                     }
                     error_text(ui, &self.form_error);
                     ui.horizontal(|ui| {
-                        if ui.add(primary("Save settings")).clicked() {
+                        if ui.add(primary(ui, "Save settings")).clicked() {
+                            if let Err(error)=keys::validate(desktop){
+                                self.form_error=error;
+                                return;
+                            }
                             self.pending = Some(queue.request_settings(
                                 PathBuf::from(folder.path.trim()),
                                 *active,
                                 *connections,
                                 *watch_clipboard,
                                 *limits,
+                                desktop.as_ref().clone(),
                             ));
                         }
                         if ui.button("Cancel").clicked() {
@@ -1216,11 +1323,34 @@ impl Drift {
                         }
                     });
                 }
+                Dialog::Rename(id,name)=>{
+                    ui.heading("Rename pending download");
+                    ui.label("The new name will be numbered if a file already exists.");
+                    ui.text_edit_singleline(name);
+                    error_text(ui,&self.form_error);
+                    ui.horizontal(|ui|{
+                        if ui.button("Rename").clicked(){
+                            self.pending=Some(queue.request_rename(id.clone(),name.clone()));
+                        }
+                        if ui.button("Cancel").clicked(){keep=false}
+                    });
+                }
+                Dialog::Remove(ids)=>{
+                    ui.heading(format!("Remove {} entries?",ids.len()));
+                    ui.label("Drift will delete partial data and keep completed files.");
+                    ui.horizontal(|ui|{
+                        if ui.button("Remove").clicked(){
+                            self.act(queue,ids,Action::Remove);
+                            keep=false;
+                        }
+                        if ui.button("Keep entries").clicked(){keep=false;}
+                    });
+                }
                 Dialog::Cancel(ids) => {
                     ui.heading("Cancel downloads?");
                     ui.label("Drift will delete partial data for the selected downloads.");
                     ui.horizontal(|ui| {
-                        if ui.add(primary("Cancel downloads")).clicked() {
+                        if ui.add(primary(ui, "Cancel downloads")).clicked() {
                             self.act(queue, ids, Action::Cancel);
                             keep = false;
                         }
@@ -1251,6 +1381,8 @@ impl Drift {
                     });
                 }
             }
+            };
+            egui::ScrollArea::both().max_width(530_f32.min(ctx.content_rect().width()*0.9)).max_height(ctx.content_rect().height()*0.8).show(ui,&mut body);
         });
         if keep && (self.pending.is_some() || is_close_error || !modal.should_close()) {
             self.dialog = Some(dialog);
@@ -1260,6 +1392,11 @@ impl Drift {
 
 impl eframe::App for Drift {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        self.render(ui);
+    }
+}
+impl Drift {
+    fn render(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
         let queue = match &self.queue {
             Ok(queue) => queue.clone(),
@@ -1274,6 +1411,17 @@ impl eframe::App for Drift {
         self.poll_command(&ctx);
         let event = self.events.as_ref().unwrap().borrow().clone();
         let settings = &event.settings;
+        let theme = Palette::new(
+            &settings.desktop,
+            ctx.system_theme() == Some(egui::Theme::Light),
+        );
+        let zoom = settings.desktop.zoom.clamp(100, 200);
+        if self.appearance != Some((theme, zoom)) {
+            theme.apply(&ctx);
+            ctx.set_zoom_factor(f32::from(zoom) / 100.);
+            self.appearance = Some((theme, zoom));
+        }
+        self.shortcut = None;
         let jobs = &event.jobs;
         if ctx.input(|input| input.viewport().close_requested()) && !self.ready_to_close {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
@@ -1286,8 +1434,12 @@ impl eframe::App for Drift {
         if self.dialog.is_none() && self.pending.is_none() {
             if self.closing && !self.ready_to_close {
                 self.close(&ctx, queue.clone());
-            } else if !self.closing {
-                let paste = (!ctx.memory(|m| m.has_focus(egui::Id::unique("history-search"))))
+            } else if !self.closing && !self.grabber.open {
+                let editing = ctx.memory(|m| m.has_focus(egui::Id::unique("history-search")));
+                if !editing {
+                    self.shortcut = keys::command(&ctx, &settings.desktop);
+                }
+                let paste = (!editing)
                     .then(|| {
                         ctx.input_mut(|input| {
                             let index = input
@@ -1306,8 +1458,19 @@ impl eframe::App for Drift {
                 {
                     self.clipboard.dismiss();
                     self.add_dialog(settings, links);
-                } else if ctx
-                    .input_mut(|input| input.consume_key(egui::Modifiers::COMMAND, egui::Key::L))
+                } else if self.shortcut == Some(Shortcut::Help) {
+                    self.dialog = Some(Dialog::Message(keys::help(&settings.desktop)));
+                } else if self.shortcut == Some(Shortcut::Quit) {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                } else if matches!(self.shortcut, Some(Shortcut::Batch | Shortcut::Paste)) {
+                    self.add_dialog(settings, String::new());
+                    ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaste);
+                } else if self.shortcut == Some(Shortcut::New)
+                    || !editing
+                        && self.shortcut.is_none()
+                        && ctx.input_mut(|input| {
+                            input.consume_key(egui::Modifiers::COMMAND, egui::Key::L)
+                        })
                 {
                     self.add_dialog(settings, String::new());
                 }
@@ -1316,7 +1479,9 @@ impl eframe::App for Drift {
         if self.pending.is_some() || self.closing && self.dialog.is_none() {
             ui.disable();
         }
-        self.sidebar(ui, jobs, settings);
+        self.history.update(&event, &self.queue_filter);
+        self.sidebar(ui, settings);
+        self.history.update(&event, &self.queue_filter);
         self.main_panel(ui, jobs, settings, &event.error, &queue);
         if !self.closing
             && let Some(path) = self.grabber.render(&ctx)
@@ -1325,17 +1490,18 @@ impl eframe::App for Drift {
             self.open_path(&path);
         }
         self.show_dialog(&ctx, &queue, &settings.folder);
-        if let Some(job) = jobs.iter().find(|j| j.storage_paused) {
+        if let Some(index) = self.history.storage_warning {
+            let job = &jobs[index];
             egui::Area::new(egui::Id::unique("storage-warning"))
                 .anchor(egui::Align2::RIGHT_BOTTOM, [-20.0, -36.0])
                 .show(&ctx, |ui| {
                     egui::Frame::popup(ui.style()).show(ui, |ui| {
-                        ui.colored_label(RED, &job.error);
+                        ui.colored_label(theme.red, &job.error);
                         ui.label("Drift checks for space every 30 seconds.");
                     });
                 });
         }
-        if self.closing || jobs.iter().any(|job| job.status.busy()) {
+        if self.closing || self.history.busy {
             ctx.request_repaint_after(Duration::from_millis(220));
         }
     }
@@ -1360,22 +1526,24 @@ fn row(
     });
 }
 
-fn primary(text: &str) -> egui::Button<'_> {
-    egui::Button::new(RichText::new(text).color(INK).strong())
-        .fill(ACCENT)
+fn primary<'a>(ui: &egui::Ui, text: &'a str) -> egui::Button<'a> {
+    let colors = palette(ui.ctx());
+    egui::Button::new(RichText::new(text).color(colors.ink).strong())
+        .fill(colors.accent)
         .min_size(egui::vec2(127.0, 30.0))
 }
 
 fn stat(ui: &mut egui::Ui, title: &str, value: &str, color: Color32) {
+    let colors = palette(ui.ctx());
     let width = ui.available_width();
     egui::Frame::new()
-        .fill(PANEL)
-        .stroke(egui::Stroke::new(1.0, LINE))
+        .fill(colors.panel)
+        .stroke(egui::Stroke::new(1.0, colors.line))
         .corner_radius(6)
         .inner_margin(12)
         .show(ui, |ui| {
             ui.set_min_width((width - 26.0).max(35.0));
-            ui.label(RichText::new(title).color(MUTED));
+            ui.label(RichText::new(title).color(colors.muted));
             ui.label(RichText::new(value).size(23.0).color(color).strong());
         });
 }
@@ -1383,17 +1551,18 @@ fn stat(ui: &mut egui::Ui, title: &str, value: &str, color: Color32) {
 fn error_text(ui: &mut egui::Ui, error: &str) {
     ui.add_space(8.0);
     if !error.is_empty() {
-        ui.label(RichText::new(error).color(RED));
+        let colors = palette(ui.ctx());
+        ui.label(RichText::new(error).color(colors.red));
     }
 }
 
-fn status_color(status: Status) -> Color32 {
+fn status_color(status: Status, colors: Palette) -> Color32 {
     match status {
-        Status::Downloading => Color32::from_rgb(141, 187, 255),
-        Status::Completed => ACCENT,
-        Status::Paused => Color32::from_rgb(255, 210, 154),
-        Status::Failed | Status::NeedsRepair => RED,
-        _ => MUTED,
+        Status::Downloading => colors.blue,
+        Status::Completed => colors.accent,
+        Status::Paused => colors.amber,
+        Status::Failed | Status::NeedsRepair => colors.red,
+        _ => colors.muted,
     }
 }
 

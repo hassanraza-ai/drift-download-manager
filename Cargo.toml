@@ -12,6 +12,7 @@ repository = "https://github.com/hassanraza-ai/drift-download-manager"
 arboard = { version = "3.7", default-features = false, features = ["wayland-data-control"] }
 eframe = { version = "0.37", default-features = false, features = ["clipboard", "default_fonts", "glow", "wayland", "x11"] }
 drift-engine.workspace = true
+drift-ui = { path = "crates/drift-ui" }
 drift-cli = { path = "crates/drift-cli" }
 drift-grabber = { path = "crates/drift-grabber" }
 drift-ipc.workspace = true

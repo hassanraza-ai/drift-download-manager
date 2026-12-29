@@ -1,0 +1,135 @@
+//! Exercise the desktop layout with an isolated queue, no desktop, network or clipboard access.
+use super::*;
+use egui::{Context, Event, Key, Modifiers, RawInput};
+use std::time::Instant;
+
+fn with_desktop(run: impl FnOnce(&mut Drift, &Context, &Path)) {
+    let dir = std::env::temp_dir().join(uuid::Uuid::new_v4().simple().to_string());
+    let queue = Queue::open_idle(&dir).unwrap();
+    let events = queue.subscribe(|| {});
+    let ctx = Context::default();
+    let mut desktop = Drift::with_services(
+        Ok(queue),
+        Some(events),
+        crate::clipboard::Clipboard::start(false, || {}),
+        None,
+        None,
+    );
+    run(&mut desktop, &ctx, &dir);
+    drop(desktop);
+    fs::remove_dir_all(dir).unwrap();
+}
+fn frame(app: &mut Drift, ctx: &Context, mut events: Vec<Event>, size: [f32; 2]) {
+    let modifiers = events
+        .iter()
+        .find_map(|e| match e {
+            Event::Key { modifiers, .. } => Some(*modifiers),
+            _ => None,
+        })
+        .unwrap_or_default();
+    events.insert(0, Event::ModifiersChanged(modifiers));
+    let mut output = ctx.run_ui(
+        RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size.into())),
+            events,
+            ..Default::default()
+        },
+        |ui| app.render(ui),
+    );
+    output.textures_delta.clear();
+    assert!(
+        !ctx.tessellate(output.shapes, output.pixels_per_point)
+            .is_empty()
+    );
+}
+
+#[test]
+fn keyboard_focus_and_small_viewport() {
+    with_desktop(|app, ctx, dir| {
+        let queue = app.queue.as_ref().unwrap().clone();
+        queue
+            .enqueue(
+                "https://example.org/example.pdf",
+                dir,
+                true,
+                Default::default(),
+            )
+            .unwrap();
+        let key = |key, modifiers| Event::Key {
+            modifiers,
+            key,
+            repeat: false,
+            pressed: true,
+            physical_key: None,
+        };
+        let size = [925., 560.];
+        frame(app, ctx, vec![], size);
+        frame(app, ctx, vec![key(Key::A, Modifiers::COMMAND)], size);
+        assert_eq!(app.selection.len(), 1);
+        frame(app, ctx, vec![key(Key::F, Modifiers::COMMAND)], size);
+        frame(app, ctx, vec![key(Key::Delete, Modifiers::NONE)], size);
+        assert!(app.dialog.is_none());
+        frame(
+            app,
+            ctx,
+            vec![Event::Paste("https://example.org".into())],
+            size,
+        );
+        assert_eq!(app.search, "https://example.org");
+        assert!(app.dialog.is_none());
+        ctx.memory_mut(|m| m.surrender_focus(egui::Id::unique("history-search")));
+        frame(app, ctx, vec![key(Key::F1, Modifiers::NONE)], [462., 280.]);
+        assert!(matches!(app.dialog, Some(Dialog::Message(_))));
+        frame(app, ctx, vec![], [462., 280.]);
+    });
+}
+
+#[test]
+#[ignore = "Measure the frontend separately in a release build"]
+fn history_render_budget() {
+    with_desktop(|app, ctx, dir| {
+        let queue = app.queue.as_ref().unwrap().clone();
+        let urls = (0..10_000)
+            .map(|i| format!("https://example.org/item-{i:05}.bin"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        queue.enqueue(&urls, dir, true, Default::default()).unwrap();
+        assert_eq!(queue.snapshot().0.len(), 10_000);
+        let mut samples = Vec::new();
+        let size = [1100., 700.];
+        let mut names = HashSet::new();
+        for i in 0..130 {
+            let events = vec![
+                Event::PointerMoved(egui::pos2(475., 370.)),
+                Event::MouseWheel {
+                    unit: egui::MouseWheelUnit::Point,
+                    delta: egui::vec2(0., -90.),
+                    modifiers: Modifiers::NONE,
+                    phase: egui::TouchPhase::Move,
+                    source: egui::MouseWheelSource::Unknown,
+                },
+            ];
+            let start = Instant::now();
+            frame(app, ctx, events, size);
+            if i >= 10 {
+                samples.push(start.elapsed());
+            }
+            if let Some(id) = &app.first_row {
+                names.insert(id.clone());
+            }
+        }
+        assert!(names.len() > 30, "must scroll to distinct rows");
+        samples.sort_unstable();
+        app.search = "item-00042".into();
+        let start = Instant::now();
+        frame(app, ctx, vec![], size);
+        let search = start.elapsed();
+        assert_eq!(app.first_row.as_deref(), Some("item-00042.bin"));
+        eprintln!(
+            "10k rows, layout and tessellation: p50 {:?}, p95 {:?}, worst {:?}, search {:?}",
+            samples[60], samples[113], samples[119], search
+        );
+        assert!(samples[113] < Duration::from_secs_f64(1. / 60.));
+        assert!(search < Duration::from_millis(100));
+    });
+}

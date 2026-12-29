@@ -1,0 +1,11 @@
+[package]
+name = "drift-ui"
+publish = false
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license-file.workspace = true
+
+[dependencies]
+drift-core.workspace = true
+egui = {version="0.37",default-features=false}

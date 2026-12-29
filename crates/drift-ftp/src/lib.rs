@@ -1,0 +1,353 @@
+//! Sequential binary transfers. Curl handles FTP and russh handles SFTP. Drift
+//! owns the staging file, durability, rate limits, cancellation and publication.
+use drift_core::{Error, JobOptions, Network, filename};
+use drift_http::{Profile, RUNTIME};
+use drift_store::{SegmentSink, prepare_stage, read_json, write_json};
+use serde::{Deserialize, Serialize};
+use std::{
+    path::{Path, PathBuf},
+    process::Stdio,
+    sync::atomic::{AtomicBool, Ordering},
+    time::Duration,
+};
+use tokio::{
+    io::AsyncReadExt,
+    process::{Child, Command},
+    time::{sleep, timeout},
+};
+use url::Url;
+
+type Result<T> = std::result::Result<T, Error>;
+fn message(s: &str) -> Error {
+    Error::Message(s.into())
+}
+
+pub fn validate(url: &Url, job: &JobOptions) -> Result<()> {
+    let network = &job.network;
+    if url.scheme() == "sftp" {
+        let user = network.ssh_user.as_deref().unwrap_or_default();
+        let pin = network.ssh_host_key.as_deref().unwrap_or_default();
+        let key = pin.strip_prefix("SHA256:").unwrap_or(pin);
+        let key = key.strip_suffix('=').unwrap_or(key);
+        if user.is_empty()
+            || user.len() > 128
+            || !user
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"_.-".contains(&b))
+            || key.len() != 43
+            || !key
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"+/".contains(&b))
+        {
+            return Err(message(
+                "SFTP requires --ssh-user and a verified SHA256 host fingerprint via --ssh-host-key.",
+            ));
+        }
+    } else if network.ssh_user.is_some() || network.ssh_host_key.is_some() {
+        return Err(message("SSH options require an SFTP URL."));
+    }
+    if !matches!(url.scheme(), "http" | "https")
+        && (job.stream
+            || !job.mirrors.is_empty()
+            || network.proxy.is_some()
+            || network.user_agent.is_some()
+            || network.referer.is_some())
+    {
+        return Err(message(
+            "Stream, mirror and HTTP profile options require HTTP or HTTPS.",
+        ));
+    }
+    Ok(())
+}
+
+#[derive(Debug, PartialEq, Serialize, Deserialize)]
+struct Identity {
+    url: String,
+    size: u64,
+    modified: Option<String>,
+    user: Option<String>,
+    pin: Option<String>,
+}
+
+struct Remote<'a> {
+    url: &'a Url,
+    network: &'a Network,
+}
+
+fn curl_path() -> Result<PathBuf> {
+    #[cfg(windows)]
+    let path = PathBuf::from(
+        std::env::var_os("SystemRoot")
+            .ok_or_else(|| message("Missing Windows system directory."))?,
+    )
+    .join("System32/curl.exe");
+    #[cfg(not(windows))]
+    let path = PathBuf::from("/usr/bin/curl");
+    if path.is_absolute() && path.is_file() {
+        Ok(path)
+    } else {
+        Err(message("Install system curl with the requested protocol."))
+    }
+}
+
+fn failure(code: Option<i32>) -> Error {
+    match code {
+        Some(1 | 2 | 4) => message("System curl does not support this transfer or option."),
+        Some(51 | 60 | 90) => {
+            message("Server certificate or SSH host fingerprint verification failed.")
+        }
+        Some(67) => message("Remote login failed. Check the account and SSH agent."),
+        Some(78) => message("Remote file not found."),
+        Some(33 | 36) => message("Remote server rejected the resume offset."),
+        _ => Error::Transient(
+            format!("Remote transfer failed (curl {}).", code.unwrap_or(-1)),
+            None,
+        ),
+    }
+}
+
+impl Remote<'_> {
+    fn spawn(&self, offset: Option<u64>) -> Result<Child> {
+        let mut cmd = Command::new(curl_path()?);
+        cmd.kill_on_drop(true)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .args([
+                "--disable",
+                "--silent",
+                "--globoff",
+                "--noproxy",
+                "*",
+                "--proto",
+                "=ftp,ftps",
+                "--ftp-skip-pasv-ip",
+            ])
+            .arg("--connect-timeout")
+            .arg(self.network.connect_seconds.unwrap_or(15).to_string())
+            .args(["--speed-limit", "1", "--speed-time"])
+            .arg(self.network.stall_seconds.unwrap_or(30).to_string());
+        let mut address = self.url.as_str().to_owned();
+        match self.url.scheme() {
+            "ftpes" => {
+                address = address.replacen("ftpes:", "ftp:", 1);
+                cmd.args(["--ssl-reqd", "--tlsv1.2"]);
+            }
+            "ftps" => {
+                cmd.args(["--ssl-reqd", "--tlsv1.2"]);
+            }
+            "ftp" => (),
+            _ => return Err(message("Unsupported file transfer protocol.")),
+        }
+        match offset {
+            None => {
+                cmd.args(["--head", "--max-time", "60"]);
+            }
+            Some(n) if n > 0 => {
+                cmd.arg("--continue-at").arg(n.to_string());
+            }
+            _ => (),
+        }
+        Ok(cmd.arg("--url").arg(address).spawn()?)
+    }
+}
+
+trait TransferSource {
+    async fn stat(&self) -> Result<Identity>;
+    async fn copy(
+        &mut self,
+        profile: &Profile,
+        sink: &mut SegmentSink,
+        pos: u64,
+        size: u64,
+        advance: impl Fn(u64),
+    ) -> Result<()>;
+}
+impl TransferSource for Remote<'_> {
+    async fn stat(&self) -> Result<Identity> {
+        let mut child = self.spawn(None)?;
+        let mut raw = Vec::new();
+        child
+            .stdout
+            .take()
+            .unwrap()
+            .take(32769)
+            .read_to_end(&mut raw)
+            .await?;
+        if raw.len() > 32768 {
+            return Err(message("Remote metadata too large."));
+        }
+        let status = child.wait().await?;
+        if !status.success() {
+            return Err(failure(status.code()));
+        }
+        let text = String::from_utf8_lossy(&raw);
+        let field = |name: &str| {
+            text.lines()
+                .filter_map(|l| l.split_once(':'))
+                .find(|(k, _)| k.eq_ignore_ascii_case(name))
+                .map(|(_, v)| v.trim())
+        };
+        let size = field("content-length")
+            .and_then(|n| n.parse().ok())
+            .ok_or_else(|| message("The server did not supply the file size."))?;
+        let modified = field("last-modified")
+            .filter(|s| httpdate::parse_http_date(s).is_ok())
+            .map(str::to_owned);
+        Ok(Identity {
+            url: self.url.as_str().into(),
+            size,
+            modified,
+            user: self.network.ssh_user.clone(),
+            pin: self.network.ssh_host_key.clone(),
+        })
+    }
+
+    async fn copy(
+        &mut self,
+        profile: &Profile,
+        sink: &mut SegmentSink,
+        mut pos: u64,
+        size: u64,
+        advance: impl Fn(u64),
+    ) -> Result<()> {
+        let mut child = self.spawn(Some(pos))?;
+        let mut out = child.stdout.take().unwrap();
+        let mut buf = vec![0; 65536];
+        let mut last_byte = None;
+        let stall = Duration::from_secs(self.network.stall_seconds.unwrap_or(30));
+        loop {
+            let n = timeout(stall, out.read(&mut buf))
+                .await
+                .map_err(|_| message("File transfer stalled."))??;
+            if n == 0 {
+                break;
+            }
+            if pos + n as u64 > size {
+                return Err(Error::RangeMismatch);
+            }
+            profile.pace(self.url, n as u64).await;
+            // Hold back the final byte until the protocol has confirmed success.
+            // A complete bitmap may be published on the next startup.
+            if pos + n as u64 == size {
+                last_byte = Some(buf[n - 1]);
+                sink.write(pos, &buf[..n - 1])?;
+            } else {
+                sink.write(pos, &buf[..n])?;
+            }
+            advance(n as u64);
+            pos += n as u64;
+        }
+        let status = timeout(stall, child.wait())
+            .await
+            .map_err(|_| message("File transfer stalled."))??;
+        if !status.success() {
+            return Err(failure(status.code()));
+        }
+        if pos != size {
+            return Err(Error::RangeMismatch);
+        }
+        sink.write(pos - 1, &[last_byte.ok_or(Error::RangeMismatch)?])?;
+        Ok(())
+    }
+}
+
+async fn cancelled(stop: &AtomicBool) {
+    while !stop.load(Ordering::Relaxed) {
+        sleep(Duration::from_millis(50)).await;
+    }
+}
+
+pub fn download(
+    url: &Url,
+    stage: &Path,
+    job: &JobOptions,
+    stop: &AtomicBool,
+    report: impl Fn(&str, Option<u64>, u64),
+    advance: impl Fn(u64),
+) -> Result<PathBuf> {
+    validate(url, job)?;
+    let remote = Remote {
+        url,
+        network: &job.network,
+    };
+    let profile = Profile::new(url.clone(), &job.network)?;
+    RUNTIME.block_on(async {
+        let _slots=tokio::select!{ permits=profile.permits(url)=>permits, _=cancelled(stop)=>return Err(Error::Paused) };
+        let task=Destination{url,profile:&profile,stage,stop};
+        if url.scheme()=="sftp" {
+            let wait=Duration::from_secs(job.network.connect_seconds.unwrap_or(15));
+            let ssh=tokio::select! {
+                connection=timeout(wait,sftp::Sftp::connect(remote))=>connection.map_err(|_|message("SFTP connection timed out."))??,
+                _=cancelled(stop)=>return Err(Error::Paused),
+            };
+            task.receive(ssh,report,advance).await
+        } else {
+            task.receive(remote,report,advance).await
+        }
+    })
+}
+
+struct Destination<'a> {
+    url: &'a Url,
+    profile: &'a Profile,
+    stage: &'a Path,
+    stop: &'a AtomicBool,
+}
+impl Destination<'_> {
+    async fn receive(
+        self,
+        mut remote: impl TransferSource,
+        report: impl Fn(&str, Option<u64>, u64),
+        advance: impl Fn(u64),
+    ) -> Result<PathBuf> {
+        let Self {
+            url,
+            profile,
+            stage,
+            stop,
+        } = self;
+        let meta =
+            tokio::select! { r=remote.stat()=>r?, _=cancelled(stop)=>return Err(Error::Paused) };
+        prepare_stage(stage)?;
+        let state = stage.join("remote.json");
+        let resume =
+            meta.modified.is_some() && read_json::<Identity>(&state).ok().as_ref() == Some(&meta);
+        if !resume {
+            let bits = stage.join("ranges.bin");
+            if bits.try_exists()? {
+                std::fs::remove_file(bits)?;
+            }
+            write_json(&state, &meta)?;
+        }
+        let mut sink = SegmentSink::open(stage, meta.size)?;
+        let offset = sink.missing().first().map_or(meta.size, |r| r.start);
+        report(&filename(url, None), Some(meta.size), offset);
+        if offset < meta.size {
+            let result = tokio::select! {
+                r=remote.copy(profile,&mut sink,offset,meta.size,advance)=>r,
+                _=cancelled(stop)=>Err(Error::Paused),
+            };
+            if matches!(result, Err(Error::RangeMismatch)) {
+                std::fs::remove_file(&state)?;
+            }
+            sink.flush()?;
+            result?;
+        }
+        let end =
+            tokio::select! { r=remote.stat()=>r?, _=cancelled(stop)=>return Err(Error::Paused) };
+        if end != meta || !sink.missing().is_empty() {
+            std::fs::remove_file(state)?;
+            return Err(message(
+                "Remote file changed during the transfer. Resume to restart.",
+            ));
+        }
+        Ok(sink.path)
+    }
+}
+
+pub mod dav;
+mod sftp;
+
+#[cfg(test)]
+mod tests;

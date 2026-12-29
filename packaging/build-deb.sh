@@ -49,7 +49,8 @@ Maintainer: hassanraza-ai <206542284+hassanraza-ai@users.noreply.github.com>
 Installed-Size: $installed_size
 Depends: ${dependencies:+$dependencies, }ca-certificates, libegl1, libgl1, libwayland-client0, libx11-6, libxkbcommon0, libxkbcommon-x11-0, xdg-utils
 Homepage: https://github.com/hassanraza-ai/drift-download-manager
-Description: Desktop download manager for HTTP and HTTPS
+Recommends: curl
+Description: Desktop download manager for web and remote files
  Drift queues direct file links, shows transfer progress and speed, and
  supports parallel connections and resuming when the server permits it.
 CONTROL

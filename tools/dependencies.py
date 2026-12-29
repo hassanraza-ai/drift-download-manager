@@ -12,7 +12,7 @@ RULES = {
     "store": "core",
     "media": "core http store",
     "engine": "core store http media ftp",
-    "ftp": "core http",
+    "ftp": "core http store",
     "grabber": "core http",
     "browser-host": "core ipc http",
     "cli": "engine core ipc grabber",

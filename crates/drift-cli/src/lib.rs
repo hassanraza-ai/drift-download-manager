@@ -19,8 +19,10 @@ pub const HELP: &str = r#"Usage: drift [COMMAND] [--json]
       [--collision number|skip|replace] [--checksum sha256:HEX] [--mirror URL]... [--limit-kib N]
       [--stream] [--max-height N] [--record-seconds N]
       [--proxy URL] [--no-proxy LIST] [--referer URL] [--user-agent UA]
+      [--ssh-user USER --ssh-host-key SHA256:BASE64]
       [--connect-timeout SECONDS] [--stall-timeout SECONDS]
   batch PATTERN [--from N --to N] [--dry-run]
+  dav COLLECTION_URL [--json]
   grab PROJECT.json [--json]
   automation list | automation apply FILE
   list [--queue NAME] [--status STATUS] | show ID | status
@@ -200,6 +202,21 @@ fn send(cmd: Command) -> Result<Reply> {
 }
 
 pub fn run(args: Vec<String>) -> Result<()> {
+    if args.first().is_some_and(|s| s == "dav") {
+        let json = args.get(2).is_some_and(|s| s == "--json");
+        if args.len() != 2 + usize::from(json) {
+            return Err(usage("Use dav COLLECTION_URL [--json]"));
+        }
+        let entries = drift_engine::dav::list(&args[1]).map_err(unavailable)?;
+        if json {
+            println!("{}", serde_json::to_string(&entries).map_err(unavailable)?);
+        } else {
+            for item in entries {
+                println!("{}", item.url);
+            }
+        }
+        return Ok(());
+    }
     if args.first().is_some_and(|s| s == "grab") {
         let json = matches!(args.get(2),Some(flag) if flag=="--json");
         if args.len() != 2 + usize::from(json) {
@@ -279,6 +296,8 @@ pub fn run(args: Vec<String>) -> Result<()> {
                 options.stream = true;
                 options.max_height = Some(next()?.parse().map_err(usage)?);
             }
+            "--ssh-user" => options.network.ssh_user = Some(next()?),
+            "--ssh-host-key" => options.network.ssh_host_key = Some(next()?),
             "--proxy" => options.network.proxy = Some(next()?),
             "--no-proxy" => options.network.no_proxy = Some(next()?),
             "--referer" => options.network.referer = Some(next()?),
@@ -336,7 +355,7 @@ pub fn run(args: Vec<String>) -> Result<()> {
                 return Err(usage("No URLs"));
             }
             for s in &urls {
-                queue::validate_url(s).map_err(usage)?;
+                queue::transfer_url(s).map_err(usage)?;
             }
             if dry {
                 if json {

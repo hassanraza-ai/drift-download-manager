@@ -1,0 +1,23 @@
+[package]
+publish = false
+name = "drift-ftp"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license-file.workspace = true
+
+[dependencies]
+drift-core.workspace = true
+drift-store.workspace = true
+drift-http.workspace = true
+tokio = { workspace = true, features = ["process", "io-util"] }
+url.workspace = true
+serde.workspace = true
+httpdate.workspace = true
+roxmltree = "0.21"
+percent-encoding.workspace = true
+russh = { version="0.67.1", default-features=false, features=["ring", "cipher-aes-gcm"] }
+russh-sftp = "4"
+
+[dev-dependencies]
+tempfile = "3"

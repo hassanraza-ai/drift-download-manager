@@ -166,10 +166,7 @@ impl Profile {
                 clocks
                     .hosts
                     .retain(|_, t| *t + Duration::from_millis(50) > now);
-                let next = clocks
-                    .hosts
-                    .entry(origin.origin().ascii_serialization())
-                    .or_insert(now);
+                let next = clocks.hosts.entry(budget_key(origin)).or_insert(now);
                 deadline = deadline.max(reserve(next, now, bytes, limits.host_kib * 1024));
             }
         }
@@ -225,7 +222,7 @@ impl Group {
     }
     fn host_limit(&self, url: &Url) -> Arc<Semaphore> {
         let mut hosts = self.hosts.lock().unwrap();
-        let origin = url.origin().ascii_serialization();
+        let origin = budget_key(url);
         if let Some(limit) = hosts.get(&origin).and_then(Weak::upgrade) {
             return limit;
         }
@@ -234,6 +231,20 @@ impl Group {
         hosts.insert(origin, Arc::downgrade(&limit));
         limit
     }
+}
+
+fn budget_key(url: &Url) -> String {
+    format!(
+        "{}://{}:{}",
+        url.scheme(),
+        url.host_str().unwrap_or_default(),
+        url.port_or_known_default().unwrap_or(match url.scheme() {
+            "sftp" => 22,
+            "ftps" => 990,
+            "ftpes" => 21,
+            _ => 0,
+        })
+    )
 }
 
 pub struct Exchange {
@@ -253,6 +264,40 @@ pub fn head(url: Url, timeout: Duration) -> Result<Exchange, Error> {
 }
 
 impl Profile {
+    pub async fn permits(&self, url: &Url) -> (OwnedSemaphorePermit, OwnedSemaphorePermit) {
+        let host = self.group.host_limit(url).acquire_owned().await.unwrap();
+        let global = self.group.global.clone().acquire_owned().await.unwrap();
+        (host, global)
+    }
+    /// Read a single WebDAV collection. No automatic redirect or credential forwarding.
+    pub async fn propfind(&self) -> Result<Vec<u8>, Error> {
+        use reqwest::Method;
+        validate_url(self.origin.as_str())?;
+        let _permits = self.permits(&self.origin).await;
+        let mut response=self.client.request(Method::from_bytes(b"PROPFIND").unwrap(),self.origin.clone())
+            .header("Depth","1")
+            .header(header::CONTENT_TYPE,"application/xml; charset=utf-8")
+            .body(r#"<?xml version="1.0" encoding="utf-8"?><propfind xmlns="DAV:"><prop><resourcetype/><getcontentlength/><getlastmodified/><getetag/></prop></propfind>"#)
+            .send().await.map_err(|_|Error::Message("Could not open the WebDAV collection.".into()))?;
+        if response.status().as_u16() != 207 {
+            return Err(Error::Message(format!(
+                "WebDAV returned status {}.",
+                response.status().as_u16()
+            )));
+        }
+        let mut body = Vec::new();
+        while let Some(bytes) = response
+            .chunk()
+            .await
+            .map_err(|_| Error::Message("Incomplete WebDAV listing.".into()))?
+        {
+            if body.len() + bytes.len() > 4 * 1024 * 1024 {
+                return Err(Error::Message("WebDAV listing exceeds 4 MiB.".into()));
+            }
+            body.extend_from_slice(&bytes);
+        }
+        Ok(body)
+    }
     pub fn same_origin_only(mut self) -> Self {
         self.restrict_origin = true;
         self
@@ -270,8 +315,7 @@ impl Profile {
             if self.restrict_origin && !same_origin {
                 return Err(Error::Message("Redirect outside the media origin.".into()));
             }
-            let host = self.group.host_limit(&url).acquire_owned().await.unwrap();
-            let global = self.group.global.clone().acquire_owned().await.unwrap();
+            let (host, global) = self.permits(&url).await;
             let mut req = if head {
                 client.head(url.clone())
             } else {

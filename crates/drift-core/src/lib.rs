@@ -179,6 +179,39 @@ impl std::fmt::Display for Error {
 
 type Result<T> = std::result::Result<T, Error>;
 
+/// Explicit queue entries may use additional transports. HTTP redirects, browser
+/// handoffs, clipboard suggestions and web crawls must keep using validate_url.
+pub fn transfer_url(value: &str) -> Result<Url> {
+    if let Ok(url) = validate_url(value) {
+        return Ok(url);
+    }
+    let value = value.trim();
+    if value.len() <= 8192
+        && value.is_ascii()
+        && !value
+            .bytes()
+            .any(|b| b.is_ascii_control() || b.is_ascii_whitespace())
+        && let Ok(url) = Url::parse(value)
+        && matches!(url.scheme(), "ftp" | "ftps" | "ftpes" | "sftp")
+        && url.has_host()
+        && url.username().is_empty()
+        && url.password().is_none()
+        && url.port() != Some(0)
+        && url.query().is_none()
+        && url.fragment().is_none()
+        && !url.path().ends_with('/')
+        && !url.path().is_empty()
+        && !url.path().to_ascii_lowercase().contains(";type=")
+        && !percent_decode_str(url.path()).any(|b| b.is_ascii_control())
+    {
+        return Ok(url);
+    }
+    Err(Error::Message(
+        "Enter a direct HTTP, HTTPS, FTP, FTPS, FTPES or SFTP file URL without login details."
+            .into(),
+    ))
+}
+
 pub fn validate_url(value: &str) -> Result<Url> {
     let value = value.trim();
     if value.is_ascii()
@@ -344,6 +377,8 @@ pub struct JobOptions {
 pub struct Network {
     #[serde(skip)]
     pub limits: automation::Limits,
+    pub ssh_user: Option<String>,
+    pub ssh_host_key: Option<String>,
     pub proxy: Option<String>,
     pub no_proxy: Option<String>,
     pub connect_seconds: Option<u64>,

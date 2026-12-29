@@ -1,0 +1,36 @@
+# Remote file transfers
+
+These instructions apply to source builds. Use only servers and files you have permission to access. Give Drift an explicit file URL. Browser capture, clipboard detection, stream playlists and site projects remain restricted to HTTP and HTTPS.
+
+## FTP and FTPS
+
+```sh
+drift add ftpes://files.example/pub/report.csv
+drift add ftps://files.example/pub/archive.zip --later
+drift add ftp://files.example/pub/readme.txt
+```
+
+The scheme `ftpes` requires explicit TLS on the FTP control connection, usually port 21. The scheme `ftps` starts with TLS, usually on port 990. Both require TLS 1.2 or newer and a trusted server certificate. Plain FTP is unencrypted. All three use anonymous login and passive binary transfers. Drift uses system curl at `/usr/bin/curl` on Linux and macOS or `System32\curl.exe` on Windows. The executable must support the selected protocol. These transfers run directly, with curl's user configuration disabled. Credentials in URLs, HTTP headers, proxies and mirror options are rejected. The file path is visible to local process inspection.
+
+## SFTP
+
+```sh
+drift add sftp://files.example/home/dev/report.csv --ssh-user dev --ssh-host-key "$VERIFIED_FINGERPRINT"
+```
+
+Obtain the server's OpenSSH SHA-256 host fingerprint through a trusted channel before connecting. A mismatched key stops the connection. Load an Ed25519 client key into your SSH agent first. Drift uses `SSH_AUTH_SOCK` on Unix and the OpenSSH agent pipe on Windows. The queue retains the username and public host fingerprint. Private keys stay with the agent. Password login and interactive host-key enrollment are unavailable.
+
+## WebDAV
+
+```sh
+drift dav https://files.example/shared/ --json
+drift add https://files.example/shared/archive.zip
+```
+
+Use a direct collection URL ending in a slash. Drift requests one directory level with PROPFIND, accepts up to 4 MiB of XML and shows successful same-origin children. The JSON response includes available size, modification time, ETag and collection status. Pick a file URL for a normal HTTP transfer. Listing does not follow redirects. These examples use public or anonymous collections.
+
+## Recovery
+
+FTP, FTPS and SFTP use one data stream. Drift saves completed 64 KiB blocks and rereads the unfinished block after a restart. A changed size or modification time causes a fresh transfer. Without a modification time, restarting fetches the full file. A server may return the same metadata for different content. Supply a trusted `--checksum sha256:HEX` to verify the result before publication. For WebDAV, the HTTP engine checks range support and validators.
+
+For the Linux loopback test, build the workspace and use a Python virtual environment with `pyftpdlib==2.2.0`, `pyopenssl==26.5.1` and `asyncssh==2.25.0`. Run `python tools/file_probe.py` with curl, OpenSSL and the OpenSSH client tools installed. The script uses temporary profiles, keys and servers. It checks the resumed offset against Drift's bitmap, verifies the result bytes and rejects a wrong SFTP host key.

@@ -1,5 +1,5 @@
 //! Explicit expansion only. Ordinary URL entry preserves literal '*' characters.
-use crate::{Error, validate_url};
+use crate::{Error, transfer_url};
 const LIMIT: usize = 10_000;
 const MAX_BYTES: usize = 16 * 1024 * 1024;
 
@@ -95,7 +95,7 @@ pub fn expand(text: &str, wildcard: Option<(&str, &str)>) -> Result<Vec<String>,
             if output.len() == LIMIT || bytes > MAX_BYTES {
                 return Err(too_large());
             }
-            validate_url(&url)?;
+            transfer_url(&url)?;
             output.push(url);
         }
     }

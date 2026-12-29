@@ -1,0 +1,98 @@
+use super::*;
+use drift_core::{transfer_url, validate_url};
+use drift_store::BLOCK;
+
+#[test]
+fn url_and_pin_policy() {
+    for scheme in ["ftp", "ftps", "ftpes", "sftp"] {
+        let address = format!("{scheme}://server.example/file.bin");
+        assert!(validate_url(&address).is_err());
+        let url = transfer_url(&address).unwrap();
+        assert_eq!(
+            validate(&url, &JobOptions::default()).is_ok(),
+            scheme != "sftp"
+        );
+    }
+    for value in [
+        "ftp://server.example/",
+        "ftps://user:secret@server.example/test",
+        "ftp://server.example/%0D%0A",
+        "ftp://server.example/file;type=a",
+        "sftp://server.example/file?pass=1",
+        "sftp://server.example:0/file",
+    ] {
+        assert!(transfer_url(value).is_err(), "{value}");
+    }
+    let url = transfer_url("sftp://server.example/file.bin").unwrap();
+    let mut options = JobOptions::default();
+    options.network.ssh_user = Some("tester".into());
+    options.network.ssh_host_key = Some(format!("SHA256:{}", "A".repeat(43)));
+    validate(&url, &options).unwrap();
+    options.network.proxy = Some("http://proxy.test".into());
+    assert!(validate(&url, &options).is_err());
+}
+
+struct Mock {
+    expected_offset: u64,
+    version: u8,
+    interrupted: bool,
+    changed: bool,
+}
+impl TransferSource for Mock {
+    async fn stat(&self) -> Result<Identity> {
+        Ok(Identity {
+            url: "ftp://test/file".into(),
+            size: BLOCK + 7,
+            modified: Some(self.version.to_string()),
+            user: None,
+            pin: None,
+        })
+    }
+    async fn copy(
+        &mut self,
+        _: &Profile,
+        sink: &mut SegmentSink,
+        pos: u64,
+        size: u64,
+        _: impl Fn(u64),
+    ) -> Result<()> {
+        assert_eq!(pos, self.expected_offset);
+        if self.interrupted {
+            sink.write(0, &vec![self.version; BLOCK as usize + 3])?;
+            return Err(Error::Paused);
+        }
+        sink.write(pos, &vec![self.version; (size - pos) as usize])?;
+        if self.changed {
+            self.version += 1;
+        }
+        Ok(())
+    }
+}
+
+#[test]
+fn identity_changes_reset_partial_and_prevent_publication() {
+    let dir = tempfile::tempdir().unwrap();
+    let url = transfer_url("ftp://test/file").unwrap();
+    let profile = Profile::new(url.clone(), &Network::default()).unwrap();
+    let run = |expected_offset, version, interrupted, changed| {
+        let stop = AtomicBool::new(false);
+        let output = Destination {
+            url: &url,
+            stage: dir.path(),
+            profile: &profile,
+            stop: &stop,
+        };
+        let source = Mock {
+            expected_offset,
+            version,
+            interrupted,
+            changed,
+        };
+        RUNTIME.block_on(output.receive(source, |_, _, _| (), |_| ()))
+    };
+    assert!(matches!(run(0, 1, true, false), Err(Error::Paused)));
+    assert!(run(BLOCK, 1, false, true).is_err());
+    assert!(matches!(run(0, 2, true, false), Err(Error::Paused)));
+    let file = run(0, 3, false, false).unwrap();
+    assert_eq!(std::fs::read(file).unwrap(), vec![3; BLOCK as usize + 7]);
+}

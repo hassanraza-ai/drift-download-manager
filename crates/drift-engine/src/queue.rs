@@ -619,7 +619,15 @@ impl Inner {
         let urls: Vec<_> = text
             .lines()
             .filter(|line| !line.trim().is_empty())
-            .map(|link| transfer::validate_url(link).and_then(crate::video::normalize))
+            .map(|link| {
+                let url = transfer::transfer_url(link)?;
+                drift_ftp::validate(&url, &options)?;
+                if matches!(url.scheme(), "http" | "https") {
+                    crate::video::normalize(url)
+                } else {
+                    Ok(url)
+                }
+            })
             .collect::<Result<_, _>>()?;
         if urls.is_empty() {
             return Err(Error::Message("Enter at least one URL.".into()));
@@ -1039,8 +1047,10 @@ impl Inner {
         };
         let stage = job.stage();
         let transfer_one = |address: &str| -> Result<PathBuf, Error> {
-            let url = transfer::validate_url(address)?;
-            let path = if job.options.stream {
+            let url = transfer::transfer_url(address)?;
+            let path = if !matches!(url.scheme(), "http" | "https") {
+                drift_ftp::download(&url, &stage, &job.options, &stop, report, advance)?
+            } else if job.options.stream {
                 crate::video::stream::capture(url, &stage, &job.options, &stop, report, advance)?
             } else if let Some(url) = crate::video::youtube_url(&url) {
                 crate::video::download(&url, &stage, &stop, report, advance)?

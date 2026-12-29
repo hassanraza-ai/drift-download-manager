@@ -249,6 +249,46 @@ fn split(span: Range<u64>) -> (Range<u64>, Range<u64>) {
     (span.start..mid, mid..span.end)
 }
 
+// Allocate workers to the largest gaps, then divide each gap once. Repeated
+// midpoint splits leave long tails for non-power-of-two connection counts.
+fn plan_ranges(gaps: Vec<Range<u64>>, target: usize) -> Vec<Range<u64>> {
+    let len = |span: &Range<u64>| span.end - span.start;
+    let mut counts = gaps
+        .iter()
+        .map(|gap| len(gap).div_ceil(256 * MIB))
+        .collect::<Vec<_>>();
+    let mut pieces = counts.iter().sum::<u64>();
+    while pieces < target as u64 {
+        let Some((i, size)) = gaps
+            .iter()
+            .enumerate()
+            .map(|(i, g)| (i, len(g) / counts[i]))
+            .max_by_key(|&(_, size)| size)
+        else {
+            break;
+        };
+        if size < 2 * MIB {
+            break;
+        }
+        counts[i] += 1;
+        pieces += 1;
+    }
+    let mut pending = Vec::with_capacity(pieces as usize);
+    for (span, count) in gaps.into_iter().zip(counts) {
+        let blocks = len(&span) / BLOCK;
+        let mut start = span.start;
+        for part in 1..count {
+            // Extra complete blocks go first. Only the last piece can end mid-block.
+            let end = start + (blocks / count + u64::from(part <= blocks % count)) * BLOCK;
+            pending.push(start..end);
+            start = end;
+        }
+        pending.push(start..span.end);
+    }
+    pending.sort_unstable_by_key(len);
+    pending
+}
+
 async fn schedule(
     profile: &Profile,
     source: &Source,
@@ -257,36 +297,17 @@ async fn schedule(
     report: &impl Fn(&Source, u64),
     advance: &impl Fn(u64),
 ) -> Result<()> {
-    let mut pending = sink.borrow().missing();
+    let pending = sink.borrow().missing();
     let remaining = pending.iter().map(|s| s.end - s.start).sum::<u64>();
     report(source, source.size.unwrap() - remaining);
     let initial = connections.min((remaining / (2 * MIB)).max(1) as usize);
-    while pending.len() < initial || pending.iter().any(|s| s.end - s.start > 256 * MIB) {
-        let Some((index, span)) = pending
-            .iter()
-            .enumerate()
-            .max_by_key(|(_, s)| s.end - s.start)
-        else {
-            break;
-        };
-        if span.end - span.start < 2 * MIB {
-            break;
-        }
-        let (a, b) = split(pending.swap_remove(index));
-        pending.extend([a, b]);
-    }
+    let mut pending = plan_ranges(pending, initial);
     let mut active = Vec::new();
     let mut tasks = FuturesUnordered::new();
     let mut next_split = Instant::now() + Duration::from_secs(2);
     loop {
         while tasks.len() < connections && !pending.is_empty() {
-            let i = pending
-                .iter()
-                .enumerate()
-                .max_by_key(|(_, s)| s.end - s.start)
-                .unwrap()
-                .0;
-            let span = pending.swap_remove(i);
+            let span = pending.pop().unwrap();
             let seg = Rc::new(Segment {
                 start: span.start,
                 offset: Cell::new(span.start),
@@ -460,4 +481,33 @@ pub fn download_with(
         }
         unreachable!()
     })
+}
+
+#[test]
+fn segments_balance_without_gaps_or_overwriting_recovered_blocks() {
+    for target in 1..=32 {
+        let size = 96 * MIB + 79;
+        let mut ranges = plan_ranges(std::iter::once(0..size).collect(), target);
+        assert_eq!(ranges.len(), target);
+        let lengths = ranges.iter().map(|r| r.end - r.start).collect::<Vec<_>>();
+        assert!(lengths.last().unwrap() - lengths[0] <= BLOCK);
+        ranges.sort_by_key(|r| r.start);
+        assert_eq!(ranges[0].start, 0);
+        assert_eq!(ranges.last().unwrap().end, size);
+        assert!(
+            ranges
+                .windows(2)
+                .all(|w| w[0].end == w[1].start && w[1].start % BLOCK == 0)
+        );
+    }
+    let ranges = plan_ranges(vec![0..BLOCK, 2 * BLOCK..(2048 * MIB + 1)], 7);
+    assert!(
+        ranges
+            .iter()
+            .all(|r| r.end - r.start <= 256 * MIB && (r.end <= BLOCK || r.start >= 2 * BLOCK))
+    );
+    assert_eq!(
+        ranges.iter().map(|r| r.end - r.start).sum::<u64>(),
+        2048 * MIB + 1 - BLOCK
+    );
 }

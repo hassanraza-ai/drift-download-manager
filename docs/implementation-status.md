@@ -72,3 +72,16 @@ The CI workflow's optional benchmark dispatch creates isolated Linux network nam
 ## Login verification
 
 The Linux integration test `python3 tools/login_probe.py` uses a fresh D-Bus session, GNOME Keyring, a temporary HTTPS server and a synthetic bearer token. It verified saving, reading and deleting the credential across CLI invocations. After deletion, a second transfer failed without publishing the file. The token did not appear in the captured output or Drift profile files. The Rust tests use a mock keyring for other schemes, Digest challenge reuse and redirect handling. Live Windows and macOS keyring behavior still needs platform validation.
+
+## Link measurements
+
+[Initial isolated network run](https://github.com/hassanraza-ai/drift-download-manager/actions/runs/52532081819) on `026547f` failed both speed gates. All hashes matched within each link test.
+
+| Test | Connections | Goodput in Mbps, in the same order | Target |
+|---|---|---|---|
+| LAN, 512 MiB | 8, 32 | 673.7, 770.5 | 900 at 8 |
+| WAN, 96 MiB | 1, 2, 4, 6, 8, 16 | 7.8, 12.5, 25.6, 25.4, 40.6, 60.2 | 85 with fewer than 8 |
+
+Follow-up tests allow HTTP/1.1 connection reuse, add a single-stream curl baseline with the same hash check and include seven connections. The initial planner now distributes full blocks evenly within each gap and assigns any final short block to the last piece. The crash simulator also resets its virtual link queue between processes to avoid charging a new transfer for chunks that will never be sent. Earlier measurements are retained above.
+
+[Site login CI](https://github.com/hassanraza-ai/drift-download-manager/actions/runs/52533062306) passed the three operating systems and dependency checks on `ccdefac`. The Linux package job includes the disposable real-keyring test.

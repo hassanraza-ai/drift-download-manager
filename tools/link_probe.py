@@ -7,13 +7,14 @@ import sys
 from pathlib import Path
 
 
-def trial(connections, mib):
+def trial(connections, mib, curl=False):
     command = [
         sys.executable,
         Path(__file__).with_name("crash_probe.py"),
         "--binary",
         "target/release/drift",
         "--stable",
+        "--keep-alive",
         "--mib",
         str(mib),
         "--kills",
@@ -23,6 +24,8 @@ def trial(connections, mib):
         "--connections",
         str(connections),
     ]
+    if curl:
+        command.append("--curl")
     output = subprocess.check_output(command, text=True, timeout=300)
     result = json.loads(output.splitlines()[-1])
     print(json.dumps(result), flush=True)
@@ -34,10 +37,11 @@ if __name__ == "__main__":
     parser.add_argument("link", choices=["wan", "lan"])
     args = parser.parse_args()
     wan = args.link == "wan"
+    reference = trial(1, 96 if wan else 512, curl=True)
     results = []
-    for count in ([1, 2, 4, 6, 8, 16] if wan else [8, 32]):
+    for count in ([1, 2, 4, 6, 7, 8, 16] if wan else [8, 32]):
         results.append(trial(count, 96 if wan else 512))
-    if len({r["sha256"] for r in results}) != 1:
+    if any(r["sha256"] != reference["sha256"] for r in results):
         raise SystemExit("File hashes differ")
     if wan:
         qualifying = [

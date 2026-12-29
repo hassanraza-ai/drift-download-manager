@@ -42,7 +42,17 @@ def main():
         action="store_true",
         help="Disable the injected connection reset for link benchmarks",
     )
+    parser.add_argument(
+        "--curl",
+        action="store_true",
+        help="Run a single curl baseline instead of Drift",
+    )
+    parser.add_argument(
+        "--keep-alive", action="store_true", help="Allow HTTP/1.1 connection reuse"
+    )
     args = parser.parse_args()
+    if args.curl and (not args.stable or args.kills or args.connections != 1):
+        parser.error("curl needs --stable --kills 0 --connections 1")
     size = args.mib * MIB
     rng = random.Random(args.seed)
     data = threading.Event()
@@ -69,6 +79,8 @@ def main():
         return block(index)
 
     class Source(http.server.BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1" if args.keep_alive else "HTTP/1.0"
+
         def log_message(self, *_):
             pass
 
@@ -115,6 +127,8 @@ def main():
                 chunk = payload(start // MIB)[start % MIB :][: end - start + 1]
                 if args.mbps:
                     with lock:
+                        if generation != request_generation:
+                            return
                         deadline = max(time.monotonic(), deadline) + len(chunk) * 8 / (
                             args.mbps * 1e6
                         )
@@ -125,9 +139,9 @@ def main():
                 except (ConnectionResetError, BrokenPipeError):
                     return
                 if len(chunk) > 1:
-                    if request_generation == generation:
-                        data.set()
                     with lock:
+                        if request_generation == generation:
+                            data.set()
                         transferred += len(chunk)
                 start += len(chunk)
                 if reset:
@@ -207,12 +221,30 @@ def main():
         usage = os.times()
         start = time.monotonic()
         for attempt in range(args.kills + 1):
-            generation = attempt
-            data.clear()
+            with lock:
+                generation = attempt
+                deadline = 0.0
+                data.clear()
             before = time.monotonic()
-            proc = subprocess.Popen(
-                command("resume", job), env=env, stdout=subprocess.DEVNULL
+            run = (
+                [
+                    "curl",
+                    "-q",
+                    "--silent",
+                    "--show-error",
+                    "--fail",
+                    "--noproxy",
+                    "*",
+                    "--range",
+                    f"0-{size-1}",
+                    "--output",
+                    str(Path(root) / "file"),
+                    url,
+                ]
+                if args.curl
+                else command("resume", job)
             )
+            proc = subprocess.Popen(run, env=env, stdout=subprocess.DEVNULL)
             try:
                 if attempt:
                     if not data.wait(timeout=10):
@@ -262,6 +294,8 @@ def main():
         print(
             json.dumps(
                 dict(
+                    client="curl" if args.curl else "drift",
+                    keep_alive=args.keep_alive,
                     mib=args.mib,
                     kills=args.kills,
                     connections=args.connections,

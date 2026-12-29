@@ -20,6 +20,26 @@ fn main() -> eframe::Result {
                     }),
             );
         }
+        Some("startup") => {
+            let change = match (args.next().as_deref(), args.next()) {
+                (Some("status"), None) => None,
+                (Some("enable"), None) => Some(true),
+                (Some("disable"), None) => Some(false),
+                _ => {
+                    eprintln!("Usage: drift startup status|enable|disable");
+                    std::process::exit(2);
+                }
+            };
+            match drift_platform::startup(change) {
+                Ok(true) => println!("registered"),
+                Ok(false) => println!("not registered"),
+                Err(e) => {
+                    eprintln!("{e}");
+                    std::process::exit(5);
+                }
+            }
+            return Ok(());
+        }
         Some("--open") => {
             external = args.next();
             if args.next().is_some() {

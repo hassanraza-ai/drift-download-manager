@@ -137,6 +137,7 @@ enum Dialog {
         folder: FolderField,
     },
     Settings {
+        startup: Option<Result<bool, String>>,
         desktop: Box<Desktop>,
         folder: FolderField,
         active: usize,
@@ -532,6 +533,7 @@ impl Drift {
                             {
                                 self.form_error.clear();
                                 self.dialog = Some(Dialog::Settings {
+                                    startup: None,
                                     desktop: Box::new(settings.desktop.clone()),
                                     folder: FolderField::new(&settings.folder),
                                     active: settings.active,
@@ -1327,7 +1329,7 @@ impl Drift {
                     });
                 }
                 Dialog::Settings {
-                    desktop,
+                    startup,desktop,
                     folder,
                     active,
                     connections,
@@ -1335,7 +1337,21 @@ impl Drift {
                     limits,
                 } => {
                     ui.heading("Settings");
-                    ui.collapsing("Desktop integration",|ui|drift_ui::integration(ui,desktop));
+                    ui.collapsing("Desktop integration",|ui|{
+                        drift_ui::integration(ui,desktop);
+                        ui.separator();
+                        ui.label("Start at login for this user. Changes here take effect immediately.");
+                        let state=startup.get_or_insert_with(||drift_platform::startup(None).map_err(|e|e.to_string()));
+                        match state{
+                            Ok(enabled)=>{
+                                let action=if *enabled{"Disable start at login"}else{"Enable start at login"};
+                                if ui.button(action).clicked(){
+                                    *startup=Some(drift_platform::startup(Some(!*enabled)).map_err(|e|e.to_string()));
+                                }
+                            }
+                            Err(e)=>{ui.label(e.as_str());}
+                        }
+                    });
                     ui.collapsing("Appearance",|ui|drift_ui::appearance(ui,desktop));
                     ui.collapsing("Keyboard shortcuts",|ui|keys::editor(ui,desktop));
                     folder.render(ui);

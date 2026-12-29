@@ -18,6 +18,7 @@ impl Sandbox {
             .args(args)
             .current_dir(&self.0)
             .env("XDG_DATA_HOME", &self.0)
+            .env("XDG_CONFIG_HOME", self.0.join("configuration"))
             .env("LOCALAPPDATA", &self.0)
             .env("HOME", &self.0)
             .env("USERPROFILE", &self.0)
@@ -100,4 +101,58 @@ fn forwards_to_running_engine() {
     assert_eq!(q.snapshot().0[0].id, id.trim());
     tmp.ok(&["remove", id.trim()]);
     assert!(q.snapshot().0.is_empty());
+}
+
+#[cfg(unix)]
+#[test]
+fn startup_only_changes_the_test_login_profile_on_explicit_request() {
+    let profile = Sandbox::new();
+    #[cfg(target_os = "linux")]
+    let entry = profile
+        .0
+        .join("configuration/autostart/io.github.hassanraza_ai.Drift.desktop");
+    #[cfg(target_os = "macos")]
+    let entry = profile
+        .0
+        .join("Library/LaunchAgents/io.github.hassanraza_ai.Drift.plist");
+    assert_eq!(profile.ok(&["startup", "status"]).trim(), "not registered");
+    assert!(!entry.exists());
+    assert_eq!(profile.ok(&["startup", "enable"]).trim(), "registered");
+    let registration = fs::read_to_string(&entry).unwrap();
+    assert!(registration.contains("--open"));
+    #[cfg(target_os = "linux")]
+    assert!(registration.contains("Exec=\""));
+    #[cfg(target_os = "macos")]
+    assert!(
+        Command::new("/usr/bin/plutil")
+            .arg("-lint")
+            .arg(&entry)
+            .status()
+            .unwrap()
+            .success()
+    );
+    assert_eq!(profile.ok(&["startup", "status"]).trim(), "registered");
+    assert_eq!(profile.ok(&["startup", "disable"]).trim(), "not registered");
+    assert!(!entry.exists());
+}
+
+#[test]
+fn portable_mode_does_not_touch_the_system_startup_registry() {
+    let profile = Sandbox::new();
+    let executable = profile
+        .0
+        .join(format!("drift{}", std::env::consts::EXE_SUFFIX));
+    fs::copy(env!("CARGO_BIN_EXE_drift"), &executable).unwrap();
+    fs::write(profile.0.join("drift.portable"), b"").unwrap();
+    // Query only. This also guards the common entry point used by both mutations.
+    let result = Command::new(executable)
+        .args(["startup", "status"])
+        .current_dir(&profile.0)
+        .env("HOME", &profile.0)
+        .env("XDG_CONFIG_HOME", &profile.0)
+        .output()
+        .unwrap();
+    assert_eq!(result.status.code(), Some(5));
+    assert!(String::from_utf8_lossy(&result.stderr).contains("Portable"));
+    assert!(!profile.0.join("autostart").exists());
 }

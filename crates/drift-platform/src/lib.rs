@@ -175,3 +175,5 @@ pub fn notify(
 }
 mod shortcut;
 pub use shortcut::shortcut_uri;
+mod startup;
+pub use startup::startup;

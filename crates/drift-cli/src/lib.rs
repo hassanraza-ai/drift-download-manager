@@ -31,6 +31,7 @@ pub const HELP: &str = r#"Usage: drift [COMMAND] [--json]
   pause|resume|cancel|remove ID... | pause-all | resume-all
   import FILE [--format auto|json|csv|text|html|idm] [--dry-run] [--later]
   export FILE [--format json|csv|text|html] [--status STATUS]
+  startup status|enable|disable   Manage start at login for this user
   --open [DRIFT_URI]   Show the desktop and review a deep link
   --review-file PATH   Review a single HTTP(S) shortcut or text file
   --help | --version

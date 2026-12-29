@@ -165,3 +165,9 @@ Percent-encode each complete parameter value. An add link may include a referrer
 Notifications omit file names and addresses. Actions and sounds depend on the system notification service. **Open Drift** returns to the application. A single successful transfer also offers **Show in folder**. Desktop notification settings and Do Not Disturb may suppress delivery. At most four notifications wait for actions at once.
 
 The optional floating window accepts pasted links and shortcut files. It hides after the active queue goes idle. Window placement depends on the desktop compositor. Drop a file on either window or run `drift --review-file PATH`. Supported inputs are a single UTF-8 Windows Internet Shortcut, a Linux Type=Link desktop entry, a simple XML Apple web location or a text file with one HTTP(S) link. Maximum size is 32 KiB. Drift reads the URL only and displays it before adding a job. The Windows installer adds **Review link in Drift** to Internet Shortcuts. The DEB offers an Open With entry for recognized shortcut MIME types. On macOS install both apps from the disk image together and choose **Review Link in Drift** from Finder.
+
+### Start at login
+
+Open **Settings → Desktop integration** and choose **Enable start at login** or **Disable start at login**. This button changes the current user's registration immediately. The CLI equivalents are `drift startup status`, `drift startup enable` and `drift startup disable`. Status reports registration only. System policy and login-item permissions still apply.
+
+This setting defaults to off. It uses the Windows user Run key, a macOS user LaunchAgent or an XDG autostart desktop entry. Disable the registration before moving or deleting the app. Drift refuses to overwrite a different installation's entry. Portable mode does not manage startup. For Flatpak and AppImage use desktop startup preferences.

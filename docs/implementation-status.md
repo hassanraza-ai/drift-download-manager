@@ -112,3 +112,16 @@ Additional experiments separate a 40 ms RTT link without loss from a lossy link 
 [Linux release history test](https://github.com/hassanraza-ai/drift-download-manager/actions/runs/52535466556/job/162539501497) on `d9d9be9` measured 0.382 ms median, 0.426 ms p95 and 0.466 ms maximum for layout and tessellation. Search took 1.418 ms. The macOS job on this run was cancelled. A [subsequent run](https://github.com/hassanraza-ai/drift-download-manager/actions/runs/52536429520) passed native tests on Ubuntu, Windows and macOS including Windows protocol registration. These measurements predate the AccessKit and tray changes.
 
 Linux tray fallback can be tested independently with `DRIFT_ISOLATED_BUS=1 dbus-run-session -- cargo test --workspace --locked missing_watcher -- --ignored`. The test uses an isolated D-Bus session with no watcher. Native tray visibility, notification actions, focus behavior, accessibility and real file associations still need manual verification on each desktop. The dependency inventory permits the Unlicense for the Linux StatusNotifier library ksni only.
+
+## Sender comparison
+
+The [four-profile release run](https://github.com/hassanraza-ai/drift-download-manager/actions/runs/52537905903) on `dc8d347` used the same HTTP/1.1 fixture and a fresh namespace for each row. All hashes matched. Values are Mbps.
+
+| Profile | curl, one connection | Drift, one | Drift, four | Drift, seven | Drift, eight | Drift, 32 |
+|---|---:|---:|---:|---:|---:|---:|
+| LAN, 1 Gbps | 939.5 | — | — | — | 929.3 | 929.3 |
+| CUBIC, 100 Mbps, 40 ms RTT, no loss | 88.2 | 85.9 | 85.4 | 83.6 | — | — |
+| CUBIC, 100 Mbps, 40 ms RTT, 0.5% loss | 6.5 | 6.9 | 25.9 | 38.3 | 40.2 | 74.7 |
+| BBR, 100 Mbps, 40 ms RTT, 0.5% loss | 91.7 | 89.7 | 87.7 | 87.7 | — | — |
+
+The default lossy CUBIC condition failed. The other conditions met their throughput thresholds. BBR is a test environment comparison only. CPU usage at 85.9 Mbps was 4.16% of a core and at 89.7 Mbps it was 3.79%, both above the normalized CPU budget. LAN performance does not establish WAN performance.

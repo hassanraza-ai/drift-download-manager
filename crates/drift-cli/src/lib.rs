@@ -118,7 +118,7 @@ fn execute(queue: &Queue, cmd: Command) -> Result<Reply> {
                         if verb == "pause-all" {
                             matches!(j.status, Status::Queued | Status::Downloading)
                         } else {
-                            j.status == Status::Paused
+                            j.status == Status::Paused && !j.awaiting_browser()
                         }
                     })
                     .map(|j| j.id.clone())

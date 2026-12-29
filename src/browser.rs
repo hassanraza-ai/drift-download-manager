@@ -1,6 +1,6 @@
 //! Desktop endpoint for native messaging.
 use crate::{
-    queue::{self, Action, Queue},
+    queue::{self, Queue},
     transfer::validate_url,
 };
 use drift_browser_host::{Reply, Request};
@@ -9,7 +9,7 @@ use drift_ipc::{
     read_frame, write_frame,
 };
 use std::{
-    collections::HashSet,
+    collections::VecDeque,
     io,
     path::Path,
     sync::{
@@ -17,7 +17,7 @@ use std::{
         atomic::{AtomicBool, Ordering::Relaxed},
     },
     thread::{self, JoinHandle},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 const IPC_TIMEOUT: Duration = Duration::from_secs(2);
@@ -41,7 +41,7 @@ impl Bridge {
         let worker = thread::Builder::new()
             .name("drift-browser".into())
             .spawn(move || {
-                let mut reservations = HashSet::new();
+                let mut reservations = VecDeque::new();
                 while !stopped.load(Relaxed) {
                     match listener.accept() {
                         Ok(stream) => {
@@ -78,7 +78,7 @@ impl Drop for Bridge {
 fn handle_request(
     mut stream: Stream,
     queue: &Queue,
-    reservations: &mut HashSet<String>,
+    reservations: &mut VecDeque<Instant>,
 ) -> io::Result<bool> {
     drift_ipc::local::check_peer(&stream)?;
     stream.set_read_timeout(Some(IPC_TIMEOUT))?;
@@ -125,7 +125,7 @@ fn handle_request(
                 },
             }
         }
-        Ok(Request::Video { url }) => {
+        Ok(Request::Video { url }) if url.len() <= 8192 && !url.contains(['\r', '\n']) => {
             match validate_url(&url).and_then(|url| queue.add_browser_video(url)) {
                 Ok(()) => Reply {
                     ok: true,
@@ -137,37 +137,43 @@ fn handle_request(
                 },
             }
         }
-        Ok(Request::Reserve { url }) => {
-            let id = validate_url(&url)
-                .and_then(|url| queue.reserve_browser_download(url))
-                .ok();
-            if let Some(id) = &id {
-                reservations.insert(id.clone());
+        Ok(Request::Reserve { url }) if url.len() <= 8192 && !url.contains(['\r', '\n']) => {
+            let now = Instant::now();
+            while reservations
+                .front()
+                .is_some_and(|t| now.duration_since(*t) >= Duration::from_secs(1))
+            {
+                reservations.pop_front();
             }
-            Reply {
-                ok: id.is_some(),
-                id,
-                ..Reply::default()
+            if reservations.len() >= 20 {
+                Reply::default()
+            } else {
+                reservations.push_back(now);
+                let id = validate_url(&url)
+                    .and_then(|url| queue.reserve_browser_download(url))
+                    .ok();
+                Reply {
+                    ok: id.is_some(),
+                    id,
+                    ..Default::default()
+                }
             }
         }
-        Ok(Request::Finish { id, start }) if reservations.contains(&id) => {
-            let action = if start {
-                Action::Resume
-            } else {
-                Action::Remove
-            };
-            let ok = queue.action(std::slice::from_ref(&id), action).is_ok();
-            if ok {
-                reservations.remove(&id);
-            }
+        Ok(Request::Finish { id, start }) => {
+            let ok = queue.finish_browser_download(id, start).unwrap_or(false);
             Reply {
                 ok,
-                ..Reply::default()
+                ..Default::default()
             }
         }
         _ => Reply::default(),
     };
-    write_frame(&mut stream, &reply)?;
+    if let Err(error) = write_frame(&mut stream, &reply) {
+        if let Some(id) = reply.id {
+            let _ = queue.finish_browser_download(id, false);
+        }
+        return Err(error);
+    }
     Ok(reply.ok)
 }
 
@@ -176,9 +182,9 @@ mod tests {
     use super::*;
     use drift_browser_host::send_to_desktop;
     use drift_ipc::MAX_MESSAGE;
+    use std::fs;
     use std::io::{Cursor, Read, Write};
     use std::net::TcpListener;
-    use std::{fs, time::Instant};
     use url::Url;
     use uuid::Uuid;
 

@@ -16,15 +16,23 @@ const download = {
   mime: "application/zip",
 };
 
+const reservation = "a".repeat(32);
 function browserFixture(browser, options = {}) {
   const events = [];
   const current = { ...download, ...options.item };
+  const store = options.store ?? {};
+  let startup;
   let listener;
   let receiver;
   let searches = 0;
   const api = {
-    storage: { local: { get: async () => ({ enabled: options.enabled, ...options.rules }) } },
+    storage: { local: {
+      get: async () => ({ enabled: options.enabled, ...options.rules, ...store }),
+      set: async (patch) => Object.assign(store, patch),
+      remove: async (key) => { delete store[key]; },
+    } },
     runtime: {
+      onStartup: { addListener(callback) { startup = callback; } },
       onMessage: { addListener(callback) { receiver = callback; } },
       async sendNativeMessage(name, message) {
         assert.equal(name, host);
@@ -33,7 +41,7 @@ function browserFixture(browser, options = {}) {
           return { ok: true };
         }
         if (message.action === "finish") {
-          assert.equal(message.id, "reservation");
+          assert.equal(message.id, reservation);
           events.push(message.start ? "start" : "discard");
         } else {
           assert.equal(message.url, current.url);
@@ -43,7 +51,7 @@ function browserFixture(browser, options = {}) {
         if (result instanceof Error) {
           throw result;
         }
-        return { ok: result ?? true, id: message.action === "reserve" ? "reservation" : undefined };
+        return { ok: result ?? true, id: message.action === "reserve" ? reservation : undefined };
       },
     },
     downloads: {
@@ -75,6 +83,7 @@ function browserFixture(browser, options = {}) {
     await listener({ ...current });
     return events;
   };
+  run.startup = async () => { await startup(); return events; };
   run.video = (url, sender) => new Promise((resolve) => {
     if (!receiver({ type: "drift-youtube", url }, sender, resolve)) {
       resolve(false);
@@ -119,6 +128,27 @@ for (const browser of ["chrome", "browser"]) {
       await browserFixture(browser, { cancelFails: true })(),
       ["check", "reserve", "cancel", "discard"],
     );
+  });
+
+  test(`${browser} replays only the final decision after a disconnected host`, async () => {
+    for (const cancelFails of [false, true]) {
+      const store = {};
+      const decision = cancelFails ? "discard" : "start";
+      const first = browserFixture(browser, { store, cancelFails, finish: Error("disconnected") });
+      assert.deepEqual(await first(), ["check", "reserve", "cancel", decision, decision]);
+      const saved = store["driftFinal." + reservation];
+      assert.deepEqual(Object.keys(saved).sort(), ["start", "time"]);
+      assert.equal(saved.start, !cancelFails);
+      const next = browserFixture(browser, { store });
+      assert.deepEqual(await next.startup(), [decision]);
+      assert.deepEqual(store, {});
+    }
+  });
+
+  test(`${browser} deletes stale decisions without contacting the host`, async () => {
+    const store = { ["driftFinal." + reservation]: { start: true, time: 0 }, enabled: true };
+    assert.deepEqual(await browserFixture(browser, { store }).startup(), []);
+    assert.deepEqual(store, { enabled: true });
   });
 
   test(`${browser} skips disabled, private, flagged, HTML, and blob downloads`, async () => {

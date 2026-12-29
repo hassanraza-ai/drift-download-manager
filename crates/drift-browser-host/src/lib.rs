@@ -78,7 +78,9 @@ pub fn run_host() -> io::Result<()> {
             ..Reply::default()
         },
         Ok(Request::Check { url, size }) => Reply {
-            ok: validate_url(&url).is_ok_and(|url| can_download(&url, size)),
+            ok: url.len() <= 8192
+                && !url.contains(['\r', '\n'])
+                && validate_url(&url).is_ok_and(|url| can_download(&url, size)),
             ..Reply::default()
         },
         Ok(request) => send_to_desktop(&data_dir(), &request).unwrap_or_default(),

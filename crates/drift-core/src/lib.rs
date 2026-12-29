@@ -60,8 +60,17 @@ pub fn clipboard_default() -> bool {
     true
 }
 
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub enum Handoff {
+    Waiting(i64),
+    Review,
+    Accepted,
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct Job {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub handoff: Option<Handoff>,
     #[serde(default)]
     pub storage_paused: bool,
     #[serde(default)]
@@ -82,6 +91,9 @@ pub struct Job {
 }
 
 impl Job {
+    pub fn awaiting_browser(&self) -> bool {
+        matches!(self.handoff, Some(Handoff::Waiting(_) | Handoff::Review))
+    }
     pub fn stage(&self) -> PathBuf {
         self.folder.join(format!(".drift-{}.partial", self.id))
     }

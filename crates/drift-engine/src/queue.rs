@@ -214,6 +214,9 @@ impl EngineHandle {
     pub fn reserve_browser_download(&self, url: Url) -> Result<String, Error> {
         self.call(move |inner| inner.reserve_browser_download(url))
     }
+    pub fn finish_browser_download(&self, id: String, start: bool) -> io::Result<bool> {
+        self.call(move |inner| inner.finish_browser_download(id, start))
+    }
     pub fn add_browser_video(&self, url: Url) -> Result<(), Error> {
         self.call(move |inner| inner.add_browser_video(url))
     }
@@ -382,6 +385,10 @@ impl Inner {
                 }
                 if now >= schedule && !self.subscribers.is_empty() {
                     schedule = now + Duration::from_secs(1);
+                    if let Err(e) = self.expire_browser(automation::now().timestamp()) {
+                        self.save_error = e.to_string();
+                        self.dirty = true;
+                    }
                     if let Err(e) = self.tick() {
                         self.save_error = e.to_string();
                         self.dirty = true;
@@ -631,6 +638,7 @@ impl Inner {
                 Status::Queued
             },
             options,
+            false,
         )
     }
 
@@ -640,6 +648,7 @@ impl Inner {
         folder: &Path,
         status: Status,
         options: JobOptions,
+        browser: bool,
     ) -> Result<Vec<String>, Error> {
         let folder = create_folder(folder)?;
         if self.closing {
@@ -694,6 +703,7 @@ impl Inner {
             options.queue = Some(queue);
             options.category = category.map(|c| c.name.clone());
             new_jobs.push(Job {
+                handoff: browser.then(|| Handoff::Waiting(automation::now().timestamp() + 120)),
                 storage_paused: false,
                 options: options.clone(),
                 id: Uuid::new_v4().simple().to_string(),
@@ -710,7 +720,11 @@ impl Inner {
                 received: 0,
                 total: None,
                 path: String::new(),
-                error: String::new(),
+                error: if browser {
+                    "Waiting for the browser to finish the handoff.".into()
+                } else {
+                    String::new()
+                },
                 rate: 0.0,
             });
         }
@@ -730,8 +744,54 @@ impl Inner {
 
     fn reserve_browser_download(&mut self, url: Url) -> Result<String, Error> {
         let folder = self.state.settings.folder.clone();
-        self.add_jobs(vec![url], &folder, Status::Paused, JobOptions::default())
-            .map(|mut ids| ids.remove(0))
+        self.add_jobs(
+            vec![url],
+            &folder,
+            Status::Paused,
+            JobOptions::default(),
+            true,
+        )
+        .map(|mut ids| ids.remove(0))
+    }
+
+    fn finish_browser_download(&mut self, id: String, start: bool) -> io::Result<bool> {
+        if id.len() != 32 || !id.bytes().all(|c| c.is_ascii_hexdigit()) {
+            return Ok(false);
+        }
+        let Some(job) = self.state.jobs.iter().find(|j| j.id == id) else {
+            return Ok(!start);
+        };
+        // A repeated acknowledgement is harmless, including after a restart.
+        // Never resume or remove an unrelated job, or override a user's action.
+        if !job.awaiting_browser() || job.status != Status::Paused {
+            return Ok(start && job.handoff == Some(Handoff::Accepted));
+        }
+        if self.closing {
+            return Ok(false);
+        }
+        self.action(
+            &[id],
+            if start {
+                Action::Resume
+            } else {
+                Action::Remove
+            },
+        )?;
+        Ok(true)
+    }
+
+    fn expire_browser(&mut self, now: i64) -> io::Result<()> {
+        for job in &mut self.state.jobs {
+            if matches!(job.handoff,Some(Handoff::Waiting(until)) if now>=until) {
+                let mut review = job.clone();
+                review.handoff = Some(Handoff::Review);
+                review.error = "Browser confirmation was interrupted. Check the browser copy before resuming or removing this entry.".into();
+                self.database.update(&review)?;
+                *job = review;
+                self.dirty = true;
+            }
+        }
+        Ok(())
     }
 
     fn add_browser_video(&mut self, url: Url) -> Result<(), Error> {
@@ -739,7 +799,13 @@ impl Inner {
             .ok_or_else(|| Error::Message("Expected a single YouTube video URL.".into()))?;
         crate::video::tool()?;
         let folder = self.state.settings.folder.clone();
-        self.add_jobs(vec![url], &folder, Status::Queued, JobOptions::default())?;
+        self.add_jobs(
+            vec![url],
+            &folder,
+            Status::Queued,
+            JobOptions::default(),
+            false,
+        )?;
         Ok(())
     }
 
@@ -751,6 +817,13 @@ impl Inner {
         self.state.jobs.retain_mut(|job| {
             if !ids.contains(&job.id) {
                 return true;
+            }
+            if job.awaiting_browser() {
+                match action {
+                    Action::Resume => job.handoff = Some(Handoff::Accepted),
+                    Action::Cancel => job.handoff = None,
+                    _ => (),
+                }
             }
             if job.storage_paused && !matches!(action, Action::Remove) {
                 job.storage_paused = false;
@@ -1153,6 +1226,93 @@ fn disk_pause_survives_restart_and_preserves_manual_pauses() {
             .all(|j| j.status == Status::Queued && !j.storage_paused)
     );
     assert_eq!(jobs[2].status, Status::Paused);
+    drop(queue);
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn browser_acknowledgements_survive_restart_and_do_not_override_user_actions() {
+    let dir = std::env::temp_dir().join(Uuid::new_v4().simple().to_string());
+    let queue = Queue::open_idle(&dir).unwrap();
+    let folder = dir.clone();
+    queue.call(move |inner| inner.state.settings.folder = folder);
+    let reserve = |name: &str| {
+        queue
+            .reserve_browser_download(Url::parse(&format!("https://example.org/{name}")).unwrap())
+            .unwrap()
+    };
+    let first = reserve("start");
+    let second = reserve("discard");
+    let third = reserve("cancel");
+    let unrelated = queue
+        .enqueue("https://example.org/other", &dir, true, Default::default())
+        .unwrap()
+        .remove(0);
+    drop(queue);
+
+    let queue = Queue::open_idle(&dir).unwrap();
+    queue.call(|inner| inner.expire_browser(i64::MAX)).unwrap();
+    assert!(
+        queue
+            .snapshot()
+            .0
+            .iter()
+            .filter(|j| j.awaiting_browser())
+            .all(|j| j.handoff == Some(Handoff::Review)
+                && j.status == Status::Paused
+                && j.error.contains("interrupted"))
+    );
+    assert!(
+        !queue
+            .finish_browser_download(unrelated.clone(), false)
+            .unwrap()
+    );
+    assert!(
+        !queue
+            .finish_browser_download(unrelated.clone(), true)
+            .unwrap()
+    );
+    queue
+        .action(std::slice::from_ref(&third), Action::Cancel)
+        .unwrap();
+    assert!(!queue.finish_browser_download(third.clone(), true).unwrap());
+    assert!(
+        queue
+            .finish_browser_download(second.clone(), false)
+            .unwrap()
+    );
+    assert!(queue.finish_browser_download(first.clone(), true).unwrap());
+    assert_eq!(
+        queue
+            .snapshot()
+            .0
+            .iter()
+            .filter(|j| j.status == Status::Queued)
+            .count(),
+        1
+    );
+    queue
+        .action(std::slice::from_ref(&first), Action::Pause)
+        .unwrap();
+    drop(queue);
+
+    let queue = Queue::open_idle(&dir).unwrap();
+    assert!(queue.finish_browser_download(second, false).unwrap());
+    assert!(queue.finish_browser_download(first.clone(), true).unwrap());
+    assert!(!queue.finish_browser_download(first.clone(), false).unwrap());
+    let jobs = queue.snapshot().0;
+    assert_eq!(jobs.len(), 3);
+    assert!(jobs.iter().any(|j| j.id == first
+        && j.status == Status::Paused
+        && j.handoff == Some(Handoff::Accepted)));
+    assert!(
+        jobs.iter()
+            .any(|j| j.id == third && j.status == Status::Cancelled)
+    );
+    assert!(
+        jobs.iter()
+            .any(|j| j.id == unrelated && j.status == Status::Paused)
+    );
     drop(queue);
     fs::remove_dir_all(dir).unwrap();
 }

@@ -30,6 +30,10 @@ Capture starts enabled. Use the extension popup to turn it off. Eligible downloa
 
 Firefox packaged as a Snap or Flatpak needs a working native-messaging portal or proxy. If Firefox prompts for permission to connect to Drift, allow it to use the integration. [Firefox native messaging on confined installations](https://firefox-source-docs.mozilla.org/toolkit/components/extensions/webextensions/native-messaging-portal-design.html)
 
+### Recovering a handoff in source builds
+
+Drift keeps a paused reservation across desktop restarts. If confirmation fails, the extension retries once and checks pending decisions on startup or the next eligible download. It saves only a random job ID, a timestamp and the start or discard decision locally. It ignores decisions older than a day and clears them on the next check. If confirmation is still missing after two minutes, the queue asks you to check whether the browser kept a copy. Resume the individual entry to take over or remove it to keep the browser copy. Scheduled starts and `resume-all` skip these reservations.
+
 ### Additional capture tools in source builds
 
 Use the extension popup to exclude sites, file extensions, or downloads under a minimum size. Choose **Page links** or **Media** to inspect the active tab on demand. **Recent** lists completed, safe browser downloads for re-queuing. Choose up to 500 items and review the **Save paused** setting. Lists are sent to the desktop only after confirmation. The context menu sends a direct URL immediately. These commands send URLs without session cookies. Private tabs are excluded.

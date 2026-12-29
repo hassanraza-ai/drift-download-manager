@@ -181,7 +181,9 @@ impl Automation {
                 }
                 match s.action {
                     Operation::StartQueue | Operation::ResumeAll
-                        if job.status == Status::Paused && !job.storage_paused =>
+                        if job.status == Status::Paused
+                            && !job.storage_paused
+                            && !job.awaiting_browser() =>
                     {
                         job.status = Status::Queued
                     }

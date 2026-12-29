@@ -14,6 +14,49 @@ function downloadUrl(item) {
   return directUrl(item.finalUrl || item.url);
 }
 
+// Persist only the final decision. A retry must never reserve another job or
+// cancel a second browser download. Older hosts may supply opaque IDs.
+const finalPrefix = "driftFinal.";
+const validId = /^[0-9a-f]{32}$/i;
+async function acknowledge(id, start) {
+  const reply = await sendToDrift({ action: "finish", id, start });
+  if (!reply?.ok) return false;
+  await driftBrowser.storage.local.remove(finalPrefix + id).catch(() => {});
+  return true;
+}
+
+async function finishReservation(id, start) {
+  if (!validId.test(id)) return sendToDrift({ action: "finish", id, start });
+  await driftBrowser.storage.local.set({
+    [finalPrefix + id]: { start, time: Date.now() },
+  }).catch(() => {});
+  if (!await acknowledge(id, start).catch(() => false)) {
+    await acknowledge(id, start).catch(() => {});
+  }
+}
+
+let lastReplay = 0;
+async function replayDecisions() {
+  const now = Date.now();
+  if (now - lastReplay < 60000) return;
+  lastReplay = now;
+  const entries = await driftBrowser.storage.local.get(null);
+  let attempts = 0;
+  for (const [key, decision] of Object.entries(entries)) {
+    if (!key.startsWith(finalPrefix)) continue;
+    const id = key.slice(finalPrefix.length);
+    if (!validId.test(id) || typeof decision?.start !== "boolean" ||
+        !Number.isSafeInteger(decision.time) || decision.time > now ||
+        now - decision.time > 86400000) {
+      await driftBrowser.storage.local.remove(key);
+    } else if (attempts++ < 20) {
+      await acknowledge(id, decision.start).catch(() => {});
+    }
+  }
+}
+
+driftBrowser.runtime.onStartup.addListener(() => replayDecisions().catch(() => {}));
+
 async function capture(item) {
   const url = downloadUrl(item);
   if (!url || item.paused) {
@@ -24,6 +67,7 @@ async function capture(item) {
     return;
   }
 
+  replayDecisions().catch(() => {});
   const size = Number.isSafeInteger(item.totalBytes) && item.totalBytes > 0 ? item.totalBytes : null;
   const check = await sendToDrift({ action: "check", url, size });
   if (check?.ok !== true) {
@@ -45,7 +89,7 @@ async function capture(item) {
       start = true;
     }
   } finally {
-    await sendToDrift({ action: "finish", id: reservation.id, start });
+    await finishReservation(reservation.id, start);
   }
 }
 
@@ -60,7 +104,7 @@ driftBrowser.runtime.onMessage.addListener((message, sender, respond) => {
   }
   sendToDrift({ action: "video", url: message.url }).then(
     (reply) => respond(reply),
-    () => respond({ ok: false, error: "Could not reach Drift. Install the current Linux package." }),
+    () => respond({ ok: false, error: "Could not reach Drift. Check the desktop app and native host installation." }),
   );
   return true;
 });

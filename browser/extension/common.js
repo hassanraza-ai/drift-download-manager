@@ -8,7 +8,7 @@ function sendToDrift(message) {
 }
 
 function directUrl(raw) {
-  if (typeof raw !== "string" || raw.length > 8192) return null;
+  if (typeof raw !== "string" || raw.length > 8192 || /[\r\n]/.test(raw)) return null;
   try {
     const url = new URL(raw);
     if (!["http:", "https:"].includes(url.protocol) || url.username || url.password) return null;

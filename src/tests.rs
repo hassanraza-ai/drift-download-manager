@@ -528,3 +528,86 @@ fn checksums_gate_publication_and_survive_reopen() {
     verify(&wait(&queue, 1, Status::Completed), b"abc");
     assert_eq!(fs::read(folder.join("safe.bin")).unwrap(), b"abc");
 }
+
+#[test]
+fn routing_and_schedule_commit_together() {
+    let tmp = Scratch::new();
+    let state = tmp.0.join("state");
+    let media = tmp.0.join("Video");
+    let q = Queue::open_idle(&state).unwrap();
+    let config = json!({
+        "queues":{"Media":{"active":1,"folder":media}},
+        "categories":[{"name":"Movies","extensions":["mp4"],"queue":"Media"}],
+        "schedules":{"once":{"trigger":{"once":"2020-01-01T00:00:00Z"},"action":"start_queue","queue":"Media"}}
+    });
+    q.automation(serde_json::from_value(config).unwrap())
+        .unwrap();
+    q.enqueue(
+        "https://example.test/a.MP4\nhttps://example.test/b.txt",
+        &tmp.0,
+        true,
+        Default::default(),
+    )
+    .unwrap();
+    let jobs = q.snapshot().0;
+    assert_eq!(jobs[0].queue(), "Media");
+    assert_eq!(jobs[0].folder, media.canonicalize().unwrap());
+    assert_eq!(jobs[1].queue(), "Main");
+    assert!(q.tick().unwrap());
+    drop(q);
+    let q = Queue::open_idle(&state).unwrap();
+    assert!(!q.tick().unwrap());
+    let jobs = q.snapshot().0;
+    assert_eq!(jobs[0].status, Status::Queued);
+    assert_eq!(jobs[1].status, Status::Paused);
+    assert!(q.automation(Default::default()).is_err());
+}
+
+#[test]
+fn queue_cap_and_priority_are_respected() {
+    let tmp = Scratch::new();
+    let q = Queue::open_idle(&tmp.0.join("state")).unwrap();
+    let s = Server::new(Mode::Ranges, Duration::from_millis(12));
+    q.configure(&tmp.0, 2, 2, false).unwrap();
+    q.automation(serde_json::from_value(json!({"queues":{"Media":{"active":1}}})).unwrap())
+        .unwrap();
+    for priority in [0, 9] {
+        q.enqueue(
+            &s.url,
+            &tmp.0,
+            false,
+            crate::queue::JobOptions {
+                queue: Some("Media".into()),
+                priority,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    }
+    q.start();
+    let jobs = q.snapshot().0;
+    assert_eq!(jobs[0].status, Status::Queued);
+    assert_eq!(jobs[1].status, Status::Downloading);
+    verify(&wait(&q, 1, Status::Completed), &payload());
+    verify(&wait(&q, 0, Status::Completed), &payload());
+}
+
+#[test]
+fn scale_ten_thousand_paused_jobs() {
+    let tmp = Scratch::new();
+    let dir = tmp.0.join("state");
+    let queue = Queue::open_idle(&dir).unwrap();
+    let batch = crate::queue::batch::expand("https://example.test/[0001-10000].iso", None).unwrap();
+    queue
+        .enqueue(&batch.join("\n"), &tmp.0, true, Default::default())
+        .unwrap();
+    drop(queue);
+    let queue = Queue::open_idle(&dir).unwrap();
+    let jobs = queue.snapshot().0;
+    assert_eq!(jobs.len(), 10000);
+    assert_eq!(jobs[9999].name, "10000.iso");
+    let ids = jobs.into_iter().map(|j| j.id).collect::<Vec<_>>();
+    queue.action(&ids, Action::Remove).unwrap();
+    drop(queue);
+    assert!(Queue::open_idle(&dir).unwrap().snapshot().0.is_empty());
+}

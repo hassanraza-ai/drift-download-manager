@@ -17,12 +17,13 @@ use std::{
 };
 
 pub const HELP: &str = r#"Usage: drift [COMMAND] [--json]
-  add URL... [--folder DIR] [--later] [--name NAME] [--connections N]
+  add URL... [--queue NAME] [--category NAME] [--priority 0-10] [--folder DIR] [--later] [--name NAME] [--connections N]
       [--checksum sha256:HEX] [--mirror URL]... [--limit-kib N]
       [--proxy URL] [--no-proxy LIST] [--referer URL] [--user-agent UA]
       [--connect-timeout SECONDS] [--stall-timeout SECONDS]
   batch PATTERN [--from N --to N] [--dry-run]
-  list [--status STATUS] | show ID | status
+  automation list | automation apply FILE
+  list [--queue NAME] [--status STATUS] | show ID | status
   pause|resume|cancel|remove ID... | pause-all | resume-all
   import FILE [--format auto|json|csv|text|html|idm] [--dry-run] [--later]
   export FILE [--format json|csv|text|html] [--status STATUS]
@@ -32,6 +33,7 @@ Export writes full URLs, including query strings, to a new file."#;
 
 #[derive(Serialize, Deserialize)]
 enum Command {
+    Automation(Option<Box<queue::automation::Automation>>),
     Add {
         urls: Vec<String>,
         folder: Option<PathBuf>,
@@ -39,6 +41,7 @@ enum Command {
         options: Box<JobOptions>,
     },
     List {
+        queue_name: Option<String>,
         status: Option<String>,
         id: Option<String>,
     },
@@ -49,6 +52,7 @@ enum Command {
 }
 #[derive(Default, Serialize, Deserialize)]
 struct Reply {
+    automation: Option<queue::automation::Automation>,
     jobs: Vec<Job>,
     ids: Vec<String>,
     error: Option<(u8, String)>,
@@ -64,6 +68,12 @@ fn unavailable(s: impl ToString) -> Failure {
 fn execute(queue: &Queue, cmd: Command) -> Result<Reply> {
     let mut reply = Reply::default();
     match cmd {
+        Command::Automation(next) => {
+            if let Some(next) = next {
+                queue.automation(*next).map_err(usage)?;
+            }
+            reply.automation = Some(queue.snapshot().1.automation);
+        }
         Command::Add {
             urls,
             folder,
@@ -78,7 +88,11 @@ fn execute(queue: &Queue, cmd: Command) -> Result<Reply> {
                 .enqueue(&urls.join("\n"), &folder, later, *options)
                 .map_err(usage)?;
         }
-        Command::List { status, id } => {
+        Command::List {
+            status,
+            id,
+            queue_name,
+        } => {
             reply.jobs = queue
                 .snapshot()
                 .0
@@ -87,6 +101,7 @@ fn execute(queue: &Queue, cmd: Command) -> Result<Reply> {
                     status
                         .as_ref()
                         .is_none_or(|s| s.eq_ignore_ascii_case(j.status.label()))
+                        && queue_name.as_ref().is_none_or(|name| j.queue() == name)
                         && id.as_ref().is_none_or(|v| *v == j.id)
                 })
                 .collect();
@@ -206,6 +221,9 @@ pub fn run(args: Vec<String>) -> Result<()> {
             "--name" | "/f" => options.name = Some(next()?),
             "--connections" => options.connections = Some(next()?.parse().map_err(usage)?),
             "--checksum" => options.checksum = Some(next()?.to_ascii_lowercase()),
+            "--queue" => options.queue = Some(next()?),
+            "--category" => options.category = Some(next()?),
+            "--priority" => options.priority = next()?.parse().map_err(usage)?,
             "--proxy" => options.network.proxy = Some(next()?),
             "--no-proxy" => options.network.no_proxy = Some(next()?),
             "--referer" => options.network.referer = Some(next()?),
@@ -240,7 +258,18 @@ pub fn run(args: Vec<String>) -> Result<()> {
         return Err(usage("Dry run requires add, import or batch"));
     }
     let mut export = None;
+    options.explicit_folder = folder.is_some();
     let cmd = match verb.as_str() {
+        "automation" => {
+            let config = match items.as_slice() {
+                [op] if op == "list" => None,
+                [op, file] if op == "apply" => Some(Box::new(
+                    serde_json::from_slice(&std::fs::read(file).map_err(usage)?).map_err(usage)?,
+                )),
+                _ => return Err(usage("Use automation list or automation apply FILE")),
+            };
+            Command::Automation(config)
+        }
         "add" | "/d" | "batch" | "import" => {
             let urls = match verb.as_str() {
                 "batch" => queue::batch::expand(&one()?, from.as_deref().zip(to.as_deref()))
@@ -274,7 +303,11 @@ pub fn run(args: Vec<String>) -> Result<()> {
                 export = Some(PathBuf::from(one()?));
             }
             let id = if verb == "show" { Some(one()?) } else { None };
-            Command::List { status, id }
+            Command::List {
+                status,
+                id,
+                queue_name: options.queue,
+            }
         }
         "pause" | "resume" | "cancel" | "remove" | "pause-all" | "resume-all" => Command::Change {
             verb: verb.clone(),
@@ -283,6 +316,10 @@ pub fn run(args: Vec<String>) -> Result<()> {
         _ => return Err(usage(HELP)),
     };
     let mut reply = send(cmd)?;
+    if let Some(config) = reply.automation {
+        println!("{}", serde_json::to_string_pretty(&config).map_err(usage)?);
+        return Ok(());
+    }
     if let Some(path) = export {
         let urls = reply.jobs.iter().map(|j| j.url.clone()).collect::<Vec<_>>();
         let data = lists::encode(&path, format.as_deref(), &urls).map_err(usage)?;

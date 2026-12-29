@@ -59,6 +59,8 @@ These changes apply to source builds. The published 0.4.0 packages still use the
 
 ## Command line
 
+See [queues, routing and schedules](docs/automation.md) for automation settings.
+
 Run `drift --help` for options. When the desktop is open, Linux and macOS forward commands through a same-user socket. With the desktop closed, downloads run in the foreground. On Windows close the desktop before running commands.
 
 ```sh

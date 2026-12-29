@@ -30,9 +30,54 @@ struct Inner {
     save_error: String,
     closing: bool,
     idle: bool,
+    last_queue: String,
+    ages: std::collections::HashMap<String, u32>,
 }
 
 impl Inner {
+    // Round robin across queues, then priority with one credit per skipped
+    // dispatch. A newly added high priority job cannot starve an older one.
+    fn candidate(&mut self) -> Option<usize> {
+        let mut active = std::collections::HashMap::new();
+        for job in &self.state.jobs {
+            if matches!(
+                job.status,
+                Status::Downloading | Status::Pausing | Status::Cancelling
+            ) {
+                *active.entry(job.queue()).or_insert(0usize) += 1;
+            }
+        }
+        let mut eligible = std::collections::BTreeMap::new();
+        for (i, j) in self.state.jobs.iter().enumerate() {
+            if j.status != Status::Queued {
+                continue;
+            }
+            let name = j.queue();
+            let rule = self.state.settings.automation.queues.get(name);
+            if rule.is_some_and(|r| active.get(name).copied().unwrap_or(0) >= r.active) {
+                continue;
+            }
+            let age = self.ages.entry(j.id.clone()).or_default();
+            let score = if rule.is_some_and(|r| r.fifo) {
+                0
+            } else {
+                *age + u32::from(j.options.priority) * 4
+            };
+            *age = age.saturating_add(1).min(1_000_000);
+            let item = eligible.entry(name).or_insert((score, i));
+            if score > item.0 {
+                *item = (score, i)
+            }
+        }
+        let (name, (_, index)) = eligible
+            .iter()
+            .find(|(q, _)| **q > self.last_queue.as_str())
+            .or_else(|| eligible.first_key_value())?;
+        self.last_queue = (*name).to_owned();
+        self.ages.remove(&self.state.jobs[*index].id);
+        Some(*index)
+    }
+
     fn append(&mut self, first: usize) -> io::Result<()> {
         self.database.append(&self.state, first)
     }
@@ -128,6 +173,8 @@ impl Queue {
             save_error: String::new(),
             closing: false,
             idle: true,
+            last_queue: String::new(),
+            ages: Default::default(),
         })));
         Ok(queue)
     }
@@ -143,6 +190,66 @@ impl Queue {
             }
         }
         (jobs, inner.state.settings.clone(), inner.save_error.clone())
+    }
+
+    pub fn automation(&self, mut config: automation::Automation) -> io::Result<()> {
+        config
+            .initialize(automation::now())
+            .map_err(io::Error::other)?;
+        let mut inner = self.0.lock().unwrap();
+        if inner.state.jobs.iter().any(|j| {
+            !config.has_queue(j.queue())
+                && !matches!(j.status, Status::Completed | Status::Cancelled)
+        }) {
+            return Err(io::Error::other("A queue still has unfinished jobs."));
+        }
+        let previous = std::mem::replace(&mut inner.state.settings.automation, config);
+        if let Err(e) = inner.save() {
+            inner.state.settings.automation = previous;
+            return Err(e);
+        }
+        drop(inner);
+        self.dispatch();
+        Ok(())
+    }
+
+    pub fn tick(&self) -> io::Result<bool> {
+        let mut inner = self.0.lock().unwrap();
+        if inner.closing {
+            return Ok(false);
+        }
+        let now = automation::now();
+        if !inner
+            .state
+            .settings
+            .automation
+            .schedules
+            .values()
+            .any(|s| !s.disabled && s.next.is_some_and(|t| t <= now))
+        {
+            return Ok(false);
+        }
+        let mut state = inner.state.clone();
+        state
+            .settings
+            .automation
+            .evaluate(&mut state.jobs, now)
+            .map_err(io::Error::other)?;
+        inner.database.save(&state)?;
+        inner.state = state;
+        for w in &inner.workers {
+            if inner
+                .state
+                .jobs
+                .iter()
+                .any(|j| j.id == w.id && j.status == Status::Pausing)
+            {
+                w.stop.store(true, Relaxed)
+            }
+        }
+        drop(inner);
+        self.dispatch();
+        Ok(true)
     }
 
     pub fn configure(
@@ -161,6 +268,7 @@ impl Queue {
         let mut inner = self.0.lock().unwrap();
         let previous = inner.state.settings.clone();
         inner.state.settings = Settings {
+            automation: previous.automation.clone(),
             folder,
             active,
             connections,
@@ -248,26 +356,76 @@ impl Queue {
         if inner.closing {
             return Err(Error::Message("Drift is closing.".into()));
         }
-        let first = inner.state.jobs.len();
-        inner.state.jobs.extend(urls.into_iter().map(|url| Job {
-            options: options.clone(),
-            id: Uuid::new_v4().simple().to_string(),
-            name: if let Some(name) = &options.name {
-                name.clone()
-            } else if crate::video::youtube_host(&url) {
-                "YouTube video".into()
+        let config = &inner.state.settings.automation;
+        if options.priority > 10 || options.queue.as_ref().is_some_and(|q| !config.has_queue(q)) {
+            return Err(Error::Message(
+                "Unknown queue or priority outside 0–10.".into(),
+            ));
+        }
+        let mut new_jobs = Vec::with_capacity(urls.len());
+        let mut folders = std::collections::HashMap::new();
+        for url in urls {
+            let mut options = options.clone();
+            let filename = options
+                .name
+                .clone()
+                .unwrap_or_else(|| transfer::filename(&url, None));
+            let extension = filename.rsplit_once('.').map(|(_, ext)| ext);
+            let category = config.categories.iter().find(|c| {
+                if let Some(name) = &options.category {
+                    return &c.name == name;
+                }
+                extension
+                    .is_some_and(|ext| c.extensions.iter().any(|e| e.eq_ignore_ascii_case(ext)))
+            });
+            if options.category.is_some() && category.is_none() {
+                return Err(Error::Message("Unknown category.".into()));
+            }
+            let queue = options
+                .queue
+                .clone()
+                .or_else(|| category.map(|c| c.queue.clone()))
+                .unwrap_or_else(|| "Main".into());
+            let target = if options.explicit_folder {
+                None
             } else {
-                transfer::filename(&url, None)
-            },
-            url: url.to_string(),
-            folder: folder.clone(),
-            status,
-            received: 0,
-            total: None,
-            path: String::new(),
-            error: String::new(),
-            rate: 0.0,
-        }));
+                category
+                    .filter(|c| c.queue == queue)
+                    .and_then(|c| c.folder.as_ref())
+                    .or_else(|| config.queues.get(&queue).and_then(|q| q.folder.as_ref()))
+            };
+            let folder = if let Some(target) = target {
+                if !folders.contains_key(target) {
+                    folders.insert(target.clone(), create_folder(target)?);
+                }
+                folders[target].clone()
+            } else {
+                folder.clone()
+            };
+            options.queue = Some(queue);
+            options.category = category.map(|c| c.name.clone());
+            new_jobs.push(Job {
+                options: options.clone(),
+                id: Uuid::new_v4().simple().to_string(),
+                name: if let Some(name) = &options.name {
+                    name.clone()
+                } else if crate::video::youtube_host(&url) {
+                    "YouTube video".into()
+                } else {
+                    transfer::filename(&url, None)
+                },
+                url: url.to_string(),
+                folder: folder.clone(),
+                status,
+                received: 0,
+                total: None,
+                path: String::new(),
+                error: String::new(),
+                rate: 0.0,
+            });
+        }
+        let first = inner.state.jobs.len();
+        inner.state.jobs.extend(new_jobs);
         if let Err(error) = inner.append(first) {
             inner.state.jobs.truncate(first);
             return Err(error.into());
@@ -350,6 +508,9 @@ impl Queue {
             inner.state.jobs = previous;
             return Err(error);
         }
+        for id in &ids {
+            inner.ages.remove(*id);
+        }
         for worker in &inner.workers {
             if interrupted.contains(&worker.id) {
                 worker.stop.store(true, Relaxed);
@@ -375,14 +536,10 @@ impl Queue {
             .saturating_sub(inner.workers.len());
         let connections = inner.state.settings.connections;
         while slots > 0 {
-            let Some(job) = inner
-                .state
-                .jobs
-                .iter_mut()
-                .find(|job| job.status == Status::Queued)
-            else {
+            let Some(index) = inner.candidate() else {
                 break;
             };
+            let job = &mut inner.state.jobs[index];
             job.status = Status::Downloading;
             let job = job.clone();
             if let Err(error) = inner.database.update(&job) {

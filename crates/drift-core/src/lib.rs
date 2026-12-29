@@ -45,6 +45,8 @@ impl Status {
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct Settings {
+    #[serde(default)]
+    pub automation: automation::Automation,
     pub folder: PathBuf,
     pub active: usize,
     pub connections: usize,
@@ -288,6 +290,10 @@ pub mod batch;
 #[derive(Clone, Default, Debug, Deserialize, Serialize)]
 #[serde(default)]
 pub struct JobOptions {
+    pub queue: Option<String>,
+    pub category: Option<String>,
+    pub priority: u8,
+    pub explicit_folder: bool,
     pub checksum: Option<String>,
     pub name: Option<String>,
     pub connections: Option<usize>,
@@ -305,4 +311,10 @@ pub struct Network {
     pub user_agent: Option<String>,
     pub referer: Option<String>,
     pub limit: u64,
+}
+pub mod automation;
+impl Job {
+    pub fn queue(&self) -> &str {
+        self.options.queue.as_deref().unwrap_or("Main")
+    }
 }

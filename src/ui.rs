@@ -67,6 +67,10 @@ enum Dialog {
     Add {
         links: String,
         checksum: String,
+        queue_name: Option<String>,
+        queue_names: Vec<String>,
+        priority: u8,
+        limit: u64,
         later: bool,
         folder: FolderField,
     },
@@ -174,6 +178,7 @@ pub struct Drift {
     queue: Result<Queue, String>,
     filter: Filter,
     wildcard: [String; 2],
+    queue_filter: Option<String>,
     search: String,
     sort: Option<(usize, bool)>,
     selection: HashSet<String>,
@@ -235,6 +240,7 @@ impl Drift {
             queue,
             filter: Filter::All,
             wildcard: ["1".into(), "10".into()],
+            queue_filter: None,
             search: String::new(),
             sort: None,
             selection: HashSet::new(),
@@ -250,6 +256,12 @@ impl Drift {
         self.dialog = Some(Dialog::Add {
             links,
             checksum: String::new(),
+            queue_names: std::iter::once("Main".to_string())
+                .chain(settings.automation.queues.keys().cloned())
+                .collect(),
+            queue_name: self.queue_filter.clone(),
+            priority: 0,
+            limit: 0,
             later: false,
             folder: FolderField::new(&settings.folder),
         });
@@ -293,10 +305,36 @@ impl Drift {
                 ui.add_space(28.0);
                 ui.label(RichText::new("LIBRARY").size(11.0).strong().color(MUTED));
                 ui.add_space(7.0);
+                if !settings.automation.queues.is_empty() {
+                    let previous = self.queue_filter.clone();
+                    egui::ComboBox::from_id_salt("queue-filter")
+                        .width(ui.available_width())
+                        .selected_text(self.queue_filter.as_deref().unwrap_or("All queues"))
+                        .show_ui(ui, |ui| {
+                            ui.selectable_value(&mut self.queue_filter, None, "All queues");
+                            for name in std::iter::once("Main")
+                                .chain(settings.automation.queues.keys().map(String::as_str))
+                            {
+                                ui.selectable_value(
+                                    &mut self.queue_filter,
+                                    Some(name.to_string()),
+                                    name,
+                                );
+                            }
+                        });
+                    if previous != self.queue_filter {
+                        self.selection.clear();
+                    }
+                } else {
+                    self.queue_filter = None;
+                }
                 for filter in Filter::ALL {
                     let count = jobs
                         .iter()
-                        .filter(|job| filter.contains(job.status))
+                        .filter(|job| {
+                            filter.contains(job.status)
+                                && self.queue_filter.as_ref().is_none_or(|q| job.queue() == q)
+                        })
                         .count();
                     let selected = self.filter == filter;
                     let title = RichText::new(format!("{}    {count}", filter.label()))
@@ -425,7 +463,10 @@ impl Drift {
                 let mut visible: Vec<_> = jobs
                     .iter()
                     .rev()
-                    .filter(|job| self.filter.contains(job.status))
+                    .filter(|job| {
+                        self.filter.contains(job.status)
+                            && self.queue_filter.as_ref().is_none_or(|q| job.queue() == q)
+                    })
                     .filter(|job| {
                         query.is_empty()
                             || job.name.to_lowercase().contains(&query)
@@ -784,6 +825,10 @@ impl Drift {
                     links,
                     folder,
                     checksum,
+                    queue_name,
+                    queue_names,
+                    priority,
+                    limit,
                     later,
                 } => {
                     ui.heading("Download links");
@@ -845,6 +890,25 @@ impl Drift {
                             .desired_width(490.0)
                             .hint_text("Optional checksum for one file, e.g. sha256:…"),
                     );
+                    ui.horizontal(|ui| {
+                        egui::ComboBox::from_id_salt("route")
+                            .selected_text(queue_name.as_deref().unwrap_or("Automatic"))
+                            .show_ui(ui, |ui| {
+                                ui.selectable_value(queue_name, None, "Automatic");
+                                for name in queue_names.iter() {
+                                    ui.selectable_value(queue_name, Some(name.clone()), name);
+                                }
+                            });
+                        ui.label("Priority");
+                        ui.add(egui::DragValue::new(priority).range(0..=10));
+                        ui.label("Limit");
+                        ui.add(
+                            egui::DragValue::new(limit)
+                                .range(0..=1048576)
+                                .suffix(" KiB/s"),
+                        )
+                        .on_hover_text("0 for unlimited");
+                    });
                     ui.checkbox(later, "Save paused for later");
                     folder.render(ui);
                     error_text(ui, &self.form_error);
@@ -858,6 +922,14 @@ impl Drift {
                             .clicked()
                         {
                             let options = queue::JobOptions {
+                                queue: queue_name.clone(),
+                                priority: *priority,
+                                network: queue::Network {
+                                    limit: *limit * 1024,
+                                    ..Default::default()
+                                },
+                                explicit_folder: Path::new(folder.path.trim())
+                                    != queue.snapshot().1.folder,
                                 checksum: (!checksum.trim().is_empty())
                                     .then(|| checksum.trim().to_ascii_lowercase()),
                                 ..Default::default()
@@ -870,6 +942,8 @@ impl Drift {
                                     keep = false;
                                     self.clipboard.dismiss();
                                     self.filter = Filter::All;
+                                    self.queue_filter = None;
+                                    self.search.clear();
                                     self.selection.clear();
                                 }
                                 Err(error) => self.form_error = error.to_string(),
@@ -974,7 +1048,15 @@ impl eframe::App for Drift {
                 return;
             }
         };
+        if let Err(e) = queue.tick()
+            && self.dialog.is_none()
+        {
+            self.dialog = Some(Dialog::Message(e.to_string()));
+        }
         let (jobs, settings, save_error) = queue.snapshot();
+        if !settings.automation.schedules.is_empty() {
+            ctx.request_repaint_after(Duration::from_secs(5));
+        }
         if ctx.input(|input| input.viewport().close_requested()) && !self.ready_to_close {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             if !self.closing {

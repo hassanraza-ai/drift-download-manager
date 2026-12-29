@@ -5,7 +5,7 @@ Development branch `parity/engine`. The [roadmap](idm-parity-plan.md#15-roadmap-
 | Phase | Available in source | Remaining evidence or engineering |
 |---|---|---|
 | Foundations | Workspace, [engine commands and event subscriptions](adr/0002-engine-commands.md), [SQLite migration and bitmap recovery](adr/0001-transfer-recovery.md), range fault fixtures, three-OS test jobs | Stable throughput across runs, long fuzz campaigns, remaining crate boundaries, versioned release |
-| Transfers | Dynamic ranges, HTTP profiles, shared connection and rate caps, retries, checksums, SHA-256 mirror gating, [queue scheduling](automation.md), CLI and local IPC, collision controls, storage pause | Auth profiles and keyring, non-HTTP protocols, adaptive host limits, timed rate profiles, completion actions, real volume exhaustion and upgrade matrix |
+| Transfers | Dynamic ranges, HTTP profiles, [FTP, FTPS, SFTP and WebDAV](remote-files.md), scheduled rate caps, desktop limit controls, retries, checksums, SHA-256 mirror gating, [queue scheduling](automation.md), CLI and local IPC, collision controls, storage pause | Auth profiles and keyring, FTP directory browser, SFTP enrollment and password login, adaptive host limits, completion actions, real volume exhaustion and upgrade matrix |
 | Browser and media | Standalone native host, private-mode skip, durable browser reservations and acknowledgement retries, capture exclusions, page link review, [streaming](streams.md), synthetic mux and playback checks | Session permissions, interrupted recordings, 100-site capture study, browser matrix, store approval |
 | Site grabber | [Resumable public projects](grabber.md), HTML and CSS rewriting, ZIP and WARC | Full ten-site offline verification, larger streamed assets, advanced CSS and configurable parallelism |
 | Desktop | Virtualized history, filters and sorting, CLI, DEB, development MSI and DMG recipes | Desktop integration, settings, accessibility and locale testing, additional Linux formats, signed updates and rollback |
@@ -59,3 +59,12 @@ Run `tools/audit.sh` with Python 3.11+ on x86-64 Linux. It verifies the download
 The scheduler now uses Jiff with a bundled time zone database. The HLS parser still pulls in chrono transitively. Cargo-deny checks maintenance status on direct dependencies. Its duplicate-version warnings and the remaining transitive chrono dependency need periodic review.
 
 `cargo test --workspace --locked input_smoke` runs deterministic input checks against URL and filename handling, disposition headers, native request framing, HLS byte ranges and DASH timelines. These checks exercise generated inputs and include no network requests. Longer fuzz and chaos campaigns remain outstanding.
+
+
+## Remote transfer measurements
+
+The Linux debug CLI resumed a 5 MiB plus 11 byte fixture from the exact checkpoint offset on each server after forced termination. WebDAV resumed at 327,680 bytes, FTP at 2,162,688, explicit FTPS at 1,966,080, implicit FTPS at 2,031,616 and SFTP at 1,835,008. Each published result matched SHA-256 `6a4e6d5fa97192eb636dede7e35f517ddf559918521969035155cc450c60f073`. SFTP refused the incorrect fingerprint before reading the file. [Reproduction instructions](remote-files.md#recovery) use disposable local fixtures.
+
+A 20 MiB run of `python3 tools/crash_probe.py --stable --kills 0 --profile-kib 2048 --mib 20` measured 1,879.1 KiB/s with an all-day 2,048 KiB/s scheduled limit. Both the client and server shared the cloud computer. This run measured 50.5% of one core for the debug CLI, well above the release CPU target at a lower throughput. Release tests and platform-specific measurements remain necessary.
+
+The CI workflow's optional benchmark dispatch creates isolated Linux network namespaces with 1,500-byte MTU and disabled segmentation offloads. The LAN run uses a 1 Gbps rate. The WAN run sets 100 Mbps, 20 ms each direction and random 0.5% loss per direction. The link logs include CLI child CPU estimates, hashes, peak requests and end-to-end goodput. The script does not change the runner's primary network interface.

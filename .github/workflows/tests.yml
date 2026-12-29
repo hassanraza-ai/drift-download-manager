@@ -6,6 +6,10 @@ on:
   pull_request:
   workflow_dispatch:
     inputs:
+      benchmark:
+        description: Run isolated 100 Mbps WAN and 1 Gbps LAN simulations
+        type: boolean
+        default: false
       public_docs:
         description: Exercise ten public manual pages and their immediate assets
         type: boolean
@@ -15,8 +19,49 @@ permissions:
   contents: read
 
 jobs:
+  benchmark:
+    if: github.event_name == 'workflow_dispatch' && inputs.benchmark
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: rustup update stable
+      - run: cargo build --locked --release
+      - name: Prepare Linux traffic control
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y iproute2 ethtool
+          sudo modprobe sch_netem
+      - name: Test two isolated link conditions
+        run: |
+          set -euo pipefail
+          failed=0
+          for link in lan wan; do
+            sudo unshare --net bash -euc '
+              ip link set dev lo mtu 1500 up
+              ethtool -K lo tso off gso off gro off
+              if [ "$1" = wan ]; then
+                tc qdisc add dev lo root netem delay 20ms loss 0.5% rate 100mbit
+              else
+                tc qdisc add dev lo root netem rate 1000mbit
+              fi
+              tc qdisc show dev lo
+              runuser -u "$2" -- python3 tools/link_probe.py "$1"
+            ' drift-link "$link" "$USER" | tee "$link.log" || failed=1
+          done
+          exit "$failed"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: link-measurements
+          path: |
+            wan.log
+            lan.log
+
   dependencies:
-    if: github.event_name != 'workflow_dispatch' || !inputs.public_docs
+    if: github.event_name != 'workflow_dispatch' || (!inputs.public_docs && !inputs.benchmark)
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -44,7 +89,7 @@ jobs:
       - run: python3 tools/docs_probe.py
 
   linux:
-    if: github.event_name != 'workflow_dispatch' || !inputs.public_docs
+    if: github.event_name != 'workflow_dispatch' || (!inputs.public_docs && !inputs.benchmark)
     name: Linux amd64 package and tests
     runs-on: ubuntu-22.04
     steps:
@@ -110,7 +155,7 @@ jobs:
           if-no-files-found: error
 
   test:
-    if: github.event_name != 'workflow_dispatch' || !inputs.public_docs
+    if: github.event_name != 'workflow_dispatch' || (!inputs.public_docs && !inputs.benchmark)
     name: Rust tests (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     strategy:

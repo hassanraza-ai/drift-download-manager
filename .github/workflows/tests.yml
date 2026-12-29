@@ -15,6 +15,22 @@ permissions:
   contents: read
 
 jobs:
+  dependencies:
+    if: github.event_name != 'workflow_dispatch' || !inputs.public_docs
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: rustup update stable
+      - run: tools/audit.sh
+      - uses: actions/upload-artifact@v7
+        with:
+          name: drift-cargo-inventory
+          path: dist/drift.cdx.json
+          if-no-files-found: error
+
   documentation:
     if: github.event_name == 'workflow_dispatch' && inputs.public_docs
     runs-on: ubuntu-24.04

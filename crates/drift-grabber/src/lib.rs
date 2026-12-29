@@ -208,10 +208,10 @@ fn progress(db: &Connection) -> Result<Progress> {
     Ok(db.query_row("SELECT count(*) FILTER (WHERE state='done'),count(*) FILTER (WHERE state='failed'),
         count(*) FILTER (WHERE state='skipped'),count(*) FILTER (WHERE state IN ('pending','fetching')),
         coalesce(sum(length(body)),0), (SELECT reason FROM pages WHERE state='failed' ORDER BY rowid DESC LIMIT 1) FROM pages",
-        [],|r|Ok(Progress{done:r.get(0)?,failed:r.get(1)?,skipped:r.get(2)?,pending:r.get(3)?,bytes:r.get(4)?,last_error:r.get(5)?}))?)
+        [],|r|Ok(Progress{done:r.get(0)?,failed:r.get(1)?,skipped:r.get(2)?,pending:r.get(3)?,bytes:r.get::<_,i64>(4)?.unsigned_abs(),last_error:r.get(5)?}))?)
 }
 fn now() -> i64 {
-    chrono::Utc::now().timestamp()
+    jiff::Timestamp::now().as_second()
 }
 
 struct Session<'a> {
@@ -370,7 +370,7 @@ impl Session<'_> {
                 Ok(Some((base, response))) => {
                     let body = &response.bytes;
                     tx.execute("UPDATE pages SET state='done',base=?,mime=?,body=?,sha=?,stamp=? WHERE url=?",
-                        params![base.as_str(),response.mime,body,rewrite::digest(body),chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs,true),url])?;
+                        params![base.as_str(),response.mime,body,rewrite::digest(body),format!("{:.0}", jiff::Timestamp::now()),url])?;
                     let mut count = state.done + state.failed + state.skipped + state.pending;
                     if depth < self.p.levels && count < self.p.max_pages {
                         let (_, links) =

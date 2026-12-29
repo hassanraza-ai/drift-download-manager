@@ -257,3 +257,23 @@ mod tests {
         );
     }
 }
+
+#[test]
+fn input_smoke_dash_timeline() {
+    let url = Url::parse("https://media.example.test/demo.mpd").unwrap();
+    for i in 1..=256 {
+        let duration = 1 + (i * 23) % 29;
+        let repeat = (i * 7) % 23;
+        let raw = format!(
+            r#"<MPD><Period><AdaptationSet mimeType="video/mp4"><SegmentTemplate media="$Number$-$Time$"><SegmentTimeline><S t="{i}" d="{duration}" r="{repeat}"/></SegmentTimeline></SegmentTemplate><Representation id="x"/></AdaptationSet></Period></MPD>"#
+        );
+        let tracks = tracks(&url, raw.as_bytes(), None).unwrap();
+        assert_eq!(tracks[0].parts.len(), repeat + 1);
+        for (index, part) in tracks[0].parts.iter().enumerate() {
+            assert_eq!(
+                part.url.path(),
+                format!("/{}-{}", index + 1, i + index * duration)
+            );
+        }
+    }
+}

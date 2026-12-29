@@ -1,4 +1,5 @@
 [package]
+publish = false
 name = "drift-ipc"
 version.workspace = true
 edition.workspace = true

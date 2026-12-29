@@ -22,9 +22,7 @@ def main():
         with ZipFile(root / "drift-chrome.zip") as zipfile:
             zipfile.extractall(extension)
         script = root / "drift-host"
-        script.write_text(
-            "#!/bin/sh\nexec " + shlex.quote(str(binary)) + "\n"
-        )
+        script.write_text("#!/bin/sh\nexec " + shlex.quote(str(binary)) + "\n")
         script.chmod(0o700)
         profile = root / "profile"
         hosts = profile / "NativeMessagingHosts"

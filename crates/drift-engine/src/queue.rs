@@ -385,7 +385,7 @@ impl Inner {
                 }
                 if now >= schedule && !self.subscribers.is_empty() {
                     schedule = now + Duration::from_secs(1);
-                    if let Err(e) = self.expire_browser(automation::now().timestamp()) {
+                    if let Err(e) = self.expire_browser(automation::now().as_second()) {
                         self.save_error = e.to_string();
                         self.dirty = true;
                     }
@@ -703,7 +703,7 @@ impl Inner {
             options.queue = Some(queue);
             options.category = category.map(|c| c.name.clone());
             new_jobs.push(Job {
-                handoff: browser.then(|| Handoff::Waiting(automation::now().timestamp() + 120)),
+                handoff: browser.then(|| Handoff::Waiting(automation::now().as_second() + 120)),
                 storage_paused: false,
                 options: options.clone(),
                 id: Uuid::new_v4().simple().to_string(),

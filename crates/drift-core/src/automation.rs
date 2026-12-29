@@ -1,7 +1,6 @@
 //! Queue routing and deterministic schedule evaluation, independent of the GUI.
 use crate::{Job, Status};
-use chrono::{DateTime, TimeZone, Utc};
-use chrono_tz::Tz;
+use jiff::{SignedDuration, Timestamp, tz::TimeZone};
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, path::PathBuf};
 
@@ -35,7 +34,7 @@ pub struct Category {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Trigger {
-    Once(DateTime<Utc>),
+    Once(Timestamp),
     Every(u32),
     Cron(String),
 }
@@ -56,43 +55,45 @@ pub struct Schedule {
     pub action: Operation,
     pub queue: Option<String>,
     pub max_late_seconds: Option<u32>,
-    #[serde(default)]
-    pub timezone: Tz,
+    #[serde(default = "utc_zone")]
+    pub timezone: String,
     #[serde(default)]
     pub disabled: bool,
     #[serde(default)]
-    pub next: Option<DateTime<Utc>>,
+    pub next: Option<Timestamp>,
+}
+
+fn utc_zone() -> String {
+    "UTC".into()
 }
 
 impl Schedule {
-    pub fn after(&self, now: DateTime<Utc>) -> Result<Option<DateTime<Utc>>, String> {
+    pub fn after(&self, now: Timestamp) -> Result<Option<Timestamp>, String> {
         match &self.trigger {
             Trigger::Once(time) => Ok((*time > now).then_some(*time)),
             Trigger::Every(0) => Err("A recurring interval must be positive.".into()),
             Trigger::Every(seconds) => {
-                let delta = chrono::TimeDelta::seconds(*seconds as i64);
+                let delta = i64::from(*seconds);
                 let anchor = self.next.unwrap_or(now);
-                let missed =
-                    now.signed_duration_since(anchor).num_seconds().max(0) / delta.num_seconds();
-                Ok(anchor.checked_add_signed(chrono::TimeDelta::seconds(
-                    (missed + 1) * delta.num_seconds(),
-                )))
+                let missed = now.duration_since(anchor).as_secs().max(0) / delta;
+                Ok(anchor
+                    .checked_add(SignedDuration::from_secs((missed + 1) * delta))
+                    .ok())
             }
             Trigger::Cron(pattern) => {
                 let cron = pattern
-                    .parse::<cron::Schedule>()
+                    .parse::<jiff_cron::Schedule>()
                     .map_err(|_| "Invalid cron expression. Include seconds.")?;
-                // Evaluate the wall clock independently, then map back to UTC.
-                // Gaps are skipped, repeated wall times always use their first occurrence.
-                let wall = now.with_timezone(&self.timezone).naive_local().and_utc();
-                for local in cron.after(&wall).take(10000) {
-                    if let Some(candidate) = self
-                        .timezone
-                        .from_local_datetime(&local.naive_utc())
-                        .earliest()
-                        && candidate.with_timezone(&Utc) > now
-                    {
-                        return Ok(Some(candidate.with_timezone(&Utc)));
+                let zone =
+                    TimeZone::get(&self.timezone).map_err(|_| "Invalid schedule time zone.")?;
+                // Skip the second occurrence of a repeated wall time.
+                for local in cron.after(now.to_zoned(zone.clone())).take(10000) {
+                    let first = zone
+                        .to_ambiguous_timestamp(local.datetime())
+                        .earlier()
+                        .map_err(|_| "Schedule out of range.")?;
+                    if local.timestamp() == first && first > now {
+                        return Ok(Some(first));
                     }
                 }
                 Ok(None)
@@ -100,7 +101,8 @@ impl Schedule {
         }
     }
 
-    fn initialize(&mut self, now: DateTime<Utc>) -> Result<(), String> {
+    fn initialize(&mut self, now: Timestamp) -> Result<(), String> {
+        TimeZone::get(&self.timezone).map_err(|_| "Invalid schedule time zone.")?;
         self.next = match self.trigger {
             Trigger::Once(when) => Some(when),
             _ => {
@@ -119,7 +121,7 @@ impl Automation {
     pub fn has_queue(&self, name: &str) -> bool {
         name == "Main" || self.queues.contains_key(name)
     }
-    pub fn initialize(&mut self, now: DateTime<Utc>) -> Result<(), String> {
+    pub fn initialize(&mut self, now: Timestamp) -> Result<(), String> {
         self.limits.validate()?;
         let valid = |name: &str| {
             !name.trim().is_empty() && name.len() <= 80 && !name.contains(char::is_control)
@@ -158,7 +160,7 @@ impl Automation {
     }
 
     /// Advance the trigger and change job state in the same transaction.
-    pub fn evaluate(&mut self, jobs: &mut [Job], now: DateTime<Utc>) -> Result<bool, String> {
+    pub fn evaluate(&mut self, jobs: &mut [Job], now: Timestamp) -> Result<bool, String> {
         let mut changed = false;
         for s in self.schedules.values_mut() {
             let Some(next) = s.next else { continue };
@@ -169,7 +171,7 @@ impl Automation {
             s.next = s.after(now)?;
             s.disabled = s.next.is_none();
             if s.max_late_seconds
-                .is_some_and(|max| now.signed_duration_since(next).num_seconds() > max as i64)
+                .is_some_and(|max| now.duration_since(next).as_secs() > max as i64)
             {
                 continue;
             }
@@ -204,8 +206,8 @@ impl Automation {
     }
 }
 
-pub fn now() -> DateTime<Utc> {
-    Utc::now()
+pub fn now() -> Timestamp {
+    Timestamp::now()
 }
 
 #[derive(Copy, Clone, Debug, Eq, PartialEq, Hash, Serialize, Deserialize)]
@@ -245,13 +247,13 @@ impl Limits {
 #[cfg(test)]
 mod tests {
     use super::*;
-    fn at(s: &str) -> DateTime<Utc> {
+    fn at(s: &str) -> Timestamp {
         s.parse().unwrap()
     }
     fn schedule(pattern: &str) -> Schedule {
         Schedule {
             trigger: Trigger::Cron(pattern.into()),
-            timezone: chrono_tz::America::New_York,
+            timezone: "America/New_York".into(),
             action: Operation::StartQueue,
             queue: None,
             max_late_seconds: None,

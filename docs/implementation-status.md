@@ -4,7 +4,7 @@ Development branch `parity/engine`. The [roadmap](idm-parity-plan.md#15-roadmap-
 
 | Phase | Available in source | Remaining evidence or engineering |
 |---|---|---|
-| Foundations | Workspace, [engine commands and event subscriptions](adr/0002-engine-commands.md), [SQLite migration and bitmap recovery](adr/0001-transfer-recovery.md), range fault fixtures, three-OS test jobs | Stable throughput across runs, fuzz and dependency gates, remaining crate boundaries, versioned release |
+| Foundations | Workspace, [engine commands and event subscriptions](adr/0002-engine-commands.md), [SQLite migration and bitmap recovery](adr/0001-transfer-recovery.md), range fault fixtures, three-OS test jobs | Stable throughput across runs, long fuzz campaigns, remaining crate boundaries, versioned release |
 | Transfers | Dynamic ranges, HTTP profiles, shared connection and rate caps, retries, checksums, SHA-256 mirror gating, [queue scheduling](automation.md), CLI and local IPC, collision controls, storage pause | Auth profiles and keyring, non-HTTP protocols, adaptive host limits, timed rate profiles, completion actions, real volume exhaustion and upgrade matrix |
 | Browser and media | Standalone native host, private-mode skip, durable browser reservations and acknowledgement retries, capture exclusions, page link review, [streaming](streams.md), synthetic mux and playback checks | Session permissions, interrupted recordings, 100-site capture study, browser matrix, store approval |
 | Site grabber | [Resumable public projects](grabber.md), HTML and CSS rewriting, ZIP and WARC | Full ten-site offline verification, larger streamed assets, advanced CSS and configurable parallelism |
@@ -51,3 +51,11 @@ Run `python3 tools/rate_probe.py` after a debug workspace build. This includes p
 | Global, 10,240 | 9,639.3 | 9,861.7 |
 
 The repeat met the ±10% target at all three rates. The first two limits missed it in the initial run. Measure on a dedicated machine before signing off.
+
+## Dependency checks and input coverage
+
+Run `tools/audit.sh` with Python 3.11+ on x86-64 Linux. It verifies the downloaded tool checksums, enforces internal crate boundaries, checks RustSec advisories, dependency licenses and sources, and lists unused dependencies. The CI artifact `drift.cdx.json` covers the full Cargo graph including platform and development dependencies. It excludes external programs such as FFmpeg. The workspace packages are private to Cargo and retain the project's [license and addendum](../LICENSE). The license list in `deny.toml` tracks current third-party licenses for change detection. It does not constitute a legal review.
+
+The scheduler now uses Jiff with a bundled time zone database. The HLS parser still pulls in chrono transitively. Cargo-deny checks maintenance status on direct dependencies. Its duplicate-version warnings and the remaining transitive chrono dependency need periodic review.
+
+`cargo test --workspace --locked input_smoke` runs deterministic input checks against URL and filename handling, disposition headers, native request framing, HLS byte ranges and DASH timelines. These checks exercise generated inputs and include no network requests. Longer fuzz and chaos campaigns remain outstanding.

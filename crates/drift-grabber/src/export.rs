@@ -74,7 +74,7 @@ pub(super) fn write(p: &Project, db: &Connection, state: &Progress) -> Result<()
             paths.insert(url.clone(), path);
         }
         report.push(json!({"url":url,"state":status,"file":paths.get(&url),"mime":row.get::<_,Option<String>>(3)?,
-        "sha256":row.get::<_,Option<String>>(4)?,"reason":row.get::<_,Option<String>>(5)?,"bytes":row.get::<_,Option<u64>>(6)?}));
+        "sha256":row.get::<_,Option<String>>(4)?,"reason":row.get::<_,Option<String>>(5)?,"bytes":row.get::<_,Option<i64>>(6)?}));
     }
     let mut archive = p
         .zip

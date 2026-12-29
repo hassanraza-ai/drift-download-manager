@@ -131,7 +131,11 @@ impl Database {
                 .map_err(io::Error::other)?;
             for (position, job) in state.jobs.iter().enumerate().skip(first) {
                 insert
-                    .execute(params![job.id, position, serde_json::to_string(job)?])
+                    .execute(params![
+                        job.id,
+                        i64::try_from(position).map_err(io::Error::other)?,
+                        serde_json::to_string(job)?
+                    ])
                     .map_err(io::Error::other)?;
             }
         }

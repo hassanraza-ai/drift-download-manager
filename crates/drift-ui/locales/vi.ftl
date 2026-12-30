@@ -51,3 +51,4 @@ automatic = Tự động
 retry = Thử lại
 rename = Đổi tên
 close-drift = Đóng Drift
+statistics = Thống kê

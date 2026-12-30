@@ -51,3 +51,4 @@ automatic = Otomatis
 retry = Coba lagi
 rename = Ganti nama
 close-drift = Tutup Drift
+statistics = Statistik

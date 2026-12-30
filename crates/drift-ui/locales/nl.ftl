@@ -51,3 +51,4 @@ automatic = Automatisch
 retry = Opnieuw
 rename = Hernoemen
 close-drift = Drift sluiten
+statistics = Statistieken

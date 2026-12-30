@@ -51,3 +51,4 @@ automatic = Automatik
 retry = Cuba lagi
 rename = Namakan semula
 close-drift = Tutup Drift
+statistics = Statistik

@@ -51,3 +51,4 @@ automatic = 自動
 retry = 再試行
 rename = 名前を変更
 close-drift = Drift を閉じる
+statistics = 統計

@@ -51,3 +51,4 @@ automatic = Automático
 retry = Tentar de novo
 rename = Renomear
 close-drift = Fechar Drift
+statistics = Estatísticas

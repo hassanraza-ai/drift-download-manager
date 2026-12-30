@@ -204,3 +204,20 @@ fn change_language_and_render_catalogs_at_two_widths() {
         }
     });
 }
+
+#[test]
+fn statistics_groups_history_without_url_secrets() {
+    with_desktop(|app, ctx, dir| {
+        let queue = app.queue.as_ref().unwrap().clone();
+        queue
+            .enqueue("https://example.org/a.pdf", dir, true, Default::default())
+            .unwrap();
+        statistics::check_summary(queue.snapshot().0);
+        app.dialog = Some(Dialog::Statistics(Default::default()));
+        for _ in 0..3 {
+            frame(app, ctx, vec![], [925., 560.]);
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(matches!(app.dialog, Some(Dialog::Statistics(_))));
+    });
+}

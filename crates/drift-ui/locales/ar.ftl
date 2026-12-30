@@ -51,3 +51,4 @@ automatic = تلقائي
 retry = إعادة المحاولة
 rename = إعادة التسمية
 close-drift = إغلاق Drift
+statistics = الإحصاءات

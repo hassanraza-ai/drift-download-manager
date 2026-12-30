@@ -772,3 +772,36 @@ fn server_errors_exhaust_primary_before_a_verified_one_mib_mirror() {
     assert!(!folder.join("bad-copy.bin").exists());
     assert_eq!(fs::read(folder.join("one-mib.bin")).unwrap(), *body);
 }
+
+#[test]
+fn live_ranges_are_bounded_disjoint_and_cleared_on_finish() {
+    let (_tmp, queue, folder) = setup();
+    let server = Server::new(Mode::Ranges, Duration::from_millis(35));
+    let events = queue.subscribe(|| {});
+    queue.add(&server.url, &folder).unwrap();
+    let snapshot = eventually(|| {
+        let event = events.borrow().clone();
+        (event
+            .segments
+            .values()
+            .any(|segments| segments.len() > 1 && segments.iter().any(|s| s.offset > s.start)))
+        .then_some(event)
+    });
+    let job = &snapshot.jobs[0];
+    let mut segments = snapshot.segments[&job.id].clone();
+    assert!(segments.len() <= 4);
+    segments.sort_by_key(|range| range.start);
+    let mut prev = 0;
+    for s in segments {
+        assert!(
+            prev <= s.start
+                && s.start <= s.offset
+                && s.offset <= s.end
+                && s.end <= job.total.unwrap()
+        );
+        prev = s.end;
+    }
+    verify(&wait(&queue, 0, Status::Completed), &payload());
+    assert!(events.borrow().segments.is_empty());
+    assert!(!snapshot.segments.is_empty());
+}

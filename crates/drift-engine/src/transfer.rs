@@ -19,6 +19,19 @@ pub use drift_store::*;
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 struct Validator(String, String);
 
+/// Current HTTP work only. End is exclusive. Never persisted as resume state.
+#[derive(Clone, Debug)]
+pub struct RangeProgress {
+    pub start: u64,
+    pub offset: u64,
+    pub end: u64,
+}
+
+pub(crate) struct Observer<'a> {
+    pub bytes: &'a dyn Fn(u64),
+    pub segments: &'a dyn Fn(Vec<RangeProgress>),
+}
+
 pub struct Source {
     url: Url,
     pub name: String,
@@ -142,7 +155,7 @@ async fn full(
     mut exchange: Exchange,
     stage: &Path,
     report: &impl Fn(&Source, u64),
-    advance: &impl Fn(u64),
+    advance: &Observer<'_>,
 ) -> Result<PathBuf> {
     let response = &mut exchange.response;
     if response.status() != 200 || !identity_encoding(response.headers()) {
@@ -157,6 +170,7 @@ async fn full(
         size: length(response.headers()),
         validator: None,
     };
+    (advance.segments)(vec![]);
     report(&source, 0);
     let path = stage.join("full");
     let mut file = File::create(&path)?;
@@ -169,7 +183,7 @@ async fn full(
         profile.pace(response.url(), chunk.len() as u64).await;
         received += chunk.len() as u64;
         file.write_all(&chunk)?;
-        advance(chunk.len() as u64);
+        (advance.bytes)(chunk.len() as u64);
     }
     if source.size.is_some_and(|n| n != received) {
         return Err(Error::Transient("Incomplete file".into(), None));
@@ -200,7 +214,7 @@ async fn fetch(
     segment: Rc<Segment>,
     source: &Source,
     sink: &RefCell<SegmentSink>,
-    advance: &impl Fn(u64),
+    advance: &Observer<'_>,
 ) -> Result<Rc<Segment>> {
     let validator = source.validator.as_ref().unwrap();
     let end = segment.end.get() - 1;
@@ -239,7 +253,7 @@ async fn fetch(
         let offset = segment.offset.get();
         sink.borrow_mut().write(offset, &chunk[..n as usize])?;
         segment.offset.set(offset + n);
-        advance(n);
+        (advance.bytes)(n);
     }
     Ok(segment)
 }
@@ -295,7 +309,7 @@ async fn schedule(
     sink: &RefCell<SegmentSink>,
     connections: usize,
     report: &impl Fn(&Source, u64),
-    advance: &impl Fn(u64),
+    advance: &Observer<'_>,
 ) -> Result<()> {
     let pending = sink.borrow().missing();
     let remaining = pending.iter().map(|s| s.end - s.start).sum::<u64>();
@@ -317,6 +331,17 @@ async fn schedule(
             tasks.push(fetch(profile, seg.clone(), source, sink, advance));
             active.push(seg);
         }
+        // Report only at scheduler boundaries, never lock on each packet.
+        (advance.segments)(
+            active
+                .iter()
+                .map(|seg| RangeProgress {
+                    start: seg.start,
+                    offset: seg.offset.get(),
+                    end: seg.end.get(),
+                })
+                .collect(),
+        );
         if tasks.is_empty() {
             break;
         }
@@ -362,7 +387,7 @@ async fn attempt(
     connections: usize,
     stop: &AtomicBool,
     report: &impl Fn(&Source, u64),
-    advance: &impl Fn(u64),
+    advance: &Observer<'_>,
 ) -> Result<PathBuf> {
     let probe = interruptible(
         stop,
@@ -445,6 +470,29 @@ pub fn download_with(
     advance: impl Fn(u64),
     network: &Network,
 ) -> Result<PathBuf> {
+    download_observed(
+        url,
+        stage,
+        connections,
+        stop,
+        report,
+        Observer {
+            bytes: &advance,
+            segments: &|_| {},
+        },
+        network,
+    )
+}
+
+pub(crate) fn download_observed(
+    url: &str,
+    stage: &Path,
+    connections: usize,
+    stop: &AtomicBool,
+    report: impl Fn(&Source, u64),
+    advance: Observer<'_>,
+    network: &Network,
+) -> Result<PathBuf> {
     check(stop)?;
     prepare_stage(stage)?;
     let original = validate_url(url)?;
@@ -462,6 +510,7 @@ pub fn download_with(
                 &advance,
             );
             let result = task.await;
+            (advance.segments)(vec![]);
             match result {
                 Err(Error::Transient(reason, delay))
                     if retry < 9

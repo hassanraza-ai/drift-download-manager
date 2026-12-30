@@ -51,3 +51,4 @@ automatic = Авто
 retry = Повторити
 rename = Перейменувати
 close-drift = Закрити Drift
+statistics = Статистика

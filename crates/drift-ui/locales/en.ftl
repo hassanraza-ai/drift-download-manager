@@ -51,3 +51,4 @@ automatic = Automatic
 retry = Retry
 rename = Rename
 close-drift = Close Drift
+statistics = Statistics

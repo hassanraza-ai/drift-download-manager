@@ -16,7 +16,9 @@ use std::{
 use url::Url;
 use uuid::Uuid;
 
+type ActiveRanges = Arc<std::sync::Mutex<Vec<transfer::RangeProgress>>>;
 struct Worker {
+    ranges: ActiveRanges,
     job_bps: Arc<AtomicU64>,
     pending: Arc<AtomicU64>,
     id: String,
@@ -130,6 +132,7 @@ pub struct EngineHandle(Arc<Port>);
 pub type Queue = EngineHandle;
 
 pub struct EngineEvent {
+    pub segments: std::collections::HashMap<String, Vec<transfer::RangeProgress>>,
     pub jobs: Vec<Job>,
     pub settings: Settings,
     pub error: String,
@@ -540,6 +543,14 @@ impl Inner {
     fn event(&self) -> Arc<EngineEvent> {
         let (jobs, settings, error) = self.snapshot();
         Arc::new(EngineEvent {
+            segments: self
+                .workers
+                .iter()
+                .filter_map(|worker| {
+                    let ranges = worker.ranges.lock().ok()?;
+                    (!ranges.is_empty()).then(|| (worker.id.clone(), ranges.clone()))
+                })
+                .collect(),
             jobs,
             settings,
             error,
@@ -1136,7 +1147,9 @@ impl Inner {
                 global_kib: self.global_kib.clone(),
                 job_bps: job_bps.clone(),
             });
+            let ranges = ActiveRanges::default();
             self.workers.push(Worker {
+                ranges: ranges.clone(),
                 job_bps,
                 pending: pending.clone(),
                 id: job.id.clone(),
@@ -1152,7 +1165,7 @@ impl Inner {
                     .spawn(move || {
                         let backup = (tx.clone(), job.clone(), stop.clone());
                         if std::panic::catch_unwind(move || {
-                            Self::run(tx, job, connections, stop, pending)
+                            Self::run(tx, job, connections, stop, pending, ranges)
                         })
                         .is_err()
                         {
@@ -1193,6 +1206,7 @@ impl Inner {
         connections: usize,
         stop: Arc<AtomicBool>,
         pending: Arc<AtomicU64>,
+        ranges: ActiveRanges,
     ) {
         let report = |name: &str, size, received| {
             let name = job.options.name.clone().unwrap_or_else(|| name.to_owned());
@@ -1225,13 +1239,20 @@ impl Inner {
             } else if let Some(url) = crate::video::youtube_url(&url) {
                 crate::video::download(&url, &stage, &stop, report, advance)?
             } else {
-                transfer::download_with(
+                transfer::download_observed(
                     address,
                     &stage,
                     job.options.connections.unwrap_or(connections),
                     &stop,
                     |source: &Source, bytes| report(&source.name, source.size, bytes),
-                    advance,
+                    transfer::Observer {
+                        bytes: &advance,
+                        segments: &|current| {
+                            if let Ok(mut snapshot) = ranges.lock() {
+                                *snapshot = current;
+                            }
+                        },
+                    },
                     &job.options.network,
                 )?
             };

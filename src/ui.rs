@@ -3,6 +3,7 @@ mod drop_zone;
 mod grabber;
 mod history;
 mod shell;
+mod statistics;
 #[cfg(test)]
 mod tests;
 mod updates;
@@ -124,6 +125,7 @@ impl Access {
 }
 
 enum Dialog {
+    Statistics(statistics::Dashboard),
     Completion(completion::Draft),
     Add {
         links: String,
@@ -246,6 +248,7 @@ fn child_folders(path: &Path) -> Vec<PathBuf> {
 }
 
 pub struct Drift {
+    graph: statistics::Graph,
     language: Option<&'static str>,
     completion: completion::Completion,
     updates: updates::Updates,
@@ -374,6 +377,7 @@ impl Drift {
             shell: Default::default(),
             drop_zone: Default::default(),
             history: Default::default(),
+            graph: Default::default(),
             appearance: None,
             language: None,
             #[cfg(test)]
@@ -542,6 +546,12 @@ impl Drift {
                             self.closing = true;
                             self.grabber.pause();
                             ui.ctx().request_repaint();
+                        }
+                        if ui
+                            .add_enabled(!self.closing, egui::Button::new(tr("Statistics")))
+                            .clicked()
+                        {
+                            self.dialog = Some(Dialog::Statistics(Default::default()));
                         }
                         if !self.closing && self.completion.button(ui) {
                             self.dialog = Some(Dialog::Completion(Default::default()));
@@ -1485,6 +1495,10 @@ impl Drift {
                         }
                     });
                 }
+                Dialog::Statistics(panel)=>{
+                    let event=self.events.as_ref().unwrap().borrow().clone();
+                    keep = !panel.show(ui, &event, &self.graph, self.history.rate);
+                }
                 Dialog::Completion(draft)=>{
                     let event=self.events.as_ref().unwrap().borrow().clone();
                     keep=self.completion.editor(ui,draft,&event.jobs,self.queue_filter.as_deref());
@@ -1653,6 +1667,8 @@ impl Drift {
             ui.disable();
         }
         self.history.update(&event, &self.queue_filter);
+        self.graph
+            .sample(std::time::Instant::now(), self.history.rate);
         self.sidebar(ui, settings);
         self.history.update(&event, &self.queue_filter);
         self.main_panel(ui, jobs, settings, &event.error, &queue);

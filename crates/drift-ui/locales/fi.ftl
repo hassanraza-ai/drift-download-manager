@@ -51,3 +51,4 @@ automatic = Automaattinen
 retry = Yritä uudelleen
 rename = Nimeä uudelleen
 close-drift = Sulje Drift
+statistics = Tilastot

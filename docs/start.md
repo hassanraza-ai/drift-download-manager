@@ -15,6 +15,12 @@ If the source changes or stops accepting ranges, Drift may have to start again. 
 
 Filter by status in the sidebar. Use Ctrl+F or Command+F to search names and addresses. Click a column heading to sort, reverse the order, then restore the original order. F1 displays keyboard shortcuts. Change the shortcuts, interface scale and theme in Settings.
 
+## Inspect transfer activity
+
+Open **Statistics** in the sidebar. The graph shows the combined speed across all queues during the last minute of the current session. Expand an active HTTP transfer to see the byte range and progress of each connection. The ranges change as the engine splits work. Single-stream downloads and video captures use the main list's progress indicator.
+
+Switch between **Site** and **File type** to group the saved history, including partial downloads. Choose **Refresh** to recalculate the totals. Received bytes reflect the progress saved for each job. They exclude removed jobs and network overhead.
+
 ## Try the command line
 
 Preview a batch before adding it. These example addresses illustrate the syntax. Substitute a working URL before resuming a job.

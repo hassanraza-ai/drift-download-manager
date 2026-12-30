@@ -51,3 +51,4 @@ automatic = Automatycznie
 retry = Ponów
 rename = Zmień nazwę
 close-drift = Zamknij Drift
+statistics = Statystyki

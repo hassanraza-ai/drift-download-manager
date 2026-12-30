@@ -51,3 +51,4 @@ automatic = Automatisk
 retry = Prøv igen
 rename = Omdøb
 close-drift = Luk Drift
+statistics = Statistik

@@ -51,3 +51,4 @@ automatic = Automatikus
 retry = Újra
 rename = Átnevezés
 close-drift = Drift bezárása
+statistics = Statisztikák

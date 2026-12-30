@@ -51,3 +51,4 @@ automatic = Αυτόματα
 retry = Νέα προσπάθεια
 rename = Μετονομασία
 close-drift = Κλείσιμο Drift
+statistics = Στατιστικά

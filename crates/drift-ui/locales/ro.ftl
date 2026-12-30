@@ -51,3 +51,4 @@ automatic = Automat
 retry = Reîncearcă
 rename = Redenumește
 close-drift = Închide Drift
+statistics = Statistici

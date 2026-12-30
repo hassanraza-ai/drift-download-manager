@@ -51,3 +51,4 @@ automatic = Automaticky
 retry = Opakovat
 rename = Přejmenovat
 close-drift = Zavřít Drift
+statistics = Statistiky

@@ -51,3 +51,4 @@ automatic = 自動
 retry = 重試
 rename = 重新命名
 close-drift = 關閉 Drift
+statistics = 統計

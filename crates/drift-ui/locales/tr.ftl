@@ -51,3 +51,4 @@ automatic = Otomatik
 retry = Yeniden dene
 rename = Yeniden adlandır
 close-drift = Drift’i kapat
+statistics = İstatistikler

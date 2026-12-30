@@ -73,6 +73,10 @@ pub enum Handoff {
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct Job {
+    /// The last HTTP transfer had no safe range support. A pause requires
+    /// a new full request. Older profiles have no recorded fallback.
+    #[serde(default)]
+    pub single_stream: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub handoff: Option<Handoff>,
     #[serde(default)]
@@ -95,6 +99,10 @@ pub struct Job {
 }
 
 impl Job {
+    pub fn range_notice(&self) -> Option<&'static str> {
+        self.single_stream
+            .then_some("Single stream. Safe byte ranges unavailable. Resume restarts from zero.")
+    }
     pub fn awaiting_browser(&self) -> bool {
         matches!(self.handoff, Some(Handoff::Waiting(_) | Handoff::Review))
     }

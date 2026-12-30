@@ -89,6 +89,9 @@ fn identity_encoding(headers: &HeaderMap) -> bool {
 }
 
 impl Source {
+    pub fn single_stream(&self) -> bool {
+        self.validator.is_none()
+    }
     fn sink(&self, stage: &Path) -> Result<SegmentSink> {
         let size = self.size.unwrap();
         let identity = (self.url.to_string(), size, self.validator.clone().unwrap());

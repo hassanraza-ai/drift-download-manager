@@ -883,6 +883,7 @@ impl Inner {
             options.queue = Some(queue);
             options.category = category.map(|c| c.name.clone());
             new_jobs.push(Job {
+                single_stream: false,
                 handoff: browser.then(|| Handoff::Waiting(automation::now().as_second() + 120)),
                 storage_paused: false,
                 options: options.clone(),
@@ -1247,11 +1248,12 @@ impl Inner {
         ranges: ActiveRanges,
         finish_recording: Arc<AtomicBool>,
     ) {
-        let report = |name: &str, size, received| {
+        let progress = |name: &str, size, received, single_stream| {
             let name = job.options.name.clone().unwrap_or_else(|| name.to_owned());
             let id = job.id.clone();
             call(&tx, move |inner| {
                 if let Some(current) = inner.state.jobs.iter_mut().find(|j| j.id == id) {
+                    current.single_stream = single_stream;
                     current.name = name;
                     current.total = size;
                     current.received = received;
@@ -1265,6 +1267,7 @@ impl Inner {
                 inner.dirty = true;
             });
         };
+        let report = |name: &str, size, received| progress(name, size, received, false);
         let advance = |bytes| {
             pending.fetch_add(bytes, Relaxed);
         };
@@ -1291,7 +1294,9 @@ impl Inner {
                     &stage,
                     job.options.connections.unwrap_or(connections),
                     &stop,
-                    |source: &Source, bytes| report(&source.name, source.size, bytes),
+                    |source: &Source, bytes| {
+                        progress(&source.name, source.size, bytes, source.single_stream())
+                    },
                     transfer::Observer {
                         bytes: &advance,
                         segments: &|current| {

@@ -33,6 +33,7 @@ pub enum Mode {
     ServerError,
     LimitedOnce,
     GzipRange,
+    ShortRange,
     Changed,
     Unauthorized,
     Forbidden,
@@ -183,7 +184,12 @@ fn respond(
     }
     let allowed = (matches!(
         source.mode,
-        Mode::Ranges | Mode::Broken | Mode::ResetOnce | Mode::Changed | Mode::GzipRange
+        Mode::Ranges
+            | Mode::Broken
+            | Mode::ResetOnce
+            | Mode::Changed
+            | Mode::GzipRange
+            | Mode::ShortRange
     ) || (source.mode == Mode::RangeIgnored && validator.is_none()))
         && validator
             .as_deref()
@@ -211,7 +217,8 @@ fn respond(
     if source.mode == Mode::GzipRange && validator.is_some() {
         write!(stream, "Content-Encoding: gzip\r\n")?;
     }
-    if source.mode != Mode::Unknown {
+    let short_range = source.mode == Mode::ShortRange && validator.is_some();
+    if source.mode != Mode::Unknown && !short_range {
         write!(stream, "Content-Length: {}\r\n", body.len())?;
     }
     write!(
@@ -235,8 +242,8 @@ fn respond(
     {
         body = &body[..body.len().min(131072)];
     }
-    if source.mode == Mode::Truncated {
-        body = &body[..1234];
+    if source.mode == Mode::Truncated || short_range {
+        body = &body[..body.len().min(1234)];
     }
     for chunk in body.chunks(64 * 1024) {
         stream.write_all(chunk)?;

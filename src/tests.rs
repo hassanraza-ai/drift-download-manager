@@ -426,6 +426,7 @@ fn transient_and_broken_sources_preserve_byte_identity() {
         Mode::LimitedOnce,
         Mode::BusyOnce,
         Mode::GzipRange,
+        Mode::ShortRange,
         Mode::RangeIgnored,
         Mode::Changed,
     ] {
@@ -449,7 +450,13 @@ fn transient_and_broken_sources_preserve_byte_identity() {
                     .any(|(range, _)| range.is_some_and(|(s, _)| s == 131072))
             ),
             Mode::BusyOnce | Mode::LimitedOnce => assert_eq!(requests.len(), 2),
-            _ => assert!(requests.last().unwrap().0.is_none()),
+            _ => {
+                assert!(requests.last().unwrap().0.is_none());
+                assert_eq!(
+                    requests.iter().filter(|(range, _)| range.is_none()).count(),
+                    1
+                );
+            }
         }
     }
 }
@@ -804,4 +811,18 @@ fn live_ranges_are_bounded_disjoint_and_cleared_on_finish() {
     verify(&wait(&queue, 0, Status::Completed), &payload());
     assert!(events.borrow().segments.is_empty());
     assert!(!snapshot.segments.is_empty());
+}
+
+#[test]
+fn ignored_ranges_report_a_persistent_single_stream_notice() {
+    let (tmp, queue, folder) = setup();
+    let server = Server::new(Mode::Ignore, Duration::ZERO);
+    queue.add(&server.url, &folder).unwrap();
+    let job = wait(&queue, 0, Status::Completed);
+    verify(&job, &payload());
+    assert!(job.range_notice().unwrap().contains("restarts from zero"));
+    assert_eq!(server.requests.lock().unwrap().len(), 1);
+    drop(queue);
+    let reopened = Queue::open_idle(&tmp.0.join("state")).unwrap();
+    assert_eq!(reopened.snapshot().0[0].range_notice(), job.range_notice());
 }

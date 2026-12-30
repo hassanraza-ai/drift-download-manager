@@ -599,7 +599,10 @@ pub fn run(args: Vec<String>) -> Result<()> {
         );
     } else {
         for j in reply.jobs {
-            println!("{}\t{}\t{}\t{}", j.id, j.status.label(), j.received, j.name)
+            println!("{}\t{}\t{}\t{}", j.id, j.status.label(), j.received, j.name);
+            if let Some(message) = j.range_notice() {
+                eprintln!("{}  {message}", j.id);
+            }
         }
         for id in reply.ids {
             println!("{id}")

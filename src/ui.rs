@@ -1083,7 +1083,10 @@ impl Drift {
                                 job.path.clone()
                             };
                             format!(
-                                "{host}   ·   {} received   ·   {path}",
+                                "{}{host}   ·   {} received   ·   {path}",
+                                job.range_notice()
+                                    .map(|s| format!("{s}  "))
+                                    .unwrap_or_default(),
                                 bytes(job.received as f64)
                             )
                         } else {

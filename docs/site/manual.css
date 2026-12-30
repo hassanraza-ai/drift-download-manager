@@ -79,3 +79,7 @@ footer a:hover {text-decoration:underline}
   h2 {font-size:23px}
   footer {font-size:14px}
 }
+
+.align-right { text-align: right; }
+.align-left { text-align: left; }
+.align-center { text-align: center; }

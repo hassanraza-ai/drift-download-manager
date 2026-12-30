@@ -73,6 +73,12 @@ def convert(slug):
         text=True,
     )
     html = re.sub(r'href="([^"]+)"', rewrite, html)
+    # Pandoc emits alignment as inline CSS. Keep the manual's strict CSP.
+    html = re.sub(
+        r' style="text-align: (left|center|right);"',
+        r' class="align-\1"',
+        html,
+    )
     return (
         html.replace("<table>", '<div class="table" tabindex="0"><table>')
         .replace("</table>", "</table></div>")
@@ -136,6 +142,8 @@ class Links(HTMLParser):
 
     def handle_starttag(self, tag, attrs):
         attrs = dict(attrs)
+        if "style" in attrs or tag == "script" or any(k.startswith("on") for k in attrs):
+            raise ValueError("Unexpected inline style or script on " + tag)
         if tag == "h1":
             self.titles += 1
         if "id" in attrs:

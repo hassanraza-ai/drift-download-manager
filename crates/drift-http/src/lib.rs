@@ -35,7 +35,7 @@ fn build_client(network: &Network) -> Result<Client, Error> {
         .user_agent(concat!("Drift/", env!("CARGO_PKG_VERSION")))
         .redirect(Policy::none());
     if let Some(proxy) = &network.proxy {
-        let proxy = reqwest::Proxy::all(proxy)
+        let mut transport = reqwest::Proxy::all(proxy)
             .map_err(|_| Error::Message("Invalid proxy URL.".into()))?
             .no_proxy(
                 network
@@ -43,7 +43,10 @@ fn build_client(network: &Network) -> Result<Client, Error> {
                     .as_deref()
                     .and_then(reqwest::NoProxy::from_string),
             );
-        builder = builder.proxy(proxy);
+        if let Some(name) = &network.proxy_login {
+            transport = auth::proxy_login(name, proxy, transport)?;
+        }
+        builder = builder.proxy(transport);
     }
     builder
         .build()
@@ -55,6 +58,18 @@ static CLIENT: LazyLock<Result<Client, Error>> =
 pub fn validate(network: &Network) -> Result<(), Error> {
     if let Some(name) = &network.login {
         auth::validate_name(name)?;
+    }
+    if let Some(name) = &network.proxy_login {
+        auth::validate_name(name)?;
+        if !network
+            .proxy
+            .as_deref()
+            .is_some_and(|value| Url::parse(value).is_ok_and(|u| u.scheme() == "https"))
+        {
+            return Err(Error::Message(
+                "A proxy login requires an explicit HTTPS proxy URL.".into(),
+            ));
+        }
     }
     if let Some(proxy) = &network.proxy {
         let valid = Url::parse(proxy).is_ok_and(|p| {
@@ -436,7 +451,12 @@ impl Profile {
                         .or_else(|| (code == 429).then_some(Duration::from_secs(30)));
                     return Err(Error::Transient(format!("HTTP {code}"), delay));
                 }
-                401 | 403 | 404 | 407 | 410 => {
+                407 => {
+                    return Err(Error::Message(
+                        "HTTP 407. Check the HTTPS proxy login.".into(),
+                    ));
+                }
+                401 | 403 | 404 | 410 => {
                     return Err(Error::Message(format!(
                         "HTTP {code}. Check authorization or refresh the download address."
                     )));
@@ -465,6 +485,19 @@ mod tests {
 
     #[test]
     fn proxy_and_header_validation() {
+        for (proxy, allowed) in [
+            (None, false),
+            (Some("http://proxy.test"), false),
+            (Some("socks5://proxy.test"), false),
+            (Some("https://proxy.test:8443"), true),
+        ] {
+            let profile = Network {
+                proxy: proxy.map(String::from),
+                proxy_login: Some("corporate".into()),
+                ..Default::default()
+            };
+            assert_eq!(validate(&profile).is_ok(), allowed);
+        }
         for invalid in [
             "http://user:pw@example.org",
             "ftp://localhost",
@@ -556,6 +589,62 @@ mod tests {
         );
         let req = second.join().unwrap();
         assert!(!req.contains("referer:") && !req.contains("my-agent"));
+    }
+
+    #[test]
+    fn socks5h_sends_hostname_and_validated_range_to_local_fixture() {
+        use std::io::Read;
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let proxy = format!("socks5h://{}", listener.local_addr().unwrap());
+        // Terminate both protocols here. No network connection to the target.
+        let worker = std::thread::spawn(move || {
+            let (mut socket, _) = listener.accept().unwrap();
+            socket
+                .set_read_timeout(Some(Duration::from_secs(5)))
+                .unwrap();
+            let mut greeting = [0; 3];
+            socket.read_exact(&mut greeting).unwrap();
+            assert_eq!(greeting, [5, 1, 0]);
+            socket.write_all(&[5, 0]).unwrap();
+            let mut header = [0; 5];
+            socket.read_exact(&mut header).unwrap();
+            assert_eq!(&header[..4], &[5, 1, 0, 3]);
+            let mut target = vec![0; header[4] as usize + 2];
+            socket.read_exact(&mut target).unwrap();
+            assert_eq!(target, b"origin.invalid\x00\x50");
+            socket
+                .write_all(&[5, 0, 0, 1, 127, 0, 0, 1, 0, 80])
+                .unwrap();
+            let headers = BufReader::new(&socket)
+                .lines()
+                .map(|line| line.unwrap())
+                .take_while(|line| !line.is_empty())
+                .collect::<Vec<_>>()
+                .join("\n")
+                .to_lowercase();
+            write!(socket,"HTTP/1.1 206 Partial Content\r\nContent-Range: bytes 2-4/6\r\nConnection: close\r\nContent-Length: 3\r\n\r\ncde").unwrap();
+            headers
+        });
+        let url = Url::parse("http://origin.invalid/file").unwrap();
+        RUNTIME.block_on(async {
+            let profile = Profile::new(
+                url.clone(),
+                &Network {
+                    proxy: Some(proxy),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+            let exchange = profile
+                .request(url, false, Some((2, 4)), Some("\"demo\""))
+                .await
+                .unwrap();
+            assert_eq!(exchange.response.status().as_u16(), 206);
+            assert_eq!(&exchange.response.bytes().await.unwrap()[..], b"cde");
+        });
+        let headers = worker.join().unwrap();
+        assert!(headers.starts_with("get /file "));
+        assert!(headers.contains("range: bytes=2-4") && headers.contains("if-range: \"demo\""));
     }
 
     #[test]

@@ -47,10 +47,25 @@ fn entry(name: &str) -> Result<Entry, Error> {
 #[derive(Serialize, Deserialize, ZeroizeOnDrop)]
 #[serde(tag = "method", rename_all = "lowercase", deny_unknown_fields)]
 enum Credential {
-    Basic { username: String, password: String },
-    Digest { username: String, password: String },
-    Bearer { token: String },
-    Cookie { value: String },
+    Basic {
+        username: String,
+        password: String,
+    },
+    #[serde(rename = "proxy_basic")]
+    ProxyBasic {
+        username: String,
+        password: String,
+    },
+    Digest {
+        username: String,
+        password: String,
+    },
+    Bearer {
+        token: String,
+    },
+    Cookie {
+        value: String,
+    },
 }
 #[derive(Serialize, Deserialize)]
 struct Saved {
@@ -80,7 +95,9 @@ fn store(entry: &Entry, origin: &Url, reader: impl Read) -> Result<(), Error> {
     }
     let credential: Credential = serde_json::from_slice(&bytes).map_err(|_| invalid())?;
     let valid = match &credential {
-        Credential::Basic { username, password } | Credential::Digest { username, password } => {
+        Credential::ProxyBasic { username, password }
+        | Credential::Basic { username, password }
+        | Credential::Digest { username, password } => {
             !username.is_empty()
                 && !username.contains([':', '"', '\\'])
                 && !password.is_empty()
@@ -137,6 +154,14 @@ impl Login {
             prompt: RefCell::new(None),
         })
     }
+    fn with_proxy(&self, proxy: reqwest::Proxy) -> Result<reqwest::Proxy, Error> {
+        match &self.credential {
+            Credential::ProxyBasic { username, password } => {
+                Ok(proxy.basic_auth(username, password))
+            }
+            _ => Err(error("Select a proxy_basic login for the HTTPS proxy.")),
+        }
+    }
     fn authorize(
         &self,
         request: RequestBuilder,
@@ -144,6 +169,9 @@ impl Login {
         method: &str,
     ) -> Result<RequestBuilder, Error> {
         let (name, value) = match &self.credential {
+            Credential::ProxyBasic { .. } => {
+                return Err(error("Proxy credentials cannot be used for site login."));
+            }
             Credential::Basic { username, password } => {
                 return Ok(request.basic_auth(username, Some(password)));
             }
@@ -172,6 +200,15 @@ impl Login {
         header.set_sensitive(true);
         Ok(request.header(name, header))
     }
+}
+
+pub(super) fn proxy_login(
+    name: &str,
+    url: &str,
+    proxy: reqwest::Proxy,
+) -> Result<reqwest::Proxy, Error> {
+    let origin = Url::parse(url).map_err(|_| invalid())?;
+    Login::load(name, &origin)?.with_proxy(proxy)
 }
 
 pub(super) async fn send(
@@ -269,6 +306,18 @@ mod tests {
         let origin = Url::parse("https://files.test/").unwrap();
         store(&entry, &origin, input.as_bytes()).unwrap();
         Login::read(&entry, &origin).unwrap()
+    }
+
+    #[test]
+    fn login_roles_are_distinct_even_on_the_same_origin() {
+        let make_proxy = || reqwest::Proxy::all("https://files.test/").unwrap();
+        let user = fixture(r#"{"method":"basic","username":"test","password":"example"}"#);
+        assert!(user.with_proxy(make_proxy()).is_err());
+        let proxy = fixture(r#"{"method":"proxy_basic","username":"test","password":"example"}"#);
+        assert!(proxy.with_proxy(make_proxy()).is_ok());
+        let url = Url::parse("https://files.test/").unwrap();
+        let request = reqwest::Client::new().get(url.clone());
+        assert!(proxy.authorize(request, &url, "GET").is_err());
     }
 
     #[test]

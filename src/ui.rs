@@ -72,6 +72,12 @@ impl Filter {
 
 #[derive(Default)]
 struct Access {
+    proxy: String,
+    proxy_login: String,
+    no_proxy: String,
+    user_agent: String,
+    connect_seconds: u64,
+    stall_seconds: u64,
     referer: String,
     login: String,
     ssh_user: String,
@@ -101,6 +107,49 @@ impl Access {
                 )
                 .on_hover_text("Use the name from drift login set. Never paste passwords here.");
             });
+            ui.collapsing("Connection and proxy", |ui| {
+                egui::Grid::new("job-connection")
+                    .num_columns(2)
+                    .show(ui, |ui| {
+                        for (label, field, hint) in [
+                            (
+                                "Proxy",
+                                &mut self.proxy,
+                                "HTTP, HTTPS or SOCKS URL without credentials",
+                            ),
+                            (
+                                "Proxy login",
+                                &mut self.proxy_login,
+                                "Saved proxy_basic name for HTTPS only",
+                            ),
+                            ("Exceptions", &mut self.no_proxy, "localhost, .example.org"),
+                            (
+                                "User agent",
+                                &mut self.user_agent,
+                                "Default Drift user agent",
+                            ),
+                        ] {
+                            ui.label(label);
+                            ui.add(
+                                egui::TextEdit::singleline(field)
+                                    .desired_width(340.)
+                                    .hint_text(hint),
+                            );
+                            ui.end_row();
+                        }
+                        for (label, field, default) in [
+                            ("Connect timeout", &mut self.connect_seconds, 15),
+                            ("Stall timeout", &mut self.stall_seconds, 30),
+                        ] {
+                            ui.label(label);
+                            ui.horizontal(|ui| {
+                                ui.add(egui::DragValue::new(field).range(0..=3600).suffix(" s"));
+                                ui.label(format!("0 uses {default} seconds"));
+                            });
+                            ui.end_row();
+                        }
+                    });
+            });
             ui.horizontal(|ui| {
                 ui.label("Referrer");
                 ui.add(
@@ -112,8 +161,15 @@ impl Access {
         }
     }
     fn network(&self, sftp: bool, limit: u64) -> queue::Network {
+        let field = |s: &str| (!sftp && !s.trim().is_empty()).then(|| s.trim().to_owned());
         queue::Network {
             limit,
+            proxy: field(&self.proxy),
+            proxy_login: field(&self.proxy_login),
+            no_proxy: field(&self.no_proxy),
+            user_agent: field(&self.user_agent),
+            connect_seconds: (!sftp && self.connect_seconds > 0).then_some(self.connect_seconds),
+            stall_seconds: (!sftp && self.stall_seconds > 0).then_some(self.stall_seconds),
             referer: (!sftp && !self.referer.trim().is_empty())
                 .then(|| self.referer.trim().to_owned()),
             login: (!sftp && !self.login.trim().is_empty()).then(|| self.login.trim().to_owned()),

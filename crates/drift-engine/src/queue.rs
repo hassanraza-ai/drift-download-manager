@@ -791,6 +791,9 @@ impl Inner {
             .map(|link| {
                 let url = transfer::transfer_url(link)?;
                 drift_ftp::validate(&url, &options)?;
+                if options.network.proxy.is_some() && crate::video::youtube_host(&url){
+                    return Err(Error::Message("This external video tool cannot use Drift proxy settings.".into()));
+                }
                 if options.network.login.is_some() && (url.scheme()!="https" || !options.mirrors.is_empty() || crate::video::youtube_host(&url)) {
                     return Err(Error::Message("A site login requires direct HTTPS links without mirrors or external video tools.".into()));
                 }

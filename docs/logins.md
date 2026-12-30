@@ -1,6 +1,6 @@
 # HTTPS site logins
 
-Use a login only for a service you are authorized to access. Saved logins are optional. A profile belongs to an exact HTTPS origin, including its port. Drift keeps the profile name in the queue and the credential in the current user's system keyring. macOS uses Keychain, Windows uses Credential Manager, and Linux needs an unlocked Secret Service provider. Portable mode still uses the computer's keyring.
+Use a login only for a service you are authorized to access. Saved logins are optional. A profile belongs to an exact HTTPS origin, including its port. Drift keeps the profile name in the queue and the credential in the current user's system keyring. macOS uses Keychain, Windows uses Credential Manager, and Linux needs an unlocked Secret Service provider. Portable mode disables system keyring logins.
 
 ## Set or replace a login
 
@@ -25,6 +25,22 @@ The following are dummy examples of the accepted JSON formats.
 ```
 
 Avoid placing actual passwords or cookies in command arguments, the clipboard or URLs. A cookie profile sends its supplied Cookie header to the entire origin, including other paths on that origin. It does not import browser state, parse Set-Cookie or refresh expired sessions. The input limit is 16 KiB. Operating systems may impose smaller limits.
+
+## Authenticate to an HTTPS proxy
+
+Set a separate profile using `drift login set office https://proxy.example:8443 --stdin`. Supply a JSON record like the following through standard input.
+
+```json
+{"method":"proxy_basic","username":"example","password":"example-only"}
+```
+
+In **Add download**, expand **Connection and proxy**. Enter the HTTPS proxy URL and the profile name `office`. The same section accepts a comma-separated exception list, user agent, connect timeout and stall timeout. Alternatively run the command below.
+
+```sh
+drift add https://files.example/report.pdf --proxy https://proxy.example:8443 --proxy-login office --no-proxy localhost,internal.example
+```
+
+Use an HTTPS proxy with a trusted certificate. Drift supplies Basic proxy authorization when connecting to that proxy. HTTP 407 means the proxy needs a valid login. Proxy profiles are separate from site login profiles even at the same origin. Use `--login` as well if the destination needs its own credentials. The automatic Basic credentials are restricted to HTTPS proxies. Unauthenticated HTTP and SOCKS proxies support the same URL and exception fields without a login. Integrated enterprise authentication and PAC scripts remain unsupported.
 
 ## Use or remove a login
 

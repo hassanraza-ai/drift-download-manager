@@ -1,7 +1,10 @@
 """Verify the CLI against a temporary Linux keyring and a local HTTPS server."""
 
 from pathlib import Path
+import base64
 import http.server
+import socket
+import select
 import json
 import os
 import secrets
@@ -67,15 +70,67 @@ def probe(root):
         "ext",
     )
     key = secrets.token_hex()
+    proxy_key = secrets.token_hex()
+    encoded = base64.b64encode(("demo:" + proxy_key).encode()).decode()
+    events = []
     payload = b"authenticated test download"
 
     class Server(http.server.BaseHTTPRequestHandler):
         def log_message(self, *_):
             pass
 
+        def proxy_allowed(self):
+            if "Authorization" in self.headers:
+                events.append("site secret sent outside tunnel")
+                return False
+            if self.headers.get("Proxy-Authorization") != "Basic " + encoded:
+                events.append("407")
+                self.send_response(407)
+                self.send_header("Proxy-Authenticate", 'Basic realm="fixture"')
+                self.end_headers()
+                return False
+            return True
+
+        def do_CONNECT(self):
+            # The only allowed upstream is this fixture's own loopback TLS listener.
+            if self.path != f"127.0.0.1:{self.server.server_port}":
+                return self.send_error(404)
+            if not self.proxy_allowed():
+                return
+            events.append("connect")
+            with socket.create_connection(
+                self.server.server_address, timeout=5
+            ) as local:
+                self.send_response_only(200, "Connection established")
+                self.end_headers()
+                try:
+                    while True:
+                        sockets = [local, self.connection]
+                        ready, _, _ = select.select(sockets, [], [], 5)
+                        if not ready:
+                            return
+                        for source in ready:
+                            chunk = source.recv(16384)
+                            if not chunk:
+                                return
+                            (
+                                local if source == self.connection else self.connection
+                            ).sendall(chunk)
+                except OSError:
+                    return
+
         def do_GET(self):
-            if self.headers.get("Authorization") != "Bearer " + key:
-                return self.send_error(401)
+            if self.path == "http://origin.invalid/forward":
+                if not self.proxy_allowed():
+                    return
+                events.append("forward")
+            else:
+                if "Proxy-Authorization" in self.headers:
+                    events.append("proxy secret sent to site")
+                    return self.send_error(403)
+                if self.headers.get("Authorization") != "Bearer " + key:
+                    return self.send_error(401)
+                events.append(self.path)
             self.send_response(200)
             self.send_header("Content-Length", str(len(payload)))
             self.end_headers()
@@ -90,9 +145,17 @@ def probe(root):
         script = """
         set -eu
         printf '%s' 'disposable test keyring' | gnome-keyring-daemon --unlock --components=secrets >/dev/null
-        "$1" login set fixture "$2" --stdin
+        IFS= read -r site
+        IFS= read -r proxy
+        printf '%s' "$site" | "$1" login set fixture "$2" --stdin
+        printf '%s' "$proxy" | "$1" login set tunnel "$2" --stdin
         "$1" add "$2/blob" --login fixture --folder "$HOME"
+        if "$1" add http://origin.invalid/forward --proxy "$2" --folder "$HOME"; then exit 1; fi
+        "$1" add http://origin.invalid/forward --proxy "$2" --proxy-login tunnel --folder "$HOME"
+        "$1" add "$2/tunnel" --proxy "$2" --proxy-login tunnel --login fixture --folder "$HOME"
+        "$1" add "$2/direct" --proxy "$2" --proxy-login tunnel --no-proxy 127.0.0.1 --login fixture --folder "$HOME"
         "$1" list --json
+        "$1" login forget tunnel
         "$1" login forget fixture
         if "$1" add "$2/removed" --login fixture --folder "$HOME"; then exit 1; fi
         """
@@ -129,20 +192,43 @@ def probe(root):
             env=env,
             capture_output=True,
             timeout=45,
-            input=json.dumps({"method": "bearer", "token": key}).encode(),
+            input=(
+                json.dumps({"method": "bearer", "token": key})
+                + "\n"
+                + json.dumps(
+                    {"method": "proxy_basic", "username": "demo", "password": proxy_key}
+                )
+                + "\n"
+            ).encode(),
         )
-        assert key.encode() not in result.stdout + result.stderr
+        secrets_to_check = [s.encode() for s in (key, proxy_key, encoded)]
+        for secret in secrets_to_check:
+            assert secret not in result.stdout + result.stderr
         if result.returncode:
             raise RuntimeError(result.stderr.decode()[-512:])
         assert (root / "blob").read_bytes() == payload and not (
             root / "removed"
         ).exists()
+        for target in ["forward", "tunnel", "direct"]:
+            assert (root / target).read_bytes() == payload
+        assert events == [
+            "/blob",
+            "407",
+            "forward",
+            "connect",
+            "/tunnel",
+            "/direct",
+        ], events
+        assert b"HTTP 407" in result.stderr
         files = list((root / "share" / "Drift").rglob("*"))
         assert files
-        assert all(key.encode() not in p.read_bytes() for p in files if p.is_file())
+        for p in files:
+            if p.is_file():
+                contents = p.read_bytes()
+                assert all(secret not in contents for secret in secrets_to_check)
         server.shutdown()
         print(
-            "Verified isolated keyring storage, HTTPS transfer, secret removal and queue redaction"
+            "Verified isolated keyring, HTTP 407, TLS proxy forwarding, CONNECT, exceptions, removal and queue redaction"
         )
 
 

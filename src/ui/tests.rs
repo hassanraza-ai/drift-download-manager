@@ -221,3 +221,34 @@ fn statistics_groups_history_without_url_secrets() {
         assert!(matches!(app.dialog, Some(Dialog::Statistics(_))));
     });
 }
+
+#[test]
+fn job_connection_settings_are_optional_and_do_not_follow_sftp() {
+    let empty = Access::default().network(false, 0);
+    assert!(empty.connect_seconds.is_none() && empty.proxy.is_none());
+    let form = Access {
+        proxy: " https://proxy.test:8080 ".into(),
+        proxy_login: " work ".into(),
+        no_proxy: "localhost".into(),
+        user_agent: "demo".into(),
+        connect_seconds: 60,
+        stall_seconds: 120,
+        ..Default::default()
+    };
+    let web = form.network(false, 1024);
+    assert_eq!(web.proxy.as_deref(), Some("https://proxy.test:8080"));
+    assert_eq!(web.proxy_login.as_deref(), Some("work"));
+    assert_eq!(web.no_proxy.as_deref(), Some("localhost"));
+    assert_eq!(web.user_agent.as_deref(), Some("demo"));
+    assert_eq!(
+        (web.connect_seconds, web.stall_seconds),
+        (Some(60), Some(120))
+    );
+    let ssh = form.network(true, 0);
+    assert!(
+        ssh.proxy.is_none()
+            && ssh.proxy_login.is_none()
+            && ssh.no_proxy.is_none()
+            && ssh.user_agent.is_none()
+    );
+}

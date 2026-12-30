@@ -404,6 +404,7 @@ pub struct Network {
     pub ssh_user: Option<String>,
     pub ssh_host_key: Option<String>,
     pub proxy: Option<String>,
+    pub proxy_login: Option<String>,
     pub no_proxy: Option<String>,
     pub connect_seconds: Option<u64>,
     pub stall_seconds: Option<u64>,

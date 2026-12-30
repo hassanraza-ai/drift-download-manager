@@ -11,8 +11,8 @@ This checklist follows [section 20 of the plan](idm-parity-plan.md#20-acceptance
 | 3. Ignored ranges | Both an initial 200 and a later rejected range produce identical bytes. The desktop and CLI report a single stream. A restart test checks the saved notice. | Verify the notice while resuming on each desktop. |
 | 4. Changed ETag | The change between probe and range triggers one full retry. A separate case replaces the file while paused. | Include redirects and authenticated origins in the matrix. |
 | 5. Invalid ranges | Wrong bounds, short EOF and compressed ranges exercise fallback and byte comparison. | Validate through each proxy type. |
-| 6. Authentication | Basic, Digest, bearer and cookie profiles use the [system keyring](logins.md). The disposable Linux keyring test checks secret removal. | NTLM, proxy authentication and the wider keyring matrix. |
-| 7. Proxies | A local HTTP proxy test checks the absolute request target. | SOCKS5, CONNECT, PAC and exception coverage across the suite. |
+| 6. Authentication | Basic, Digest, bearer and cookie profiles use the [system keyring](logins.md). A Linux fixture exercises 407 and a proxy-specific Basic login. | NTLM and the wider keyring matrix. |
+| 7. Proxies | Loopback fixtures cover HTTP absolute targets, HTTPS CONNECT, proxy exceptions and a SOCKS5h range. | PAC and a full pass of the fault suite through each proxy. |
 | 8. Connection caps | The rate probe observed 32 simultaneous requests. A test shares host and global permits across ten jobs. | Sustained 1 Gbps trial with contention. |
 | 9. Bandwidth | Job, host and global repeats met the tolerance. Earlier trials missed it. | Repeat on controlled hardware, including scheduled rates. |
 | 10. Full disk | A constrained Linux volume paused both jobs and recovered after space was freed. A manually paused job stayed paused. | Verify the desktop warning and the full profile volume case. |

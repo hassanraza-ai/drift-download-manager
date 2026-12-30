@@ -183,3 +183,7 @@ The desktop uses 31 Fluent catalogs with 54 core labels each and an expanded Eng
 ## Early recording finish
 
 A local Linux debug run of `python3 tools/media_probe.py` verified a 3.021 s MP4 with both audio and video after a CLI finish request during the fourth segment. The duration-capped HLS run decoded 4.032 s. The DASH run decoded 4.010 s. Both protected manifests were rejected before fetching media. This exercises explicit finish and normal duration limits. Power loss and pause do not finalize a recording.
+
+## Proxy verification
+
+The Linux keyring probe now covers a synthetic HTTP 407 response, HTTP forwarding over TLS, CONNECT to a local HTTPS fixture and direct access using a proxy exception. Distinct randomly generated site and proxy secrets and the Basic header value were absent from the checked queue files and captured CLI output. The fixture rejects site credentials on the outer connection and proxy credentials on the inner one. Run `python3 tools/login_probe.py` in an isolated Linux environment with GNOME Keyring, dbus-run-session and OpenSSL. A separate Rust SOCKS5h test checks the destination hostname, byte range, validator and returned payload without connecting to an external site.

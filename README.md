@@ -81,7 +81,7 @@ The destination filesystem needs hard-link support so Drift can publish finished
 ## Development branch
 
 These changes apply to source builds. The published 0.4.0 packages still use the earlier engine.
-See [implementation and verification status](docs/implementation-status.md) for tested features and remaining roadmap gates.
+See [implementation and verification status](docs/implementation-status.md) for tested features and the [32 release gates](docs/release-gates.md).
 
 - On first use, Drift copies a valid legacy queue to `queue.json.bak` and imports it into `drift.db`. The SQLite database becomes authoritative. Avoid alternating old and new builds against the same download folder. The old queue is a snapshot and will become stale.
 - Drift imports complete aligned blocks from matching legacy parts. Cancel or Remove discards the partial directory, including previous versions. Copy that directory first if you need to inspect a failed transfer.
@@ -161,7 +161,7 @@ Use [HTTPS site logins](docs/logins.md) for saved Basic, Digest, bearer or manua
 
 See [remote file transfers](docs/remote-files.md) for FTP, explicit and implicit FTPS, SFTP with an SSH agent, and WebDAV collection browsing.
 
-Use `--proxy socks5h://proxy.example:1080 --no-proxy localhost,example.org` or an HTTP proxy URL. Embedded proxy credentials are rejected. The optional `--user-agent` and `--referer` fields are saved in the queue and dropped on cross-origin redirects. Do not put secrets in them. Set timeouts in seconds with `--connect-timeout` and `--stall-timeout`. Use `--limit-kib 1024` for a combined 1 MiB/s cap across one job's HTTP segments. These options do not configure the external video provider.
+Use `--proxy socks5h://proxy.example:1080 --no-proxy localhost,example.org` or an HTTP proxy URL. Embedded proxy credentials are rejected. Use [a separate proxy login](docs/logins.md#authenticate-to-an-https-proxy) with an HTTPS proxy. The optional `--user-agent` and `--referer` fields are saved in the queue and dropped on cross-origin redirects. Do not put secrets in them. Set timeouts in seconds with `--connect-timeout` and `--stall-timeout`. Use `--limit-kib 1024` for a combined 1 MiB/s cap across one job's HTTP segments. These options do not configure the external video provider.
 
 ### Desktop launch links
 

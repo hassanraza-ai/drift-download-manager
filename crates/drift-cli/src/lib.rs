@@ -19,7 +19,7 @@ pub const HELP: &str = r#"Usage: drift [--portable] [COMMAND] [--json]
   add URL... [--queue NAME] [--category NAME] [--priority 0-10] [--folder DIR] [--later] [--name NAME] [--connections N]
       [--collision number|skip|replace] [--checksum sha256:HEX] [--mirror URL]... [--limit-kib N]
       [--stream] [--max-height N] [--record-seconds N]
-      [--proxy URL] [--no-proxy LIST] [--referer URL] [--user-agent UA]
+      [--proxy URL] [--proxy-login NAME] [--no-proxy LIST] [--referer URL] [--user-agent UA]
       [--login NAME]
       [--ssh-user USER --ssh-host-key SHA256:BASE64]
       [--connect-timeout SECONDS] [--stall-timeout SECONDS]
@@ -448,6 +448,7 @@ pub fn run(args: Vec<String>) -> Result<()> {
             "--login" => options.network.login = Some(next()?),
             "--ssh-user" => options.network.ssh_user = Some(next()?),
             "--ssh-host-key" => options.network.ssh_host_key = Some(next()?),
+            "--proxy-login" => options.network.proxy_login = Some(next()?),
             "--proxy" => options.network.proxy = Some(next()?),
             "--no-proxy" => options.network.no_proxy = Some(next()?),
             "--referer" => options.network.referer = Some(next()?),

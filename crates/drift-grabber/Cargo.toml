@@ -8,6 +8,7 @@ license-file.workspace = true
 
 [dependencies]
 anyhow = "1"
+cssparser = "0.35"
 jiff.workspace = true
 drift-core.workspace = true
 httpdate.workspace = true

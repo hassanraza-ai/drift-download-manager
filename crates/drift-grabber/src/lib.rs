@@ -176,7 +176,8 @@ fn project_db(p: &Project) -> Result<(File, Connection)> {
     tx.execute_batch("CREATE TABLE IF NOT EXISTS config(project TEXT NOT NULL,robots TEXT,expires INTEGER, retry INTEGER);
         CREATE TABLE IF NOT EXISTS pages(url TEXT PRIMARY KEY,depth INTEGER NOT NULL,state TEXT NOT NULL,
         base TEXT,mime TEXT,body BLOB,sha TEXT,stamp TEXT,reason TEXT);
-        CREATE INDEX IF NOT EXISTS frontier ON pages(state,depth);")?;
+        CREATE INDEX IF NOT EXISTS frontier ON pages(state,depth);
+        CREATE TABLE IF NOT EXISTS contents(sha TEXT PRIMARY KEY, payload BLOB NOT NULL);")?;
     let config = serde_json::to_string(p)?;
     if let Some(old) = tx
         .query_row("SELECT project FROM config", [], |r| r.get::<_, String>(0))
@@ -208,7 +209,9 @@ fn project_db(p: &Project) -> Result<(File, Connection)> {
 fn progress(db: &Connection) -> Result<Progress> {
     Ok(db.query_row("SELECT count(*) FILTER (WHERE state='done'),count(*) FILTER (WHERE state='failed'),
         count(*) FILTER (WHERE state='skipped'),count(*) FILTER (WHERE state IN ('pending','fetching')),
-        coalesce(sum(length(body)),0), (SELECT reason FROM pages WHERE state='failed' ORDER BY rowid DESC LIMIT 1) FROM pages",
+        coalesce(sum(coalesce(length(body), length(contents.payload))),0),
+        (SELECT reason FROM pages WHERE state='failed' ORDER BY rowid DESC LIMIT 1)
+        FROM pages LEFT JOIN contents USING (sha)",
         [],|r|Ok(Progress{done:r.get(0)?,failed:r.get(1)?,skipped:r.get(2)?,pending:r.get(3)?,bytes:r.get::<_,i64>(4)?.unsigned_abs(),last_error:r.get(5)?}))?)
 }
 fn now() -> i64 {
@@ -370,8 +373,12 @@ impl Session<'_> {
             match result {
                 Ok(Some((base, response))) => {
                     let body = &response.bytes;
-                    tx.execute("UPDATE pages SET state='done',base=?,mime=?,body=?,sha=?,stamp=? WHERE url=?",
-                        params![base.as_str(),response.mime,body,rewrite::digest(body),format!("{:.0}", jiff::Timestamp::now()),url])?;
+                    // Share immutable source bodies. Keep a row per URL for the
+                    // frontier, link base, capture date and archive records.
+                    let digest = rewrite::digest(body);
+                    tx.execute("INSERT INTO contents(sha,payload) VALUES (?,?) ON CONFLICT(sha) DO NOTHING",params![digest,body])?;
+                    tx.execute("UPDATE pages SET state='done',base=?,mime=?,body=NULL,sha=?,stamp=? WHERE url=?",
+                        params![base.as_str(),response.mime,digest,format!("{:.0}", jiff::Timestamp::now()),url])?;
                     let mut count = state.done + state.failed + state.skipped + state.pending;
                     if depth < self.p.levels && count < self.p.max_pages {
                         let (_, links) =

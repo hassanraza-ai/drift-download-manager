@@ -1,7 +1,6 @@
-use regex::{Captures, Regex};
 use scraper::{Html, Node, Selector};
 use sha2::{Digest, Sha256};
-use std::{collections::HashMap, sync::LazyLock};
+use std::collections::HashMap;
 use url::Url;
 
 pub fn digest(data: &[u8]) -> String {
@@ -74,30 +73,113 @@ impl Links<'_> {
     }
 
     fn css(&mut self, css: &str) -> String {
-        static URL: LazyLock<Regex> = LazyLock::new(|| {
-            Regex::new(
-            r#"(?is)/\*.*?\*/|(?:url\(\s*|@import\s+|image-set\(\s*)(?:"([^"]*)"|'([^']*)'|([^\s)'";]+))"#).unwrap()
-        });
-        URL.replace_all(css, |c: &Captures| {
-            let all = c.get(0).unwrap();
-            let Some(m) = c.get(1).or(c.get(2)).or(c.get(3)) else {
-                return all.as_str().to_owned();
+        // Keep selectors, comments and unknown grammar byte-for-byte. Replace
+        // only URL tokens and strings in a resource-bearing CSS context.
+        let mut input = cssparser::ParserInput::new(css);
+        let mut parser = cssparser::Parser::new(&mut input);
+        let mut result = String::new();
+        let mut copied = 0;
+        self.scan_css(&mut parser, css, &mut result, &mut copied, false, 0);
+        result.push_str(&css[copied..]);
+        result
+    }
+
+    fn scan_css(
+        &mut self,
+        parser: &mut cssparser::Parser<'_, '_>,
+        css: &str,
+        out: &mut String,
+        copied: &mut usize,
+        strings: bool,
+        depth: u32,
+    ) {
+        use cssparser::Token;
+        let mut import = false;
+        loop {
+            let start = parser.position().byte_index();
+            let Ok(token) = parser.next_including_whitespace_and_comments().cloned() else {
+                break;
             };
-            let start = m.start() - all.start();
-            let end = m.end() - all.start();
-            let replacement = self
-                .link(m.as_str())
-                .replace('\'', "%27")
-                .replace('"', "%22")
-                .replace('<', "%3C");
-            format!(
-                "{}{}{}",
-                &all.as_str()[..start],
-                replacement,
-                &all.as_str()[end..]
-            )
-        })
-        .into_owned()
+            let bare = matches!(token, Token::UnquotedUrl(_));
+            match token {
+                Token::WhiteSpace(_) | Token::Comment(_) => continue,
+                Token::AtKeyword(name) => {
+                    import = name.eq_ignore_ascii_case("import");
+                    continue;
+                }
+                Token::UnquotedUrl(value) | Token::QuotedString(value)
+                    if bare || strings || import =>
+                {
+                    let replacement = self.link(&value);
+                    if replacement != value.as_ref() {
+                        let mut quoted = String::new();
+                        cssparser::serialize_string(&replacement, &mut quoted)
+                            .expect("string write");
+                        out.push_str(&css[*copied..start]);
+                        if bare {
+                            out.push_str("url(");
+                        }
+                        out.push_str(&quoted.replace('<', "\\3c "));
+                        if bare {
+                            out.push(')');
+                        }
+                        *copied = parser.position().byte_index();
+                    }
+                }
+                Token::Function(_)
+                | Token::CurlyBracketBlock
+                | Token::ParenthesisBlock
+                | Token::SquareBracketBlock
+                    if depth < 64 =>
+                {
+                    let images = matches!(&token,Token::Function(name) if ["url","image-set","-webkit-image-set"].iter().any(|kind|name.eq_ignore_ascii_case(kind)));
+                    let _: Result<(), cssparser::ParseError<'_, ()>> =
+                        parser.parse_nested_block(|child| {
+                            self.scan_css(child, css, out, copied, images, depth + 1);
+                            Ok(())
+                        });
+                }
+                _ => (),
+            }
+            import = false;
+        }
+    }
+
+    fn srcset(&mut self, mut input: &str) -> String {
+        // Commas inside URLs (especially data: URLs) do not separate candidates.
+        let mut entries = Vec::new();
+        while !input.is_empty() {
+            input = input.trim_start_matches(|c: char| c.is_ascii_whitespace() || c == ',');
+            if input.is_empty() {
+                break;
+            }
+            let token_end = input
+                .find(|c: char| c.is_ascii_whitespace())
+                .unwrap_or(input.len());
+            let token = &input[..token_end];
+            input = &input[token_end..];
+            let url = token.trim_end_matches(',');
+            let mut end = 0;
+            if url.len() == token.len() {
+                let mut parens = 0_u32;
+                for c in input.chars() {
+                    match c {
+                        '(' => parens += 1,
+                        ')' => parens = parens.saturating_sub(1),
+                        ',' if parens == 0 => break,
+                        _ => (),
+                    }
+                    end += c.len_utf8();
+                }
+            }
+            let descriptor = input[..end].trim_end();
+            input = &input[end..];
+            let link = self.link(url);
+            if !link.is_empty() {
+                entries.push(format!("{link}{descriptor}"));
+            }
+        }
+        entries.join(", ")
     }
 
     fn html(&mut self, body: &str) -> String {
@@ -161,20 +243,7 @@ impl Links<'_> {
                             }
                             "poster" if tag == "video" => self.link(value),
                             "style" => self.css(value),
-                            "srcset" if !value.contains("data:") => value
-                                .split(',')
-                                .map(|item| {
-                                    let mut parts = item.split_whitespace();
-                                    let Some(url) = parts.next() else {
-                                        return String::new();
-                                    };
-                                    std::iter::once(self.link(url))
-                                        .chain(parts.map(str::to_owned))
-                                        .collect::<Vec<_>>()
-                                        .join(" ")
-                                })
-                                .collect::<Vec<_>>()
-                                .join(", "),
+                            "srcset" | "imagesrcset" => self.srcset(value),
                             _ => continue,
                         };
                         *value = next.into();

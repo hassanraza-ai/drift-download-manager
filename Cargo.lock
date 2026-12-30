@@ -1336,6 +1336,7 @@ name = "drift-grabber"
 version = "0.4.0"
 dependencies = [
  "anyhow",
+ "cssparser",
  "drift-core",
  "httpdate",
  "jiff 0.2.46",

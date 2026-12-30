@@ -7,7 +7,7 @@ This checklist follows [section 20 of the plan](idm-parity-plan.md#20-acceptance
 | Gate | Evidence | Outstanding |
 |---|---|---|
 | 1. File identity | A 1 MiB mirror fixture and 4 and 20 GiB Linux process tests verified completed bytes. | Repeat all sizes on release builds across platforms. |
-| 2. Recovery within two seconds | The 12 GiB repeat passed 200 kills with a 0.530 s worst recovery. Earlier trials exceeded two seconds. | Repeat the 20 GiB trial after the simulator correction. |
+| 2. Recovery within two seconds | The 12 and 20 GiB Linux repeats passed 200 kills each with worst times of 0.530 s and 0.448 s. Earlier trials exceeded two seconds. | Repeat on Windows and macOS. |
 | 3. Ignored ranges | Both an initial 200 and a later rejected range produce identical bytes. The desktop and CLI report a single stream. A restart test checks the saved notice. | Verify the notice while resuming on each desktop. |
 | 4. Changed ETag | The change between probe and range triggers one full retry. A separate case replaces the file while paused. | Include redirects and authenticated origins in the matrix. |
 | 5. Invalid ranges | Wrong bounds, short EOF and compressed ranges exercise fallback and byte comparison. | Validate through each proxy type. |
@@ -40,7 +40,7 @@ This checklist follows [section 20 of the plan](idm-parity-plan.md#20-acceptance
 |---|---|---|
 | 23. Ten documentation sites | Ten live origins passed limited page and asset checks. | Complete scoped offline copies, navigation and stylesheet verification. |
 | 24. Network restrictions | Address tests reject local, link-local, private and transition addresses. Scoped redirect tests include robots rules. | Repeat with controlled DNS changes and mixed IP results. |
-| 25. Interrupted crawl | The saved frontier test checks reuse of completed assets and rewritten output. | Force process termination during a live crawl and count refetches. |
+| 25. Interrupted crawl | A real process kill during a synthetic fetch preserved the committed page and hash. The interrupted fetch restarted exactly once. | Repeat with a live public source. |
 | 26. Output paths | Test fixtures use URL-derived names and reject symlinked output. | Repeat Unicode, long names and collisions on each filesystem. |
 
 ## Desktop and release

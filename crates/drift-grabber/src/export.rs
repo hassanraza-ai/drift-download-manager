@@ -59,7 +59,8 @@ pub(super) fn write(p: &Project, db: &Connection, state: &Progress) -> Result<()
     let mut paths = HashMap::new();
     let mut report = vec![];
     let mut stmt = db.prepare(
-        "SELECT rowid,url,state,mime,sha,reason,length(body),base FROM pages ORDER BY rowid",
+        "SELECT pages.rowid,url,state,mime,sha,reason,coalesce(length(body),length(contents.payload)),base
+        FROM pages LEFT JOIN contents USING (sha) ORDER BY pages.rowid",
     )?;
     let mut rows = stmt.query([])?;
     while let Some(row) = rows.next()? {
@@ -83,7 +84,8 @@ pub(super) fn write(p: &Project, db: &Connection, state: &Progress) -> Result<()
         .map(ZipWriter::new);
     let mut warc = p.warc.then(|| NamedTempFile::new_in(root)).transpose()?;
     let mut stmt = db.prepare(
-        "SELECT url,base,mime,body,sha,stamp FROM pages WHERE state='done' ORDER BY rowid",
+        "SELECT url,base,mime,coalesce(body,contents.payload),sha,stamp
+        FROM pages LEFT JOIN contents USING (sha) WHERE state='done' ORDER BY pages.rowid",
     )?;
     let mut rows = stmt.query([])?;
     while let Some(row) = rows.next()? {

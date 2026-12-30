@@ -35,7 +35,7 @@ The last command needs more than 20 GiB of free space. Run it on an isolated mac
 - The initial 4 GiB Linux trial on the CLI and range engine survived three process kills and an injected disconnect. The slowest observed restart to first data was 0.182 seconds or less. The verified SHA-256 was `42ce036ac2ccbbccdd2232d1fd41bb786a07fb8576f6082f9e7ebb9d14c91235`.
 - [Cross-platform host and installer run](https://github.com/hassanraza-ai/drift-download-manager/actions/runs/52484510962) covers commit `35452eb`. Windows, macOS and Ubuntu 24.04 jobs passed. The Windows test builds and exercises an unsigned debug MSI on a disposable hosted runner. The macOS job verifies a debug disk image without notarization.
 - The 10,000-job fixture checks persistence and removal. The separate layout test below measures CPU time. GPU frame presentation and screen-reader interaction still need separate measurements.
-- A 20 GiB Linux run against `35452eb` with an injected disconnect, 200 process kills, eight connections and a 270 Mbps simulated cap passed byte comparison. The SHA-256 was `12d6ea9d7053b37011ca736d1e2936fe170fe125aa5de6db74997976f44ecf1f`. Median time from process start to resumed payload was 0.289 s, with a 95th percentile of 0.736 s. Restarts 122–124 took 2.216, 2.689 and 4.077 s. The two-second maximum remains an open gate. The test now also reports probe and first range request timings to separate startup from payload delay.
+- A 20 GiB Linux run against `35452eb` with an injected disconnect, 200 process kills, eight connections and a 270 Mbps simulated cap passed byte comparison. The SHA-256 was `12d6ea9d7053b37011ca736d1e2936fe170fe125aa5de6db74997976f44ecf1f`. Median time from process start to resumed payload was 0.289 s, with a 95th percentile of 0.736 s. Restarts 122–124 took 2.216, 2.689 and 4.077 s. That trial missed the two-second maximum. See the later repeat below. The test now also reports probe and first range request timings to separate startup from payload delay.
 - The 12 GiB repeat using the connection limits in `819f68a` with a stable source and `--mbps 160 --kills 200 --seed 227` matched SHA-256 `3cd39ede4ba323a20ab607670770417b8c979d53a2bb336a27e510381ea85a54`. Median time to probe, request a range and receive payload was 0.130, 0.171 and 0.457 s respectively. Payload p95 was 1.667 s. Eight restarts exceeded two seconds, with a worst case of 5.386 s.
 - [Ten-page documentation check](https://github.com/hassanraza-ai/drift-download-manager/actions/runs/52528072360) passed all ten public origins after adding bounded same-origin robots redirects. Each sample allows eight files and 4 MiB and repeats the export for hash comparison. This measures limited pages and immediate assets. It does not verify complete offline sites.
 - [Engine command run](https://github.com/hassanraza-ai/drift-download-manager/actions/runs/52485355331) and [storage policy run](https://github.com/hassanraza-ai/drift-download-manager/actions/runs/52485941465) passed all four CI jobs. Quota testing used an injected storage error. See the separate constrained-volume check below.
@@ -187,3 +187,21 @@ A local Linux debug run of `python3 tools/media_probe.py` verified a 3.021 s MP4
 ## Proxy verification
 
 The Linux keyring probe now covers a synthetic HTTP 407 response, HTTP forwarding over TLS, CONNECT to a local HTTPS fixture and direct access using a proxy exception. Distinct randomly generated site and proxy secrets and the Basic header value were absent from the checked queue files and captured CLI output. The fixture rejects site credentials on the outer connection and proxy credentials on the inner one. Run `python3 tools/login_probe.py` in an isolated Linux environment with GNOME Keyring, dbus-run-session and OpenSSL. A separate Rust SOCKS5h test checks the destination hostname, byte range, validator and returned payload without connecting to an external site.
+
+## Recovery repeat on the 20 GiB fixture
+
+The Linux debug transfer binary built from `c963368` completed 200 interruptions and an injected disconnect. The [timings for each restart](evidence/recovery-20gib-c963368.csv) measure elapsed seconds from process start. The first payload met the two-second threshold on all 200 restarts. SHA-256 matched the generated source and the earlier 20 GiB trial at `12d6ea9d7053b37011ca736d1e2936fe170fe125aa5de6db74997976f44ecf1f`.
+
+| Event | Median | 95th percentile | Maximum |
+|---|---:|---:|---:|
+| First probe | 0.038 s | 0.098 s | 0.269 s |
+| First range | 0.055 s | 0.126 s | 0.372 s |
+| First payload | 0.106 s | 0.208 s | 0.448 s |
+
+Run `python3 tools/crash_probe.py --mib 20480 --kills 200 --connections 8 --mbps 270 --seed 227`. The timed transfer took 715.685 s, excluding final verification. Other builds ran on the same machine during this experiment. The simulator counted up to 15 concurrent server handlers, including requests still unwinding after client termination. Do not use this trial as a connection-cap measurement.
+
+## Offline export verification
+
+A subprocess test interrupts a fixture crawl during the second resource, reopens the database and verifies both the committed digest and the request counts. The interrupted page is requested once after restart. No completed page is requested again. Re-export requires zero fetches. A separate test saves six URLs using five distinct bodies, reopens the older inline-body format, checks an identical report and rejects a corrupted stored response.
+
+[Hosted run on 4b6d880](https://github.com/hassanraza-ai/drift-download-manager/actions/runs/52761563350) passed Windows, macOS, Ubuntu, Linux release packaging and dependency checks. This includes Chromium link filtering, offline manual layout checks and early HLS finish.

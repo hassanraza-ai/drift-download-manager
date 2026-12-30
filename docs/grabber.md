@@ -32,7 +32,7 @@ Run `drift grab manual.json --json`. Run it again with the same settings to retr
 ## Files
 
 - Open `site/index.html` for an HTML starting page. Assets get a fixed-length hash of the URL and a MIME-based extension. Different queries have different names. The first start URL must return HTML to create an index.
-- `project.sqlite` contains original response bodies, digests, settings, robots rules and the queue. Drift checks the original bytes against their SHA-256 before export. Resuming skips successful fetches. Use a new directory to refresh saved content.
+- `project.sqlite` contains original response bodies, digests, settings, robots rules and the queue. New responses with identical bytes share a single stored body. The project budget counts each URL separately. Drift checks the original bytes against their SHA-256 before export. Resuming skips successful fetches. Use a new directory to refresh saved content.
 - `report.json` lists URLs, filenames, original digests, sizes, failures and policy exclusions. `site.zip` contains the offline copies. `site.warc` contains WARC 1.1 request and response records for successful resources, with normalized HTTP headers and original bodies. It omits cookies, redirect hops and raw session headers.
 - Keep projects private. URLs can contain sensitive query strings. The database, site and each optional archive take separate disk space. Allow additional space for SQLite transactions and temporary files. Rebuilding replaces generated outputs.
 
@@ -42,4 +42,4 @@ Projects use a single public origin and ports 80 or 443. Drift pins public DNS a
 
 The page limit includes assets, failures and skipped entries. Depth starts at zero and applies to assets too. The byte budget counts stored original bodies, excluding headers and robots. Files are buffered in memory with a default 32 MiB cap and 64 MiB maximum. Filters use Rust regular expressions against normalized URLs. `include` applies to discovered links. `exclude` applies to all project URLs.
 
-The exporter resolves links after crawling, so cycles can be resolved against the complete set of saved files. It targets UTF-8 static pages. It handles common HTML links, simple source sets and CSS imports and URLs. Escaped CSS, complex source sets, script-generated pages and cross-origin assets may need the original website. External links can open a network connection. Treat archived files as untrusted. The grabber does not run JavaScript.
+The exporter resolves links after crawling, so cycles can be resolved against the complete set of saved files. It targets UTF-8 static pages. It handles common HTML links, source sets with embedded data URLs, CSS imports, escaped URLs and image sets. Script-generated pages and cross-origin assets may need the original website. External links can open a network connection. Treat archived files as untrusted. The grabber does not run JavaScript.

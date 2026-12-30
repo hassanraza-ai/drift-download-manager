@@ -65,7 +65,7 @@ fn project(root: &Path) -> Project {
         ..Default::default()
     }
 }
-fn crawl(p: &Project, transport: &Fixture, pause: bool) -> Result<Progress> {
+fn crawl(p: &Project, transport: &dyn Fetch, pause: bool) -> Result<Progress> {
     let (_lock, mut db) = project_db(p)?;
     let stop = AtomicBool::new(false);
     let mut session = Session {
@@ -194,5 +194,165 @@ fn robots_redirects_are_scoped_and_bounded() -> Result<()> {
             assert_eq!(fixture.0.borrow().len(), 1);
         }
     }
+    Ok(())
+}
+
+#[test]
+fn kill_during_fetch_reuses_only_committed_pages() -> Result<()> {
+    const CHILD: &str = "DRIFT_TEST_PENDING_FETCH";
+    if let Some(root) = std::env::var_os(CHILD) {
+        struct BlockSecond(PathBuf);
+        impl Fetch for BlockSecond {
+            fn get(&self, url: &Url, limit: usize) -> Result<Response> {
+                if !matches!(url.path(), "/robots.txt" | "/docs/") {
+                    fs::write(self.0.join("fetching"), url.as_str())?;
+                    std::thread::sleep(Duration::from_secs(40));
+                    bail!("Child was not interrupted");
+                }
+                Fixture::default().get(url, limit)
+            }
+        }
+        let root = PathBuf::from(root);
+        let p = project(&root.join("project"));
+        crawl(&p, &BlockSecond(root), false)?;
+        bail!("Expected interruption");
+    }
+    let root = tempfile::tempdir()?;
+    let p = project(&root.path().join("project"));
+    let mut child = std::process::Command::new(std::env::current_exe()?)
+        .args([
+            "--exact",
+            "tests::kill_during_fetch_reuses_only_committed_pages",
+        ])
+        .env(CHILD, root.path())
+        .spawn()?;
+    let deadline = Instant::now() + Duration::from_secs(20);
+    let ready = root.path().join("fetching");
+    while !ready.exists() {
+        ensure!(
+            child.try_wait()?.is_none(),
+            "Child exited before a second fetch"
+        );
+        if Instant::now() > deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            bail!("Timed out waiting for crawler");
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    child.kill()?;
+    child.wait()?;
+    let db = Connection::open(p.output_dir.join("project.sqlite"))?;
+    assert_eq!(progress(&db)?.done, 1);
+    let pending: String =
+        db.query_row("SELECT url FROM pages WHERE state='fetching'", [], |r| {
+            r.get(0)
+        })?;
+    let digest: String =
+        db.query_row("SELECT sha FROM pages WHERE state='done'", [], |r| r.get(0))?;
+    assert_eq!(digest, rewrite::digest(PAGE.as_bytes()));
+    drop(db);
+    let fetch = Fixture::default();
+    let result = crawl(&p, &fetch, false)?;
+    assert_eq!(
+        (result.done, result.pending, result.skipped, result.failed),
+        (6, 0, 2, 0)
+    );
+    assert_eq!(
+        fetch
+            .0
+            .borrow()
+            .iter()
+            .filter(|url| **url == pending)
+            .count(),
+        1
+    );
+    assert!(!fetch.0.borrow().contains(&p.start_urls[0]));
+    assert!(p.output_dir.join("site/index.html").is_file());
+    let again = Fixture::default();
+    assert_eq!(crawl(&p, &again, false)?.done, 6);
+    assert!(again.0.borrow().is_empty());
+    Ok(())
+}
+
+#[test]
+fn css_tokens_and_srcsets_preserve_non_url_content() -> Result<()> {
+    let origin = Url::parse("https://example.test/docs/")?;
+    let names = HashMap::from([
+        (
+            "https://example.test/docs/theme.css".into(),
+            "local.css".into(),
+        ),
+        (
+            "https://example.test/docs/icon(2).png".into(),
+            "icon.png".into(),
+        ),
+        (
+            "https://example.test/docs/large.png".into(),
+            "big.png".into(),
+        ),
+        (
+            "https://example.test/docs/image,a.png".into(),
+            "a.png".into(),
+        ),
+    ]);
+    let source = br#"@import /* test */ 'theme.css' screen;
+    /* url(ignore.png) */
+    div{content:"url(text.png)";background:image-set("large.png" 2x,url(icon\(2\).png) 1x)}
+    @media (width > 20em) {p{background:url('image,a.png')}}"#;
+    let (style, links) = rewrite::rewrite(origin.clone(), "text/css", source, &names);
+    let style = String::from_utf8(style)?;
+    assert_eq!(links.len(), 4);
+    for expected in [
+        "local.css",
+        "icon.png",
+        "big.png",
+        "a.png",
+        "/* url(ignore.png) */",
+        r#"content:"url(text.png)""#,
+    ] {
+        assert!(style.contains(expected), "{style}");
+    }
+    let (result, links) = rewrite::rewrite(
+        origin,
+        "text/html",
+        br#"<img srcset="data:image/png;base64,AAAA 1x, image,a.png 2x, large.png 3x">"#,
+        &names,
+    );
+    assert_eq!(links.len(), 2);
+    assert!(
+        String::from_utf8(result)?.contains("data:image/png;base64,AAAA 1x, a.png 2x, big.png 3x")
+    );
+    Ok(())
+}
+
+#[test]
+fn shared_source_bodies_preserve_urls_and_legacy_projects() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let p = project(root.path());
+    let fetch = Fixture::default();
+    let initial = crawl(&p, &fetch, false)?;
+    let path = root.path().join("project.sqlite");
+    let db = Connection::open(&path)?;
+    let count: i64 = db.query_row("SELECT count(*) FROM contents", [], |r| r.get(0))?;
+    // The two different guide queries have the same original body.
+    assert_eq!((initial.done, count), (6, 5));
+    let logical: i64 = db.query_row("SELECT sum(length(payload)) FROM contents", [], |r| {
+        r.get(0)
+    })?;
+    assert!(initial.bytes > logical as u64);
+    let snapshots = fs::read(root.path().join("report.json"))?;
+    // Simulate the first schema, where each successful URL stored inline bytes.
+    db.execute_batch("UPDATE pages SET body=(SELECT payload FROM contents WHERE contents.sha=pages.sha);DROP TABLE contents;")?;
+    drop(db);
+    let again = Fixture::default();
+    assert_eq!(crawl(&p, &again, false)?.bytes, initial.bytes);
+    assert_eq!(fs::read(root.path().join("report.json"))?, snapshots);
+    assert!(again.0.borrow().is_empty());
+    let db = Connection::open(&path)?;
+    db.execute("UPDATE pages SET body=x'00' WHERE state='done'", [])?;
+    drop(db);
+    let error = crawl(&p, &again, false).unwrap_err();
+    assert!(error.to_string().contains("checksum mismatch"));
     Ok(())
 }

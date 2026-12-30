@@ -17,6 +17,7 @@ use url::Url;
 use uuid::Uuid;
 
 struct Worker {
+    job_bps: Arc<AtomicU64>,
     pending: Arc<AtomicU64>,
     id: String,
     stop: Arc<AtomicBool>,
@@ -25,6 +26,7 @@ struct Worker {
 }
 
 struct Inner {
+    global_kib: Arc<AtomicU64>,
     tx: Sender,
     quit: bool,
     subscribers: Vec<Subscriber>,
@@ -184,6 +186,93 @@ impl EngineHandle {
     pub fn automation(&self, config: automation::Automation) -> io::Result<()> {
         self.call(move |inner| inner.automation(config))
     }
+    /// Edit a single rule without advancing unrelated interval or catch-up anchors.
+    pub fn schedule(
+        &self,
+        name: String,
+        replacement: Option<automation::Schedule>,
+    ) -> io::Result<()> {
+        self.call(move |inner| {
+            let previous = inner.state.settings.automation.schedules.clone();
+            let config = &mut inner.state.settings.automation;
+            if let Some(rule) = replacement {
+                if config.schedules.contains_key(&name) {
+                    return Err(io::Error::new(
+                        io::ErrorKind::AlreadyExists,
+                        "Schedule already exists.",
+                    ));
+                }
+                let mut draft = automation::Automation {
+                    queues: config.queues.clone(),
+                    ..Default::default()
+                };
+                draft.schedules.insert(name, rule);
+                draft
+                    .initialize(automation::now())
+                    .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))?;
+                config.schedules.extend(draft.schedules);
+            } else if config.schedules.remove(&name).is_none() {
+                return Err(io::Error::new(
+                    io::ErrorKind::NotFound,
+                    "Schedule not found.",
+                ));
+            }
+            if let Err(e) = inner.save() {
+                inner.state.settings.automation.schedules = previous;
+                return Err(e);
+            }
+            inner.dirty = true;
+            Ok(())
+        })
+    }
+
+    pub fn speed(&self, job: Option<String>, kib: u64) -> io::Result<()> {
+        self.call(move |inner| {
+            if kib > 1_048_576 {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "Limit must be 0–1048576 KiB/s.",
+                ));
+            }
+            if let Some(id) = job {
+                let record = inner
+                    .state
+                    .jobs
+                    .iter_mut()
+                    .find(|job| job.id == id)
+                    .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "Job not found."))?;
+                if matches!(record.status, Status::Completed | Status::Skipped)
+                    || crate::video::youtube_host(
+                        &Url::parse(&record.url).map_err(io::Error::other)?,
+                    )
+                {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidInput,
+                        "This job cannot be rate limited.",
+                    ));
+                }
+                let previous = std::mem::replace(&mut record.options.network.limit, kib * 1024);
+                if let Err(e) = inner.database.update(record) {
+                    record.options.network.limit = previous;
+                    return Err(e);
+                }
+                if let Some(worker) = inner.workers.iter().find(|w| w.id == id) {
+                    worker.job_bps.store(kib * 1024, Relaxed);
+                }
+            } else {
+                let old =
+                    std::mem::replace(&mut inner.state.settings.automation.limits.global_kib, kib);
+                if let Err(e) = inner.save() {
+                    inner.state.settings.automation.limits.global_kib = old;
+                    return Err(e);
+                }
+                inner.global_kib.store(kib, Relaxed);
+            }
+            inner.dirty = true;
+            Ok(())
+        })
+    }
+
     pub fn tick(&self) -> io::Result<bool> {
         self.call(Inner::tick)
     }
@@ -379,6 +468,7 @@ impl EngineHandle {
         }
         let (tx, rx) = mpsc::channel();
         let mut inner = Inner {
+            global_kib: Arc::new(AtomicU64::new(state.settings.automation.limits.global_kib)),
             database,
             lock,
             state,
@@ -603,7 +693,12 @@ impl Inner {
             }
             desktop = prefs;
             limits.validate().map_err(io::Error::other)?;
-            if limits != automation.limits && !self.workers.is_empty() {
+            if (automation::Limits {
+                global_kib: limits.global_kib,
+                ..automation.limits
+            }) != limits
+                && !self.workers.is_empty()
+            {
                 return Err(io::Error::other(
                     "Pause active jobs before changing shared limits.",
                 ));
@@ -1012,6 +1107,8 @@ impl Inner {
             .active
             .saturating_sub(self.workers.len());
         let connections = self.state.settings.connections;
+        self.global_kib
+            .store(self.state.settings.automation.limits.global_kib, Relaxed);
         while slots > 0 {
             let Some(index) = self.candidate() else {
                 break;
@@ -1034,7 +1131,13 @@ impl Inner {
             }
             let stop = Arc::new(AtomicBool::new(false));
             let pending = Arc::new(AtomicU64::new(0));
+            let job_bps = Arc::new(AtomicU64::new(job.options.network.limit));
+            job.options.network.live = Some(LiveRates {
+                global_kib: self.global_kib.clone(),
+                job_bps: job_bps.clone(),
+            });
             self.workers.push(Worker {
+                job_bps,
                 pending: pending.clone(),
                 id: job.id.clone(),
                 stop: Arc::clone(&stop),

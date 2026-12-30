@@ -74,3 +74,30 @@ Choose a queue in the desktop and open **When finished…**. The action covers t
 - For a program, enter an absolute path and optional literal arguments, one per line. Approve only a trusted executable in a directory you control. Drift records the executable hash in memory and verifies it again before launch. It starts the program in its own directory with a cleared environment except for SystemRoot on Windows. Scripts, shell expansion, URL substitution and interactive terminal input are unsupported. The desktop shows the path and outcome. No arguments are written to a log.
 
 Permissions last for one batch in the current session. Closing Drift cancels pending actions. An automation import cannot authorize a program or a power action.
+
+## Edit one schedule
+
+Save a single rule in `start.json`, for example the following hourly start.
+
+```json
+{"trigger":{"every":3600},"action":"start_queue","queue":"Main","max_late_seconds":600}
+```
+
+```sh
+drift schedule add Hourly start.json
+drift schedule list --json
+drift schedule remove Hourly
+```
+
+Adding a duplicate name fails. Removing a missing rule fails. Other schedules keep their next run times, including missed occurrences that are due for evaluation. The standalone command saves the rule. Leave the desktop open to run schedules automatically.
+
+## Change a speed while downloading
+
+```sh
+drift speed --global 2MiB
+drift speed --job JOB_ID 500KiB
+drift speed --job JOB_ID 0
+drift speed --global 0
+```
+
+The command accepts whole KiB/s values up to 1,048,576 or explicit KiB and MiB units. Zero removes that cap. Direct transfers use the new limit for the next pacing reservation after a successful save. Bytes already in flight can briefly exceed it. The desktop's session cap and host limits still apply. A matching scheduled profile overrides the saved global baseline. External video tools and site projects use separate controls.

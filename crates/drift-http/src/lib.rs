@@ -115,7 +115,7 @@ pub struct Profile {
     origin: Url,
     network: Network,
     next: std::cell::Cell<std::time::Instant>,
-    rate_minute: std::cell::Cell<Option<(i64, u64)>>,
+    rate_minute: std::cell::Cell<Option<(i64, u64, u64)>>,
 }
 
 impl Profile {
@@ -141,7 +141,16 @@ impl Profile {
         Ok(Self {
             login,
             client,
-            group: Group::shared(network.limits),
+            group: match &network.live {
+                Some(live) => Group::shared(
+                    Limits {
+                        global_kib: 0,
+                        ..network.limits
+                    },
+                    Arc::as_ptr(&live.global_kib) as usize,
+                ),
+                None => Group::shared(network.limits, 0),
+            },
             restrict_origin: false,
             origin,
             network: network.clone(),
@@ -153,46 +162,47 @@ impl Profile {
     // One shared pacing clock for all ranges in this transfer. Reserve before
     // waiting so concurrently ready chunks cannot consume the same allowance.
     pub async fn pace(&self, origin: &Url, mut bytes: u64) {
-        let mut limits = self.network.limits;
-        if self.network.rate_profiles.is_empty() {
-            limits.global_kib = tighter(
-                limits.global_kib,
-                SESSION_KIB.load(std::sync::atomic::Ordering::Relaxed),
-            );
-            return self.pace_chunk(origin, bytes, limits).await;
-        }
+        use std::sync::atomic::Ordering::Relaxed;
         while bytes > 0 {
-            let now = drift_core::automation::now();
-            let minute = now.as_second().div_euclid(60);
-            limits.global_kib = match self.rate_minute.get() {
-                Some((m, rate)) if m == minute => rate,
-                _ => {
-                    let rate = drift_core::automation::scheduled_rate(
-                        &self.network.rate_profiles,
-                        now,
-                        self.network.limits.global_kib,
-                    );
-                    self.rate_minute.set(Some((minute, rate)));
-                    rate
-                }
-            };
-            limits.global_kib = tighter(
-                limits.global_kib,
-                SESSION_KIB.load(std::sync::atomic::Ordering::Relaxed),
-            );
-            // Bound the global reservations which can straddle a schedule change.
-            let portion = if limits.global_kib == 0 {
-                bytes
-            } else {
-                bytes.min((limits.global_kib * 1024 / limits.global_connections as u64).max(1))
-            };
-            self.pace_chunk(origin, portion, limits).await;
+            let mut limits = self.network.limits;
+            let mut job = self.network.limit;
+            if let Some(live) = &self.network.live {
+                limits.global_kib = live.global_kib.load(Relaxed);
+                job = live.job_bps.load(Relaxed);
+            }
+            if !self.network.rate_profiles.is_empty() {
+                let now = drift_core::automation::now();
+                let minute = now.as_second().div_euclid(60);
+                let base = limits.global_kib;
+                limits.global_kib = match self.rate_minute.get() {
+                    Some((m, b, rate)) if m == minute && b == base => rate,
+                    _ => {
+                        let rate = drift_core::automation::scheduled_rate(
+                            &self.network.rate_profiles,
+                            now,
+                            base,
+                        );
+                        self.rate_minute.set(Some((minute, base, rate)));
+                        rate
+                    }
+                };
+            }
+            limits.global_kib = tighter(limits.global_kib, SESSION_KIB.load(Relaxed));
+            // Keep outstanding reservations short enough for live rate changes.
+            let mut portion = bytes;
+            if limits.global_kib != 0 {
+                portion = portion
+                    .min((limits.global_kib * 1024 / limits.global_connections as u64).max(1));
+            }
+            if job != 0 {
+                portion = portion.min((job / 32).max(1));
+            }
+            self.pace_chunk(origin, portion, limits, job).await;
             bytes -= portion;
         }
     }
 
-    async fn pace_chunk(&self, origin: &Url, bytes: u64, limits: Limits) {
-        let job = self.network.limit;
+    async fn pace_chunk(&self, origin: &Url, bytes: u64, limits: Limits, job: u64) {
         if job == 0 && limits.global_kib == 0 && limits.host_kib == 0 {
             return;
         }
@@ -256,11 +266,12 @@ struct Group {
     clocks: Mutex<Clocks>,
 }
 impl Group {
-    fn shared(limits: Limits) -> Arc<Self> {
-        static GROUPS: LazyLock<Mutex<HashMap<Limits, Weak<Group>>>> =
-            LazyLock::new(Default::default);
+    fn shared(limits: Limits, owner: usize) -> Arc<Self> {
+        let key = (limits, owner);
+        type Groups = Mutex<HashMap<(Limits, usize), Weak<Group>>>;
+        static GROUPS: LazyLock<Groups> = LazyLock::new(Default::default);
         let mut groups = GROUPS.lock().unwrap();
-        if let Some(group) = groups.get(&limits).and_then(Weak::upgrade) {
+        if let Some(group) = groups.get(&key).and_then(Weak::upgrade) {
             return group;
         }
         groups.retain(|_, g| g.strong_count() > 0);
@@ -274,7 +285,7 @@ impl Group {
                 hosts: Default::default(),
             }),
         });
-        groups.insert(limits, Arc::downgrade(&group));
+        groups.insert(key, Arc::downgrade(&group));
         group
     }
     fn host_limit(&self, url: &Url) -> Arc<Semaphore> {
@@ -588,7 +599,9 @@ mod governor_tests {
         };
         let same = Url::parse("https://example.test/a").unwrap();
         let other = Url::parse("https://example.test:8443/a").unwrap();
-        let jobs = (0..10).map(|_| Group::shared(limits)).collect::<Vec<_>>();
+        let jobs = (0..10)
+            .map(|_| Group::shared(limits, 0))
+            .collect::<Vec<_>>();
         let mut permits = vec![];
         for i in 0..32 {
             let group = &jobs[i % 10];

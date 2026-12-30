@@ -731,3 +731,40 @@ fn simultaneous_launch_uses_the_locked_profile_and_waits_for_desktop_startup() {
     assert!(rx.try_recv().is_err());
     assert!(queue.snapshot().0.is_empty());
 }
+
+#[test]
+fn server_errors_exhaust_primary_before_a_verified_one_mib_mirror() {
+    let (_tmp, queue, folder) = setup();
+    let primary = Server::new(Mode::ServerError, Duration::ZERO);
+    let mirror = Server::new(Mode::Ranges, Duration::ZERO);
+    let body = Arc::new(vec![b'D'; 1 << 20]);
+    mirror.state.lock().unwrap().data = body.clone();
+    let mut options = crate::queue::JobOptions {
+        mirrors: vec![mirror.url.clone()],
+        name: Some("one-mib.bin".into()),
+        ..Default::default()
+    };
+    assert!(
+        queue
+            .enqueue(&primary.url, &folder, false, options.clone())
+            .is_err()
+    );
+    assert!(primary.requests.lock().unwrap().is_empty());
+    options.checksum =
+        Some("sha256:c1f20ec39340dba5ffe00453a443fcfc0cc7c913a9a2a187acc2aaadd7bb8f74".into());
+    queue
+        .enqueue(&primary.url, &folder, false, options.clone())
+        .unwrap();
+    verify(&wait(&queue, 0, Status::Completed), &body);
+    assert_eq!(primary.requests.lock().unwrap().len(), 5);
+    assert!(!mirror.requests.lock().unwrap().is_empty());
+    mirror.state.lock().unwrap().data = Arc::new(vec![b'X'; 1 << 20]);
+    options.name = Some("bad-copy.bin".into());
+    queue
+        .enqueue(&primary.url, &folder, false, options)
+        .unwrap();
+    let bad = wait(&queue, 1, Status::NeedsRepair);
+    assert!(bad.stage().is_dir());
+    assert!(!folder.join("bad-copy.bin").exists());
+    assert_eq!(fs::read(folder.join("one-mib.bin")).unwrap(), *body);
+}

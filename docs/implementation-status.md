@@ -146,3 +146,15 @@ Completion tests cover waiting, failed and removed jobs, a reset after interrupt
 ## Package validation
 
 [Package matrix on fcf73f7](https://github.com/hassanraza-ai/drift-download-manager/actions/runs/52752587464) passed all five required jobs. The Linux release job installed the DEB, verified a launched desktop and native host, extracted the RPM, imported the Flatpak, exercised the AppImage and checked a relocated portable archive. The Windows job ran a per-user MSI installation and uninstall and exercised a portable debug build. The macOS job verified the DMG with its review helper. These are developer artifacts and hosted runner checks. Real clean-machine trials, signing, AppImage host registration and Flatpak portal support remain open.
+
+## Repeated recovery and stream verification
+
+The stable 12 GiB test on `e025253` repeated the earlier 200-interruption workload after resetting the simulator's idle virtual link between processes. Run `python3 tools/crash_probe.py --stable --mib 12288 --kills 200 --mbps 160 --seed 227`. All 200 recoveries met the two-second threshold. The transfer took 706.49 seconds and matched SHA-256 `3cd39ede4ba323a20ab607670770417b8c979d53a2bb336a27e510381ea85a54`. A later workspace build overlapped the final uninterrupted transfer. This is a local loopback result. It does not invalidate the earlier slower runs or establish a maximum for physical hardware.
+
+| From process start to | Median | p95 | Maximum |
+|---|---:|---:|---:|
+| First probe | 0.044 s | 0.168 s | 0.459 s |
+| First range request | 0.057 s | 0.176 s | 0.474 s |
+| First payload | 0.115 s | 0.253 s | 0.530 s |
+
+The mirror fixture returns HTTP 500 for all five primary attempts, then serves a 1 MiB mirror with the expected SHA-256. With a changed mirror payload Drift retained staged data and refused publication. The stream fixture verified four requested ranges from one encrypted HLS resource, with a discontinuity before segment three. FFmpeg decoded 4.032 seconds with both tracks. Separate protected DASH fixtures refused Widevine and PlayReady indicators before media fetch.

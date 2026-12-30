@@ -376,9 +376,17 @@ pub struct JobOptions {
     pub network: Network,
 }
 
+/// Runtime-only rate controls. Queue storage and IPC accept numeric caps only.
+#[derive(Clone, Debug)]
+pub struct LiveRates {
+    pub global_kib: std::sync::Arc<std::sync::atomic::AtomicU64>,
+    pub job_bps: std::sync::Arc<std::sync::atomic::AtomicU64>,
+}
 #[derive(Clone, Default, Debug, Deserialize, Serialize)]
 #[serde(default)]
 pub struct Network {
+    #[serde(skip)]
+    pub live: Option<LiveRates>,
     #[serde(skip)]
     pub limits: automation::Limits,
     #[serde(skip)]

@@ -21,4 +21,4 @@ Recording accepts a direct HLS **media playlist** and a duration from 1 to 7,200
 
 ## Local verification
 
-Use `cargo build --locked` and `python3 tools/media_probe.py` with FFmpeg, ffprobe and a build of FFmpeg that includes libx264. The script generates four seconds of test video and silent audio, serves it on loopback and verifies the output duration and both tracks. It also checks that a protected manifest does not lead to a media request.
+Use `cargo build --locked` and `python3 tools/media_probe.py` with FFmpeg, ffprobe and a build of FFmpeg that includes libx264. The script generates four seconds of test video and silent audio, serves it on loopback and verifies the output duration and both tracks. The range fixture serves four encrypted segments from a single resource and inserts a discontinuity boundary. The test checks each requested offset and decodes the muxed file. Separate Widevine and PlayReady indicators must prevent any protected media request.

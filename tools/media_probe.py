@@ -6,6 +6,7 @@ from tempfile import TemporaryDirectory
 import functools
 import json
 import os
+import re
 import subprocess
 import threading
 
@@ -66,12 +67,58 @@ with TemporaryDirectory() as d:
     (work / "protected.mpd").write_text(
         '<MPD><Period><ContentProtection schemeIdUri="urn:uuid:edef8ba9"/><BaseURL>never.mp4</BaseURL></Period></MPD>'
     )
+    (work / "playready.mpd").write_text(
+        '<MPD><Period><ContentProtection schemeIdUri="urn:uuid:9a04f079-9840-4286-ab92-e65be0885f95"/><BaseURL>never.mp4</BaseURL></Period></MPD>'
+    )
     full = (work / "encrypted.m3u8").read_text()
+    # Repack the original encrypted segments into one addressable resource.
+    # Keep every key and IV directive. The third segment marks a new period.
+    packed = bytearray()
+    ranged = []
+    count = 0
+    ranges = []
+    for line in full.splitlines():
+        if line.startswith("#EXT-X-VERSION:"):
+            line = "#EXT-X-VERSION:4"
+        if line.startswith("#EXTINF") and count == 2:
+            ranged.append("#EXT-X-DISCONTINUITY")
+        if line.endswith(".ts"):
+            part = (work / line).read_bytes()
+            start = len(packed)
+            packed.extend(part)
+            ranges.append((start, len(packed) - 1))
+            ranged.append(
+                f"#EXT-X-BYTERANGE:{len(part)}" + ("@0" if count == 0 else "")
+            )
+            line = "bundle.ts"
+            count += 1
+        ranged.append(line)
+    assert count == 4
+    (work / "ranges.m3u8").write_text("\n".join(ranged) + "\n")
+    observed = []
     (work / "live.m3u8").write_text(full[: full.rindex("#EXTINF")])
     requests = []
 
     class Handler(SimpleHTTPRequestHandler):
         def do_GET(self):
+            if self.path == "/bundle.ts":
+                header = re.fullmatch(
+                    r"bytes=(\d+)-(\d+)", self.headers.get("Range", "")
+                )
+                if not header:
+                    self.send_error(416)
+                    return
+                start, end = map(int, header.groups())
+                if (start, end) not in ranges:
+                    self.send_error(416)
+                    return
+                observed.append((start, end))
+                self.send_response(206)
+                self.send_header("Content-Range", f"bytes {start}-{end}/{len(packed)}")
+                self.send_header("Content-Length", str(end - start + 1))
+                self.end_headers()
+                self.wfile.write(packed[start : end + 1])
+                return
             if self.path == "/redirect/playlist.m3u8":
                 self.send_response(302)
                 self.send_header("Location", "/encrypted.m3u8")
@@ -90,10 +137,12 @@ with TemporaryDirectory() as d:
         threading.Thread(target=server.serve_forever, daemon=True).start()
         for name in [
             "encrypted.m3u8",
+            "ranges.m3u8",
             "redirect/playlist.m3u8",
             "live.m3u8",
             "separate.mpd",
             "protected.mpd",
+            "playready.mpd",
         ]:
             url = f"http://127.0.0.1:{server.server_port}/{name}"
             result = subprocess.run(
@@ -105,7 +154,7 @@ with TemporaryDirectory() as d:
                 timeout=30,
             )
             output = work / Path(name).with_suffix(".mp4").name
-            if name == "protected.mpd":
+            if name in ("protected.mpd", "playready.mpd"):
                 assert (
                     result.returncode
                     and "DRM" in result.stderr
@@ -115,6 +164,8 @@ with TemporaryDirectory() as d:
                 print("Protected manifest refused before media fetch")
                 continue
             assert result.returncode == 0, result
+            if name == "ranges.m3u8":
+                assert sorted(observed) == ranges, observed
             info = json.loads(
                 subprocess.check_output(
                     [

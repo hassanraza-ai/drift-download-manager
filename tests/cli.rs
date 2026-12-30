@@ -362,3 +362,112 @@ fn diagnostic_commands_only_export_valid_local_reports() {
     tmp.ok(&["--portable", "diagnostics", "clear"]);
     assert!(!report.exists());
 }
+
+#[test]
+fn schedule_edits_preserve_other_anchors_and_check_names() {
+    let tmp = Sandbox::new();
+    fs::write(
+        tmp.0.join("clock.json"),
+        r#"{"trigger":{"every":3600},"action":"pause_all"}"#,
+    )
+    .unwrap();
+    fs::write(
+        tmp.0.join("bad.json"),
+        r#"{"trigger":{"every":0},"action":"pause_all"}"#,
+    )
+    .unwrap();
+    let read = || {
+        serde_json::from_str::<serde_json::Value>(&tmp.ok(&["schedule", "list", "--json"])).unwrap()
+    };
+    tmp.ok(&["schedule", "add", "First", "clock.json"]);
+    let first = read();
+    assert!(first["schedules"]["First"]["next"].is_string());
+    assert_eq!(
+        tmp.invoke(&["schedule", "add", "First", "clock.json"])
+            .status
+            .code(),
+        Some(4)
+    );
+    assert_eq!(
+        tmp.invoke(&["schedule", "add", "Broken", "bad.json"])
+            .status
+            .code(),
+        Some(2)
+    );
+    tmp.ok(&["schedule", "add", "Second", "clock.json"]);
+    assert_eq!(read()["schedules"]["First"], first["schedules"]["First"]);
+    tmp.ok(&["schedule", "remove", "Second"]);
+    assert_eq!(read(), first);
+    assert_eq!(
+        tmp.invoke(&["schedule", "remove", "Second"]).status.code(),
+        Some(3)
+    );
+}
+
+#[test]
+fn rate_changes_reach_a_running_job_over_ipc() {
+    use drift_engine::queue::{Queue, Status};
+    use std::time::Instant;
+    let tmp = Sandbox::new();
+    #[cfg(target_os = "macos")]
+    let dir = tmp.0.join("Library/Application Support/Drift");
+    #[cfg(not(target_os = "macos"))]
+    let dir = tmp.0.join("Drift");
+    let server = Server::new(Mode::Ranges, Duration::ZERO);
+    assert_eq!(
+        tmp.invoke(&["speed", "--global", "20000MiB"]).status.code(),
+        Some(2)
+    );
+    assert_eq!(
+        tmp.invoke(&["speed", "--job", "missing", "2MiB"])
+            .status
+            .code(),
+        Some(3)
+    );
+    tmp.ok(&["speed", "--global", "2MiB"]);
+    let id = tmp.ok(&[
+        "add",
+        &server.url,
+        "--name",
+        "paced.bin",
+        "--folder",
+        ".",
+        "--later",
+    ]);
+    tmp.ok(&["speed", "--job", id.trim(), "1KiB"]);
+    let queue = Queue::open_idle(&dir).unwrap();
+    let listener = drift_cli::Server::start(&dir, queue.clone(), || {}).unwrap();
+    let (jobs, settings, _) = queue.snapshot();
+    assert_eq!(jobs[0].options.network.limit, 1024);
+    assert_eq!(settings.automation.limits.global_kib, 2048);
+    queue
+        .action(&[id.trim().to_owned()], drift_engine::queue::Action::Resume)
+        .unwrap();
+    queue.start();
+    let deadline = Instant::now() + Duration::from_secs(15);
+    while server.requests.lock().unwrap().len() < 2 {
+        assert!(Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(25));
+    }
+    assert_eq!(queue.snapshot().0[0].status, Status::Downloading);
+    tmp.ok(&["speed", "--global", "1KiB/s"]);
+    tmp.ok(&["speed", "--job", id.trim(), "0"]);
+    std::thread::sleep(Duration::from_millis(450));
+    assert_eq!(queue.snapshot().0[0].status, Status::Downloading);
+    tmp.ok(&["speed", "--global", "0"]);
+    let deadline = Instant::now() + Duration::from_secs(15);
+    while queue.snapshot().0[0].status.busy() {
+        assert!(
+            Instant::now() < deadline,
+            "A previous rate reservation stalled the worker"
+        );
+        std::thread::sleep(Duration::from_millis(40));
+    }
+    assert_eq!(fs::read(tmp.0.join("paced.bin")).unwrap(), *payload());
+    drop(listener);
+    drop(queue);
+    let queue = Queue::open_idle(&dir).unwrap();
+    let (jobs, settings, _) = queue.snapshot();
+    assert_eq!(jobs[0].options.network.limit, 0);
+    assert_eq!(settings.automation.limits.global_kib, 0);
+}

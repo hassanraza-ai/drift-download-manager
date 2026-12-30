@@ -30,6 +30,7 @@ pub enum Mode {
     Truncated,
     ResetOnce,
     BusyOnce,
+    ServerError,
     LimitedOnce,
     GzipRange,
     Changed,
@@ -157,6 +158,7 @@ fn respond(
     let first_request = requests.lock().unwrap().len() == 1;
     let status = match source.mode {
         Mode::BusyOnce if first_request => Some(503),
+        Mode::ServerError => Some(500),
         Mode::LimitedOnce if first_request => Some(429),
         Mode::Unauthorized => Some(401),
         Mode::Forbidden => Some(403),

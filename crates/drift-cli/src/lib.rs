@@ -27,6 +27,8 @@ pub const HELP: &str = r#"Usage: drift [--portable] [COMMAND] [--json]
   dav COLLECTION_URL [--login NAME] [--json]
   grab PROJECT.json [--json]
   automation list | automation apply FILE
+  schedule list | schedule add NAME FILE | schedule remove NAME
+  speed --global RATE | speed --job ID RATE    RATE is 0, KiB/s or MiB/s
   list [--queue NAME] [--status STATUS] | show ID | status
   pause|resume|cancel|remove ID... | pause-all | resume-all
   import FILE [--format auto|json|csv|text|html|idm] [--dry-run] [--later]
@@ -44,6 +46,8 @@ Export and --dry-run remove queries and fragments by default. Use --include-priv
 enum Command {
     Launch(Option<String>),
     Automation(Option<Box<queue::automation::Automation>>),
+    Schedule(String, Option<Box<queue::automation::Schedule>>),
+    Speed(Option<String>, u64),
     Add {
         urls: Vec<String>,
         folder: Option<PathBuf>,
@@ -79,6 +83,15 @@ fn execute(queue: &Queue, cmd: Command) -> Result<Reply> {
     let mut reply = Reply::default();
     match cmd {
         Command::Launch(_) => return Err(unavailable("The foreground CLI has no desktop window.")),
+        Command::Speed(job, kib) => {
+            queue.speed(job, kib).map_err(change_error)?;
+        }
+        Command::Schedule(name, rule) => {
+            queue
+                .schedule(name, rule.map(|r| *r))
+                .map_err(change_error)?;
+            reply.automation = Some(queue.snapshot().1.automation);
+        }
         Command::Automation(next) => {
             if let Some(next) = next {
                 queue.automation(*next).map_err(usage)?;
@@ -210,7 +223,97 @@ fn send(cmd: Command) -> Result<Reply> {
     Ok(reply)
 }
 
+fn change_error(error: std::io::Error) -> Failure {
+    use std::io::ErrorKind;
+    match error.kind() {
+        ErrorKind::AlreadyExists => (4, error.to_string()),
+        ErrorKind::NotFound => (3, error.to_string()),
+        ErrorKind::InvalidInput => usage(error),
+        _ => unavailable(error),
+    }
+}
+
+fn rate(text: &str) -> Result<u64> {
+    let lower = text.to_ascii_lowercase();
+    let unit = lower.strip_suffix("/s").unwrap_or(&lower);
+    let (n, factor) = if let Some(n) = unit.strip_suffix("mib") {
+        (n, 1024)
+    } else {
+        (unit.strip_suffix("kib").unwrap_or(unit), 1)
+    };
+    n.parse::<u64>()
+        .ok()
+        .and_then(|v| v.checked_mul(factor))
+        .filter(|v| *v <= 1_048_576)
+        .ok_or_else(|| usage("Use 0, a KiB/s integer, or a rate like 500KiB or 2MiB."))
+}
+
+fn manage(args: &[String]) -> Result<()> {
+    let json = args.last().is_some_and(|s| s == "--json");
+    let parts = &args[1..args.len() - usize::from(json)];
+    if args[0] == "speed" {
+        let (id, value) = match parts {
+            [key, n] if key == "--global" => (None, rate(n)?),
+            [key, id, n] if key == "--job" => (Some(id.clone()), rate(n)?),
+            _ => return Err(usage("Use speed --global RATE or speed --job ID RATE")),
+        };
+        send(Command::Speed(id.clone(), value))?;
+        if json {
+            println!("{}", json!({"schema":1,"job":id,"limit_kib":value}))
+        } else if value == 0 {
+            println!("Limit removed")
+        } else {
+            println!("{value} KiB/s")
+        }
+    } else {
+        let cmd = match parts {
+            [op] if op == "list" => Command::Automation(None),
+            [op, name, path] if op == "add" => {
+                use std::io::Read;
+                let mut data = Vec::new();
+                std::fs::File::open(path)
+                    .map_err(usage)?
+                    .take(65537)
+                    .read_to_end(&mut data)
+                    .map_err(usage)?;
+                if data.len() > 65536 {
+                    return Err(usage("Schedule exceeds 64 KiB."));
+                }
+                Command::Schedule(
+                    name.clone(),
+                    Some(Box::new(serde_json::from_slice(&data).map_err(usage)?)),
+                )
+            }
+            [op, name] if op == "remove" => Command::Schedule(name.clone(), None),
+            _ => {
+                return Err(usage(
+                    "Use schedule list, schedule add NAME FILE or schedule remove NAME",
+                ));
+            }
+        };
+        let schedules = send(cmd)?
+            .automation
+            .ok_or_else(|| unavailable("No schedule response."))?
+            .schedules;
+        if json {
+            println!("{}", json!({"schema":1,"schedules":schedules}))
+        } else {
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&schedules).map_err(usage)?
+            )
+        }
+    }
+    Ok(())
+}
+
 pub fn run(args: Vec<String>) -> Result<()> {
+    if args
+        .first()
+        .is_some_and(|s| matches!(s.as_str(), "speed" | "schedule"))
+    {
+        return manage(&args);
+    }
     if args.first().is_some_and(|s| s == "login") {
         use drift_engine::auth;
         use std::io::IsTerminal;

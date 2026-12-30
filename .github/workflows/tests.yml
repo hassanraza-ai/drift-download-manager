@@ -221,7 +221,7 @@ jobs:
             mount -t tmpfs -o size=32M,nodev,nosuid,noexec,uid="$1",mode=0700 tmpfs "$2"
             runuser -u "$3" -- env DRIFT_TEST_VOLUME="$2" "$4" test --test cli --locked full_volume -- --ignored
           ' drift-volume "$(id -u)" "$volume" "$USER" "$(command -v cargo)"
-      - name: Test Chromium extension and native host
+      - name: Prepare Linux test clients and tools
         if: matrix.os == 'ubuntu-24.04'
         run: |
           python3 -m venv "$RUNNER_TEMP/drift-playwright"
@@ -232,11 +232,23 @@ jobs:
           python browser/package_test.py
           sudo apt-get update
           sudo apt-get install -y ffmpeg gnome-keyring dbus-daemon pandoc
+      - name: Check the offline manual at two widths in light and dark mode
+        if: matrix.os == 'ubuntu-24.04'
+        run: |
+          source "$RUNNER_TEMP/drift-playwright/bin/activate"
           python tools/build_docs.py
-          python tools/test_docs.py
-          python tools/api_probe.py
+          timeout 180 python tools/test_docs.py
+      - name: Test the authenticated API, media and browser capture
+        if: matrix.os == 'ubuntu-24.04'
+        run: |
+          source "$RUNNER_TEMP/drift-playwright/bin/activate"
+          timeout 60 python tools/api_probe.py
           python tools/media_probe.py
           python browser/smoke.py
+      - name: Test remote files and the desktop keyring
+        if: matrix.os == 'ubuntu-24.04'
+        run: |
+          source "$RUNNER_TEMP/drift-playwright/bin/activate"
           python -m pip install pyftpdlib==2.2.0 pyopenssl==26.5.1 asyncssh==2.25.0
           python tools/file_probe.py
           python tools/login_probe.py

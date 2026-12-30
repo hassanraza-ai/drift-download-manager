@@ -122,7 +122,11 @@ impl Listener {
     }
 
     pub fn accept(&mut self) -> io::Result<Stream> {
-        self.socket.accept().map(|(stream, _)| stream)
+        let (stream, _) = self.socket.accept()?;
+        // BSD sockets can inherit O_NONBLOCK from the listening socket.
+        // Both local protocols use bounded blocking reads on accepted peers.
+        stream.set_nonblocking(false)?;
+        Ok(stream)
     }
 }
 impl Drop for Listener {
@@ -143,4 +147,28 @@ pub fn private_file(path: &std::path::Path) -> std::io::Result<std::fs::File> {
         return Err(std::io::Error::other("Token file is not private."));
     }
     Ok(file)
+}
+
+#[test]
+fn local_clients_may_write_after_accept() {
+    use std::io::{Read, Write};
+    use std::time::Duration;
+    let dir = std::env::temp_dir().join(format!("drift-late-{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let path = socket_path(&dir, "test.sock").unwrap();
+    let mut listener = Listener::bind(&path).unwrap();
+    let mut client = Stream::connect(&path).unwrap();
+    let mut peer = listener.accept().unwrap();
+    check_peer(&peer).unwrap();
+    peer.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+    let writer = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(100));
+        client.write_all(b"ok").unwrap();
+    });
+    let mut bytes = [0; 2];
+    peer.read_exact(&mut bytes).unwrap();
+    writer.join().unwrap();
+    assert_eq!(&bytes, b"ok");
+    drop(listener);
+    fs::remove_dir(dir).unwrap();
 }

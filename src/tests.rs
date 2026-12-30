@@ -714,7 +714,11 @@ fn simultaneous_launch_uses_the_locked_profile_and_waits_for_desktop_startup() {
         },
     )
     .unwrap();
-    assert!(child.join().unwrap().is_none());
+    match child.join().unwrap() {
+        None => (),
+        Some(Ok(_)) => panic!("A second owner acquired the existing profile lock."),
+        Some(Err(e)) => panic!("The second launch failed before acknowledgement. {e}"),
+    }
     assert_eq!(
         rx.recv_timeout(Duration::from_secs(3)).unwrap(),
         drift_platform::Launch::Add {

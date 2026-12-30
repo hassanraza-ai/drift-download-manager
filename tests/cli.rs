@@ -236,3 +236,69 @@ fn portable_rejects_symlinked_destinations_and_profile_roots() {
     );
     assert_eq!(fs::read_dir(&other.0).unwrap().count(), 0);
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+#[ignore = "requires a fresh private 32 MiB tmpfs in DRIFT_TEST_VOLUME"]
+fn full_volume_pauses_all_and_resumes_without_user_action() {
+    use drift_engine::queue::{Queue, Status};
+    use std::{thread, time::Instant};
+    let root = PathBuf::from(std::env::var_os("DRIFT_TEST_VOLUME").expect("private tmpfs"));
+    assert!(fs::read_dir(&root).unwrap().next().is_none());
+    let volume = Sandbox(root.join(Uuid::new_v4().to_string()));
+    fs::create_dir(&volume.0).unwrap();
+    let filler = volume.0.join("reserved-space");
+    fs::write(&filler, vec![1; 29 << 20]).unwrap();
+    let profile = Sandbox::new();
+    let server = Server::new(Mode::Ranges, Duration::from_millis(2));
+    let queue = Queue::open_idle(&profile.0).unwrap();
+    queue.configure(&volume.0, 2, 3, false).unwrap();
+    let urls = ["one", "two", "three"].map(|key| format!("{}/{key}", server.url));
+    queue.add(&urls.join("\n"), &volume.0).unwrap();
+    queue
+        .enqueue(
+            &format!("{}/later", server.url),
+            &volume.0,
+            true,
+            Default::default(),
+        )
+        .unwrap();
+    queue.start();
+    let wait = |target, timeout| {
+        let deadline = Instant::now() + Duration::from_secs(timeout);
+        loop {
+            let (jobs, _, error) = queue.snapshot();
+            assert!(error.is_empty(), "{error}");
+            assert_eq!(jobs.len(), 4);
+            assert_eq!(jobs[3].status, Status::Paused);
+            assert!(!jobs[3].storage_paused);
+            if jobs[..3].iter().all(|j| j.status == target) {
+                return jobs;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "waiting for {target:?}, got {:?}",
+                jobs.iter()
+                    .map(|j| (j.status, &j.error))
+                    .collect::<Vec<_>>()
+            );
+            thread::sleep(Duration::from_millis(100));
+        }
+    };
+    let jobs = wait(Status::Paused, 15);
+    assert!(
+        jobs[..3]
+            .iter()
+            .all(|j| j.storage_paused && !j.error.is_empty())
+    );
+    assert!(
+        !urls
+            .iter()
+            .any(|url| volume.0.join(url.rsplit('/').next().unwrap()).exists())
+    );
+    fs::remove_file(filler).unwrap();
+    for job in &wait(Status::Completed, 60)[..3] {
+        assert!(!job.storage_paused);
+        assert_eq!(fs::read(&job.path).unwrap(), *payload());
+    }
+}

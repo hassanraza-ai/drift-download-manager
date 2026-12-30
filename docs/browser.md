@@ -1,0 +1,28 @@
+# Capture browser downloads
+
+The extension sends eligible downloads to the installed Drift native host. Use a matching extension, host and desktop build. The host must be registered for the current browser and installation path.
+
+## Connect a browser
+
+The development DEB, RPM and per-user MSI include native messaging registrations. For a per-user source installation on Linux or macOS, build the workspace first. From the checkout run the following commands with the absolute path to the installed Drift executable.
+
+```sh
+python3 browser/package.py install-user /absolute/path/to/drift
+python3 browser/package.py extensions dist
+```
+
+In Chrome or Chromium, extract the Chrome ZIP and select **Load unpacked** from the extensions page in developer mode if your administrator permits it. In Firefox, load the XPI through **This Firefox** in the debugging page. A temporary extension is removed when Firefox restarts. Development builds have no store approval.
+
+If the host moved, register the new path before testing again. A sandboxed browser may require a native messaging portal. A temporary AppImage mount cannot provide a stable path for a registered host.
+
+## Choose what to capture
+
+Use the extension popup to pause capture or exclude a site, file type or small file. The extension ignores private downloads, unsafe items and unsupported URLs. For a single link, use the context menu. Open **Page links** or **Media** to inspect the active tab on demand. Review selected addresses before submitting a batch.
+
+Some downloads require a logged-in session. The extension does not automatically transfer browser cookies. For a supported HTTPS origin, see [site logins](logins.md). For a media manifest, check [stream compatibility](streams.md).
+
+## Recover an interrupted handoff
+
+The desktop reserves a paused job before the extension cancels a browser download. The extension checks the item again and sends the final decision. A lost acknowledgement can be retried after the browser restarts. A short-lived reservation can remain in the desktop for manual review.
+
+If a job appears twice, pause it and check the browser's download history and destination folder before resuming. A completed browser download should stay intact. Avoid removing a partial transfer until you know which copy to keep.

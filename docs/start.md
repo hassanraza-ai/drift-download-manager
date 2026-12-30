@@ -1,0 +1,35 @@
+# Your first download
+
+Start with a direct link to a file you have permission to save. The development build supports multiple queues, scheduled transfers, checksum verification and browser capture. The published 0.4.0 package has an earlier feature set.
+
+## Save a file
+
+1. Open Drift and choose **Add download**. Paste one URL per line. On the main window you can also press Ctrl+V, or Command+V on macOS.
+2. Pick a folder with enough free space for the file. Use a local folder that supports hard links. Leave the collision setting at **Number** to keep an existing file.
+3. If the publisher supplied a SHA-256 digest, enter it in the checksum field. Start the transfer or save it for later.
+4. Select the job to pause or resume it. Open the destination folder when the download finishes. Check the status before opening the file.
+
+If the source changes or stops accepting ranges, Drift may have to start again. **Cancel** discards partial data. **Remove** clears the history entry and any partial files. Already completed files remain on disk.
+
+## Find a job
+
+Filter by status in the sidebar. Use Ctrl+F or Command+F to search names and addresses. Click a column heading to sort, reverse the order, then restore the original order. F1 displays keyboard shortcuts. Change the shortcuts, interface scale and theme in Settings.
+
+## Try the command line
+
+Preview a batch before adding it. These example addresses illustrate the syntax. Substitute a working URL before resuming a job.
+
+```sh
+drift batch 'https://example.org/report[01-03].pdf' --dry-run
+drift add https://example.org/report01.pdf --later
+drift list
+drift resume JOB_ID
+```
+
+With the desktop open, the CLI sends commands to that instance. Otherwise a foreground transfer runs until it finishes or stops. Use `--later` to save a paused job. Run `drift --help` for the complete list of flags.
+
+## Move a portable profile
+
+Extract the full portable archive into a writable folder. Leave `drift.portable` beside the executable. Downloads default to `data/Downloads`. Keep custom folders, partials and exports under `data`. Close the desktop and any foreground transfers before moving the entire directory. In a normal build, `drift --portable` selects the current folder's `data` directory instead.
+
+See [queues and schedules](automation.md) for automatic starts and bandwidth caps. If a transfer stops unexpectedly, start with [troubleshooting](troubleshooting.md).

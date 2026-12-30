@@ -7,6 +7,12 @@ Drift is a Rust desktop app for downloading files from direct HTTP and HTTPS lin
 - See transfer speed, progress, and time remaining. Filter the queue and open completed files or their folders.
 - Keep existing files. Drift adds a numbered suffix when a filename is already taken.
 
+## Development manual
+
+Start with [your first download](docs/start.md), [browser setup](docs/browser.md) or [troubleshooting](docs/troubleshooting.md). The [support runbook](docs/runbook.md) covers recovery and release triage.
+
+To build the offline manual, install Pandoc 3 and Python 3.11+ and run `python3 tools/build_docs.py`. Open `dist/manual/index.html` with the rest of the directory alongside it. Internal guides work offline. Repository links and external references require a connection. Run `python3 tools/test_docs.py` with Playwright and its Chromium build to check phone and desktop layouts in both color schemes.
+
 ## Install on Linux
 
 Download `drift_0.4.0_amd64.deb` from the [latest release](https://github.com/hassanraza-ai/drift-download-manager/releases/latest). From the download folder, run:

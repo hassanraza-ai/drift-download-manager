@@ -1,0 +1,181 @@
+"""Render the offline manual from reviewed Markdown pages. No network access required."""
+
+import argparse
+from html import escape, unescape
+from html.parser import HTMLParser
+from pathlib import Path
+import re
+import shutil
+import subprocess
+from urllib.parse import urlsplit
+
+ROOT = Path(__file__).resolve().parents[1]
+DOCS = ROOT / "docs"
+REPO = "https://github.com/hassanraza-ai/drift-download-manager"
+GROUPS = {
+    "Use Drift": {
+        "start": "First download",
+        "browser": "Browser capture",
+        "automation": "Queues and schedules",
+        "logins": "HTTPS logins",
+        "remote-files": "Remote files",
+        "streams": "Video streams",
+        "grabber": "Offline sites",
+    },
+    "Get help": {
+        "troubleshooting": "Troubleshooting",
+        "privacy": "Privacy and diagnostics",
+        "updates": "Portable updates",
+    },
+    "Development": {
+        "linux-packages": "Linux packages",
+        "implementation-status": "Verification records",
+        "runbook": "Support runbook",
+    },
+}
+PAGES = {k: v for group in GROUPS.values() for k, v in group.items()}
+
+
+def name(slug):
+    return "index.html" if slug == "start" else slug + ".html"
+
+
+def rewrite(match):
+    target = unescape(match[1])
+    url = urlsplit(target)
+    if url.scheme or not url.path:
+        return match[0]
+    path = (DOCS / url.path).resolve()
+    if not path.is_relative_to(ROOT) or not path.is_file():
+        raise ValueError(f"Missing documentation target {target}")
+    if path.parent == DOCS and path.stem in PAGES:
+        dst = name(path.stem)
+    else:
+        dst = REPO + "/blob/parity/engine/" + path.relative_to(ROOT).as_posix()
+    if url.fragment:
+        dst += "#" + url.fragment
+    return 'href="' + escape(dst) + '"'
+
+
+def convert(slug):
+    html = subprocess.check_output(
+        [
+            "pandoc",
+            "--from=gfm-raw_html",
+            "--to=html5",
+            "--wrap=none",
+            "--no-highlight",
+            DOCS / (slug + ".md"),
+        ],
+        text=True,
+    )
+    html = re.sub(r'href="([^"]+)"', rewrite, html)
+    return (
+        html.replace("<table>", '<div class="table" tabindex="0"><table>')
+        .replace("</table>", "</table></div>")
+        .replace("<pre>", '<pre tabindex="0">')
+    )
+
+
+def render(slug, title):
+    body = convert(slug)
+    nav = ""
+    for group, items in GROUPS.items():
+        nav += f'<div class="group"><strong>{escape(group)}</strong>'
+        for key, label in items.items():
+            current = ' aria-current="page"' if key == slug else ""
+            nav += f'<a href="{name(key)}"{current}>{escape(label)}</a>'
+        nav += "</div>"
+    toc = ""
+    for anchor, heading in re.findall(r'<h2 id="([^"]+)">(.*?)</h2>', body):
+        toc += f'<a href="#{anchor}">{heading}</a>'
+    if toc:
+        toc = "<strong>On this page</strong>" + toc
+    keys = list(PAGES)
+    i = keys.index(slug)
+    steps = ""
+    for index, caption in [(i - 1, "Previous"), (i + 1, "Next")]:
+        if 0 <= index < len(keys):
+            key = keys[index]
+            steps += (
+                f'<a href="{name(key)}"><span>{caption}</span>{escape(PAGES[key])}</a>'
+            )
+    section = next(group for group, items in GROUPS.items() if slug in items)
+    return f"""<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; base-uri 'none'; form-action 'none'">
+<title>{escape(title)} · Drift manual</title>
+<link rel="icon" href="drift.svg"><link rel="stylesheet" href="manual.css">
+</head><body>
+<a class="skip" href="#content">Skip to content</a>
+<header><div><a class="brand" href="index.html"><img src="drift.svg" width="32" height="32" alt="">Drift</a>
+<span>Manual</span><a class="repo" href="{REPO}">GitHub ↗</a></div></header>
+<div class="layout">
+<nav aria-label="Manual"><details><summary>Browse guides</summary>{nav}</details><div class="wide">{nav}</div></nav>
+<main id="content">
+<div class="section">{escape(section)} <span>Development build</span></div>
+<article>{body}</article>
+<footer>{steps}</footer>
+</main>
+<aside>{toc}</aside>
+</div></body></html>"""
+
+
+class Links(HTMLParser):
+    def __init__(self, content):
+        super().__init__()
+        self.ids = set()
+        self.links = []
+        self.titles = 0
+        self.feed(content)
+        self.close()
+
+    def handle_starttag(self, tag, attrs):
+        attrs = dict(attrs)
+        if tag == "h1":
+            self.titles += 1
+        if "id" in attrs:
+            if attrs["id"] in self.ids:
+                raise ValueError("Duplicate ID " + attrs["id"])
+            self.ids.add(attrs["id"])
+        for attr in ["href", "src"]:
+            if attr in attrs:
+                self.links.append(attrs[attr])
+
+
+def build(out):
+    out.mkdir(exist_ok=True, parents=True)
+    shutil.copyfile(
+        ROOT / "packaging/io.github.hassanraza_ai.Drift.svg", out / "drift.svg"
+    )
+    shutil.copyfile(DOCS / "site/manual.css", out / "manual.css")
+    pages = {}
+    for slug, title in PAGES.items():
+        content = render(slug, title)
+        pages[name(slug)] = Links(content)
+        (out / name(slug)).write_text(content, encoding="utf-8")
+    count = 0
+    for page, links in pages.items():
+        if links.titles != 1:
+            raise ValueError("Expected one primary heading in " + page)
+        for href in links.links:
+            url = urlsplit(href)
+            if url.scheme == "https" and url.hostname:
+                continue
+            dest = url.path or page
+            if (
+                url.scheme
+                or url.netloc
+                or (dest not in pages and dest not in {"manual.css", "drift.svg"})
+                or (url.fragment and url.fragment not in pages[dest].ids)
+            ):
+                raise ValueError(f"Broken link from {page} to {href}")
+            count += 1
+    print(f"Built {len(pages)} pages and verified {count} internal links")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--out", type=Path, default=ROOT / "dist/manual")
+    build(parser.parse_args().out)

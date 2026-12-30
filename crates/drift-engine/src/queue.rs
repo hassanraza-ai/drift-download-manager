@@ -47,6 +47,47 @@ struct Inner {
 }
 
 impl Inner {
+    fn speed(&mut self, job: Option<String>, kib: u64) -> io::Result<()> {
+        if kib > 1_048_576 {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "Limit must be 0–1048576 KiB/s.",
+            ));
+        }
+        if let Some(id) = job {
+            let record = self
+                .state
+                .jobs
+                .iter_mut()
+                .find(|job| job.id == id)
+                .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "Job not found."))?;
+            if matches!(record.status, Status::Completed | Status::Skipped)
+                || crate::video::youtube_host(&Url::parse(&record.url).map_err(io::Error::other)?)
+            {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "This job cannot be rate limited.",
+                ));
+            }
+            let previous = std::mem::replace(&mut record.options.network.limit, kib * 1024);
+            if let Err(e) = self.database.update(record) {
+                record.options.network.limit = previous;
+                return Err(e);
+            }
+            if let Some(worker) = self.workers.iter().find(|w| w.id == id) {
+                worker.job_bps.store(kib * 1024, Relaxed);
+            }
+        } else {
+            let old = std::mem::replace(&mut self.state.settings.automation.limits.global_kib, kib);
+            if let Err(e) = self.save() {
+                self.state.settings.automation.limits.global_kib = old;
+                return Err(e);
+            }
+            self.global_kib.store(kib, Relaxed);
+        }
+        self.dirty = true;
+        Ok(())
+    }
     // Round robin across queues, then priority with one credit per skipped
     // dispatch. A newly added high priority job cannot starve an older one.
     fn candidate(&mut self) -> Option<usize> {
@@ -231,47 +272,75 @@ impl EngineHandle {
     }
 
     pub fn speed(&self, job: Option<String>, kib: u64) -> io::Result<()> {
-        self.call(move |inner| {
-            if kib > 1_048_576 {
-                return Err(io::Error::new(
-                    io::ErrorKind::InvalidInput,
-                    "Limit must be 0–1048576 KiB/s.",
-                ));
+        self.call(move |inner| inner.speed(job, kib))
+    }
+
+    pub fn request_speed(&self, id: String, kib: u64) -> Reply {
+        self.post(move |inner| inner.speed(Some(id), kib).map_err(|e| e.to_string()))
+    }
+
+    pub fn request_refresh(&self, id: String, address: String) -> Reply {
+        let (send, reply) = mpsc::channel();
+        let queue = self.clone();
+        // Keyring access and HTTP probing must not block the command thread.
+        let _ = thread::Builder::new()
+            .name("drift-refresh".into())
+            .spawn(move || {
+                let result = (|| -> Result<(), String> {
+                    let original = queue
+                        .call(move |inner| inner.state.jobs.iter().find(|j| j.id == id).cloned())
+                        .ok_or("Download no longer exists.")?;
+                    let proof = transfer::Refresh::probe(&original, address.trim())
+                        .map_err(|e| e.to_string())?;
+                    queue.call(move |inner| {
+                        let job = inner
+                            .state
+                            .jobs
+                            .iter_mut()
+                            .find(|j| j.id == original.id)
+                            .ok_or("Download no longer exists.")?;
+                        if inner.closing
+                            || job.status != original.status
+                            || job.url != original.url
+                            || job.received != original.received
+                            || job.storage_paused
+                        {
+                            return Err(
+                                "The download changed while checking the link. Try again.".into()
+                            );
+                        }
+                        proof
+                            .apply(job, &inner.database)
+                            .map_err(|e| e.to_string())?;
+                        inner.dirty = true;
+                        Ok(())
+                    })
+                })();
+                drop(queue);
+                let _ = send.send(result);
+            });
+        reply
+    }
+
+    pub fn request_move(&self, id: String, queue: String) -> Reply {
+        self.post(move |inner| {
+            if queue != "Main" && !inner.state.settings.automation.queues.contains_key(&queue) {
+                return Err("That queue no longer exists.".into());
             }
-            if let Some(id) = job {
-                let record = inner
-                    .state
-                    .jobs
-                    .iter_mut()
-                    .find(|job| job.id == id)
-                    .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "Job not found."))?;
-                if matches!(record.status, Status::Completed | Status::Skipped)
-                    || crate::video::youtube_host(
-                        &Url::parse(&record.url).map_err(io::Error::other)?,
-                    )
-                {
-                    return Err(io::Error::new(
-                        io::ErrorKind::InvalidInput,
-                        "This job cannot be rate limited.",
-                    ));
-                }
-                let previous = std::mem::replace(&mut record.options.network.limit, kib * 1024);
-                if let Err(e) = inner.database.update(record) {
-                    record.options.network.limit = previous;
-                    return Err(e);
-                }
-                if let Some(worker) = inner.workers.iter().find(|w| w.id == id) {
-                    worker.job_bps.store(kib * 1024, Relaxed);
-                }
-            } else {
-                let old =
-                    std::mem::replace(&mut inner.state.settings.automation.limits.global_kib, kib);
-                if let Err(e) = inner.save() {
-                    inner.state.settings.automation.limits.global_kib = old;
-                    return Err(e);
-                }
-                inner.global_kib.store(kib, Relaxed);
+            let job = inner
+                .state
+                .jobs
+                .iter_mut()
+                .find(|j| j.id == id)
+                .ok_or("Download no longer exists.")?;
+            if job.status.busy() || job.awaiting_browser() || job.storage_paused {
+                return Err("Pause the transfer before changing its queue.".into());
             }
+            let mut updated = job.clone();
+            updated.options.queue = Some(queue);
+            updated.options.explicit_folder = true;
+            inner.database.update(&updated).map_err(|e| e.to_string())?;
+            *job = updated;
             inner.dirty = true;
             Ok(())
         })

@@ -45,6 +45,101 @@ struct Manifest {
     count: usize,
 }
 
+/// A verified replacement is bound to the exact manifest we probed. A new
+/// query can update a signature, but must never splice different resources.
+pub(crate) struct Refresh {
+    previous: Manifest,
+    replacement: String,
+}
+
+impl Refresh {
+    pub(crate) fn probe(job: &Job, address: &str) -> Result<Self> {
+        let old = validate_url(&job.url)?;
+        if !matches!(job.status, Status::Paused | Status::Failed)
+            || job.options.stream
+            || job.single_stream
+            || !job.options.mirrors.is_empty()
+            || job.awaiting_browser()
+            || job.storage_paused
+        {
+            return Err(Error::Message(
+                "Pause a direct, resumable HTTP download first.".into(),
+            ));
+        }
+        if address.len() > 8192 {
+            return Err(Error::Message(
+                "The replacement address is too long.".into(),
+            ));
+        }
+        let mut url = validate_url(address)?;
+        url.set_fragment(None);
+        if old.origin() != url.origin() || old.path() != url.path() {
+            return Err(Error::Message(
+                "Use a new signed link for the same site and file path.".into(),
+            ));
+        }
+        let previous: Manifest = read_json(&job.stage().join("manifest.json")).map_err(|_| {
+            Error::Message("No saved range identity. Add this file as a new download.".into())
+        })?;
+        let original = validate_url(&previous.identity.0)?;
+        if original.origin() != url.origin() || original.path() != url.path() {
+            return Err(Error::Message(
+                "The saved source was redirected. Add a new download instead.".into(),
+            ));
+        }
+        let profile = Profile::new(url.clone(), &job.options.network)?.same_origin_only();
+        RUNTIME.block_on(async {
+            let check=async {
+                let mut result=profile.request(url.clone(),false,Some((0,0)),None).await?;
+                let response=&mut result.response;
+                let headers=response.headers();
+                if response.status()!=206 || response.url()!=&url
+                    || bounds(headers)!=Some((0,0,previous.identity.1))
+                    || strong_validator(headers).as_ref()!=Some(&previous.identity.2)
+                    || !identity_encoding(headers)
+                    || length(headers).is_some_and(|n|n!=1)
+                    || response.chunk().await.ok().flatten().is_none_or(|v|v.len()!=1)
+                {
+                    return Err(Error::Message(
+                        "The new link does not match the saved size and validator. Original address retained.".into()
+                    ));
+                }
+                Ok(Self{previous,replacement:url.to_string()})
+            };
+            tokio::time::timeout(Duration::from_secs(15),check).await
+                .map_err(|_|Error::Message("The replacement address timed out.".into()))?
+        })
+    }
+
+    pub(crate) fn apply(
+        self,
+        job: &mut Job,
+        database: &drift_store::Database,
+    ) -> std::io::Result<()> {
+        let path = job.stage().join("manifest.json");
+        let mut current: Manifest = read_json(&path)?;
+        if current.identity != self.previous.identity || current.count != self.previous.count {
+            return Err(std::io::Error::other(
+                "The saved source changed during verification.",
+            ));
+        }
+        current.identity.0 = self.replacement.clone();
+        let mut updated = job.clone();
+        updated.url = self.replacement;
+        updated.status = Status::Paused;
+        updated.error.clear();
+        // A crash between these writes can force a clean restart. Source::sink
+        // still checks the full identity before using any staged bytes.
+        write_json(&path, &current)?;
+        if let Err(e) = database.update(&updated) {
+            write_json(&path, &self.previous)?;
+            return Err(e);
+        }
+        *job = updated;
+        Ok(())
+    }
+}
+
 fn strong_validator(headers: &HeaderMap) -> Option<Validator> {
     if let Some(etag) = header_text(headers, "etag")
         && let Some(inner) = etag

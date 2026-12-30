@@ -15,6 +15,8 @@ If the source changes or stops accepting ranges, Drift may have to start again. 
 
 Filter by status in the sidebar. Use Ctrl+F or Command+F to search names and addresses. Click a column heading to sort, reverse the order, then restore the original order. F1 displays keyboard shortcuts. Change the shortcuts, interface scale and theme in Settings.
 
+Right-click the filename to view properties, change its speed limit, rename a pending file or [refresh an expired address](troubleshooting.md#a-signed-link-expired). Pause a transfer before moving it to another queue. The destination and staged data stay in their original folder. **Copy URL** includes the full query, which may contain private data.
+
 ## Inspect transfer activity
 
 Open **Statistics** in the sidebar. The graph shows the combined speed across all queues during the last minute of the current session. Expand an active HTTP transfer to see the byte range and progress of each connection. The ranges change as the engine splits work. Single-stream downloads and video captures use the main list's progress indicator.

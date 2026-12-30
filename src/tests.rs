@@ -826,3 +826,93 @@ fn ignored_ranges_report_a_persistent_single_stream_notice() {
     let reopened = Queue::open_idle(&tmp.0.join("state")).unwrap();
     assert_eq!(reopened.snapshot().0[0].range_notice(), job.range_notice());
 }
+
+#[test]
+fn refreshed_query_and_queue_move_preserve_verified_staging() {
+    let (tmp, queue, folder) = setup();
+    let server = Server::new(Mode::Ranges, Duration::from_millis(22));
+    queue
+        .automation(serde_json::from_value(json!({"queues":{"Archive":{"active":1}}})).unwrap())
+        .unwrap();
+    let old = format!("{}/file?token=old", server.url);
+    let new = format!("{}/file?token=new", server.url);
+    queue.add(&old, &folder).unwrap();
+    let id = eventually(|| {
+        let job = &queue.snapshot().0[0];
+        (job.received > 512 * 1024).then(|| job.id.clone())
+    });
+    let change = |target: &str| {
+        queue
+            .request_move(id.clone(), target.into())
+            .recv()
+            .unwrap()
+    };
+    assert!(change("Archive").is_err());
+    queue
+        .action(std::slice::from_ref(&id), Action::Pause)
+        .unwrap();
+    let partial = wait(&queue, 0, Status::Paused);
+    let manifest = partial.stage().join("manifest.json");
+    let bitmap = partial.stage().join("ranges.bin");
+    let original = fs::read(&manifest).unwrap();
+    let saved = fs::read(&bitmap).unwrap();
+    assert!(change("Unknown").is_err());
+    change("Archive").unwrap();
+    queue
+        .request_speed(id.clone(), 512)
+        .recv()
+        .unwrap()
+        .unwrap();
+    let refresh = |url: &str| {
+        queue
+            .request_refresh(id.clone(), url.into())
+            .recv_timeout(Duration::from_secs(10))
+            .unwrap()
+    };
+    server.requests.lock().unwrap().clear();
+    assert!(refresh("https://example.org/file").is_err());
+    assert!(refresh(&format!("{}/other", server.url)).is_err());
+    assert!(server.requests.lock().unwrap().is_empty());
+    server.state.lock().unwrap().etag = "\"b\"";
+    assert!(refresh(&new).is_err());
+    {
+        let mut state = server.state.lock().unwrap();
+        state.etag = "\"a\"";
+        state.data = Arc::new(vec![1; 1024]);
+    }
+    assert!(refresh(&new).is_err());
+    assert_eq!(fs::read(&manifest).unwrap(), original);
+    assert_eq!(queue.snapshot().0[0].url, old);
+    {
+        let mut state = server.state.lock().unwrap();
+        state.data = payload();
+        state.delay = Duration::ZERO;
+    }
+    refresh(&new).unwrap();
+    assert_eq!(fs::read(&bitmap).unwrap(), saved);
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&fs::read(&manifest).unwrap()).unwrap()["identity"]
+            [0],
+        new
+    );
+    drop(queue);
+    let queue = Queue::open(&tmp.0.join("state")).unwrap();
+    let job = queue.snapshot().0[0].clone();
+    assert_eq!(job.url, new);
+    assert_eq!(job.queue(), "Archive");
+    assert_eq!(job.options.network.limit, 512 * 1024);
+    assert_eq!(job.folder, folder);
+    assert_eq!(job.status, Status::Paused);
+    queue.speed(Some(id.clone()), 0).unwrap();
+    server.requests.lock().unwrap().clear();
+    queue.action(&[id], Action::Resume).unwrap();
+    verify(&wait(&queue, 0, Status::Completed), &payload());
+    let requests = server.requests.lock().unwrap();
+    assert!(requests.iter().any(|(_, v)| v.is_some()));
+    assert!(
+        requests
+            .iter()
+            .filter(|(_, v)| v.is_some())
+            .all(|(range, _)| range.is_some_and(|(start, _)| start > 0))
+    );
+}

@@ -8,6 +8,12 @@ Check free space and the user's storage quota on the download volume and on the 
 
 The server may have changed the file, removed range support, or returned an invalid range. Without a usable validator, an old partial file may be unsafe to reuse. Keep a copy of important partial data before cancelling or removing a job.
 
+## A signed link expired
+
+Pause the job, obtain a fresh link from the original publisher and right-click the filename. Choose **Refresh address** and paste the new link. Drift asks the server for the first byte and checks the response against the saved file size and validator. The replacement must use the same origin and path. Only the query may change.
+
+After verification, select **Resume / Retry**. If Drift cannot verify the file, it keeps the old address. Start a new job for a different file, a redirected address, or a transfer that never established a resumable identity. Do not paste signed links into a support request.
+
 ## The checksum does not match
 
 Do not open the file. Check the publisher's digest against the exact release, file name and architecture. Verify that mirrors serve the same bytes. Keep the staging directory until you choose whether to retry. If several unrelated files fail checks, pause the queue and check storage health.

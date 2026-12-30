@@ -2,6 +2,7 @@ mod completion;
 mod drop_zone;
 mod grabber;
 mod history;
+mod job_menu;
 mod shell;
 mod statistics;
 #[cfg(test)]
@@ -210,6 +211,9 @@ enum Dialog {
         limits: queue::automation::Limits,
     },
     Rename(String, String),
+    Refresh(String, String),
+    Speed(String, u64),
+    Properties(String),
     Remove(Vec<String>),
     Cancel(Vec<String>),
     Message(String),
@@ -905,6 +909,11 @@ impl Drift {
                                                                             .insert(job.id.clone());
                                                                     }
                                                                 }
+                                                                response.context_menu(|ui| {
+                                                                    self.job_menu(
+                                                                        ui, job, settings, queue,
+                                                                    )
+                                                                });
                                                                 response.on_hover_text(&job.name);
                                                                 return;
                                                             }
@@ -1198,7 +1207,13 @@ impl Drift {
             Ok(Err(error)) => {
                 if matches!(
                     self.dialog,
-                    Some(Dialog::Add { .. } | Dialog::Settings { .. } | Dialog::Rename(..))
+                    Some(
+                        Dialog::Add { .. }
+                            | Dialog::Settings { .. }
+                            | Dialog::Rename(..)
+                            | Dialog::Refresh(..)
+                            | Dialog::Speed(..)
+                    )
                 ) {
                     self.form_error = error;
                 } else {
@@ -1282,7 +1297,11 @@ impl Drift {
         if self.pending.is_some() {
             egui::Modal::new(egui::Id::unique("drift-wait")).show(ctx, |ui| {
                 ui.spinner();
-                ui.label("Saving changes…");
+                ui.label(if matches!(self.dialog, Some(Dialog::Refresh(..))) {
+                    "Checking file size and validator…"
+                } else {
+                    "Saving changes…"
+                });
             });
             ctx.request_repaint_after(Duration::from_millis(30));
             return;
@@ -1584,6 +1603,35 @@ impl Drift {
                 Dialog::Completion(draft)=>{
                     let event=self.events.as_ref().unwrap().borrow().clone();
                     keep=self.completion.editor(ui,draft,&event.jobs,self.queue_filter.as_deref());
+                }
+                Dialog::Properties(id)=>{
+                    let event=self.events.as_ref().unwrap().borrow().clone();
+                    if let Some(job)=event.jobs.iter().find(|j|j.id==*id) {
+                        job_menu::properties(ui,job);
+                    }else{ui.label("This entry was removed.");}
+                    keep = !ui.button("Close").clicked();
+                }
+                Dialog::Speed(id,limit)=>{
+                    ui.heading("Limit speed");
+                    ui.label("Use 0 for no job limit. Global and site limits still apply.");
+                    ui.add(egui::DragValue::new(limit).range(0..=1048576).suffix(" KiB/s"));
+                    error_text(ui,&self.form_error);
+                    ui.horizontal(|ui|{
+                        if ui.button("Apply").clicked(){self.pending=Some(queue.request_speed(id.clone(),*limit));}
+                        if ui.button(tr("Cancel")).clicked(){keep=false;}
+                    });
+                }
+                Dialog::Refresh(id,address)=>{
+                    ui.heading("Refresh download address");
+                    ui.label("Paste a new link for the same site and file path. Drift checks the size and validator before saving it. The job stays paused.");
+                    ui.add(egui::TextEdit::singleline(address).password(true).desired_width(490.).hint_text("New signed URL"));
+                    error_text(ui,&self.form_error);
+                    ui.horizontal(|ui|{
+                        if ui.add_enabled(!address.is_empty(),egui::Button::new("Verify and save")).clicked(){
+                            self.pending=Some(queue.request_refresh(id.clone(),address.clone()));
+                        }
+                        if ui.button(tr("Cancel")).clicked(){keep=false;}
+                    });
                 }
                 Dialog::Rename(id,name)=>{
                     ui.heading("Rename pending download");

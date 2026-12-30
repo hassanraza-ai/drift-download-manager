@@ -32,7 +32,7 @@ pub const HELP: &str = r#"Usage: drift [--portable] [COMMAND] [--json]
   speed --global RATE | speed --job ID RATE    RATE is 0, KiB/s or MiB/s
   serve [--port 0] [--token-file PATH]    Start the loopback API
   list [--queue NAME] [--status STATUS] | show ID | status
-  pause|resume|cancel|remove ID... | pause-all | resume-all
+  pause|resume|cancel|remove|finish-recording ID... | pause-all | resume-all
   import FILE [--format auto|json|csv|text|html|idm] [--dry-run] [--later]
   export FILE [--format json|csv|text|html] [--status STATUS] [--include-private-urls]
   diagnostics preview | save FILE | clear
@@ -159,12 +159,18 @@ fn execute(queue: &Queue, cmd: Command) -> Result<Reply> {
                 "resume" | "resume-all" => Action::Resume,
                 "remove" => Action::Remove,
                 "cancel" => Action::Cancel,
+                "finish-recording" => Action::FinishRecording,
                 _ => return Err(usage("Unknown command")),
             };
             if jobs
                 .iter()
                 .filter(|j| ids.contains(&j.id))
                 .any(|j| match action {
+                    Action::FinishRecording => {
+                        j.status != Status::Downloading
+                            || !j.options.stream
+                            || j.options.record_seconds.is_none()
+                    }
                     Action::Remove => j.status.busy(),
                     Action::Resume => !matches!(
                         j.status,
@@ -538,7 +544,8 @@ pub fn run(args: Vec<String>) -> Result<()> {
                 queue_name: options.queue,
             }
         }
-        "pause" | "resume" | "cancel" | "remove" | "pause-all" | "resume-all" => Command::Change {
+        "finish-recording" | "pause" | "resume" | "cancel" | "remove" | "pause-all"
+        | "resume-all" => Command::Change {
             verb: verb.clone(),
             ids: items,
         },

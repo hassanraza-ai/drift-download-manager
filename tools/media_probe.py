@@ -98,9 +98,23 @@ with TemporaryDirectory() as d:
     observed = []
     (work / "live.m3u8").write_text(full[: full.rindex("#EXTINF")])
     requests = []
+    in_flight = threading.Event()
+    release = threading.Event()
+    assert "encrypted3.ts" in full
+    (work / "early.m3u8").write_text(
+        full.replace("#EXT-X-ENDLIST", "").replace("encrypted3.ts", "in-flight.ts")
+    )
 
     class Handler(SimpleHTTPRequestHandler):
         def do_GET(self):
+            if self.path == "/in-flight.ts":
+                self.send_response(200)
+                self.send_header("Content-Length", "100000")
+                self.end_headers()
+                self.wfile.write(b"unfinished")
+                in_flight.set()
+                release.wait(15)
+                return
             if self.path == "/bundle.ts":
                 header = re.fullmatch(
                     r"bytes=(\d+)-(\d+)", self.headers.get("Range", "")
@@ -140,19 +154,53 @@ with TemporaryDirectory() as d:
             "ranges.m3u8",
             "redirect/playlist.m3u8",
             "live.m3u8",
+            "early.m3u8",
             "separate.mpd",
             "protected.mpd",
             "playready.mpd",
         ]:
             url = f"http://127.0.0.1:{server.server_port}/{name}"
-            result = subprocess.run(
-                [binary, "add", url, "--stream", "--folder", d]
-                + (["--record-seconds", "4"] if name == "live.m3u8" else []),
-                env=env,
-                capture_output=True,
-                text=True,
-                timeout=30,
-            )
+            if name == "early.m3u8":
+                process = subprocess.Popen(
+                    [binary, "add", url, "--record-seconds", "60", "--folder", d],
+                    env=env,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    text=True,
+                )
+                try:
+                    assert in_flight.wait(10), "did not begin fourth segment"
+                    jobs = json.loads(
+                        subprocess.check_output(
+                            [binary, "list", "--json"], env=env, timeout=5
+                        )
+                    )["jobs"]
+                    job = next(job for job in jobs if job["url"] == url)
+                    subprocess.run(
+                        [binary, "finish-recording", job["id"]],
+                        env=env,
+                        check=True,
+                        timeout=5,
+                        capture_output=True,
+                    )
+                    stdout, stderr = process.communicate(timeout=8)
+                    result = subprocess.CompletedProcess(
+                        process.args, process.returncode, stdout, stderr
+                    )
+                finally:
+                    release.set()
+                    if process.poll() is None:
+                        process.kill()
+                        process.wait()
+            else:
+                result = subprocess.run(
+                    [binary, "add", url, "--stream", "--folder", d]
+                    + (["--record-seconds", "4"] if name == "live.m3u8" else []),
+                    env=env,
+                    capture_output=True,
+                    text=True,
+                    timeout=30,
+                )
             output = work / Path(name).with_suffix(".mp4").name
             if name in ("protected.mpd", "playready.mpd"):
                 assert (
@@ -181,7 +229,10 @@ with TemporaryDirectory() as d:
                 )
             )
             assert {s["codec_type"] for s in info["streams"]} == {"video", "audio"}
-            assert 3.9 <= float(info["format"]["duration"]) <= 4.3
+            expected = 3 if name == "early.m3u8" else 4
+            assert (
+                expected - 0.1 <= float(info["format"]["duration"]) <= expected + 0.3
+            ), info["format"]
             subprocess.run(
                 [
                     "ffmpeg",

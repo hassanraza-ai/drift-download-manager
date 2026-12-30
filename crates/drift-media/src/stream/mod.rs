@@ -33,6 +33,7 @@ struct Encryption {
     iv: [u8; 16],
 }
 struct Part {
+    initialization: bool,
     url: Url,
     range: Option<(u64, u64)>,
     encryption: Option<Encryption>,
@@ -47,6 +48,7 @@ impl Part {
         }
         Ok(Self {
             url: validate_url(url.as_str())?,
+            initialization: false,
             range: None,
             encryption: None,
         })
@@ -113,9 +115,9 @@ async fn save_track(
     profile: &Profile,
     track: Track,
     file: &mut File,
-    max_bytes: u64,
+    recording: Option<&std::cell::Cell<u64>>,
     advance: &impl Fn(u64),
-) -> Result<()> {
+) -> Result<bool> {
     use aes::cipher::{BlockDecryptMut, KeyIvInit, block_padding::Pkcs7};
     if track.parts.is_empty() || track.parts.len() > MAX_PARTS {
         return Err(invalid());
@@ -130,6 +132,7 @@ async fn save_track(
                     profile,
                     &Part {
                         url: enc.key.clone(),
+                        initialization: false,
                         range: None,
                         encryption: None,
                     },
@@ -146,14 +149,21 @@ async fn save_track(
         } else {
             bytes.as_slice()
         };
-        if file.metadata()?.len().saturating_add(plain.len() as u64) > max_bytes {
-            return Err(Error::Message("Recording size limit reached.".into()));
+        if recording.is_some()
+            && file.metadata()?.len().saturating_add(plain.len() as u64) > 4 * 1024 * 1024 * 1024
+        {
+            return Ok(false);
         }
         file.write_all(plain)?;
+        if !part.initialization
+            && let Some(boundary) = recording
+        {
+            boundary.set(file.metadata()?.len());
+        }
         advance(plain.len() as u64);
     }
     file.sync_all()?;
-    Ok(())
+    Ok(true)
 }
 
 fn mux(stage: &Path, count: usize, stop: &AtomicBool) -> Result<PathBuf> {
@@ -215,6 +225,7 @@ pub fn capture(
     stage: &Path,
     options: &drift_core::JobOptions,
     stop: &AtomicBool,
+    finish_recording: &AtomicBool,
     report: impl Fn(&str, Option<u64>, u64),
     advance: impl Fn(u64),
 ) -> Result<PathBuf> {
@@ -238,6 +249,7 @@ pub fn capture(
                     &root,
                     duration,
                     &stage.join("track0.bin"),
+                    finish_recording,
                     &advance,
                 )
                 .await?;
@@ -257,7 +269,7 @@ pub fn capture(
                     &profile,
                     track,
                     &mut File::create(stage.join(format!("track{index}.bin")))?,
-                    u64::MAX,
+                    None,
                     &advance,
                 )
                 .await?;

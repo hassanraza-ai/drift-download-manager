@@ -111,6 +111,7 @@ pub struct State {
 
 #[derive(Clone, Copy)]
 pub enum Action {
+    FinishRecording,
     Pause,
     Resume,
     Cancel,

@@ -347,7 +347,14 @@ fn route(engine: &Queue, method: &str, path: &str, bytes: &[u8]) -> Reply {
             verb: "remove".into(),
             ids: vec![id.to_string()],
         },
-        ("POST", ["jobs", id, op @ ("pause" | "resume" | "retry" | "cancel")]) => Command::Change {
+        (
+            "POST",
+            [
+                "jobs",
+                id,
+                op @ ("pause" | "resume" | "retry" | "cancel" | "finish-recording"),
+            ],
+        ) => Command::Change {
             verb: if *op == "retry" {
                 "resume".into()
             } else {

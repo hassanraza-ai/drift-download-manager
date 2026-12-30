@@ -18,6 +18,7 @@ use uuid::Uuid;
 
 type ActiveRanges = Arc<std::sync::Mutex<Vec<transfer::RangeProgress>>>;
 struct Worker {
+    finish_recording: Arc<AtomicBool>,
     ranges: ActiveRanges,
     job_bps: Arc<AtomicU64>,
     pending: Arc<AtomicU64>,
@@ -990,6 +991,33 @@ impl Inner {
 
     fn action(&mut self, ids: &[String], action: Action) -> io::Result<()> {
         let ids = ids.iter().collect::<std::collections::HashSet<_>>();
+        if matches!(action, Action::FinishRecording) {
+            // Separate from pause/cancel so the muxer can finish normally.
+            let mut signals = Vec::new();
+            for id in ids {
+                let active = self.state.jobs.iter().any(|job| {
+                    &job.id == id
+                        && job.status == Status::Downloading
+                        && job.options.stream
+                        && job.options.record_seconds.is_some()
+                });
+                let worker = self
+                    .workers
+                    .iter()
+                    .find(|w| &w.id == id && active)
+                    .ok_or_else(|| {
+                        io::Error::new(
+                            io::ErrorKind::InvalidInput,
+                            "Select a running live recording.",
+                        )
+                    })?;
+                signals.push(&worker.finish_recording);
+            }
+            for signal in signals {
+                signal.store(true, Relaxed);
+            }
+            return Ok(());
+        }
         let previous = self.state.jobs.clone();
         let mut interrupted = Vec::new();
         let mut cleanup = Vec::new();
@@ -1148,7 +1176,9 @@ impl Inner {
                 job_bps: job_bps.clone(),
             });
             let ranges = ActiveRanges::default();
+            let finish_recording = Arc::new(AtomicBool::new(false));
             self.workers.push(Worker {
+                finish_recording: finish_recording.clone(),
                 ranges: ranges.clone(),
                 job_bps,
                 pending: pending.clone(),
@@ -1165,7 +1195,15 @@ impl Inner {
                     .spawn(move || {
                         let backup = (tx.clone(), job.clone(), stop.clone());
                         if std::panic::catch_unwind(move || {
-                            Self::run(tx, job, connections, stop, pending, ranges)
+                            Self::run(
+                                tx,
+                                job,
+                                connections,
+                                stop,
+                                pending,
+                                ranges,
+                                finish_recording,
+                            )
                         })
                         .is_err()
                         {
@@ -1207,6 +1245,7 @@ impl Inner {
         stop: Arc<AtomicBool>,
         pending: Arc<AtomicU64>,
         ranges: ActiveRanges,
+        finish_recording: Arc<AtomicBool>,
     ) {
         let report = |name: &str, size, received| {
             let name = job.options.name.clone().unwrap_or_else(|| name.to_owned());
@@ -1235,7 +1274,15 @@ impl Inner {
             let path = if !matches!(url.scheme(), "http" | "https") {
                 drift_ftp::download(&url, &stage, &job.options, &stop, report, advance)?
             } else if job.options.stream {
-                crate::video::stream::capture(url, &stage, &job.options, &stop, report, advance)?
+                crate::video::stream::capture(
+                    url,
+                    &stage,
+                    &job.options,
+                    &stop,
+                    &finish_recording,
+                    report,
+                    advance,
+                )?
             } else if let Some(url) = crate::video::youtube_url(&url) {
                 crate::video::download(&url, &stage, &stop, report, advance)?
             } else {
@@ -1263,7 +1310,10 @@ impl Inner {
         };
         let mut result = transfer_one(&job.url);
         for mirror in &job.options.mirrors {
-            if stop.load(Relaxed) || !matches!(result, Err(Error::Transient(..))) {
+            if stop.load(Relaxed)
+                || finish_recording.load(Relaxed)
+                || !matches!(result, Err(Error::Transient(..)))
+            {
                 break;
             }
             result = transfer_one(mirror);

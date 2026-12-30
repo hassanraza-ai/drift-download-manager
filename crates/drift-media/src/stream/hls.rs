@@ -64,6 +64,7 @@ fn media(base: &Url, list: MediaPlaylist) -> Result<Track> {
         }
         if let Some(map) = segment.map {
             let mut init = Part::new(base, &map.uri)?;
+            init.initialization = true;
             if let Some(range) = map.byte_range {
                 set_range(&mut init, range, track.parts.last())?
             }
@@ -147,6 +148,7 @@ pub(super) async fn record(
     root: &[u8],
     duration: u64,
     path: &Path,
+    finish: &AtomicBool,
     advance: &impl Fn(u64),
 ) -> Result<()> {
     let mut data = root.to_vec();
@@ -155,59 +157,80 @@ pub(super) async fn record(
     let mut recorded = 0.;
     let deadline = Instant::now() + Duration::from_secs(duration);
     let mut file = File::create(path)?;
-    loop {
-        let Playlist::MediaPlaylist(mut list) = parse(&data)? else {
-            return Err(Error::Message(
-                "Select a direct HLS media playlist to record.".into(),
-            ));
-        };
-        let start = list.media_sequence;
-        let next = cursor.unwrap_or(start);
-        if next < start {
-            return Err(Error::Message(
-                "Missed live segments. Staged prefix retained.".into(),
-            ));
-        }
-        let delay = Duration::from_millis(list.target_duration.clamp(1, 60) * 500);
-        let ended = list.end_list;
-        let mut skip = 0;
-        let mut keep = 0;
-        for (i, segment) in list.segments.iter().enumerate() {
-            if start.checked_add(i as u64).ok_or_else(invalid)? < next {
-                skip += 1 + usize::from(segment.map.is_some());
+    let boundary = std::cell::Cell::new(0);
+    let windows = async {
+        loop {
+            let Playlist::MediaPlaylist(mut list) = parse(&data)? else {
+                return Err(Error::Message(
+                    "Select a direct HLS media playlist to record.".into(),
+                ));
+            };
+            let start = list.media_sequence;
+            let next = cursor.unwrap_or(start);
+            if next < start {
+                return Err(Error::Message(
+                    "Missed live segments. Staged prefix retained.".into(),
+                ));
+            }
+            let delay = Duration::from_millis(list.target_duration.clamp(1, 60) * 500);
+            let ended = list.end_list;
+            let mut skip = 0;
+            let mut keep = 0;
+            for (i, segment) in list.segments.iter().enumerate() {
+                if start.checked_add(i as u64).ok_or_else(invalid)? < next {
+                    skip += 1 + usize::from(segment.map.is_some());
+                    keep += 1;
+                    continue;
+                }
+                if !segment.duration.is_finite() || segment.duration <= 0. {
+                    return Err(invalid());
+                }
+                if recorded + f64::from(segment.duration) > duration as f64 {
+                    break;
+                }
+                recorded += f64::from(segment.duration);
                 keep += 1;
-                continue;
             }
-            if !segment.duration.is_finite() || segment.duration <= 0. {
-                return Err(invalid());
+            let capped = keep < list.segments.len() || recorded >= duration as f64;
+            list.segments.truncate(keep);
+            list.end_list = true;
+            let mut track = media(&base, list)?;
+            track.parts.drain(..skip);
+            if !track.parts.is_empty() {
+                if !save_track(profile, track, &mut file, Some(&boundary), advance).await? {
+                    break;
+                }
+                cursor = Some(start.checked_add(keep as u64).ok_or_else(invalid)?);
             }
-            if recorded + f64::from(segment.duration) > duration as f64 {
+            if ended || capped || Instant::now() >= deadline {
                 break;
             }
-            recorded += f64::from(segment.duration);
-            keep += 1;
+            tokio::time::sleep(delay.min(deadline.saturating_duration_since(Instant::now()))).await;
+            if Instant::now() >= deadline {
+                break;
+            }
+            (base, data) = fetch(profile, &Part::new(url, url.as_str())?, MANIFEST).await?;
         }
-        let capped = keep < list.segments.len() || recorded >= duration as f64;
-        list.segments.truncate(keep);
-        list.end_list = true;
-        let mut track = media(&base, list)?;
-        track.parts.drain(..skip);
-        if !track.parts.is_empty() {
-            save_track(profile, track, &mut file, 4 * 1024 * 1024 * 1024, advance).await?;
-            cursor = Some(start.checked_add(keep as u64).ok_or_else(invalid)?);
+        Ok::<(), Error>(())
+    };
+    let finishing = async {
+        while !finish.load(std::sync::atomic::Ordering::Relaxed) {
+            tokio::time::sleep(Duration::from_millis(80)).await;
         }
-        if ended || capped || Instant::now() >= deadline {
-            break;
-        }
-        tokio::time::sleep(delay.min(deadline.saturating_duration_since(Instant::now()))).await;
-        if Instant::now() >= deadline {
-            break;
-        }
-        (base, data) = fetch(profile, &Part::new(url, url.as_str())?, MANIFEST).await?;
+    };
+    tokio::select! {
+        biased;
+        _=finishing=>{},
+        _=tokio::time::sleep_until(deadline.into())=>{},
+        result=windows=>result?,
     }
-    if file.metadata()?.len() == 0 {
+    // A request may be in flight after a new initialization map. Only
+    // publish the prefix through the last completely written media part.
+    file.set_len(boundary.get())?;
+    file.sync_all()?;
+    if boundary.get() == 0 {
         return Err(Error::Message(
-            "No complete segment fit the recording duration.".into(),
+            "Recording ended before a complete media segment was saved.".into(),
         ));
     }
     Ok(())

@@ -10,7 +10,11 @@ drift add https://example.org/video/movie.mpd --stream
 drift add https://example.org/live/channel.m3u8 --record-seconds 600
 ```
 
-Recording accepts a direct HLS **media playlist** and a duration from 1 to 7,200 seconds. It follows media sequence numbers across playlist refreshes. The duration is an upper bound on the sum of complete segments. A 4 GiB payload cap also applies. The recorder does not yet finalize a manually interrupted prefix. An explicit pause or retry starts capture again. Copy any staged partial recordings before restarting.
+Recording accepts a direct HLS **media playlist** and a duration from 1 to 7,200 seconds. It follows media sequence numbers across playlist refreshes. The duration is an upper bound on the sum of complete segments. A 4 GiB payload cap also applies. To set the same cap in the desktop, enter **Live HLS recording** seconds when adding a stream. Zero selects on-demand mode.
+
+Select the active job and choose **Finish recording** to save the completed segments early. From another terminal, find the job with `drift list` and run `drift finish-recording JOB_ID`. Drift drops any unfinished segment, synchronizes the last complete prefix and runs FFmpeg. The job reports an error if no media segment has finished yet. Wait for **Completed** before opening the MP4.
+
+**Pause** stops without muxing. Resume starts capture again. **Cancel** discards the staged recording. Copy any partial recording you need to keep before restarting.
 
 ## Compatibility
 
@@ -22,3 +26,5 @@ Recording accepts a direct HLS **media playlist** and a duration from 1 to 7,200
 ## Local verification
 
 Use `cargo build --locked` and `python3 tools/media_probe.py` with FFmpeg, ffprobe and a build of FFmpeg that includes libx264. The script generates four seconds of test video and silent audio, serves it on loopback and verifies the output duration and both tracks. The range fixture serves four encrypted segments from a single resource and inserts a discontinuity boundary. The test checks each requested offset and decodes the muxed file. Separate Widevine and PlayReady indicators must prevent any protected media request.
+
+The early finish trial holds the fourth segment open with an incomplete body, sends the finish command through IPC, and verifies the three-second MP4 before releasing the test server.

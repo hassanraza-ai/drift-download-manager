@@ -134,6 +134,7 @@ enum Dialog {
         name: String,
         collision: queue::Collision,
         stream: bool,
+        record_seconds: u64,
         height: u64,
         queue_name: Option<String>,
         queue_names: Vec<String>,
@@ -414,6 +415,7 @@ impl Drift {
             name: String::new(),
             collision: Default::default(),
             stream: false,
+            record_seconds: 0,
             height: 0,
             queue_names: std::iter::once("Main".to_string())
                 .chain(settings.automation.queues.keys().cloned())
@@ -1003,6 +1005,16 @@ impl Drift {
                         {
                             self.act(queue, &ids(), Action::Resume);
                         }
+                        if let [job] = selected.as_slice()
+                            && job.options.record_seconds.is_some()
+                            && job.status == Status::Downloading
+                            && ui
+                                .add_enabled(stable, egui::Button::new("Finish recording"))
+                                .on_hover_text("Save complete segments to MP4 now")
+                                .clicked()
+                        {
+                            self.act(queue, &ids(), Action::FinishRecording);
+                        }
                         let cancellable = [
                             Status::Queued,
                             Status::Downloading,
@@ -1234,6 +1246,7 @@ impl Drift {
                     name,
                     collision,
                     stream,
+                    record_seconds,
                     height,
                     queue_name,
                     queue_names,
@@ -1356,10 +1369,19 @@ impl Drift {
                         ui.checkbox(stream, "Capture HLS or DASH (FFmpeg)");
                         if *stream {
                             ui.label("Max height");
+                            ui.add_enabled_ui(*record_seconds==0,|ui|{
                             ui.add(egui::DragValue::new(height).range(0..=16384))
                                 .on_hover_text("0 for highest quality");
+                            });
                         }
                     });
+                    if *stream{
+                        ui.horizontal_wrapped(|ui|{
+                            ui.label("Live HLS recording");
+                            ui.add(egui::DragValue::new(record_seconds).range(0..=7200).suffix(" s"));
+                            ui.label("0 for on-demand video. Live requires a direct media playlist.");
+                        });
+                    }
                     let sftp=links.lines().any(|url|url.trim_start().get(..7).is_some_and(|s|s.eq_ignore_ascii_case("sftp://")));
                     access.edit(ui,sftp);
                     ui.checkbox(later, "Save paused for later");
@@ -1378,7 +1400,8 @@ impl Drift {
                                 collision: *collision,
                                 name: (!name.is_empty()).then(|| name.clone()),
                                 stream: *stream,
-                                max_height: (*height > 0).then_some(*height),
+                                max_height: (*stream && *record_seconds==0 && *height>0).then_some(*height),
+                                record_seconds:(*stream && *record_seconds>0).then_some(*record_seconds),
                                 queue: queue_name.clone(),
                                 priority: *priority,
                                 network: access.network(sftp,*limit * 1024),

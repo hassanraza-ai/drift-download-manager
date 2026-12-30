@@ -1,0 +1,167 @@
+"""Exercise the authenticated API against a fresh queue and synthetic loopback content."""
+
+import http.client
+import http.server
+import json
+from jsonschema import Draft202012Validator
+import os
+from pathlib import Path
+import signal
+import subprocess
+import tempfile
+import threading
+import time
+from urllib.parse import urlsplit
+
+schema = json.loads(
+    (Path(__file__).resolve().parents[1] / "docs/local-api.schema.json").read_text()
+)
+Draft202012Validator.check_schema(schema)
+validator = Draft202012Validator(schema)
+payload = b"drift" * 20480
+
+
+class Source(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.send_response(200)
+        self.send_header("Content-Length", str(len(payload)))
+        self.end_headers()
+        try:
+            self.wfile.write(payload)
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+
+    def log_message(self, *args):
+        pass
+
+
+binary = Path(__file__).resolve().parents[1] / "target/debug/drift"
+with tempfile.TemporaryDirectory() as tmp, http.server.ThreadingHTTPServer(
+    ("127.0.0.1", 0), Source
+) as origin:
+    threading.Thread(target=origin.serve_forever, daemon=True).start()
+    root = Path(tmp)
+    command = [
+        binary,
+        "--portable",
+        "serve",
+        "--port",
+        "0",
+        "--token-file",
+        "data/api.token",
+    ]
+    process = subprocess.Popen(
+        command, cwd=tmp, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True
+    )
+    try:
+        startup = process.stdout.readline()
+        assert startup, process.stderr.read()
+        info = json.loads(startup)
+        addr = urlsplit(info["endpoint"])
+        assert addr.hostname == "127.0.0.1" and addr.port > 0
+        token_file = Path(info["token_file"])
+        assert token_file == root / "data/api.token"
+        if os.name == "posix":
+            assert token_file.stat().st_mode & 0o777 == 0o600
+        secret = token_file.read_text()
+        assert len(secret) == 64 and secret not in startup
+
+        def connect():
+            return http.client.HTTPConnection(addr.hostname, addr.port, timeout=8)
+
+        auth = {"Authorization": "Bearer " + secret}
+
+        def request(path, method="GET", status=200, data=None, headers=None):
+            connection = connect()
+            fields = dict(auth)
+            if data is not None:
+                fields["Content-Type"] = "application/json"
+            fields.update(headers or {})
+            connection.request(
+                method,
+                "/v1/" + path,
+                body=json.dumps(data) if data is not None else None,
+                headers=fields,
+            )
+            response = connection.getresponse()
+            assert response.status == status, (path, response.status, status)
+            assert response.getheader("Access-Control-Allow-Origin") is None
+            assert response.getheader("Cache-Control") == "no-store"
+            body = response.read().decode()
+            assert (
+                "secret-query" not in body
+                and secret not in body
+                and str(root) not in body
+            )
+            connection.close()
+            value = json.loads(body)
+            if status < 300 and (path.startswith("jobs") or path == "stats"):
+                validator.validate(value)
+            return value
+
+        request("health", status=401, headers={"Authorization": ""})
+        request("health", status=403, headers={"Origin": "https://example.invalid"})
+        request("health", status=403, headers={"Host": "example.invalid"})
+        request("health?test=yes", status=403)
+        request("jobs", "POST", 413, headers={"Content-Length": str((1 << 20) + 1)})
+        request("jobs", "POST", 415, {}, headers={"Content-Type": "text/plain"})
+        for name in ["health", "stats", "schedules", "queues", "settings", "jobs"]:
+            assert request(name)["schema"] == 1
+        events = connect()
+        events.request("GET", "/v1/events", headers=auth)
+        stream = events.getresponse()
+        assert (
+            stream.status == 200
+            and stream.getheader("Content-Type") == "text/event-stream"
+        )
+
+        def progress():
+            assert stream.readline() == b"event: progress\n"
+            result = json.loads(stream.readline().removeprefix(b"data: "))
+            assert stream.readline() == b"\n"
+            validator.validate(result)
+            return result
+
+        assert progress()["jobs"] == 0
+        task = {
+            "url": f"http://127.0.0.1:{origin.server_port}/probe.bin?secret-query=abc",
+            "later": True,
+        }
+        request("jobs", "POST", 400, dict(task, folder=tmp))
+        validator.validate(task)
+        identifier = request("jobs", "POST", 201, task)["ids"][0]
+        item = "jobs/" + identifier
+        assert request(item)["job"]["status"] == "Paused"
+        request(item + "/pause", "POST", 409)
+        assert progress()["jobs"] == 1
+        stream.close()
+        events.close()
+        request(item + "/resume", "POST")
+        for _ in range(35):
+            if request(item)["job"]["status"] == "Completed":
+                break
+            time.sleep(0.1)
+        assert (root / "data/Downloads/probe.bin").read_bytes() == payload
+        assert request("stats")["completed"] == 1
+        request(item, "DELETE")
+        request(item, status=404)
+        assert (root / "data/Downloads/probe.bin").read_bytes() == payload
+        print("Verified HTTP controls, SSE, redaction, private token and body limits")
+    finally:
+        if process.poll() is None:
+            process.send_signal(signal.SIGINT)
+            try:
+                process.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait()
+                raise
+        origin.shutdown()
+    assert process.returncode == 0 and not token_file.exists()
+    token_file.write_text("unrelated")
+    assert (
+        subprocess.run(command, cwd=tmp, capture_output=True, timeout=10).returncode
+        != 0
+    )
+    assert token_file.read_text() == "unrelated"
+    print("Verified shutdown cleanup and refusal to overwrite an unrelated file")

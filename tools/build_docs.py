@@ -28,6 +28,7 @@ GROUPS = {
         "updates": "Portable updates",
     },
     "Development": {
+        "local-api": "Local API",
         "linux-packages": "Linux packages",
         "implementation-status": "Verification records",
         "runbook": "Support runbook",
@@ -48,7 +49,9 @@ def rewrite(match):
     path = (DOCS / url.path).resolve()
     if not path.is_relative_to(ROOT) or not path.is_file():
         raise ValueError(f"Missing documentation target {target}")
-    if path.parent == DOCS and path.stem in PAGES:
+    if path == DOCS / "local-api.schema.json":
+        dst = path.name
+    elif path.parent == DOCS and path.stem in PAGES:
         dst = name(path.stem)
     else:
         dst = REPO + "/blob/parity/engine/" + path.relative_to(ROOT).as_posix()
@@ -150,6 +153,7 @@ def build(out):
         ROOT / "packaging/io.github.hassanraza_ai.Drift.svg", out / "drift.svg"
     )
     shutil.copyfile(DOCS / "site/manual.css", out / "manual.css")
+    shutil.copyfile(DOCS / "local-api.schema.json", out / "local-api.schema.json")
     pages = {}
     for slug, title in PAGES.items():
         content = render(slug, title)
@@ -167,7 +171,10 @@ def build(out):
             if (
                 url.scheme
                 or url.netloc
-                or (dest not in pages and dest not in {"manual.css", "drift.svg"})
+                or (
+                    dest not in pages
+                    and dest not in {"manual.css", "drift.svg", "local-api.schema.json"}
+                )
                 or (url.fragment and url.fragment not in pages[dest].ids)
             ):
                 raise ValueError(f"Broken link from {page} to {href}")

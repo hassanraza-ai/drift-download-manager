@@ -226,7 +226,7 @@ jobs:
         run: |
           python3 -m venv "$RUNNER_TEMP/drift-playwright"
           source "$RUNNER_TEMP/drift-playwright/bin/activate"
-          python -m pip install playwright==1.56.0
+          python -m pip install playwright==1.56.0 jsonschema==4.26.0
           python -m playwright install chromium
           cargo build --workspace --locked
           python browser/package_test.py
@@ -234,6 +234,7 @@ jobs:
           sudo apt-get install -y ffmpeg gnome-keyring dbus-daemon pandoc
           python tools/build_docs.py
           python tools/test_docs.py
+          python tools/api_probe.py
           python tools/media_probe.py
           python browser/smoke.py
           python -m pip install pyftpdlib==2.2.0 pyopenssl==26.5.1 asyncssh==2.25.0

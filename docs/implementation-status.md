@@ -158,3 +158,20 @@ The stable 12 GiB test on `e025253` repeated the earlier 200-interruption worklo
 | First payload | 0.115 s | 0.253 s | 0.530 s |
 
 The mirror fixture returns HTTP 500 for all five primary attempts, then serves a 1 MiB mirror with the expected SHA-256. With a changed mirror payload Drift retained staged data and refused publication. The stream fixture verified four requested ranges from one encrypted HLS resource, with a discontinuity before segment three. FFmpeg decoded 4.032 seconds with both tracks. Separate protected DASH fixtures refused Widevine and PlayReady indicators before media fetch.
+
+## Live rates and local API
+
+[Windows and Linux validation on e025253](https://github.com/hassanraza-ai/drift-download-manager/actions/runs/52754441159) passed all jobs except macOS, which was cancelled. The native Ubuntu job includes the full-volume and disposable-key upgrade tests.
+
+A new integration test changes active job and global caps over IPC, removes them, checks the final payload and reopens the saved queue. The schedule test adds and removes a rule while preserving another rule's exact next occurrence. The following local debug trials use `python3 tools/rate_probe.py` after the live-rate changes. Both observed 32 parallel requests in the final 96 MiB trial.
+
+| Cap in KiB/s | First trial | Repeat |
+|---|---:|---:|
+| Job 100 | 99.0 | 98.5 |
+| Host 1,024 | 1,006.7 | 1,010.0 |
+| Global 10,240 | 10,103.8 | 10,110.0 |
+| Schedule 2,048 | 1,752.3 | 2,008.4 |
+
+The first scheduled measurement fell outside the 10% tolerance. All repeat measurements were within tolerance. Shared machine results can vary.
+
+The [loopback API](local-api.md) has a synthetic integration test. Build the debug workspace and run `python3 tools/api_probe.py` on Linux with jsonschema 4.26.0. It checks a private token file, HTTP errors and limits, job lifecycle, progress events, schema validation, retention of a completed file, Ctrl+C cleanup and no overwriting of an unrelated token file. Automated tests do not replace an independent review of the API.

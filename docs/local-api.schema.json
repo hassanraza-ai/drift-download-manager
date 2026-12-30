@@ -1,0 +1,60 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Drift local API v1 job operations",
+  "oneOf": [
+    {"$ref": "#/$defs/create"},
+    {"$ref": "#/$defs/ids"},
+    {"$ref": "#/$defs/list"},
+    {"$ref": "#/$defs/detail"},
+    {"$ref": "#/$defs/stats"}
+  ],
+  "$defs": {
+    "create": {
+      "type": "object",
+      "required": ["url"],
+      "additionalProperties": false,
+      "properties": {
+        "url": {"type": "string", "format": "uri", "pattern": "^[Hh][Tt][Tt][Pp][Ss]?://", "maxLength": 8192},
+        "later": {"type": "boolean", "default": false},
+        "queue": {"type": ["string", "null"]},
+        "checksum": {"type": ["string", "null"]}
+      }
+    },
+    "job": {
+      "type": "object",
+      "required": ["id","name","status","queue","received","total","bytes_per_second","limit_kib"],
+      "additionalProperties": false,
+      "properties": {
+        "id": {"type": "string"},
+        "name": {"type": "string"},
+        "status": {"type": "string"},
+        "queue": {"type": "string"},
+        "received": {"type": "integer", "minimum": 0},
+        "total": {"type": ["integer","null"], "minimum": 0},
+        "bytes_per_second": {"type": "number", "minimum": 0},
+        "limit_kib": {"type": "integer", "minimum": 0}
+      }
+    },
+    "ids": {
+      "type": "object", "required": ["schema","ids"], "additionalProperties": false,
+      "properties": {"schema":{"const":1},"ids":{"type":"array","items":{"type":"string"}}}
+    },
+    "list": {
+      "type": "object", "required": ["schema","jobs"], "additionalProperties": false,
+      "properties": {"schema":{"const":1},"jobs":{"type":"array","items":{"$ref":"#/$defs/job"}}}
+    },
+    "detail": {
+      "type": "object", "required": ["schema","job"], "additionalProperties": false,
+      "properties": {"schema":{"const":1},"job":{"$ref":"#/$defs/job"}}
+    },
+    "stats": {
+      "type":"object","required":["schema","jobs","completed","active"],"additionalProperties":false,
+      "properties":{
+        "schema":{"const":1},
+        "jobs":{"type":"integer","minimum":0},
+        "completed":{"type":"integer","minimum":0},
+        "active":{"type":"array","items":{"$ref":"#/$defs/job"}}
+      }
+    }
+  }
+}

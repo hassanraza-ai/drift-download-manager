@@ -93,7 +93,7 @@ See [implementation and verification status](docs/implementation-status.md) for 
 
 ## Command line
 
-See [queues, routing and schedules](docs/automation.md) for automation settings.
+See [queues, routing and schedules](docs/automation.md) for automation settings. To control a dedicated foreground instance over authenticated loopback HTTP, see the [local API](docs/local-api.md).
 
 Run `drift --help` for options. When the desktop is open, commands use a same-user Unix socket or a local Windows named pipe. With the desktop closed, downloads run in the foreground.
 

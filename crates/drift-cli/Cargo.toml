@@ -14,3 +14,10 @@ serde.workspace = true
 serde_json.workspace = true
 csv = "1"
 scraper = { version="0.24", default-features=false }
+futures-util.workspace = true
+http-body-util = "0.1"
+hyper = { version = "1", features = ["server", "http1"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
+subtle = "2"
+tokio = { workspace = true, features = ["net", "signal"] }
+uuid.workspace = true

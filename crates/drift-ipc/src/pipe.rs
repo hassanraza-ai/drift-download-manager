@@ -282,3 +282,74 @@ impl Drop for Stream {
         }
     }
 }
+
+/// Create a new local credential file with an explicit, protected user DACL.
+pub fn private_file(path: &Path) -> io::Result<fs::File> {
+    use std::os::windows::{ffi::OsStrExt, io::FromRawHandle};
+    use windows_sys::Win32::{
+        Foundation::{GENERIC_WRITE, INVALID_HANDLE_VALUE},
+        Storage::FileSystem::{
+            CREATE_NEW, CreateFileW, FILE_ATTRIBUTE_NORMAL, GetVolumeInformationByHandleW,
+        },
+        System::SystemServices::FILE_PERSISTENT_ACLS,
+    };
+    let mut name = path.as_os_str().encode_wide().collect::<Vec<_>>();
+    if name.contains(&0) {
+        return Err(io::Error::other("Invalid token path."));
+    }
+    name.push(0);
+    let acl = user_acl()?;
+    let mut descriptor = null_mut();
+    // SAFETY: both wide strings are terminated and alive throughout the calls.
+    // CreateFileW copies the security descriptor. Transfer the handle to File once.
+    unsafe {
+        if ConvertStringSecurityDescriptorToSecurityDescriptorW(
+            acl.as_ptr(),
+            1,
+            &mut descriptor,
+            null_mut(),
+        ) == 0
+        {
+            return Err(io::Error::last_os_error());
+        }
+        let attributes = SECURITY_ATTRIBUTES {
+            nLength: size_of::<SECURITY_ATTRIBUTES>() as u32,
+            lpSecurityDescriptor: descriptor,
+            bInheritHandle: 0,
+        };
+        let handle = CreateFileW(
+            name.as_ptr(),
+            GENERIC_WRITE,
+            0,
+            &attributes,
+            CREATE_NEW,
+            FILE_ATTRIBUTE_NORMAL,
+            null_mut(),
+        );
+        let result = if handle == INVALID_HANDLE_VALUE {
+            Err(io::Error::last_os_error())
+        } else {
+            Ok(fs::File::from_raw_handle(handle))
+        };
+        LocalFree(descriptor);
+        let file = result?;
+        let mut flags = 0;
+        if GetVolumeInformationByHandleW(
+            handle,
+            null_mut(),
+            0,
+            null_mut(),
+            null_mut(),
+            &mut flags,
+            null_mut(),
+            0,
+        ) == 0
+            || flags & FILE_PERSISTENT_ACLS == 0
+        {
+            return Err(io::Error::other(
+                "Token storage requires a filesystem supporting Windows ACLs.",
+            ));
+        }
+        Ok(file)
+    }
+}

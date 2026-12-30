@@ -1261,9 +1261,16 @@ dependencies = [
  "drift-engine",
  "drift-grabber",
  "drift-ipc",
+ "futures-util",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
  "scraper",
  "serde",
  "serde_json",
+ "subtle",
+ "tokio",
+ "uuid",
 ]
 
 [[package]]
@@ -2401,6 +2408,7 @@ dependencies = [
  "http",
  "http-body",
  "httparse",
+ "httpdate",
  "itoa",
  "pin-project-lite",
  "smallvec",

@@ -130,3 +130,17 @@ impl Drop for Listener {
         let _ = remove_stale(&self.path);
     }
 }
+
+/// Fail closed if the target volume cannot enforce owner-only permissions.
+pub fn private_file(path: &std::path::Path) -> std::io::Result<std::fs::File> {
+    use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+    let file = std::fs::OpenOptions::new()
+        .create_new(true)
+        .write(true)
+        .mode(0o600)
+        .open(path)?;
+    if file.metadata()?.mode() & 0o077 != 0 {
+        return Err(std::io::Error::other("Token file is not private."));
+    }
+    Ok(file)
+}

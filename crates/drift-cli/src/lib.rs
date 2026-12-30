@@ -1,5 +1,6 @@
 //! File I/O for import/export stays in the invoking process. The desktop only
 //! handles typed queue operations over a private local socket.
+mod api;
 mod lists;
 mod socket;
 use drift_engine::queue::{self, Action, Job, JobOptions, Queue, Status};
@@ -29,6 +30,7 @@ pub const HELP: &str = r#"Usage: drift [--portable] [COMMAND] [--json]
   automation list | automation apply FILE
   schedule list | schedule add NAME FILE | schedule remove NAME
   speed --global RATE | speed --job ID RATE    RATE is 0, KiB/s or MiB/s
+  serve [--port 0] [--token-file PATH]    Start the loopback API
   list [--queue NAME] [--status STATUS] | show ID | status
   pause|resume|cancel|remove ID... | pause-all | resume-all
   import FILE [--format auto|json|csv|text|html|idm] [--dry-run] [--later]
@@ -308,6 +310,9 @@ fn manage(args: &[String]) -> Result<()> {
 }
 
 pub fn run(args: Vec<String>) -> Result<()> {
+    if args.first().is_some_and(|s| s == "serve") {
+        return api::serve(&args[1..]);
+    }
     if args
         .first()
         .is_some_and(|s| matches!(s.as_str(), "speed" | "schedule"))

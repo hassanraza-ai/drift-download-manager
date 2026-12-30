@@ -32,6 +32,7 @@ GROUPS = {
         "local-api": "Local API",
         "linux-packages": "Linux packages",
         "implementation-status": "Verification records",
+        "release-gates": "Release gates",
         "runbook": "Support runbook",
     },
 }

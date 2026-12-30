@@ -1,0 +1,59 @@
+# Release gate checklist
+
+This checklist follows [section 20 of the plan](idm-parity-plan.md#20-acceptance-test-catalog-release-gate). **Release remains blocked.** Each row records the strongest evidence available and the follow-up it still needs. A fixture pass applies to the specific scenario and platform exercised. Final sign-off also needs the supported system and connection matrix in the plan. See the [verification records](implementation-status.md) for commands, versions, exceptions and raw measurements.
+
+## Engine
+
+| Gate | Evidence | Outstanding |
+|---|---|---|
+| 1. File identity | A 1 MiB mirror fixture and 4 and 20 GiB Linux process tests verified completed bytes. | Repeat all sizes on release builds across platforms. |
+| 2. Recovery within two seconds | The 12 GiB repeat passed 200 kills with a 0.530 s worst recovery. Earlier trials exceeded two seconds. | Repeat the 20 GiB trial after the simulator correction. |
+| 3. Ignored ranges | Both an initial 200 and a later rejected range produce identical bytes. The desktop and CLI report a single stream. A restart test checks the saved notice. | Verify the notice while resuming on each desktop. |
+| 4. Changed ETag | The change between probe and range triggers one full retry. A separate case replaces the file while paused. | Include redirects and authenticated origins in the matrix. |
+| 5. Invalid ranges | Wrong bounds, short EOF and compressed ranges exercise fallback and byte comparison. | Validate through each proxy type. |
+| 6. Authentication | Basic, Digest, bearer and cookie profiles use the [system keyring](logins.md). The disposable Linux keyring test checks secret removal. | NTLM, proxy authentication and the wider keyring matrix. |
+| 7. Proxies | A local HTTP proxy test checks the absolute request target. | SOCKS5, CONNECT, PAC and exception coverage across the suite. |
+| 8. Connection caps | The rate probe observed 32 simultaneous requests. A test shares host and global permits across ten jobs. | Sustained 1 Gbps trial with contention. |
+| 9. Bandwidth | Job, host and global repeats met the tolerance. Earlier trials missed it. | Repeat on controlled hardware, including scheduled rates. |
+| 10. Full disk | A constrained Linux volume paused both jobs and recovered after space was freed. A manually paused job stayed paused. | Verify the desktop warning and the full profile volume case. |
+| 11. Mirror | A 1 MiB source returned five 500 responses before successful SHA-256 verified failover. | Repeat over TLS and across a restart. |
+| 12. Checksum | Tests check publication, reported digests and retention after reopening. | Exercise recovery through the desktop. |
+| 13. Reboot and upgrade | Forced process termination, legacy import and a Linux portable upgrade were tested separately. | Real OS reboot, in-flight upgrades and older packaged releases. |
+| 14. Remote protocols | Linux resumed five local [file protocol fixtures](remote-files.md) at checkpoint offsets and verified SHA-256. | Native Windows and macOS protocol trials. |
+
+## Browser and media
+
+| Gate | Evidence | Outstanding |
+|---|---|---|
+| 15. Capture rate | 1,000 simulated races check a single final disposition. | Obtain the representative 100-site corpus, measure at least 98 successes and audit orphan reservations. |
+| 16. Browser matrix | Chromium exercises a native host and popup. Two simulated WebExtension environments exercise cancellation and private-mode skip. | Closed-app launches and races in Chrome, Edge, Firefox and Brave. |
+| 17. HLS | A generated AES-128 VOD playlist with four byte ranges and a discontinuity decoded with sound and video tracks. | Repeat on each supported FFmpeg build. |
+| 18. DASH | Generated separate tracks using SegmentTemplate and SegmentTimeline decoded in the muxed MP4. | Repeat on each supported FFmpeg build. |
+| 19. Protected streams | Both Widevine and PlayReady markers aborted before a media request. | Expand manifest variations without requesting protected media. |
+| 20. Live capture | A four-second cap and early finish during an incomplete fourth segment produced playable files. | Longer recordings, multi-window drift and the size limit. |
+| 21. Link filtering | Tests exercise domains, extensions, URL parameters, credentials, fragments and duplicate links. | Repeat with real pages in each browser. |
+| 22. Upgrade | Simulated legacy 0.4 ping, current capability negotiation and unknown versions exercise safe fallback. | Pair the shipped 0.4 binary with an updated extension on each OS. |
+
+## Offline sites
+
+| Gate | Evidence | Outstanding |
+|---|---|---|
+| 23. Ten documentation sites | Ten live origins passed limited page and asset checks. | Complete scoped offline copies, navigation and stylesheet verification. |
+| 24. Network restrictions | Address tests reject local, link-local, private and transition addresses. Scoped redirect tests include robots rules. | Repeat with controlled DNS changes and mixed IP results. |
+| 25. Interrupted crawl | The saved frontier test checks reuse of completed assets and rewritten output. | Force process termination during a live crawl and count refetches. |
+| 26. Output paths | Test fixtures use URL-derived names and reject symlinked output. | Repeat Unicode, long names and collisions on each filesystem. |
+
+## Desktop and release
+
+| Gate | Evidence | Outstanding |
+|---|---|---|
+| 27. Install and uninstall | Hosted MSI installation and removal, Ubuntu DEB smoke test, DMG verification and portable relocation tests. | Clean Windows 11, Ubuntu 24.04 and macOS 15 installation, removal and write audit. |
+| 28. Updates | A disposable [Linux portable update](updates.md) preserved queue and settings, rejected tampering and rolled back. | Real previous-version upgrades, publisher signing and platform updaters. |
+| 29. Scheduling | Simulated DST transitions, missed intervals, rate windows and persisted schedule edits. | Actual OS sleep and wake or clock jumps with a running queue. |
+| 30. History | Hosted 10,000-row CPU layout and search timings met the targets. | GPU frame presentation and scroll measurements. |
+| 31. Screen readers | AccessKit enabled and keyboard tests present. | Manual add, pause and remove with assistive technology. |
+| 32. Languages | 31 draft catalogs and an expanded English layout test render at two widths. | Complete translation and review, truncation checks, RTL and mixed-script input. |
+
+## Beyond the acceptance catalog
+
+Track the remaining phase requirements separately. These include settings coverage, sustained performance and fuzz testing, design and accessibility review, independent security and legal reviews, a two-week beta with 200–500 participants, crash and severity thresholds, store approvals, signed releases and staged rollout. The [support runbook](runbook.md) describes triage. No release or store submission has been made from this branch.

@@ -1,6 +1,6 @@
 # Drift parity verification
 
-Development branch `parity/engine`. The [roadmap](idm-parity-plan.md#15-roadmap-and-delivery-plan) is the scope. The published 0.4.0 package does not include this development work. A passing build covers only the exercised paths. Track the [acceptance tests](idm-parity-plan.md#20-acceptance-test-catalog-release-gate) separately from release readiness.
+Development branch `parity/engine`. The [roadmap](idm-parity-plan.md#15-roadmap-and-delivery-plan) is the scope. The published 0.4.0 package does not include this development work. A passing build covers only the exercised paths. Track the [32 acceptance tests](release-gates.md) separately from release readiness.
 
 | Phase | Available in source | Remaining evidence or engineering |
 |---|---|---|

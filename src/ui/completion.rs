@@ -15,7 +15,7 @@ impl Choice {
     fn label(self) -> &'static str {
         match self {
             Self::Notify => "Show a notification",
-            Self::Quit => "Quit Drift",
+            Self::Quit => tr("Quit Drift"),
             Self::Power(Power::Sleep) => "Sleep",
             Self::Power(Power::Hibernate) => "Hibernate",
             Self::Power(Power::Shutdown) => "Shut down",
@@ -130,7 +130,7 @@ impl Completion {
                 Err(mpsc::TryRecvError::Empty) => {
                     ui.spinner();
                     ui.label("Checking the selected program…");
-                    return !ui.button("Cancel").clicked();
+                    return !ui.button(tr("Cancel")).clicked();
                 }
             }
             draft.preparing = None;
@@ -232,7 +232,7 @@ impl Completion {
                 self.arm(batch);
                 return false;
             }
-            !ui.button("Cancel").clicked()
+            !ui.button(tr("Cancel")).clicked()
         })
         .inner
     }

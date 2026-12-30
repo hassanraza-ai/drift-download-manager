@@ -15,6 +15,7 @@ REPO = "https://github.com/hassanraza-ai/drift-download-manager"
 GROUPS = {
     "Use Drift": {
         "start": "First download",
+        "languages": "Language preview",
         "browser": "Browser capture",
         "automation": "Queues and schedules",
         "logins": "HTTPS logins",

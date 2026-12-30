@@ -1,0 +1,18 @@
+# Language preview
+
+In **Settings**, select **Language** and choose **Save settings**. Drift remembers the selection in your profile. Select **en** to return to English. Profiles from earlier builds and unknown locale codes default to English.
+
+The first translation set covers the library filters, transfer states, list columns, download controls and parts of Settings. Other dialogs, errors, menu items, help and number formatting still use English. The preview includes 31 catalogs covering 30 languages, with Simplified and Traditional Chinese in separate catalogs. These are draft translations awaiting review.
+
+## Fonts and layout
+
+The library moves to the right for Arabic, Hebrew, Persian and Urdu. The renderer adjusts the display order of translated static labels. Editable text, filenames, URLs and API values retain their original data. Mixed-direction text, Indic shaping and screen readers still need review on each platform.
+
+Missing glyphs can appear as boxes. On Debian and Ubuntu, check for the system packages `fonts-noto-cjk`, `fonts-noto-core` and `fonts-dejavu-core`. Windows and macOS builds try system fonts for the selected language. The app does not download font packs.
+
+## Reviewing a translation
+
+1. Edit the matching file beside [the English catalog](../crates/drift-ui/locales/en.ftl). Keep every identifier from `en.ftl` and use a single line for each fixed label. Register new languages in [languages.rs](../crates/drift-ui/src/languages.rs).
+2. Run `cargo test --locked -p drift-ui` to parse and format every message. Run `cargo test --locked change_language_and_render_catalogs` to exercise language changes while displaying a queue and opening Add download.
+3. Check the library, table, action buttons and dialogs at 100%, 150% and 200% scale. Try the expanded English test locale `en-XA` to spot narrow controls. Verify keyboard focus and reading order, especially for right-to-left languages.
+4. Report clipped labels, missing characters and confusing wording with the locale, operating system, text scale, current label and suggested wording. Use synthetic filenames in screenshots.

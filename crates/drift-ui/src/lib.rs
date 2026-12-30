@@ -1,7 +1,9 @@
 //! Desktop presentation and keyboard bindings. No engine dependency.
 pub mod keys;
+pub mod locale;
 use drift_core::desktop::{Accent, Desktop, Theme};
 use egui::{Color32, Context, Ui, Visuals};
+use locale::tr;
 const fn rgb(r: u8, g: u8, b: u8) -> Color32 {
     Color32::from_rgb(r, g, b)
 }
@@ -104,12 +106,12 @@ pub fn palette(ctx: &Context) -> Palette {
 
 pub fn appearance(ui: &mut Ui, d: &mut Desktop) {
     ui.horizontal(|ui| {
-        ui.label("Theme");
+        ui.label(tr("Theme"));
         for (theme, label) in [
-            (Theme::Dark, "Dark"),
-            (Theme::Light, "Light"),
-            (Theme::System, "System"),
-            (Theme::Contrast, "High contrast"),
+            (Theme::Dark, tr("Dark")),
+            (Theme::Light, tr("Light")),
+            (Theme::System, tr("System")),
+            (Theme::Contrast, tr("High contrast")),
         ] {
             ui.selectable_value(&mut d.theme, theme, label);
         }

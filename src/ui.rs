@@ -21,6 +21,7 @@ use drift_platform::Launch;
 use drift_ui::{
     Palette,
     keys::{self, Command as Shortcut},
+    locale::{self, tr},
     palette,
 };
 use queue::desktop::Desktop;
@@ -47,12 +48,12 @@ impl Filter {
 
     fn label(self) -> &'static str {
         match self {
-            Self::All => "All downloads",
-            Self::Active => "In progress",
-            Self::Paused => "Paused",
-            Self::Completed => "Completed",
-            Self::Failed => "Failed",
-            Self::Cancelled => "Cancelled",
+            Self::All => tr("All downloads"),
+            Self::Active => tr("In progress"),
+            Self::Paused => tr("Paused"),
+            Self::Completed => tr("Completed"),
+            Self::Failed => tr("Failed"),
+            Self::Cancelled => tr("Cancelled"),
         }
     }
 
@@ -170,10 +171,10 @@ impl FolderField {
     }
 
     fn render(&mut self, ui: &mut egui::Ui) {
-        ui.label(RichText::new("Save to").strong());
+        ui.label(RichText::new(tr("Save to")).strong());
         ui.horizontal(|ui| {
             ui.add(egui::TextEdit::singleline(&mut self.path).desired_width(385.0));
-            if ui.button("Browse…").clicked() {
+            if ui.button(tr("Browse…")).clicked() {
                 if self.browsing.is_some() {
                     self.browsing = None;
                 } else {
@@ -245,6 +246,7 @@ fn child_folders(path: &Path) -> Vec<PathBuf> {
 }
 
 pub struct Drift {
+    language: Option<&'static str>,
     completion: completion::Completion,
     updates: updates::Updates,
     drop_zone: drop_zone::DropZone,
@@ -373,6 +375,7 @@ impl Drift {
             drop_zone: Default::default(),
             history: Default::default(),
             appearance: None,
+            language: None,
             #[cfg(test)]
             first_row: None,
             shortcut: None,
@@ -423,145 +426,156 @@ impl Drift {
 
     fn sidebar(&mut self, ui: &mut egui::Ui, settings: &Settings) {
         let colors = palette(ui.ctx());
-        egui::Panel::left("library")
-            .resizable(false)
-            .exact_size(192.0)
-            .frame(egui::Frame::new().fill(colors.side).inner_margin(16))
-            .show(ui, |ui| {
-                let sidebar_height = ui.available_height().max(478.);
-                egui::ScrollArea::vertical()
-                    .id_salt("library-scroll")
-                    .show(ui, |ui| {
-                        ui.set_height(sidebar_height);
-                        ui.add_space(9.0);
-                        ui.horizontal(|ui| {
-                            let (rect, _) = ui
-                                .allocate_exact_size(egui::vec2(36.0, 36.0), egui::Sense::hover());
-                            ui.painter().rect_filled(rect, 7, colors.accent);
-                            let p = rect.min;
-                            ui.painter().line(
-                                vec![
-                                    p + egui::vec2(18.0, 8.0),
-                                    p + egui::vec2(18.0, 21.0),
-                                    p + egui::vec2(12.0, 15.0),
-                                    p + egui::vec2(18.0, 21.0),
-                                    p + egui::vec2(24.0, 15.0),
-                                ],
-                                (2.0, colors.ink),
-                            );
-                            ui.painter().line(
-                                vec![
-                                    p + egui::vec2(10.0, 23.0),
-                                    p + egui::vec2(10.0, 28.0),
-                                    p + egui::vec2(26.0, 28.0),
-                                    p + egui::vec2(26.0, 23.0),
-                                ],
-                                (2.0, colors.ink),
-                            );
-                            ui.label(RichText::new("Drift").size(28.0).strong());
-                        });
-                        if queue::portable::root().is_some() {
-                            ui.colored_label(colors.accent, "Portable");
-                        } else {
-                            ui.add_space(28.0);
+        let width = Filter::ALL
+            .iter()
+            .map(|f| measure(ui, f.label(), 14.) + 96.)
+            .fold(192., f32::max)
+            .min(280.)
+            .min(ui.available_width() * 0.44);
+        (if locale::rtl() {
+            egui::Panel::right("library")
+        } else {
+            egui::Panel::left("library")
+        })
+        .resizable(false)
+        .exact_size(width)
+        .frame(egui::Frame::new().fill(colors.side).inner_margin(16))
+        .show(ui, |ui| {
+            let sidebar_height = ui.available_height().max(478.);
+            egui::ScrollArea::vertical()
+                .id_salt("library-scroll")
+                .show(ui, |ui| {
+                    ui.set_height(sidebar_height);
+                    ui.add_space(9.0);
+                    ui.horizontal(|ui| {
+                        let (rect, _) =
+                            ui.allocate_exact_size(egui::vec2(36.0, 36.0), egui::Sense::hover());
+                        ui.painter().rect_filled(rect, 7, colors.accent);
+                        let p = rect.min;
+                        ui.painter().line(
+                            vec![
+                                p + egui::vec2(18.0, 8.0),
+                                p + egui::vec2(18.0, 21.0),
+                                p + egui::vec2(12.0, 15.0),
+                                p + egui::vec2(18.0, 21.0),
+                                p + egui::vec2(24.0, 15.0),
+                            ],
+                            (2.0, colors.ink),
+                        );
+                        ui.painter().line(
+                            vec![
+                                p + egui::vec2(10.0, 23.0),
+                                p + egui::vec2(10.0, 28.0),
+                                p + egui::vec2(26.0, 28.0),
+                                p + egui::vec2(26.0, 23.0),
+                            ],
+                            (2.0, colors.ink),
+                        );
+                        ui.label(RichText::new("Drift").size(28.0).strong());
+                    });
+                    if queue::portable::root().is_some() {
+                        ui.colored_label(colors.accent, "Portable");
+                    } else {
+                        ui.add_space(28.0);
+                    }
+                    ui.label(
+                        RichText::new(tr("LIBRARY"))
+                            .size(11.0)
+                            .strong()
+                            .color(colors.muted),
+                    );
+                    ui.add_space(7.0);
+                    if !settings.automation.queues.is_empty() {
+                        let previous = self.queue_filter.clone();
+                        egui::ComboBox::from_id_salt("queue-filter")
+                            .width(ui.available_width())
+                            .selected_text(self.queue_filter.as_deref().unwrap_or("All queues"))
+                            .show_ui(ui, |ui| {
+                                ui.selectable_value(&mut self.queue_filter, None, "All queues");
+                                for name in std::iter::once("Main")
+                                    .chain(settings.automation.queues.keys().map(String::as_str))
+                                {
+                                    ui.selectable_value(
+                                        &mut self.queue_filter,
+                                        Some(name.to_string()),
+                                        name,
+                                    );
+                                }
+                            });
+                        if previous != self.queue_filter {
+                            self.selection.clear();
                         }
+                    } else {
+                        self.queue_filter = None;
+                    }
+                    for (filter, count) in Filter::ALL.into_iter().zip(self.history.counts) {
+                        let selected = self.filter == filter;
+                        let title = RichText::new(format!("{}    {count}", filter.label())).color(
+                            if selected {
+                                colors.accent
+                            } else {
+                                colors.muted
+                            },
+                        );
+                        if ui
+                            .add_sized(
+                                [ui.available_width(), 33.0],
+                                egui::Button::selectable(selected, title),
+                            )
+                            .clicked()
+                        {
+                            self.filter = filter;
+                            self.selection.clear();
+                        }
+                    }
+                    ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
+                        let shortcut = keys::new_download(&settings.desktop);
                         ui.label(
-                            RichText::new("LIBRARY")
-                                .size(11.0)
-                                .strong()
+                            RichText::new(format!("{shortcut}  {}", tr("Add download")))
+                                .size(12.0)
                                 .color(colors.muted),
                         );
                         ui.add_space(7.0);
-                        if !settings.automation.queues.is_empty() {
-                            let previous = self.queue_filter.clone();
-                            egui::ComboBox::from_id_salt("queue-filter")
-                                .width(ui.available_width())
-                                .selected_text(self.queue_filter.as_deref().unwrap_or("All queues"))
-                                .show_ui(ui, |ui| {
-                                    ui.selectable_value(&mut self.queue_filter, None, "All queues");
-                                    for name in std::iter::once("Main").chain(
-                                        settings.automation.queues.keys().map(String::as_str),
-                                    ) {
-                                        ui.selectable_value(
-                                            &mut self.queue_filter,
-                                            Some(name.to_string()),
-                                            name,
-                                        );
-                                    }
-                                });
-                            if previous != self.queue_filter {
-                                self.selection.clear();
-                            }
+                        if settings.desktop.close != queue::desktop::CloseBehavior::Exit
+                            && ui.button(tr("Quit Drift")).clicked()
+                        {
+                            self.closing = true;
+                            self.grabber.pause();
+                            ui.ctx().request_repaint();
+                        }
+                        if !self.closing && self.completion.button(ui) {
+                            self.dialog = Some(Dialog::Completion(Default::default()));
+                        }
+                        let title = if self.grabber.running() {
+                            "Site grabber • Active"
                         } else {
-                            self.queue_filter = None;
+                            tr("Site grabber")
+                        };
+                        if ui
+                            .add_enabled(!self.closing, egui::Button::new(title))
+                            .clicked()
+                        {
+                            self.grabber.open = true;
                         }
-                        for (filter, count) in Filter::ALL.into_iter().zip(self.history.counts) {
-                            let selected = self.filter == filter;
-                            let title = RichText::new(format!("{}    {count}", filter.label()))
-                                .color(if selected {
-                                    colors.accent
-                                } else {
-                                    colors.muted
-                                });
-                            if ui
-                                .add_sized(
-                                    [ui.available_width(), 33.0],
-                                    egui::Button::selectable(selected, title),
-                                )
-                                .clicked()
-                            {
-                                self.filter = filter;
-                                self.selection.clear();
-                            }
+                        if ui
+                            .add_enabled(!self.closing, egui::Button::new(tr("Settings")))
+                            .clicked()
+                        {
+                            self.form_error.clear();
+                            self.dialog = Some(Dialog::Settings {
+                                startup: None,
+                                report: None,
+                                desktop: Box::new(settings.desktop.clone()),
+                                folder: FolderField::new(&settings.folder),
+                                active: settings.active,
+                                connections: settings.connections,
+                                watch_clipboard: settings.watch_clipboard,
+                                limits: settings.automation.limits,
+                            });
                         }
-                        ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
-                            let shortcut = keys::new_download(&settings.desktop);
-                            ui.label(
-                                RichText::new(format!("{shortcut}  Add links"))
-                                    .size(12.0)
-                                    .color(colors.muted),
-                            );
-                            ui.add_space(7.0);
-                            if settings.desktop.close != queue::desktop::CloseBehavior::Exit
-                                && ui.button("Quit Drift").clicked()
-                            {
-                                self.closing = true;
-                                self.grabber.pause();
-                                ui.ctx().request_repaint();
-                            }
-                            if !self.closing && self.completion.button(ui) {
-                                self.dialog = Some(Dialog::Completion(Default::default()));
-                            }
-                            let title = if self.grabber.running() {
-                                "Site grabber • Active"
-                            } else {
-                                "Site grabber"
-                            };
-                            if ui
-                                .add_enabled(!self.closing, egui::Button::new(title))
-                                .clicked()
-                            {
-                                self.grabber.open = true;
-                            }
-                            if ui
-                                .add_enabled(!self.closing, egui::Button::new("Settings"))
-                                .clicked()
-                            {
-                                self.form_error.clear();
-                                self.dialog = Some(Dialog::Settings {
-                                    startup: None,
-                                    report: None,
-                                    desktop: Box::new(settings.desktop.clone()),
-                                    folder: FolderField::new(&settings.folder),
-                                    active: settings.active,
-                                    connections: settings.connections,
-                                    watch_clipboard: settings.watch_clipboard,
-                                    limits: settings.automation.limits,
-                                });
-                            }
-                        });
                     });
-            });
+                });
+        });
     }
 
     fn main_panel(
@@ -576,14 +590,46 @@ impl Drift {
         egui::CentralPanel::default()
             .frame(egui::Frame::new().fill(colors.bg).inner_margin(22))
             .show(ui, |ui| {
+                let headers = [
+                    tr("File"),
+                    tr("Status"),
+                    tr("Progress"),
+                    tr("Size"),
+                    tr("Speed"),
+                    tr("Time left"),
+                ];
+                let mut widths = [130.0_f32, 91., 113., 69., 92., 68.];
+                for (width, label) in widths.iter_mut().zip(headers) {
+                    *width = width.max(measure(ui, label, 14.) + 34.);
+                }
+                for label in [
+                    "Downloading",
+                    "Needs repair",
+                    "Cancelled",
+                    "Cancelling",
+                    "Completed",
+                    "Skipped",
+                    "Failed",
+                    "Paused",
+                    "Pausing",
+                    "Queued",
+                ] {
+                    widths[1] = widths[1].max(measure(ui, tr(label), 14.) + 10.);
+                }
+                let fixed = widths[1..].iter().sum::<f32>() + 49.;
+                let min_width = (fixed + widths[0]).max(
+                    measure(ui, self.filter.label(), 29.)
+                        + measure(ui, tr("Add download"), 15.)
+                        + 270.,
+                );
                 let mut content = |ui: &mut egui::Ui| {
-                    ui.set_min_width(630.);
+                    ui.set_min_width(min_width);
                     ui.set_min_height(390.);
                     ui.horizontal(|ui| {
                         ui.heading(RichText::new(self.filter.label()).size(29.0).strong());
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             if ui
-                                .add_enabled(!self.closing, primary(ui, "+ Add download"))
+                                .add_enabled(!self.closing, primary(ui, tr("Add download")))
                                 .clicked()
                             {
                                 self.add_dialog(settings, String::new());
@@ -592,7 +638,7 @@ impl Drift {
                                 egui::TextEdit::singleline(&mut self.search)
                                     .id(egui::Id::unique("history-search"))
                                     .desired_width(185.0)
-                                    .hint_text("Search files and sites"),
+                                    .hint_text(tr("Search files and sites")),
                             );
                             if self.shortcut == Some(Shortcut::Search) {
                                 search.request_focus();
@@ -635,19 +681,19 @@ impl Drift {
                     ui.columns(3, |tiles| {
                         stat(
                             &mut tiles[0],
-                            "Downloading",
+                            tr("Downloading"),
                             &self.history.active.to_string(),
                             colors.text,
                         );
                         stat(
                             &mut tiles[1],
-                            "Combined speed",
+                            tr("Combined speed"),
                             &format!("{}/s", bytes(rate)),
                             colors.accent,
                         );
                         stat(
                             &mut tiles[2],
-                            "Completed",
+                            tr("Completed"),
                             &completed.to_string(),
                             colors.text,
                         );
@@ -665,21 +711,14 @@ impl Drift {
                             let height = (ui.available_height() - 65.0).max(110.0);
                             let width = ui.available_width();
                             ui.set_min_size(egui::vec2(width, height));
-                            let columns =
-                                [(width - 482.0).max(130.0), 91.0, 113.0, 69.0, 92.0, 68.0];
+                            let mut columns = widths;
+                            columns[0] = width - fixed;
                             egui::Frame::new()
                                 .fill(colors.side)
                                 .inner_margin(egui::Margin::symmetric(8, 6))
                                 .show(ui, |ui| {
                                     row(ui, &columns, |ui, index, size| {
-                                        let name = [
-                                            "File",
-                                            "Status",
-                                            "Progress",
-                                            "Size",
-                                            "Speed",
-                                            "Time left",
-                                        ][index];
+                                        let name = headers[index];
                                         let title = match self.sort {
                                             Some((column, desc)) if column == index => {
                                                 format!("{name} {}", if desc { "↓" } else { "↑" })
@@ -835,7 +874,8 @@ impl Drift {
                                                             }
                                                             let (value, color) = match index {
                                                                 1 => (
-                                                                    job.status.label().to_owned(),
+                                                                    tr(job.status.label())
+                                                                        .to_owned(),
                                                                     status_color(
                                                                         job.status, colors,
                                                                     ),
@@ -930,12 +970,12 @@ impl Drift {
                             _ => (),
                         }
                     }
-                    ui.horizontal(|ui| {
+                    ui.horizontal_wrapped(|ui| {
                         if ui
                             .add_enabled(
                                 stable
                                     && (statuses(Status::Queued) || statuses(Status::Downloading)),
-                                egui::Button::new("Pause"),
+                                egui::Button::new(tr("Pause")),
                             )
                             .clicked()
                         {
@@ -947,7 +987,7 @@ impl Drift {
                                     && (statuses(Status::Paused)
                                         || statuses(Status::Failed)
                                         || statuses(Status::Cancelled)),
-                                egui::Button::new("Resume / Retry"),
+                                egui::Button::new(tr("Resume / Retry")),
                             )
                             .clicked()
                         {
@@ -964,7 +1004,7 @@ impl Drift {
                         .into_iter()
                         .any(statuses);
                         if ui
-                            .add_enabled(stable && cancellable, egui::Button::new("Cancel"))
+                            .add_enabled(stable && cancellable, egui::Button::new(tr("Cancel")))
                             .clicked()
                         {
                             self.dialog = Some(Dialog::Cancel(ids()));
@@ -972,7 +1012,7 @@ impl Drift {
                         if ui
                             .add_enabled(
                                 stable && selected.len() == 1 && statuses(Status::Completed),
-                                egui::Button::new("Open file"),
+                                egui::Button::new(tr("Open file")),
                             )
                             .clicked()
                         {
@@ -981,7 +1021,7 @@ impl Drift {
                         if ui
                             .add_enabled(
                                 stable && selected.len() == 1,
-                                egui::Button::new("Open folder"),
+                                egui::Button::new(tr("Open folder")),
                             )
                             .clicked()
                         {
@@ -990,7 +1030,7 @@ impl Drift {
                         if ui
                             .add_enabled(
                                 stable && selected.iter().any(|job| !job.status.busy()),
-                                egui::Button::new("Remove"),
+                                egui::Button::new(tr("Remove")),
                             )
                             .clicked()
                         {
@@ -1038,13 +1078,16 @@ impl Drift {
                     )
                     .on_hover_text(detail);
                 };
-                let scroll = [ui.available_width() < 630., ui.available_height() < 390.];
+                let scroll = [
+                    ui.available_width() < min_width,
+                    ui.available_height() < 390.,
+                ];
                 if scroll.into_iter().any(|v| v) {
                     egui::ScrollArea::new(scroll)
                         .id_salt("small-screen")
                         .auto_shrink([false, false])
                         .show(ui, |ui| {
-                            ui.set_width(ui.available_width().max(630.));
+                            ui.set_width(ui.available_width().max(min_width));
                             ui.set_height(ui.available_height().max(390.));
                             content(ui);
                         });
@@ -1188,7 +1231,7 @@ impl Drift {
                     limit,
                     later,
                 } => {
-                    ui.heading("Download links");
+                    ui.heading(tr("Download links"));
                     ui.label(
                         RichText::new("Paste one file or YouTube video link per line.")
                             .color(colors.muted),
@@ -1201,7 +1244,7 @@ impl Drift {
                     if std::mem::take(&mut self.focus_links) {
                         entry.request_focus();
                     }
-                    if ui.button("Paste from clipboard").clicked() {
+                    if ui.button(tr("Paste from clipboard")).clicked() {
                         entry.request_focus();
                         ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaste);
                     }
@@ -1219,7 +1262,7 @@ impl Drift {
                             );
                         }
                         if ui
-                            .button("Expand batch")
+                            .button(tr("Expand batch"))
                             .on_hover_text(
                                 "Preview [001-100], [a-z], {1..12} or * in the link list",
                             )
@@ -1282,16 +1325,16 @@ impl Drift {
                     );
                     ui.horizontal(|ui| {
                         egui::ComboBox::from_id_salt("route")
-                            .selected_text(queue_name.as_deref().unwrap_or("Automatic"))
+                            .selected_text(queue_name.as_deref().unwrap_or(tr("Automatic")))
                             .show_ui(ui, |ui| {
-                                ui.selectable_value(queue_name, None, "Automatic");
+                                ui.selectable_value(queue_name, None, tr("Automatic"));
                                 for name in queue_names.iter() {
                                     ui.selectable_value(queue_name, Some(name.clone()), name);
                                 }
                             });
-                        ui.label("Priority");
+                        ui.label(tr("Priority"));
                         ui.add(egui::DragValue::new(priority).range(0..=10));
-                        ui.label("Limit");
+                        ui.label(tr("Limit"));
                         ui.add(
                             egui::DragValue::new(limit)
                                 .range(0..=1048576)
@@ -1315,9 +1358,9 @@ impl Drift {
                     ui.horizontal(|ui| {
                         if ui
                             .add(primary(ui, if *later {
-                                "Save downloads"
+                                tr("Save downloads")
                             } else {
-                                "Start downloads"
+                                tr("Start downloads")
                             }))
                             .clicked()
                         {
@@ -1341,7 +1384,7 @@ impl Drift {
                                 options,
                             ));
                         }
-                        if ui.button("Cancel").clicked() {
+                        if ui.button(tr("Cancel")).clicked() {
                             keep = false;
                         }
                     });
@@ -1354,7 +1397,8 @@ impl Drift {
                     watch_clipboard,
                     limits,
                 } => {
-                    ui.heading("Settings");
+                    ui.heading(tr("Settings"));
+                    locale::editor(ui,desktop);
                     ui.collapsing("About and updates", |ui| self.updates.show(ui));
                     ui.collapsing("Desktop integration",|ui|{
                         drift_ui::integration(ui,desktop);
@@ -1381,8 +1425,8 @@ impl Drift {
                         }
                         ui.label("To save a reviewed copy, run drift diagnostics save FILE.");
                     });
-                    ui.collapsing("Appearance",|ui|drift_ui::appearance(ui,desktop));
-                    ui.collapsing("Keyboard shortcuts",|ui|keys::editor(ui,desktop));
+                    ui.collapsing(tr("Appearance"),|ui|drift_ui::appearance(ui,desktop));
+                    ui.collapsing(tr("Keyboard shortcuts"),|ui|keys::editor(ui,desktop));
                     folder.render(ui);
                     ui.add_space(9.0);
                     ui.horizontal(|ui| {
@@ -1402,7 +1446,7 @@ impl Drift {
                         ui.label("Connections");
                         ui.label("Speed (KiB/s)");
                         ui.end_row();
-                        ui.label("All downloads");
+                        ui.label(tr("All downloads"));
                         ui.add(egui::DragValue::new(&mut limits.global_connections).range(1..=128));
                         ui.add(egui::DragValue::new(&mut limits.global_kib).range(0..=1_048_576));
                         ui.end_row();
@@ -1422,7 +1466,7 @@ impl Drift {
                     }
                     error_text(ui, &self.form_error);
                     ui.horizontal(|ui| {
-                        if ui.add(primary(ui, "Save settings")).clicked() {
+                        if ui.add(primary(ui, tr("Save settings"))).clicked() {
                             if let Err(error)=keys::validate(desktop){
                                 self.form_error=error;
                                 return;
@@ -1436,7 +1480,7 @@ impl Drift {
                                 desktop.as_ref().clone(),
                             ));
                         }
-                        if ui.button("Cancel").clicked() {
+                        if ui.button(tr("Cancel")).clicked() {
                             keep = false;
                         }
                     });
@@ -1451,17 +1495,17 @@ impl Drift {
                     ui.text_edit_singleline(name);
                     error_text(ui,&self.form_error);
                     ui.horizontal(|ui|{
-                        if ui.button("Rename").clicked(){
+                        if ui.button(tr("Rename")).clicked(){
                             self.pending=Some(queue.request_rename(id.clone(),name.clone()));
                         }
-                        if ui.button("Cancel").clicked(){keep=false}
+                        if ui.button(tr("Cancel")).clicked(){keep=false}
                     });
                 }
                 Dialog::Remove(ids)=>{
                     ui.heading(format!("Remove {} entries?",ids.len()));
                     ui.label("Drift will delete partial data and keep completed files.");
                     ui.horizontal(|ui|{
-                        if ui.button("Remove").clicked(){
+                        if ui.button(tr("Remove")).clicked(){
                             self.act(queue,ids,Action::Remove);
                             keep=false;
                         }
@@ -1492,10 +1536,10 @@ impl Drift {
                     ui.heading("Could not save the queue");
                     ui.label(&*message);
                     ui.horizontal(|ui| {
-                        if ui.button("Retry").clicked() {
+                        if ui.button(tr("Retry")).clicked() {
                             keep = false;
                         }
-                        if ui.button("Close Drift").clicked() {
+                        if ui.button(tr("Close Drift")).clicked() {
                             keep = false;
                             self.ready_to_close = true;
                             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
@@ -1536,6 +1580,7 @@ impl Drift {
         self.poll_command(&ctx);
         let event = self.events.as_ref().unwrap().borrow().clone();
         let settings = &event.settings;
+        locale::select(&ctx, &settings.desktop.language, &mut self.language);
         let theme = Palette::new(
             &settings.desktop,
             ctx.system_theme() == Some(egui::Theme::Light),
@@ -1647,6 +1692,17 @@ impl Drift {
     }
 }
 
+fn measure(ui: &egui::Ui, text: &str, size: f32) -> f32 {
+    ui.painter()
+        .layout_no_wrap(
+            text.to_string(),
+            egui::FontId::proportional(size),
+            Color32::WHITE,
+        )
+        .size()
+        .x
+        .ceil()
+}
 fn row(
     ui: &mut egui::Ui,
     columns: &[f32; 6],

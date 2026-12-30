@@ -163,3 +163,44 @@ fn external_links_wait_for_the_active_dialog_and_never_start_a_transfer() {
         assert!(app.queue.as_ref().unwrap().snapshot().0.is_empty());
     });
 }
+
+#[test]
+fn change_language_and_render_catalogs_at_two_widths() {
+    with_desktop(|app, ctx, dir| {
+        let queue = app.queue.as_ref().unwrap().clone();
+        queue
+            .enqueue(
+                "https://example.org/Settings",
+                dir,
+                true,
+                Default::default(),
+            )
+            .unwrap();
+        let (_, mut settings, _) = queue.snapshot();
+        for code in locale::tags().chain(["en"]) {
+            settings.desktop.language = code.into();
+            queue
+                .request_settings(
+                    dir.into(),
+                    settings.active,
+                    settings.connections,
+                    false,
+                    settings.automation.limits,
+                    settings.desktop.clone(),
+                )
+                .recv()
+                .unwrap()
+                .unwrap();
+            frame(app, ctx, vec![], [1366., 768.]);
+            assert_eq!(app.language, Some(code));
+            assert_eq!(locale::rtl(), matches!(code, "ar" | "ur" | "fa" | "he"));
+            frame(app, ctx, vec![], [925., 560.]);
+            app.add_dialog(&settings, "https://example.org/Settings".into());
+            frame(app, ctx, vec![], [925., 560.]);
+            app.dialog = None;
+            let (jobs, saved, _) = queue.snapshot();
+            assert_eq!(saved.desktop.language, code);
+            assert_eq!(jobs[0].name, "Settings");
+        }
+    });
+}

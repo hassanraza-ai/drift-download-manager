@@ -50,7 +50,10 @@ impl Database {
                 Err(e) if e.kind() == io::ErrorKind::NotFound => State {
                     settings: Settings {
                         portable_root: None,
-                        desktop: Default::default(),
+                        desktop: drift_core::desktop::Desktop {
+                            setup_pending: true,
+                            ..Default::default()
+                        },
                         automation: Default::default(),
                         folder: home().join("Downloads"),
                         active: 2,

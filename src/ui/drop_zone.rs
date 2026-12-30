@@ -130,6 +130,13 @@ impl Drift {
         }
         let zone = &mut self.drop_zone;
         zone.toggle(settings.desktop.floating, self.history.busy);
+        if let Some(Dialog::Welcome(setup)) = &mut self.dialog {
+            let files = ctx.input_mut(|i| std::mem::take(&mut i.raw.dropped_files));
+            if let [file] = files.as_slice() {
+                setup.set_path(file.path());
+            }
+            return;
+        }
         zone.read_file(ctx);
         zone.display(ctx, self.history.rate);
         if self.dialog.is_some() || self.pending.is_some() || self.grabber.open {

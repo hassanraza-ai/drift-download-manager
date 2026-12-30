@@ -8,6 +8,7 @@ mod statistics;
 #[cfg(test)]
 mod tests;
 mod updates;
+mod welcome;
 use crate::queue::{self, Action, Job, Queue, Settings, Status};
 use eframe::egui::{self, Color32, RichText};
 use std::{
@@ -182,6 +183,7 @@ impl Access {
 }
 
 enum Dialog {
+    Welcome(Box<welcome::Setup>),
     Statistics(statistics::Dashboard),
     Completion(completion::Draft),
     Add {
@@ -374,7 +376,8 @@ impl Drift {
             }
         });
         let (tx, rx) = std::sync::mpsc::sync_channel(8);
-        if initial != Launch::Focus {
+        let normal_start = initial == Launch::Focus;
+        if !normal_start {
             let _ = tx.try_send(initial);
         }
         let cli = queue.as_ref().ok().and_then(|queue| {
@@ -400,6 +403,14 @@ impl Drift {
         });
         let mut desktop = Self::with_services(queue, events, clipboard, browser, cli);
         desktop.launches = Some(rx);
+        if normal_start && let Some(events) = &desktop.events {
+            let state = events.borrow();
+            if state.settings.desktop.setup_pending && state.jobs.is_empty() {
+                desktop.dialog = Some(Dialog::Welcome(Box::new(welcome::Setup::new(
+                    &state.settings,
+                ))));
+            }
+        }
         desktop
     }
 
@@ -507,7 +518,7 @@ impl Drift {
         .exact_size(width)
         .frame(egui::Frame::new().fill(colors.side).inner_margin(16))
         .show(ui, |ui| {
-            let sidebar_height = ui.available_height().max(478.);
+            let sidebar_height = ui.available_height().max(536.);
             egui::ScrollArea::vertical()
                 .id_salt("library-scroll")
                 .show(ui, |ui| {
@@ -617,6 +628,14 @@ impl Drift {
                         }
                         if !self.closing && self.completion.button(ui) {
                             self.dialog = Some(Dialog::Completion(Default::default()));
+                        }
+                        if ui
+                            .add_enabled(!self.closing, egui::Button::new("Setup and import"))
+                            .clicked()
+                        {
+                            self.form_error.clear();
+                            self.dialog =
+                                Some(Dialog::Welcome(Box::new(welcome::Setup::new(settings))));
                         }
                         let title = if self.grabber.running() {
                             "Site grabber • Active"
@@ -1208,7 +1227,8 @@ impl Drift {
                 if matches!(
                     self.dialog,
                     Some(
-                        Dialog::Add { .. }
+                        Dialog::Welcome(..)
+                            | Dialog::Add { .. }
                             | Dialog::Settings { .. }
                             | Dialog::Rename(..)
                             | Dialog::Refresh(..)
@@ -1221,6 +1241,16 @@ impl Drift {
                 }
             }
             Ok(Ok(())) => match self.dialog.take() {
+                Some(Dialog::Welcome(setup)) => {
+                    let settings = self.events.as_ref().unwrap().borrow().settings.clone();
+                    self.clipboard.set_enabled(settings.watch_clipboard);
+                    if let Some(links) = setup.links {
+                        self.add_dialog(&settings, links);
+                        if let Some(Dialog::Add { later, .. }) = &mut self.dialog {
+                            *later = true;
+                        }
+                    }
+                }
                 Some(Dialog::Add { .. }) => {
                     self.clipboard.dismiss();
                     self.filter = Filter::All;
@@ -1316,6 +1346,10 @@ impl Drift {
             let mut body = |ui: &mut egui::Ui| {
             ui.set_width(510.0);
             match &mut dialog {
+                Dialog::Welcome(setup)=>{
+                    let settings=self.events.as_ref().unwrap().borrow().settings.clone();
+                    keep=setup.show(ui,queue,&settings,&mut self.pending,&self.form_error);
+                }
                 Dialog::Add {
                     links,
                     access,

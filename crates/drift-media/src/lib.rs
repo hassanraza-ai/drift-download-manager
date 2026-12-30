@@ -63,6 +63,14 @@ pub fn tool() -> Result<PathBuf, Error> {
     ))
 }
 
+pub fn ffmpeg() -> Option<PathBuf> {
+    find_executable(if cfg!(windows) {
+        "ffmpeg.exe"
+    } else {
+        "ffmpeg"
+    })
+}
+
 fn find_executable(program: &str) -> Option<PathBuf> {
     let home = drift_core::home();
     let candidates = [

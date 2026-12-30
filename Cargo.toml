@@ -10,7 +10,7 @@ repository = "https://github.com/hassanraza-ai/drift-download-manager"
 
 [dependencies]
 arboard = { version = "3.7", default-features = false, features = ["wayland-data-control"] }
-eframe = { version = "0.37", default-features = false, features = ["accesskit", "clipboard", "default_fonts", "glow", "wayland", "x11"] }
+eframe = { version = "0.37", default-features = false, features = ["accesskit", "clipboard", "default_fonts", "glow", "links", "wayland", "x11"] }
 drift-engine.workspace = true
 drift-ui = { path = "crates/drift-ui" }
 drift-update = { path = "crates/drift-update" }

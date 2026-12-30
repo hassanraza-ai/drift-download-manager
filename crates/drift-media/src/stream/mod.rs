@@ -2,7 +2,7 @@
 //! receives only local track files and a restricted set of demuxers.
 mod dash;
 mod hls;
-use super::{find_executable, stop_child};
+use super::{ffmpeg, stop_child};
 use drift_core::{Error, check, filename, safe_name, validate_url};
 use drift_http::{Profile, RUNTIME};
 use std::{
@@ -167,12 +167,8 @@ async fn save_track(
 }
 
 fn mux(stage: &Path, count: usize, stop: &AtomicBool) -> Result<PathBuf> {
-    let ffmpeg = find_executable(if cfg!(windows) {
-        "ffmpeg.exe"
-    } else {
-        "ffmpeg"
-    })
-    .ok_or_else(|| Error::Message("Install FFmpeg to mux the staged media tracks.".into()))?;
+    let ffmpeg = ffmpeg()
+        .ok_or_else(|| Error::Message("Install FFmpeg to mux the staged media tracks.".into()))?;
     let mut cmd = Command::new(ffmpeg);
     cmd.current_dir(stage)
         .args(["-hide_banner", "-nostdin", "-y", "-loglevel", "error"]);

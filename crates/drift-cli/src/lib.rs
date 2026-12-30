@@ -2,6 +2,7 @@
 //! handles typed queue operations over a private local socket.
 mod api;
 mod lists;
+pub use lists::import as import_links;
 mod socket;
 use drift_engine::queue::{self, Action, Job, JobOptions, Queue, Status};
 use serde::{Deserialize, Serialize};

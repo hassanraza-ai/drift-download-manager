@@ -252,3 +252,35 @@ fn job_connection_settings_are_optional_and_do_not_follow_sftp() {
             && ssh.user_agent.is_none()
     );
 }
+
+#[test]
+fn welcome_saves_once_then_opens_paused_import_review() {
+    let legacy: Desktop = serde_json::from_str("{}").unwrap();
+    assert!(!legacy.setup_pending);
+    with_desktop(|app, ctx, dir| {
+        let queue = app.queue.as_ref().unwrap().clone();
+        let mut settings = queue.snapshot().1;
+        assert!(settings.desktop.setup_pending);
+        settings.folder = dir.join("Destination");
+        let mut setup = welcome::Setup::new(&settings);
+        let url = "https://example.org/demo.pdf";
+        setup.links = Some(url.into());
+        app.dialog = Some(Dialog::Welcome(Box::new(setup)));
+        frame(app, ctx, vec![], [925., 560.]);
+        let Some(Dialog::Welcome(form)) = &app.dialog else {
+            panic!("missing setup")
+        };
+        app.pending = Some(form.save(&queue, &settings));
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while app.pending.is_some() {
+            app.poll_command(ctx);
+            assert!(Instant::now() < deadline);
+            std::thread::yield_now();
+        }
+        assert!(matches!(&app.dialog,Some(Dialog::Add{links,later:true,..}) if links==url));
+        let (jobs, saved, _) = queue.snapshot();
+        assert!(jobs.is_empty());
+        assert!(!saved.desktop.setup_pending);
+        assert_eq!(saved.folder, fs::canonicalize(&settings.folder).unwrap());
+    });
+}

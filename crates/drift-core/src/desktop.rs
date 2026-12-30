@@ -23,6 +23,7 @@ pub enum Accent {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Desktop {
+    pub setup_pending: bool,
     pub language: String,
     pub panic_reports: bool,
     pub floating: bool,
@@ -41,6 +42,7 @@ pub struct Desktop {
 impl Default for Desktop {
     fn default() -> Self {
         Self {
+            setup_pending: false,
             language: "en".into(),
             close: Default::default(),
             panic_reports: false,

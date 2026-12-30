@@ -34,6 +34,16 @@ fn main() -> eframe::Result {
                     }),
             );
         }
+        Some("update") => {
+            match drift_update::run(&args.collect::<Vec<_>>()) {
+                Ok(message) => println!("{message}"),
+                Err(error) => {
+                    eprintln!("{error:#}");
+                    std::process::exit(5);
+                }
+            }
+            return Ok(());
+        }
         Some("startup") => {
             let change = match (args.next().as_deref(), args.next()) {
                 (Some("status"), None) => None,

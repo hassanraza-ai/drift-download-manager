@@ -181,3 +181,7 @@ The optional floating window accepts pasted links and shortcut files. It hides a
 Open **Settings → Desktop integration** and choose **Enable start at login** or **Disable start at login**. This button changes the current user's registration immediately. The CLI equivalents are `drift startup status`, `drift startup enable` and `drift startup disable`. Status reports registration only. System policy and login-item permissions still apply.
 
 This setting defaults to off. It uses the Windows user Run key, a macOS user LaunchAgent or an XDG autostart desktop entry. Disable the registration before moving or deleting the app. Drift refuses to overwrite a different installation's entry. Portable mode does not manage startup. For Flatpak and AppImage use desktop startup preferences.
+
+### Updates
+
+[Linux portable update checks and rollback](docs/updates.md) require a publisher-configured build. This checkout has no configured publisher key or feed. For system packages, use the original installation source.

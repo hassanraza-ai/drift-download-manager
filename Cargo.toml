@@ -13,18 +13,19 @@ arboard = { version = "3.7", default-features = false, features = ["wayland-data
 eframe = { version = "0.37", default-features = false, features = ["accesskit", "clipboard", "default_fonts", "glow", "wayland", "x11"] }
 drift-engine.workspace = true
 drift-ui = { path = "crates/drift-ui" }
+drift-update = { path = "crates/drift-update" }
 drift-platform = { path = "crates/drift-platform" }
 drift-cli = { path = "crates/drift-cli" }
 drift-grabber = { path = "crates/drift-grabber" }
 drift-ipc.workspace = true
 drift-browser-host = { path = "crates/drift-browser-host" }
 url.workspace = true
+uuid.workspace = true
 
 [dev-dependencies]
 drift-testkit = { path = "crates/drift-testkit" }
 serde_json.workspace = true
 http.workspace = true
-uuid.workspace = true
 
 [profile.release]
 strip = "debuginfo"

@@ -4,6 +4,7 @@ mod history;
 mod shell;
 #[cfg(test)]
 mod tests;
+mod updates;
 use crate::queue::{self, Action, Job, Queue, Settings, Status};
 use eframe::egui::{self, Color32, RichText};
 use std::{
@@ -241,6 +242,7 @@ fn child_folders(path: &Path) -> Vec<PathBuf> {
 }
 
 pub struct Drift {
+    updates: updates::Updates,
     drop_zone: drop_zone::DropZone,
     shell: shell::Shell,
     history: history::History,
@@ -360,6 +362,7 @@ impl Drift {
                 .unwrap_or_else(queue::home),
         );
         Self {
+            updates: Default::default(),
             shell: Default::default(),
             drop_zone: Default::default(),
             history: Default::default(),
@@ -1341,6 +1344,7 @@ impl Drift {
                     limits,
                 } => {
                     ui.heading("Settings");
+                    ui.collapsing("About and updates", |ui| self.updates.show(ui));
                     ui.collapsing("Desktop integration",|ui|{
                         drift_ui::integration(ui,desktop);
                         ui.separator();
@@ -1505,6 +1509,7 @@ impl Drift {
             }
         };
         self.poll_command(&ctx);
+        self.updates.poll(&ctx);
         let event = self.events.as_ref().unwrap().borrow().clone();
         let settings = &event.settings;
         let theme = Palette::new(

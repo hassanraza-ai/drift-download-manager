@@ -6,7 +6,7 @@ import subprocess
 import tomllib
 
 RULES = {
-    "drift": "browser-host cli engine grabber ipc platform ui testkit",
+    "drift": "browser-host cli engine grabber ipc platform ui update testkit",
     "core": "",
     "http": "core",
     "store": "core",
@@ -18,6 +18,7 @@ RULES = {
     "cli": "engine core ipc grabber",
     "ipc": "core",
     "platform": "core ipc",
+    "update": "core",
     "ui": "core ipc",
     "testkit": "core",
 }

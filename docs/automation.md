@@ -63,3 +63,14 @@ Add a `rate_profiles` array alongside `limits` in the automation file. For examp
 The first match overrides the global rate. Host and individual job caps still apply. Times are local to the named zone and default to UTC. The start minute is included and the end minute is excluded. Overnight windows belong to their starting day. Repeated wall times use the same profile on both occurrences. On wake, active transfers use the current wall clock for new reservations. No missed changes are replayed.
 
 Up to 64 profiles are supported, with 1 to 1,048,576 KiB/s or zero for unlimited. Pause active jobs before replacing the profile definitions. Existing profiles take effect during transfers without a restart. The external video provider and site projects have separate controls.
+
+## One-time completion actions
+
+Choose a queue in the desktop and open **When finished…**. The action covers the current queued and downloading jobs in that queue, independent of search or status filters. With **All queues** it covers every queue. Include paused jobs to wait for a scheduled start. Unconfirmed browser requests are excluded. Review the job count, choose one action, check the permission box and select **Enable once**.
+
+- Drift waits until every included job completes successfully. A pause delays the action. Cancellation, removal, failure or a skipped file cancels it. New jobs are outside the original batch.
+- Choose a notification, quit Drift, sleep, hibernate, shut down or run a trusted native program. Hibernation is unavailable on macOS. Power requests can fail under OS policy, unsupported hardware or a restricted sandbox.
+- Apart from notifications, Drift waits for other transfers and the site grabber, brings the desktop forward and shows a 60-second countdown. Interruptions can restart the countdown. Use **Cancel finish action** while waiting or **Cancel action** during the countdown. Save other work before authorizing any power request.
+- For a program, enter an absolute path and optional literal arguments, one per line. Approve only a trusted executable in a directory you control. Drift records the executable hash in memory and verifies it again before launch. It starts the program in its own directory with a cleared environment except for SystemRoot on Windows. Scripts, shell expansion, URL substitution and interactive terminal input are unsupported. The desktop shows the path and outcome. No arguments are written to a log.
+
+Permissions last for one batch in the current session. Closing Drift cancels pending actions. An automation import cannot authorize a program or a power action.

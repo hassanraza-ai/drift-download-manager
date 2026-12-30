@@ -175,7 +175,9 @@ impl Drift {
         let (Some(events), Ok(queue)) = (&self.events, &self.queue) else {
             return;
         };
+        self.updates.poll(ctx);
         let event = events.borrow().clone();
+        self.completion.wake(ctx, &event.jobs);
         let shell = &mut self.shell;
         shell.sync(ctx, &event);
         if shell.hidden && shell.tray.as_ref().is_none_or(|tray| !tray.available()) {

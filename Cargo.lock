@@ -1394,9 +1394,11 @@ dependencies = [
  "ksni",
  "notify-rust",
  "roxmltree",
+ "sha2 0.10.9",
  "tray-icon",
  "url",
  "windows-registry",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

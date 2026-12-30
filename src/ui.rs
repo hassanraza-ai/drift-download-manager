@@ -1,3 +1,4 @@
+mod completion;
 mod drop_zone;
 mod grabber;
 mod history;
@@ -122,6 +123,7 @@ impl Access {
 }
 
 enum Dialog {
+    Completion(completion::Draft),
     Add {
         links: String,
         access: Box<Access>,
@@ -242,6 +244,7 @@ fn child_folders(path: &Path) -> Vec<PathBuf> {
 }
 
 pub struct Drift {
+    completion: completion::Completion,
     updates: updates::Updates,
     drop_zone: drop_zone::DropZone,
     shell: shell::Shell,
@@ -363,6 +366,7 @@ impl Drift {
         );
         Self {
             updates: Default::default(),
+            completion: Default::default(),
             shell: Default::default(),
             drop_zone: Default::default(),
             history: Default::default(),
@@ -523,6 +527,9 @@ impl Drift {
                                 self.grabber.pause();
                                 ui.ctx().request_repaint();
                             }
+                            if !self.closing && self.completion.button(ui) {
+                                self.dialog = Some(Dialog::Completion(Default::default()));
+                            }
                             let title = if self.grabber.running() {
                                 "Site grabber • Active"
                             } else {
@@ -612,6 +619,7 @@ impl Drift {
                             }
                         });
                     }
+                    self.completion.banner(ui);
                     if let Some(message) = self.shell.message() {
                         ui.colored_label(colors.amber, message);
                     }
@@ -1420,6 +1428,10 @@ impl Drift {
                         }
                     });
                 }
+                Dialog::Completion(draft)=>{
+                    let event=self.events.as_ref().unwrap().borrow().clone();
+                    keep=self.completion.editor(ui,draft,&event.jobs,self.queue_filter.as_deref());
+                }
                 Dialog::Rename(id,name)=>{
                     ui.heading("Rename pending download");
                     ui.label("The new name will be numbered if a file already exists.");
@@ -1509,7 +1521,6 @@ impl Drift {
             }
         };
         self.poll_command(&ctx);
-        self.updates.poll(&ctx);
         let event = self.events.as_ref().unwrap().borrow().clone();
         let settings = &event.settings;
         let theme = Palette::new(
@@ -1595,6 +1606,17 @@ impl Drift {
         }
         self.drops(&ctx, settings);
         self.show_dialog(&ctx, &queue, &settings.folder);
+        let blocked = self.grabber.running()
+            || self.grabber.open
+            || self.dialog.is_some()
+            || self.pending.is_some()
+            || !event.error.is_empty()
+            || ctx
+                .input(|i| i.viewport().minimized == Some(true) || i.viewport().close_requested());
+        if !self.closing && self.completion.tick(&ctx, jobs, blocked, &queue) {
+            self.closing = true;
+            ctx.request_repaint();
+        }
         if let Some(index) = self.history.storage_warning {
             let job = &jobs[index];
             egui::Area::new(egui::Id::unique("storage-warning"))

@@ -15,9 +15,13 @@ In Chrome or Chromium, extract the Chrome ZIP and select **Load unpacked** from 
 
 If the host moved, register the new path before testing again. A sandboxed browser may require a native messaging portal. A temporary AppImage mount cannot provide a stable path for a registered host.
 
+The extension checks host capabilities before sending a new URL. A 0.4 host with the original ping reply can still handle ordinary downloads. Update the native host to send batches or media manifests. If the versions are incompatible, automatic capture leaves the download in the browser.
+
 ## Choose what to capture
 
-Use the extension popup to pause capture or exclude a site, file type or small file. The extension ignores private downloads, unsafe items and unsupported URLs. For a single link, use the context menu. Open **Page links** or **Media** to inspect the active tab on demand. Review selected addresses before submitting a batch.
+Use the extension popup to pause capture or exclude a site, file type or small file. The extension ignores private downloads, unsafe items and unsupported URLs. For a single link, use the context menu. Open **Page links** or **Media** to inspect the active tab on demand. Choose **Recent** to review up to 100 completed browser downloads. Drift excludes flagged items and private downloads. Selecting a recent URL creates a new download and leaves the browser's copy intact.
+
+Filter by site, filename or a comma-separated extension list such as `pdf, zip`. The site field includes subdomains. Query strings stay hidden and are preserved when you send the link. **Select visible links** affects only the filtered list. Check the hidden selection count before sending or use **Clear all** to start over. **Save paused** lets you inspect jobs in the desktop before starting them.
 
 Some downloads require a logged-in session. The extension does not automatically transfer browser cookies. For a supported HTTPS origin, see [site logins](logins.md). For a media manifest, check [stream compatibility](streams.md).
 

@@ -15,7 +15,13 @@
     <nav><button id="links">Page links</button><button id="media">Media</button><button id="recent">Recent</button></nav>
     <section hidden id="review">
       <input type="search" id="filter" placeholder="Filter by filename or site" aria-label="Filter results">
-      <label><input type="checkbox" id="select"> Select visible links</label>
+      <div class="filters">
+        <input id="site" placeholder="example.org" aria-label="Site including subdomains">
+        <input id="types" placeholder="pdf, zip" aria-label="File extensions">
+      </div>
+      <div class="filters"><label><input type="checkbox" id="select"> Select visible links</label>
+        <button id="clear">Clear all</button></div>
+      <output id="selection" aria-live="polite"></output>
       <div id="results"></div>
       <label><input type="checkbox" id="later" checked> Save paused</label>
       <label id="quality" hidden>Stream quality

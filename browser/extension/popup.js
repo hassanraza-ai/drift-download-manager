@@ -16,10 +16,11 @@ async function initialize() {
     }
   });
   try {
-    const reply = await sendToDrift({ action: "ping" });
-    feedback.textContent = reply?.ok ? `Drift ${reply.version} is available.` : "Install the Drift native host.";
-  } catch {
-    feedback.textContent = "Install the Drift native host.";
+    const reply = await requireActions("check", "reserve", "finish");
+    feedback.textContent = `Drift ${reply.version || "host"} is available.` +
+      (reply.proto === 1 ? " Update the native host to send batches and streams." : "");
+  } catch (error) {
+    feedback.textContent = error.message?.startsWith("Update ") ? error.message : "Install the Drift native host.";
   }
 }
 
@@ -47,8 +48,10 @@ function isStream(url) {
 function renderLinks() {
   const results = byId("results");
   results.replaceChildren();
-  const filter = byId("filter").value.toLowerCase();
-  const visible = candidates.filter(url => url.toLowerCase().includes(filter));
+  const visible = matchingLinks(candidates, byId("filter").value, byId("types").value, byId("site").value);
+  const hidden = selected.size - visible.filter(url => selected.has(url)).length;
+  byId("selection").textContent = visible.length + " shown · " + selected.size + " selected" +
+    (hidden ? " (" + hidden + " hidden)" : "");
   const select = byId("select");
   select.checked = visible.length > 0 && visible.every(url => selected.has(url));
   select.onchange = () => {
@@ -73,7 +76,8 @@ function renderLinks() {
   byId("send").textContent = stream ? (selected.size === 1 ? "Capture stream with FFmpeg" : "Select one stream at a time") : "Send " + selected.size + " to Drift";
   byId("send").disabled = !selected.size || (stream && selected.size !== 1);
 }
-byId("filter").oninput = renderLinks;
+for (const field of ["filter", "types", "site"]) byId(field).oninput = renderLinks;
+byId("clear").onclick = () => { selected.clear(); renderLinks(); };
 
 // This function is serialized by scripting.executeScript. Do not close over popup state.
 function inspectPage(media) {
@@ -109,7 +113,7 @@ async function discover(mode) {
   }
   candidates = [...new Set(urls.map(directUrl).filter(Boolean))];
   selected.clear();
-  byId("filter").value = "";
+  for (const field of ["filter", "types", "site"]) byId(field).value = "";
   byId("review").hidden = !candidates.length;
   feedback.textContent = candidates.length ? candidates.length + " direct links found." : "No direct links found.";
   renderLinks();
@@ -127,6 +131,7 @@ byId("send").onclick = async () => {
     const later = byId("later").checked;
     let count = 1;
     if (urls.length === 1 && isStream(urls[0])) {
+      await requireActions("stream");
       const reply = await sendToDrift({action: "stream", url: urls[0], later, max_height: Number(byId("height").value) || null});
       if (!reply?.ok) throw Error(reply?.error || "Update Drift to capture streams.");
     } else {

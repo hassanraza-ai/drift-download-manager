@@ -42,7 +42,49 @@ async function queueLinks(urls, later) {
   if (new TextEncoder().encode(JSON.stringify(message)).length > 1024 * 1024) {
     throw Error("This selection is too large. Send fewer links.");
   }
+  await requireActions("batch");
   const reply = await sendToDrift(message);
   if (!reply?.ok) throw Error(reply?.error || "Update the Drift desktop app to send links.");
   return safe.length;
+}
+
+// Negotiate before handing the native host any URLs. A 0.4 host answers
+// unknown actions with {ok:false} and supports the original ping verb.
+async function nativeProtocol() {
+  const hello = await sendToDrift({action: "hello"});
+  if (hello?.ok === true && hello.proto === 2 && Array.isArray(hello.caps) &&
+      hello.caps.every(cap => typeof cap === "string")) {
+    return hello;
+  }
+  if (hello?.ok === false && hello.proto === undefined) {
+    const legacy = await sendToDrift({action: "ping"});
+    if (legacy?.ok === true && typeof legacy.version === "string" &&
+        /^0\.4\.\d+$/.test(legacy.version) && legacy.proto === undefined) {
+      return {proto: 1, version: legacy.version, caps: ["check", "reserve", "finish", "video"]};
+    }
+  }
+  throw Error("Update Drift and its browser extension to compatible versions.");
+}
+
+async function requireActions(...actions) {
+  const protocol = await nativeProtocol();
+  if (!actions.every(action => protocol.caps.includes(action))) {
+    throw Error("Update the Drift native host to use this feature.");
+  }
+  return protocol;
+}
+
+// Search only the fields visible during review. Queries may carry secrets.
+function matchingLinks(links, query, types, site) {
+  const filter = query.trim().toLowerCase();
+  const extensions = types.toLowerCase().split(/[,\s]+/).filter(Boolean).map(t => t.replace(/^\*?\./, ""));
+  const host = site.trim().toLowerCase().replace(/^\*?\./, "").replace(/\.$/, "");
+  return links.filter(link => {
+    const url = new URL(link);
+    const domain = url.hostname.toLowerCase().replace(/\.$/, "");
+    if (host && domain !== host && !domain.endsWith("." + host)) return false;
+    const path = url.pathname.toLowerCase();
+    if (extensions.length && !extensions.some(ext => path.endsWith("." + ext))) return false;
+    return (url.host.toLowerCase() + path).includes(filter);
+  });
 }

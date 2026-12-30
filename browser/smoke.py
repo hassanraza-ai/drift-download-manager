@@ -59,6 +59,23 @@ def main():
             expect(status).to_contain_text("is available")
             result = page.evaluate("sendToDrift({action:'hello'})")
             assert result["proto"] == 2 and "batch" in result["caps"]
+            # Render safe synthetic review data without requesting host permissions.
+            page.evaluate("""() => {
+                candidates = ["https://docs.example.org/file.PDF?token=secret",
+                    "https://example.org/article.zip", "https://notexample.org/file.pdf"];
+                document.getElementById("review").hidden = false;
+                renderLinks();
+            }""")
+            page.locator("#site").fill("example.org")
+            page.locator("#types").fill("pdf")
+            expect(page.locator("#results label")).to_have_count(1)
+            expect(page.locator("#results")).not_to_contain_text("secret")
+            page.locator("#select").check()
+            expect(page.locator("#send")).to_have_text("Send 1 to Drift")
+            page.locator("#types").fill("zip")
+            expect(page.locator("#selection")).to_contain_text("1 hidden")
+            page.locator("#clear").click()
+            expect(page.locator("#send")).to_be_disabled()
             page.locator("summary").click()
             page.locator("#excludedTypes").fill("zip, pdf")
             page.locator("#save").click()
@@ -71,7 +88,7 @@ def main():
             expect(toggle).to_be_enabled()
             expect(toggle).not_to_be_checked()
             print(
-                "Verified native ping, v2 negotiation, popup rules and capture toggle"
+                "Verified native v2 negotiation, link review, popup rules and capture toggle"
             )
         finally:
             context.close()

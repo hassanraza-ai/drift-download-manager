@@ -36,6 +36,8 @@ function browserFixture(browser, options = {}) {
       onMessage: { addListener(callback) { receiver = callback; } },
       async sendNativeMessage(name, message) {
         assert.equal(name, host);
+        if (message.action === "hello") return options.hello ?? {ok:true, proto:2, caps:["check","reserve","finish","video"]};
+        if (message.action === "ping") return {ok:true, version:options.legacy};
         if (message.action === "video") {
           assert.equal(message.url, "https://www.youtube.com/watch?v=aqz-KE-bpKQ");
           return { ok: true };
@@ -192,7 +194,10 @@ test("1000 browser cancellation races each end with exactly one disposition", as
 test("manual links filter credentials, deduplicate fragments and preserve queries", async () => {
   let received;
   const context = vm.createContext({URL, TextEncoder, chrome: {runtime: {
-    async sendNativeMessage(name, message) {received = message;return {ok:true};}
+    async sendNativeMessage(name, message) {
+      if (message.action === "hello") return {ok:true,proto:2,caps:["batch"]};
+      received = message;return {ok:true};
+    }
   }}});
   vm.runInContext(fs.readFileSync(path.join(sources, "common.js"), "utf8"), context);
   const count = await context.queueLinks(["file:///tmp/a","https://u:p@example.test/x",
@@ -200,4 +205,40 @@ test("manual links filter credentials, deduplicate fragments and preserve querie
   assert.equal(count,2);
   assert.equal(received.later,true);
   assert.equal(received.urls.join(","),"https://a.test/?t=1,https://a.test/?t=2");
+});
+
+test("0.4 capture remains usable but incompatible hosts never see a download", async () => {
+  for (const browser of ["chrome", "browser"]) {
+    const old = {hello: {ok: false}, legacy: "0.4.0"};
+    assert.deepEqual(await browserFixture(browser, old)(), ["check", "reserve", "cancel", "start"]);
+    for (const options of [
+      {hello: {ok:true, proto:2, caps:["check","reserve"]}},
+      {hello: {ok:true, proto:3, caps:["check","reserve","finish"]}},
+      {hello: {ok:false, proto:2}, legacy: "0.4.0"},
+      {hello: {ok:false}, legacy:"0.3.9"},
+    ]) assert.deepEqual(await browserFixture(browser, options)(), []);
+  }
+});
+
+test("a legacy native host gets no unsupported batch or link data", async () => {
+  const actions = [];
+  const context = vm.createContext({URL, TextEncoder, chrome: {runtime: {
+    async sendNativeMessage(name, message) {
+      actions.push({...message});
+      return message.action === "ping" ? {ok:true, version:"0.4.0"} : {ok:false};
+    }
+  }}});
+  vm.runInContext(fs.readFileSync(path.join(sources, "common.js"), "utf8"), context);
+  await assert.rejects(context.queueLinks([download.url], true), /Update/);
+  assert.deepEqual(actions, [{action:"hello"}, {action:"ping"}]);
+});
+
+test("link review filters exact host suffixes and extensions independently of signed queries", () => {
+  const context = vm.createContext({URL, chrome:{}});
+  vm.runInContext(fs.readFileSync(path.join(sources, "common.js"), "utf8"), context);
+  const urls = ["https://a.test/file.zip?private=1","https://sub.a.test/file.PDF",
+    "https://bada.test/file.zip","https://a.test/file.zip.exe","https://a.test/x?file.zip"];
+  assert.deepEqual(context.matchingLinks(urls,"FILE",".zip, *.pdf","*.A.test"), urls.slice(0,2));
+  assert.deepEqual(context.matchingLinks(urls,"private","",""), []);
+  assert.deepEqual(context.matchingLinks(urls,"","pdf",""), [urls[1]]);
 });

@@ -69,6 +69,7 @@ async function capture(item) {
 
   replayDecisions().catch(() => {});
   const size = Number.isSafeInteger(item.totalBytes) && item.totalBytes > 0 ? item.totalBytes : null;
+  await requireActions("check", "reserve", "finish");
   const check = await sendToDrift({ action: "check", url, size });
   if (check?.ok !== true) {
     return;
@@ -102,7 +103,7 @@ driftBrowser.runtime.onMessage.addListener((message, sender, respond) => {
       !/^https:\/\/www\.youtube\.com\/watch\?v=[\w-]{11}$/.test(message.url)) {
     return false;
   }
-  sendToDrift({ action: "video", url: message.url }).then(
+  requireActions("video").then(() => sendToDrift({ action: "video", url: message.url })).then(
     (reply) => respond(reply),
     () => respond({ ok: false, error: "Could not reach Drift. Check the desktop app and native host installation." }),
   );

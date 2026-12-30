@@ -30,14 +30,15 @@ pub const HELP: &str = r#"Usage: drift [--portable] [COMMAND] [--json]
   list [--queue NAME] [--status STATUS] | show ID | status
   pause|resume|cancel|remove ID... | pause-all | resume-all
   import FILE [--format auto|json|csv|text|html|idm] [--dry-run] [--later]
-  export FILE [--format json|csv|text|html] [--status STATUS]
+  export FILE [--format json|csv|text|html] [--status STATUS] [--include-private-urls]
+  diagnostics preview | save FILE | clear
   update check | apply [SIGNED_MANIFEST EXECUTABLE] | rollback   Linux portable builds
   startup status|enable|disable   Manage start at login for this user
   --open [DRIFT_URI]   Show the desktop and review a deep link
   --review-file PATH   Review a single HTTP(S) shortcut or text file
   --help | --version
 Without the desktop, add and resume run in the foreground. Use --later to save paused jobs.
-Export writes full URLs, including query strings, to a new file."#;
+Export and --dry-run remove queries and fragments by default. Use --include-private-urls for a private copy."#;
 
 #[derive(Serialize, Deserialize)]
 enum Command {
@@ -290,6 +291,7 @@ pub fn run(args: Vec<String>) -> Result<()> {
     let mut items = Vec::new();
     let (mut folder, mut status, mut format, mut from, mut to) = (None, None, None, None, None);
     let (mut later, mut dry, mut json) = (false, false, false);
+    let mut private_urls = false;
     let mut options = JobOptions::default();
     while let Some(arg) = args.next() {
         let mut next = || {
@@ -300,6 +302,7 @@ pub fn run(args: Vec<String>) -> Result<()> {
             "--json" => json = true,
             "--later" | "/q" => later = true,
             "--dry-run" => dry = true,
+            "--include-private-urls" => private_urls = true,
             "--status" => status = Some(next()?),
             "--format" => format = Some(next()?),
             "--from" => from = Some(next()?),
@@ -364,6 +367,16 @@ pub fn run(args: Vec<String>) -> Result<()> {
     if dry && !matches!(verb.as_str(), "import" | "batch" | "add" | "/d") {
         return Err(usage("Dry run requires add, import or batch"));
     }
+    if private_urls && !(dry || verb == "export") {
+        return Err(usage("Private URLs require export or --dry-run"));
+    }
+    let visible = |s: &str| {
+        if private_urls {
+            s.to_owned()
+        } else {
+            s.split(['?', '#']).next().unwrap_or_default().to_owned()
+        }
+    };
     let mut export = None;
     options.explicit_folder = folder.is_some();
     let cmd = match verb.as_str() {
@@ -391,6 +404,7 @@ pub fn run(args: Vec<String>) -> Result<()> {
                 queue::transfer_url(s).map_err(usage)?;
             }
             if dry {
+                let urls = urls.iter().map(|url| visible(url)).collect::<Vec<_>>();
                 if json {
                     println!("{}", json!({"schema":1,"urls":urls}))
                 } else {
@@ -429,7 +443,14 @@ pub fn run(args: Vec<String>) -> Result<()> {
     }
     if let Some(path) = export {
         queue::portable::check(&path).map_err(usage)?;
-        let urls = reply.jobs.iter().map(|j| j.url.clone()).collect::<Vec<_>>();
+        let urls = reply
+            .jobs
+            .iter()
+            .map(|j| visible(&j.url))
+            .collect::<Vec<_>>();
+        if reply.jobs.iter().zip(&urls).any(|(j, url)| &j.url != url) {
+            eprintln!("Queries and fragments omitted. Some links may need refreshing.");
+        }
         let data = lists::encode(&path, format.as_deref(), &urls).map_err(usage)?;
         let mut opts = OpenOptions::new();
         #[cfg(unix)]
@@ -450,8 +471,7 @@ pub fn run(args: Vec<String>) -> Result<()> {
         }
     } else if json {
         for job in &mut reply.jobs {
-            job.url
-                .truncate(job.url.find(['?', '#']).unwrap_or(job.url.len()));
+            job.url = visible(&job.url);
             job.options.mirrors.clear();
             job.options.network = Default::default();
         }

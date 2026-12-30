@@ -23,6 +23,7 @@ pub enum Accent {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Desktop {
+    pub panic_reports: bool,
     pub floating: bool,
     pub close: CloseBehavior,
     pub tray: bool,
@@ -40,6 +41,7 @@ impl Default for Desktop {
     fn default() -> Self {
         Self {
             close: Default::default(),
+            panic_reports: false,
             floating: false,
             tray: false,
             notify_finished: false,

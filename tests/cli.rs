@@ -47,6 +47,15 @@ fn preview_persist_export_and_remove() {
     let url = "https://example.test/x[01-03]?token=abc&x=1";
     let preview = tmp.ok(&["batch", url, "--dry-run"]);
     assert_eq!(preview.lines().count(), 3);
+    assert!(!preview.contains("token"));
+    let private = tmp.ok(&["batch", url, "--dry-run", "--include-private-urls"]);
+    assert!(private.contains("token=abc&x=1"));
+    assert_eq!(
+        tmp.invoke(&["list", "--json", "--include-private-urls"])
+            .status
+            .code(),
+        Some(2)
+    );
     assert_eq!(tmp.ok(&["list"]), "");
     let ids = tmp.ok(&["batch", url, "--later"]);
     let json = tmp.ok(&["list", "--json"]);
@@ -62,6 +71,17 @@ fn preview_persist_export_and_remove() {
         tmp.ok(&["export", name]);
         assert_eq!(tmp.ok(&["import", name, "--dry-run"]), preview);
         assert_eq!(tmp.invoke(&["export", name]).status.code(), Some(4));
+        assert!(
+            !fs::read_to_string(tmp.0.join(name))
+                .unwrap()
+                .contains("token")
+        );
+        let backup = format!("private-{name}");
+        tmp.ok(&["export", &backup, "--include-private-urls"]);
+        assert_eq!(
+            tmp.ok(&["import", &backup, "--dry-run", "--include-private-urls"]),
+            private
+        );
     }
     let mut remove = vec!["remove"];
     remove.extend(ids.lines());
@@ -301,4 +321,44 @@ fn full_volume_pauses_all_and_resumes_without_user_action() {
         assert!(!job.storage_paused);
         assert_eq!(fs::read(&job.path).unwrap(), *payload());
     }
+}
+
+#[test]
+fn diagnostic_commands_only_export_valid_local_reports() {
+    let tmp = Sandbox::new();
+    assert_eq!(
+        tmp.ok(&["--portable", "diagnostics", "preview"]).trim(),
+        "No local report."
+    );
+    tmp.ok(&["--portable", "list"]);
+    let report = tmp.0.join("data/last-panic.json");
+    fs::write(&report, "private payload").unwrap();
+    assert!(
+        !tmp.ok(&["--portable", "diagnostics", "preview"])
+            .contains("private payload")
+    );
+    assert!(
+        !tmp.invoke(&["--portable", "diagnostics", "save", "data/out"])
+            .status
+            .success()
+    );
+    let body = serde_json::json!({"schema":1,"event":"panic","component":"engine",
+        "version":env!("CARGO_PKG_VERSION"),"os":std::env::consts::OS,"architecture":std::env::consts::ARCH});
+    fs::write(&report, body.to_string()).unwrap();
+    assert_eq!(
+        tmp.ok(&["--portable", "diagnostics", "preview"]).trim(),
+        body.to_string()
+    );
+    assert!(
+        !tmp.invoke(&["--portable", "diagnostics", "save", "outside"])
+            .status
+            .success()
+    );
+    tmp.ok(&["--portable", "diagnostics", "save", "data/out"]);
+    assert_eq!(
+        fs::read_to_string(tmp.0.join("data/out")).unwrap().trim(),
+        body.to_string()
+    );
+    tmp.ok(&["--portable", "diagnostics", "clear"]);
+    assert!(!report.exists());
 }

@@ -36,4 +36,4 @@ drift add https://files.example/team/report.csv --login reports
 drift login forget reports
 ```
 
-Credentials are dropped on a cross-origin redirect. Digest retries a challenge once and keeps the challenge in memory for that transfer. Login profiles are unavailable for mirrors, external video tools and non-HTTPS requests. Forgetting a profile affects future transfers. Pause active transfers first if you want to stop use immediately. Forgetting a login does not revoke a token on the server or remove history. URLs with query parameters may contain other private data, including in exports.
+Credentials are dropped on a cross-origin redirect. Digest retries a challenge once and keeps the challenge in memory for that transfer. Login profiles are unavailable for mirrors, external video tools and non-HTTPS requests. Forgetting a profile affects future transfers. Pause active transfers first if you want to stop use immediately. Forgetting a login does not revoke a token on the server or remove history. URLs with query parameters may contain other private data, including in private exports. Default exports omit queries and fragments.

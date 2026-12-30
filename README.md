@@ -101,7 +101,7 @@ drift export jobs.csv --status Completed
 drift import jobs.csv --dry-run
 ```
 
-**Export files contain full URLs** including signed query parameters. Keep them private. Exports use a new file and support plain text, JSON arrays, CSV and HTML links. Import also reads plain URL tokens from IDM text lists.
+Exports and CLI dry runs omit all query strings and fragments by default. Links that need these fields may stop working. Use `--include-private-urls` with `export` or `--dry-run` only for a private copy. Signed links can grant access to files, and even redacted URLs can contain secrets in their paths. Exports use a new file and support plain text, JSON arrays, CSV and HTML links. Import also reads plain URL tokens from IDM text lists.
 
 ### Portable profiles
 
@@ -185,3 +185,7 @@ This setting defaults to off. It uses the Windows user Run key, a macOS user Lau
 ### Updates
 
 [Linux portable update checks and rollback](docs/updates.md) require a publisher-configured build. This checkout has no configured publisher key or feed. For system packages, use the original installation source.
+
+### Privacy and diagnostics
+
+Local panic reporting is optional and off by default. Review, save or clear a local report with `drift diagnostics`. See [privacy and data controls](docs/privacy.md) before sharing any output.

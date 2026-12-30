@@ -2,6 +2,7 @@
 
 mod browser;
 mod clipboard;
+mod diagnostics;
 use drift_engine::{queue, transfer, video};
 mod ui;
 
@@ -33,6 +34,13 @@ fn main() -> eframe::Result {
                         std::process::exit(2)
                     }),
             );
+        }
+        Some("diagnostics") => {
+            if let Err(e) = diagnostics::run(&args.collect::<Vec<_>>()) {
+                eprintln!("{e}");
+                std::process::exit(5);
+            }
+            return Ok(());
         }
         Some("update") => {
             match drift_update::run(&args.collect::<Vec<_>>()) {

@@ -177,6 +177,7 @@ impl Drift {
         };
         self.updates.poll(ctx);
         let event = events.borrow().clone();
+        crate::diagnostics::enable(event.settings.desktop.panic_reports);
         self.completion.wake(ctx, &event.jobs);
         let shell = &mut self.shell;
         shell.sync(ctx, &event);

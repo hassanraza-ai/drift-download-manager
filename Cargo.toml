@@ -21,10 +21,10 @@ drift-ipc.workspace = true
 drift-browser-host = { path = "crates/drift-browser-host" }
 url.workspace = true
 uuid.workspace = true
+serde_json.workspace = true
 
 [dev-dependencies]
 drift-testkit = { path = "crates/drift-testkit" }
-serde_json.workspace = true
 http.workspace = true
 
 [profile.release]

@@ -122,6 +122,7 @@ jobs:
         run: cargo test --locked --release -p drift --bin drift history_render_budget -- --ignored --nocapture
       - run: cargo build --workspace --locked --release -j 1
       - run: node --test browser/background.test.cjs
+      - run: python3 packaging/portable.py
       - run: packaging/build-deb.sh
       - run: python3 browser/package.py extensions dist
       - name: Verify DEB and launch it
@@ -171,11 +172,26 @@ jobs:
             cat "$XDG_DATA_HOME/drift.log"
             exit 1
           '
+      - name: Verify RPM, Flatpak and AppImage packages
+        run: |
+          sudo apt-get install -y --no-install-recommends rpm flatpak ostree squashfs-tools cpio
+          python3 packaging/linux.py dist/*.deb
+          mkdir extracted-rpm
+          rpm2cpio dist/*.rpm | (cd extracted-rpm && cpio -id --quiet --no-absolute-filenames)
+          extracted-rpm/usr/bin/drift --version
+          test -x extracted-rpm/usr/lib/drift/native-host
+          test -f extracted-rpm/usr/lib64/mozilla/native-messaging-hosts/io.github.hassanraza_ai.drift.json
+          sha256sum dist/*.deb dist/*.rpm dist/*.flatpak dist/*.AppImage dist/*-portable.zip > dist/sha256-linux.txt
       - uses: actions/upload-artifact@v7
         with:
           name: drift-release-assets
           path: |
             dist/*.deb
+            dist/*.rpm
+            dist/*.flatpak
+            dist/*.AppImage
+            dist/*-portable.zip
+            dist/sha256-linux.txt
             dist/drift-chrome.zip
             dist/drift-firefox.xpi
           if-no-files-found: error
@@ -218,6 +234,7 @@ jobs:
           cargo build --workspace --locked
           dotnet tool install --global wix --version 5.0.2
           python packaging/windows.py --debug --test
+          python packaging/portable.py --debug
       - name: Build and verify macOS disk image
         if: runner.os == 'macOS'
         run: |

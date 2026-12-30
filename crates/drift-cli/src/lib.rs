@@ -14,7 +14,7 @@ use std::{
     time::Duration,
 };
 
-pub const HELP: &str = r#"Usage: drift [COMMAND] [--json]
+pub const HELP: &str = r#"Usage: drift [--portable] [COMMAND] [--json]
   add URL... [--queue NAME] [--category NAME] [--priority 0-10] [--folder DIR] [--later] [--name NAME] [--connections N]
       [--collision number|skip|replace] [--checksum sha256:HEX] [--mirror URL]... [--limit-kib N]
       [--stream] [--max-height N] [--record-seconds N]
@@ -427,6 +427,7 @@ pub fn run(args: Vec<String>) -> Result<()> {
         return Ok(());
     }
     if let Some(path) = export {
+        queue::portable::check(&path).map_err(usage)?;
         let urls = reply.jobs.iter().map(|j| j.url.clone()).collect::<Vec<_>>();
         let data = lists::encode(&path, format.as_deref(), &urls).map_err(usage)?;
         let mut opts = OpenOptions::new();

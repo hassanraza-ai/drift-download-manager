@@ -451,7 +451,11 @@ impl Drift {
                             );
                             ui.label(RichText::new("Drift").size(28.0).strong());
                         });
-                        ui.add_space(28.0);
+                        if queue::portable::root().is_some() {
+                            ui.colored_label(colors.accent, "Portable");
+                        } else {
+                            ui.add_space(28.0);
+                        }
                         ui.label(
                             RichText::new("LIBRARY")
                                 .size(11.0)

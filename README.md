@@ -101,7 +101,15 @@ drift export jobs.csv --status Completed
 drift import jobs.csv --dry-run
 ```
 
-**Export files contain full URLs** including signed query parameters. Keep them private. Exports use a new file and support plain text, JSON arrays, CSV and HTML links. Import also reads plain URL tokens from IDM text lists. For portable storage, place an empty `drift.portable` beside the executable and choose a download folder on the portable drive.
+**Export files contain full URLs** including signed query parameters. Keep them private. Exports use a new file and support plain text, JSON arrays, CSV and HTML links. Import also reads plain URL tokens from IDM text lists.
+
+### Portable profiles
+
+Run `drift --portable` from a writable folder to use `./data`. Put the flag before any command, for example `drift --portable list`. An empty `drift.portable` beside the executable selects the adjacent `data` directory automatically when the flag is absent. The default destination is `data/Downloads`.
+
+Keep downloads, partial files, automation destinations, grabber output and exports inside this profile. Avoid symlinks. Portable mode disables startup registration and keyring logins. Close Drift before moving the entire folder. Drift adjusts saved job paths the next time the profile opens. Older profiles pointing outside `data` may require migration. Keep the folder private.
+
+After a release workspace build, run `python3 packaging/portable.py` to create a ZIP and test its extracted queue before and after a move. Extract the entire archive to use it. On Linux preserve the executable permissions. Optional external helpers require separate installation.
 
 To verify a single file before publishing it, enter an expected checksum in the Add dialog or pass `--checksum sha256:HEX` with the full digest. SHA-1, MD5 and CRC32 are available for legacy lists. A mismatch retains the staged file and marks the job for repair. For failover, add `--mirror URL` with a trusted SHA-256 digest. Drift tries mirrors after transient retries are exhausted.
 
@@ -122,6 +130,8 @@ packaging/build-deb.sh
 python3 browser/package.py extensions dist
 node --test browser/background.test.cjs
 ```
+
+For RPM, Flatpak and AppImage builds, see the [Linux package guide](docs/linux-packages.md).
 
 On Windows x64, install WiX 5, build the workspace in release mode and run `python packaging/windows.py`. The per-user MSI includes the desktop, standalone browser host and native messaging registrations. On macOS run `packaging/build-dmg.sh` after the release build. Copy both apps to the same Applications folder and use the per-user registration command above with `/Applications/Drift.app/Contents/MacOS/drift`. These development packages lack publisher signatures and notarization.
 

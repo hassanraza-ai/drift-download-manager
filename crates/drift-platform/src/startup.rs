@@ -9,7 +9,7 @@ fn conflict() -> io::Error {
 }
 pub fn startup(change: Option<bool>) -> io::Result<bool> {
     let exe = env::current_exe()?;
-    if exe.with_file_name("drift.portable").try_exists()? {
+    if drift_core::portable::root().is_some() {
         return Err(io::Error::other(
             "Portable installations do not manage login settings.",
         ));

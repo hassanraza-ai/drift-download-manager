@@ -14,6 +14,17 @@ pub fn socket_path(profile: &Path, name: &str) -> io::Result<PathBuf> {
     if path.as_os_str().len() < 100 {
         return Ok(path);
     }
+    if let Some(base) = drift_core::portable::root() {
+        if let Ok(relative) = path.strip_prefix(std::env::current_dir()?)
+            && relative.as_os_str().len() < 100
+            && path.starts_with(base)
+        {
+            return Ok(relative.to_owned());
+        }
+        return Err(io::Error::other(
+            "Use a shorter portable profile path for local sockets.",
+        ));
+    }
     let uid = unsafe { libc::geteuid() };
     let digest = Sha256::digest(profile.as_os_str().as_encoded_bytes());
     let hash = u128::from_le_bytes(digest[..16].try_into().unwrap());

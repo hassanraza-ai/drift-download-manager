@@ -64,7 +64,15 @@ final class Review: NSObject, NSApplicationDelegate {
     }
 }
 
-let app = NSApplication.shared
-let reviewer = Review()
-app.delegate = reviewer
-app.run()
+@main
+struct ReviewApplication {
+    @MainActor
+    static func main() {
+        let app = NSApplication.shared
+        let reviewer = Review()
+        app.delegate = reviewer
+        withExtendedLifetime(reviewer) {
+            app.run()
+        }
+    }
+}

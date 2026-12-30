@@ -8,7 +8,7 @@ Development branch `parity/engine`. The [roadmap](idm-parity-plan.md#15-roadmap-
 | Transfers | Dynamic ranges, HTTP profiles, [keyring-backed logins](logins.md), [FTP, FTPS, SFTP and WebDAV](remote-files.md), scheduled rate caps, desktop limit controls, retries, checksums, SHA-256 mirror gating, [queue scheduling](automation.md), CLI and local IPC, collision controls, storage pause | Integrated enterprise authentication, form sessions, FTP directory browser, SFTP enrollment and password login, adaptive host limits, completion actions, real volume exhaustion and upgrade matrix |
 | Browser and media | Standalone native host, private-mode skip, durable browser reservations and acknowledgement retries, capture exclusions, page link review, [streaming](streams.md), synthetic mux and playback checks | Session permissions, interrupted recordings, 100-site capture study, browser matrix, store approval |
 | Site grabber | [Resumable public projects](grabber.md), HTML and CSS rewriting, ZIP and WARC | Full ten-site offline verification, larger streamed assets, advanced CSS and configurable parallelism |
-| Desktop | Virtualized history, filters and sorting, remappable shortcuts, themes, compact layout, interface scaling, AccessKit, tray, close preferences, optional notifications, floating drop target, file-manager review, CLI, DEB, development MSI and DMG recipes | Desktop integration, settings, accessibility and locale testing, additional Linux formats, signed updates and rollback |
+| Desktop | Virtualized history, filters and sorting, remappable shortcuts, themes, compact layout, interface scaling, AccessKit, tray, close preferences, optional notifications, floating drop target, file-manager review, CLI, start at login, portable profiles, DEB, [additional Linux formats](linux-packages.md), development MSI and DMG recipes | Desktop integration, settings, accessibility and locale testing, clean-machine installs, signed updates and rollback |
 | Hardening | Local transfer fault injection, Chromium integration, generated media, 10,000-job queue test | Independent security and legal reviews, hardware benchmarks, two-week beta with 200–500 participants, crash-rate and severity gates |
 | Launch | No release issued | Signing accounts, product decisions, store approvals, staged rollout and ongoing support |
 
@@ -125,3 +125,10 @@ The [four-profile release run](https://github.com/hassanraza-ai/drift-download-m
 | BBR, 100 Mbps, 40 ms RTT, 0.5% loss | 91.7 | 89.7 | 87.7 | 87.7 | — | — |
 
 The default lossy CUBIC condition failed. The other conditions met their throughput thresholds. BBR is a test environment comparison only. CPU usage at 85.9 Mbps was 4.16% of a core and at 89.7 Mbps it was 3.79%, both above the normalized CPU budget. LAN performance does not establish WAN performance.
+
+
+## Portable profiles and Linux packages
+
+The Linux CLI integration test moved a paused job to another directory, resumed it, compared the result byte for byte and verified the saved final path. Negative tests cover symlinked roots and destinations, external folders and keyring access. The portable ZIP smoke test extracts the archive, verifies its CRCs and moves a real queue. The Windows job repeats this test with debug binaries.
+
+Linux development builds passed a local RPM digest and contents check, AppImage version check using extract-and-run, and Flatpak import into an isolated repository. These checks do not install the packages on a user's system.

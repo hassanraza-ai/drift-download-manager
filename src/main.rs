@@ -6,8 +6,22 @@ use drift_engine::{queue, transfer, video};
 mod ui;
 
 fn main() -> eframe::Result {
+    if let Some(base) = queue::portable::root()
+        && let Err(error) = queue::portable::check(base)
+    {
+        eprintln!("{error}");
+        std::process::exit(5);
+    }
     let mut external = None;
-    let mut args = std::env::args().skip(1);
+    let skip = if std::env::args_os()
+        .nth(1)
+        .is_some_and(|s| s == "--portable")
+    {
+        2
+    } else {
+        1
+    };
+    let mut args = std::env::args().skip(skip);
     match args.next().as_deref() {
         Some("--review-file") => {
             external = Some(
@@ -72,7 +86,7 @@ fn main() -> eframe::Result {
             return Ok(());
         }
         Some(_) => {
-            if let Err((code, message)) = drift_cli::run(std::env::args().skip(1).collect()) {
+            if let Err((code, message)) = drift_cli::run(std::env::args().skip(skip).collect()) {
                 eprintln!("{message}");
                 std::process::exit(code.into());
             }

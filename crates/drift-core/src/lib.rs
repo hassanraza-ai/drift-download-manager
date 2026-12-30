@@ -48,6 +48,8 @@ impl Status {
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct Settings {
     #[serde(default)]
+    pub portable_root: Option<PathBuf>,
+    #[serde(default)]
     pub desktop: desktop::Desktop,
     #[serde(default)]
     pub automation: automation::Automation,
@@ -116,6 +118,9 @@ pub enum Action {
 }
 
 pub fn home() -> PathBuf {
+    if let Some(root) = portable::root() {
+        return root.to_owned();
+    }
     #[cfg(target_os = "windows")]
     let value = env::var_os("USERPROFILE");
     #[cfg(not(target_os = "windows"))]
@@ -124,11 +129,8 @@ pub fn home() -> PathBuf {
 }
 
 pub fn data_dir() -> PathBuf {
-    if let Ok(exe) = env::current_exe()
-        && let Some(root) = exe.parent()
-        && root.join("drift.portable").is_file()
-    {
-        return root.join("data");
+    if let Some(root) = portable::root() {
+        return root.to_owned();
     }
     #[cfg(target_os = "windows")]
     let base =
@@ -394,6 +396,7 @@ pub struct Network {
 }
 pub mod automation;
 pub mod desktop;
+pub mod portable;
 impl Job {
     pub fn queue(&self) -> &str {
         self.options.queue.as_deref().unwrap_or("Main")

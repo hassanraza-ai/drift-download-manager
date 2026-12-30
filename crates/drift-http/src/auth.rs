@@ -32,6 +32,11 @@ pub fn validate_name(name: &str) -> Result<(), Error> {
     Ok(())
 }
 fn entry(name: &str) -> Result<Entry, Error> {
+    if drift_core::portable::root().is_some() {
+        return Err(error(
+            "System site logins are unavailable in portable mode.",
+        ));
+    }
     validate_name(name)?;
     if !cfg!(any(target_os = "linux", target_os = "macos", windows)) {
         return Err(error("No supported keyring for this platform."));

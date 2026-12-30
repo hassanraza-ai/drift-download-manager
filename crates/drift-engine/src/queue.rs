@@ -313,6 +313,7 @@ impl EngineHandle {
     }
 
     pub fn open_idle(directory: &Path) -> io::Result<Self> {
+        portable::check(directory)?;
         let mut initialize = fs::DirBuilder::new();
         #[cfg(unix)]
         {
@@ -334,7 +335,7 @@ impl EngineHandle {
         })?;
 
         let (mut database, mut state) = drift_store::Database::open(directory)?;
-        let mut changed = false;
+        let mut changed = portable::relocate(&mut state)?;
         let mut cleanup = Vec::new();
         for job in &mut state.jobs {
             if !matches!(
@@ -514,6 +515,7 @@ impl Inner {
     }
 
     fn automation(&mut self, mut config: automation::Automation) -> io::Result<()> {
+        portable::routes(&config)?;
         config
             .initialize(automation::now())
             .map_err(io::Error::other)?;
@@ -611,6 +613,7 @@ impl Inner {
         let folder = create_folder(folder)?;
         let previous = self.state.settings.clone();
         self.state.settings = Settings {
+            portable_root: previous.portable_root.clone(),
             desktop,
             automation,
             folder,
@@ -1262,6 +1265,7 @@ fn create_folder(path: &Path) -> io::Result<PathBuf> {
     let path = path
         .strip_prefix("~")
         .map_or_else(|_| path.to_path_buf(), |suffix| home().join(suffix));
+    portable::check(&path)?;
     fs::create_dir_all(&path)?;
     path.canonicalize()
 }

@@ -139,6 +139,7 @@ fn regular_or_absent(path: &Path) -> Result<()> {
 
 fn project_db(p: &Project) -> Result<(File, Connection)> {
     let dir = &p.output_dir;
+    drift_core::portable::check(dir)?;
     let mut builder = fs::DirBuilder::new();
     #[cfg(unix)]
     {

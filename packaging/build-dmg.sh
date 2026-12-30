@@ -15,7 +15,7 @@ cargo metadata --locked --format-version 1 --filter-platform "$target" |
     python3 packaging/licenses.py > "$app/Resources/third-party-licenses.txt"
 review="$stage/Review Link in Drift.app/Contents"
 mkdir -p "$review/MacOS"
-MACOSX_DEPLOYMENT_TARGET=12.0 xcrun swiftc -swift-version 5 -O packaging/Review.swift -o "$review/MacOS/Review"
+MACOSX_DEPLOYMENT_TARGET=12.0 xcrun swiftc -parse-as-library -swift-version 5 -O packaging/Review.swift -o "$review/MacOS/Review"
 python3 - "$version" "$app" "$review" <<'PY'
 from pathlib import Path
 import plistlib, sys

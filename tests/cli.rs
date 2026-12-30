@@ -156,3 +156,83 @@ fn portable_mode_does_not_touch_the_system_startup_registry() {
     assert!(String::from_utf8_lossy(&result.stderr).contains("Portable"));
     assert!(!profile.0.join("autostart").exists());
 }
+
+#[test]
+fn portable_flag_rebases_a_moved_queue_and_keeps_all_writes_in_data() {
+    let tmp = Sandbox::new();
+    let server = Server::new(Mode::Ranges, Duration::ZERO);
+    let job = tmp.ok(&[
+        "--portable",
+        "add",
+        &server.url,
+        "--name",
+        "moved.bin",
+        "--later",
+    ]);
+    assert!(tmp.0.join("data/drift.db").is_file());
+    assert_eq!(fs::read_dir(&tmp.0).unwrap().count(), 1);
+    assert!(
+        !tmp.invoke(&[
+            "--portable",
+            "add",
+            &server.url,
+            "--folder",
+            "outside",
+            "--later"
+        ])
+        .status
+        .success()
+    );
+    assert!(!tmp.0.join("outside").exists());
+    let result = tmp.invoke(&[
+        "--portable",
+        "login",
+        "set",
+        "test",
+        "https://example.org",
+        "--stdin",
+    ]);
+    assert!(!result.status.success());
+    assert!(String::from_utf8_lossy(&result.stderr).contains("portable mode"));
+    let moved = Sandbox::new();
+    fs::rename(tmp.0.join("data"), moved.0.join("data")).unwrap();
+    moved.ok(&["--portable", "resume", job.trim()]);
+    let final_path = moved.0.join("data/Downloads/moved.bin");
+    assert_eq!(fs::read(&final_path).unwrap(), *payload());
+    let json: serde_json::Value =
+        serde_json::from_str(&moved.ok(&["--portable", "list", "--json"])).unwrap();
+    assert_eq!(
+        PathBuf::from(json["jobs"][0]["path"].as_str().unwrap())
+            .canonicalize()
+            .unwrap(),
+        final_path.canonicalize().unwrap()
+    );
+    assert_eq!(fs::read_dir(&moved.0).unwrap().count(), 1);
+    assert_eq!(fs::read_dir(&tmp.0).unwrap().count(), 0);
+}
+
+#[cfg(unix)]
+#[test]
+fn portable_rejects_symlinked_destinations_and_profile_roots() {
+    let tmp = Sandbox::new();
+    let other = Sandbox::new();
+    std::os::unix::fs::symlink(&other.0, tmp.0.join("data")).unwrap();
+    assert!(!tmp.invoke(&["--portable", "list"]).status.success());
+    assert_eq!(fs::read_dir(&other.0).unwrap().count(), 0);
+    fs::remove_file(tmp.0.join("data")).unwrap();
+    tmp.ok(&["--portable", "list"]);
+    std::os::unix::fs::symlink(&other.0, tmp.0.join("data/escape")).unwrap();
+    assert!(
+        !tmp.invoke(&[
+            "--portable",
+            "add",
+            "https://example.org/a",
+            "--folder",
+            "data/escape/subdir",
+            "--later"
+        ])
+        .status
+        .success()
+    );
+    assert_eq!(fs::read_dir(&other.0).unwrap().count(), 0);
+}

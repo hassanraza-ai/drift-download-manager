@@ -43,6 +43,12 @@ impl<'a> Sftp<'a> {
                 .unwrap_or(pin)
                 .trim_end_matches('=')
         );
+        if hosts::Endpoint::from_url(remote.url)?
+            .saved()?
+            .is_some_and(|saved| saved != fingerprint)
+        {
+            return Err(message("SSH fingerprint conflicts with Drift known_hosts."));
+        }
         let addr = (
             remote
                 .url

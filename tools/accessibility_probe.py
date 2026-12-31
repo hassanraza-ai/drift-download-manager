@@ -1,5 +1,6 @@
 """Exercise Drift's AT-SPI actions under an isolated Linux display and session bus."""
 
+import argparse
 import http.server
 import os
 from pathlib import Path
@@ -149,7 +150,51 @@ def trial(root, url):
     print("AT-SPI add, select, pause and remove verified")
 
 
+def review_ssh(root, folder, python):
+    fixture = Path(__file__).with_name("ssh_review_fixture.py")
+    with subprocess.Popen(
+        [python, "-I", fixture],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        text=True,
+    ) as ssh:
+        try:
+            port, pin = ssh.stdout.readline().split()
+            address = f"sftp://127.0.0.1:{port}/file.bin"
+            saved = Path(folder) / "Drift" / "known_hosts"
+            press(root, "Add download")
+            field = wait(root, Atspi.Role.ENTRY, "Download links")
+            assert field.grab_focus()
+            time.sleep(0.3)
+            subprocess.run(
+                ["xdotool", "type", "--delay", "12", address], check=True, timeout=10
+            )
+            for name in ["SSH user", "SFTP login", "Verified SSH host fingerprint"]:
+                wait(root, Atspi.Role.ENTRY, name)
+            press(root, "Check SSH host")
+            wait(root, Atspi.Role.LABEL, pin)
+            press(root, "Dismiss")
+            assert not saved.exists()
+            press(root, "Check SSH host")
+            wait(root, Atspi.Role.LABEL, pin)
+            press(root, "Trust and save this host")
+            assert saved.read_text().startswith(f"[127.0.0.1]:{port} ssh-ed25519 ")
+            press(root, "Check SSH host")
+            wait(root, Atspi.Role.LABEL, pin)
+            press(root, "Use saved fingerprint")
+            press(root, "Cancel")
+        finally:
+            ssh.communicate("\n", timeout=5)
+        assert ssh.returncode == 0
+    print("AT-SPI SSH host review, dismissal, save and reuse verified")
+
+
 def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument(
+        "--ssh-python", help="Python interpreter with asyncssh for the SSH fixture"
+    )
+    args = parser.parse_args()
     if (
         os.environ.get("DRIFT_ISOLATED_BUS") != "1"
         or os.environ.get("GSETTINGS_BACKEND") != "memory"
@@ -194,6 +239,8 @@ def main():
         )
         try:
             trial(root, f"http://127.0.0.1:{server.server_port}/")
+            if args.ssh_python:
+                review_ssh(root, folder, args.ssh_python)
         finally:
             if app.poll() is None:
                 app.terminate()

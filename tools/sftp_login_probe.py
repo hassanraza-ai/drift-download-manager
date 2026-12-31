@@ -55,6 +55,20 @@ async def exercise(root):
         sftp_factory=lambda ch: asyncssh.SFTPServer(ch, chroot=os.fsencode(files)),
     ) as server:
         origin = f"sftp://127.0.0.1:{server.get_port()}/"
+        url = origin + "sample.bin"
+        saved = root / "share" / "Drift" / "known_hosts"
+        initial = await run("ssh-check", url)
+        assert pin.encode() in initial.stdout and b"Unknown host" in initial.stdout
+        await run("ssh-check", url, "--trust", "SHA256:" + "A" * 43, success=False)
+        assert not saved.exists() and not logins
+        await run("ssh-check", url, "--trust", pin)
+        assert b"Matches" in (await run("ssh-check", url)).stdout
+        expected = saved.read_bytes()
+        assert (
+            expected
+            == f"[127.0.0.1]:{server.get_port()} ".encode() + host.export_public_key()
+        )
+        assert not logins
         await run(
             "login",
             "set-sftp",
@@ -84,7 +98,16 @@ async def exercise(root):
         await get("other", pin, False)
         await get("fixture", "A" * 43, False)
         assert not logins and not (root / "sample.bin").exists()
-        await get("fixture", pin, True)
+        # Simulate a different remembered host. Even a manual pin must
+        # not override the mismatch or send credentials to the server.
+        old = asyncssh.generate_private_key("ssh-ed25519")
+        mismatch = expected.replace(host.export_public_key(), old.export_public_key())
+        saved.write_bytes(mismatch)
+        await run("ssh-check", url, "--trust", pin, success=False)
+        await get("fixture", pin, False)
+        assert not logins and saved.read_bytes() == mismatch
+        saved.write_bytes(expected)
+        await get("fixture", "known_hosts", True)
         assert logins == ["fixture"] and (root / "sample.bin").read_bytes() == payload
         await run("login", "forget-sftp", "test")
         await get("fixture", pin, False)
@@ -96,7 +119,7 @@ async def exercise(root):
             if path.is_file():
                 assert secret.encode() not in path.read_bytes()
     print(
-        "Verified SFTP password, account and pin binding, removal, exact bytes and queue redaction"
+        "Verified SSH first-use checks, changed-key refusal, SFTP password, account and pin binding, removal, exact bytes and queue redaction"
     )
 
 

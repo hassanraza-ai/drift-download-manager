@@ -8,6 +8,7 @@ mod job_menu;
 mod quality;
 mod remote;
 mod shell;
+mod ssh;
 mod statistics;
 #[cfg(test)]
 mod tests;
@@ -96,6 +97,7 @@ struct Access {
     ssh_user: String,
     ssh_login: String,
     ssh_host_key: String,
+    host_review: ssh::Check,
 }
 
 impl Access {
@@ -1711,6 +1713,9 @@ impl Drift {
                     let sftp=links.lines().any(|url|url.trim_start().get(..7).is_some_and(|s|s.eq_ignore_ascii_case("sftp://")));
                     let direct=!*stream && links.lines().filter(|line| !line.trim().is_empty()).all(|line|
                         queue::validate_url(line.trim()).is_ok_and(|url|!crate::video::youtube_host(&url)));
+                    if sftp || access.host_review.active() {
+                        access.host_review.render(ui, links, &mut access.ssh_host_key);
+                    }
                     access.edit(ui,sftp,direct);
                     if direct {
                         ui.collapsing("Alternate download links",|ui|{

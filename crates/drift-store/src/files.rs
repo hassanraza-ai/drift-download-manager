@@ -111,7 +111,7 @@ fn check_handle(file: &File) -> io::Result<()> {
     Ok(())
 }
 
-pub(super) fn read(path: &Path) -> io::Result<File> {
+pub fn read(path: &Path) -> io::Result<File> {
     let file = open(path, false)?;
     check_handle(&file)?;
     Ok(file)
@@ -136,7 +136,7 @@ pub fn create_payload(path: &Path) -> io::Result<File> {
     Ok(file)
 }
 
-pub(super) fn atomic_write(
+pub fn atomic_write(
     path: &Path,
     write: impl FnOnce(&mut File) -> io::Result<()>,
 ) -> io::Result<()> {

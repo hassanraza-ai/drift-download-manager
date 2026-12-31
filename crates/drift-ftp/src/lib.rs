@@ -423,6 +423,7 @@ impl Destination<'_> {
 }
 
 pub mod dav;
+pub mod hosts;
 pub mod listing;
 mod sftp;
 

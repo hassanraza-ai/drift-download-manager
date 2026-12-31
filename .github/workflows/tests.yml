@@ -246,7 +246,7 @@ jobs:
         run: |
           python3 -m venv "$RUNNER_TEMP/drift-playwright"
           source "$RUNNER_TEMP/drift-playwright/bin/activate"
-          python -m pip install playwright==1.56.0 jsonschema==4.26.0
+          python -m pip install playwright==1.56.0 jsonschema==4.26.0 asyncssh==2.25.0
           python -m playwright install chromium
           cargo build --workspace --locked
           python browser/package_test.py
@@ -256,7 +256,7 @@ jobs:
         if: matrix.os == 'ubuntu-24.04'
         run: |
           export GSETTINGS_BACKEND=memory DRIFT_ISOLATED_BUS=1
-          timeout 90 xvfb-run -a dbus-run-session -- /usr/bin/python3 -P tools/accessibility_probe.py
+          timeout 150 xvfb-run -a dbus-run-session -- /usr/bin/python3 -P tools/accessibility_probe.py --ssh-python "$RUNNER_TEMP/drift-playwright/bin/python"
       - name: Check the offline manual at two widths in light and dark mode
         if: matrix.os == 'ubuntu-24.04'
         run: |
@@ -274,7 +274,7 @@ jobs:
         if: matrix.os == 'ubuntu-24.04'
         run: |
           source "$RUNNER_TEMP/drift-playwright/bin/activate"
-          python -m pip install pyftpdlib==2.2.0 pyopenssl==26.5.1 asyncssh==2.25.0
+          python -m pip install pyftpdlib==2.2.0 pyopenssl==26.5.1
           python tools/file_probe.py
           python tools/login_probe.py
           python tools/sftp_login_probe.py

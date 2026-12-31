@@ -20,12 +20,13 @@ pub const HELP: &str = r#"Usage: drift [--portable] [COMMAND] [--json]
       [--stream] [--max-height N] [--record-seconds N [--record-kib N]]
       [--proxy URL] [--proxy-login NAME] [--no-proxy LIST] [--referer URL] [--user-agent UA]
       [--login NAME]
-      [--ftp-active] [--ftp-ascii] [--ssh-user USER --ssh-host-key SHA256:BASE64 [--ssh-login NAME]]
+      [--ftp-active] [--ftp-ascii] [--ssh-user USER --ssh-host-key SHA256:BASE64|known_hosts [--ssh-login NAME]]
       [--connect-timeout SECONDS] [--stall-timeout SECONDS]
   batch PATTERN [--from N --to N] [--dry-run]
   login set NAME HTTPS_ORIGIN --stdin | login forget NAME
   login set-sftp NAME SFTP_ORIGIN USER SHA256:BASE64 --stdin | login forget-sftp NAME
   dav COLLECTION_URL [--login NAME] [--json]
+  ssh-check SFTP_FILE_URL [--trust SHA256:BASE64]
   ftp-list DIRECTORY_URL [--ftp-active] [--json]
   grab PROJECT.json [--json]
   automation list | automation apply FILE
@@ -314,6 +315,28 @@ fn manage(args: &[String]) -> Result<()> {
 }
 
 pub fn run(args: Vec<String>) -> Result<()> {
+    if args.first().is_some_and(|s| s == "ssh-check") {
+        let (file, trust) = match &args[1..] {
+            [file] => (file, None),
+            [file, flag, pin] if flag == "--trust" => (file, Some(pin)),
+            _ => return Err(usage("Use ssh-check SFTP_FILE_URL [--trust SHA256:BASE64]")),
+        };
+        let endpoint = drift_engine::hosts::Endpoint::parse(file).map_err(usage)?;
+        let review = endpoint.check().map_err(unavailable)?;
+        println!("{} {}", endpoint.label(), review.fingerprint());
+        if let Some(pin) = trust {
+            if *pin != review.fingerprint() {
+                return Err(unavailable("Fingerprint mismatch. No key was saved."));
+            }
+            review.remember().map_err(unavailable)?;
+            println!("Verified and saved in Drift known_hosts.");
+        } else if review.known() {
+            println!("Matches Drift known_hosts.");
+        } else {
+            println!("Unknown host. Verify the fingerprint separately before using --trust.");
+        }
+        return Ok(());
+    }
     if args.first().is_some_and(|s| s == "serve") {
         return api::serve(&args[1..]);
     }
@@ -578,6 +601,16 @@ pub fn run(args: Vec<String>) -> Result<()> {
                     println!("{}", urls.join("\n"))
                 }
                 return Ok(());
+            }
+            if options.network.ssh_host_key.as_deref() == Some("known_hosts") {
+                let endpoint =
+                    drift_engine::hosts::Endpoint::batch(urls.iter().map(String::as_str))
+                        .map_err(usage)?;
+                let pin = endpoint
+                    .saved()
+                    .map_err(unavailable)?
+                    .ok_or_else(|| usage("Unknown SFTP host. Check the server using ssh-check."))?;
+                options.network.ssh_host_key = Some(pin);
             }
             Command::Add {
                 urls,

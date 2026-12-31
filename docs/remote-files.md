@@ -42,6 +42,20 @@ drift add sftp://files.example/home/dev/report.csv --ssh-user dev --ssh-host-key
 
 Obtain the server's OpenSSH SHA-256 host fingerprint through a trusted channel before connecting. A mismatched key stops the connection. Load an Ed25519 client key into your SSH agent first. Drift uses `SSH_AUTH_SOCK` on Unix and the OpenSSH agent pipe on Windows. The queue retains the username and public host fingerprint. Private keys stay with the agent. Leave **SFTP login** blank to use the agent.
 
+### Remember an SSH host
+
+In **Add download**, enter an SFTP file URL and choose **Check SSH host**. Drift requests the server key without signing in. Verify the SHA-256 fingerprint with the server administrator through a trusted channel. Choose **Trust and save this host** only after it matches. For a known server, choose **Use saved fingerprint**. Enter the SSH username and start the download. Review one server and port at a time.
+
+The CLI can perform the same check. Supply the independently verified fingerprint in `VERIFIED_FINGERPRINT` before the second command.
+
+```sh
+drift ssh-check sftp://files.example/home/dev/report.csv
+drift ssh-check sftp://files.example/home/dev/report.csv --trust "$VERIFIED_FINGERPRINT"
+drift add sftp://files.example/home/dev/report.csv --ssh-user dev --ssh-host-key known_hosts
+```
+
+Drift uses a private `known_hosts` file in its profile. It records a single OpenSSH public key per exact hostname and port. It does not read or modify the system SSH files. The queue stores the verified fingerprint with each job. Reconnecting checks both the job pin and any saved host entry before using credentials. A key change stops the transfer even if a different fingerprint was supplied manually. Contact the server administrator before making any changes. For a confirmed key rotation, close Drift, back up its profile and remove only the obsolete entry. Check the server again and create a new job with the new fingerprint. Existing jobs retain their old pins.
+
 ### Optional saved SFTP password
 
 If the server uses password authentication, supply a password from a secret manager through standard input. The first command expects a single UTF-8 password, followed by an optional newline. Replace the sample server and username. Use the same verified fingerprint when adding the download.

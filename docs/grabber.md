@@ -43,3 +43,9 @@ Projects use a single public origin and ports 80 or 443. Drift pins public DNS a
 The page limit includes assets, failures and skipped entries. Depth starts at zero and applies to assets too. The byte budget counts stored original bodies, excluding headers and robots. Files are buffered in memory with a default 32 MiB cap and 64 MiB maximum. Filters use Rust regular expressions against normalized URLs. `include` applies to discovered links. `exclude` applies to all project URLs.
 
 The exporter resolves links after crawling, so cycles can be resolved against the complete set of saved files. It targets UTF-8 static pages. It handles common HTML links, source sets with embedded data URLs, CSS imports, escaped URLs and image sets. Script-generated pages and cross-origin assets may need the original website. External links can open a network connection. Treat archived files as untrusted. The grabber does not run JavaScript.
+
+## Scoped public verification
+
+The optional **public_docs** CI job runs `tools/docs_probe.py` on ten documentation origins. Each project is limited to 20 entries including stylesheets, two levels, 16 MiB of original bodies and at least one second between requests. The first trial interrupts a real crawl after the index commits and checks its timestamp and digest on restart.
+
+The probe compares each original in SQLite with the report digest, every ZIP member with the corresponding exported file, and the complete set of files before and after re-export. A browser with scripts and network access disabled reads the ZIP through an intercepted test origin and checks for parsed stylesheets and a linked page with text. Only aggregate results are retained. These samples exercise a bounded part of each manual. Resources outside the project limits can still require network access in a normal browser.

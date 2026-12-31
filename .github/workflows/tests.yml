@@ -11,7 +11,7 @@ on:
         type: boolean
         default: false
       public_docs:
-        description: Exercise ten public manual pages and their immediate assets
+        description: Check ten scoped public manuals, offline navigation and restart
         type: boolean
         default: false
 
@@ -99,7 +99,13 @@ jobs:
           persist-credentials: false
       - run: rustup update stable
       - run: cargo build --locked
-      - run: python3 tools/docs_probe.py
+      - name: Check saved responses, ZIP, navigation, CSS and interrupted recovery
+        run: |
+          python3 -m venv "$RUNNER_TEMP/drift-docs"
+          source "$RUNNER_TEMP/drift-docs/bin/activate"
+          python -m pip install playwright==1.56.0
+          python -m playwright install chromium
+          python tools/docs_probe.py
 
   linux:
     if: github.event_name != 'workflow_dispatch' || (!inputs.public_docs && !inputs.benchmark)

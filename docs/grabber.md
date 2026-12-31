@@ -31,6 +31,7 @@ Save the following example outside the output directory as `manual.json`. Change
   "exclude": ["/private/", "[?&]print="],
   "mime_allow": ["text/html", "text/css", "image/*", "font/*"],
   "delay_ms": 500,
+  "concurrency": 2,
   "rewrite_links": true,
   "zip": true,
   "warc": false
@@ -48,7 +49,7 @@ Run `drift grab manual.json --json`. Run it again with the same settings to retr
 
 ## Limits
 
-Pages use one public origin on port 80 or 443. An optional separate CSS origin must use port 443. Drift pins public DNS answers, ignores proxy settings and rechecks scope and robots rules at each redirect. It follows up to ten redirects per resource. Drift follows up to five same-origin redirects to retrieve robots rules and caches them for 24 hours. A missing robots file (404 or 410) allows crawling. Other errors stop the project. Requests are sequential with a minimum delay of 200 ms. No cookie jar is maintained.
+Pages use one public origin on port 80 or 443. An optional separate CSS origin must use port 443. Drift pins public DNS answers, ignores proxy settings and rechecks scope and robots rules at each redirect. It follows up to ten redirects per resource. Drift follows up to five same-origin redirects to retrieve robots rules and caches them for 24 hours. A missing robots file (404 or 410) allows crawling. Other errors stop the project. By default Drift sends one request at a time. Set **Concurrent requests** (`concurrency`) from one to eight to overlap slow responses at the same depth and origin. All requests still use the project delay of at least 200 ms between starts. Drift reserves one full file allowance for each concurrent request, up to 128 MiB of combined payload or the remaining project budget. When the remaining budget is small, Drift returns to one request at a time. A 429 or 503 during a batch saves the retry time and drops outstanding requests. Resuming can repeat uncommitted work. Results are committed in crawl order. No cookie jar is maintained.
 
 The page limit includes assets, failures and skipped entries. Depth starts at zero and applies to assets too. The byte budget counts stored original bodies, excluding headers and robots. Files are buffered in memory with a default 32 MiB cap and 64 MiB maximum. Filters use Rust regular expressions against normalized URLs. `include` applies to discovered links. `exclude` applies to all project URLs.
 

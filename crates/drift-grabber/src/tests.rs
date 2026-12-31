@@ -77,6 +77,7 @@ fn crawl(p: &Project, transport: &dyn Fetch, pause: bool) -> Result<Progress> {
         stop: &stop,
         next: Instant::now(),
         robots: HashMap::new(),
+        ready: HashMap::new(),
         delay: Duration::ZERO,
     };
     session.crawl(&mut db, &|state| {
@@ -550,5 +551,180 @@ fn url_filters_run_before_fetch_and_mime_filters_before_storage() -> Result<()> 
     assert_eq!(saved.exclude, p.exclude);
     assert_eq!(saved.mime_allow, p.mime_allow);
     assert_eq!(root.path().join("site").read_dir()?.count(), 2);
+    Ok(())
+}
+
+#[test]
+fn parallel_budget_robots_and_busy_responses() -> Result<()> {
+    #[derive(Default)]
+    struct Delayed {
+        concurrent: RefCell<Vec<String>>,
+        serial: RefCell<Vec<String>>,
+        busy: bool,
+    }
+    impl Fetch for Delayed {
+        fn pending<'a>(&'a self, url: &'a Url, _: usize) -> network::Pending<'a> {
+            Box::pin(async move {
+                self.concurrent.borrow_mut().push(url.path().to_owned());
+                if self.busy && url.path().ends_with("two") {
+                    return Ok(Response {
+                        code: 429,
+                        retry: Some(600),
+                        bytes: vec![],
+                        mime: String::new(),
+                        location: None,
+                    });
+                }
+                if url.path().ends_with("one") {
+                    tokio::time::timeout(Duration::from_secs(3), async {
+                        while self.concurrent.borrow().len() < 2 || self.busy {
+                            tokio::time::sleep(Duration::from_millis(10)).await;
+                        }
+                    })
+                    .await?;
+                }
+                Ok(body())
+            })
+        }
+        fn get(&self, url: &Url, _: usize) -> Result<Response> {
+            if url.path() == "/robots.txt" {
+                return Ok(Response {
+                    bytes: b"User-agent: *\nDisallow: /docs/secret\n".to_vec(),
+                    ..body()
+                });
+            }
+            self.serial.borrow_mut().push(url.path().to_owned());
+            Ok(body())
+        }
+    }
+    fn body() -> Response {
+        Response {
+            code: 200,
+            retry: None,
+            location: None,
+            mime: "text/plain".into(),
+            bytes: vec![42; 60],
+        }
+    }
+    let root = tempfile::tempdir()?;
+    let mut p = project(&root.path().join("limited"));
+    p.max_file_bytes = 100;
+    p.max_bytes = 210;
+    p.start_urls = ["one", "two", "three", "secret"]
+        .map(|name| format!("https://example.test/docs/{name}"))
+        .to_vec();
+    assert!(!serde_json::to_string(&p)?.contains("concurrency"));
+    p.concurrency = 9;
+    assert!(Rules::new(&p).is_err());
+    p.concurrency = 4;
+    let source = Delayed::default();
+    let result = crawl(&p, &source, false)?;
+    assert_eq!(
+        (result.done, result.skipped, result.failed, result.bytes),
+        (3, 1, 0, 180)
+    );
+    assert_eq!(
+        source.concurrent.borrow().as_slice(),
+        ["/docs/one", "/docs/two"]
+    );
+    assert_eq!(source.serial.borrow().as_slice(), ["/docs/three"]);
+    p.output_dir = root.path().join("busy");
+    p.max_bytes = 1000;
+    let source = Delayed {
+        busy: true,
+        ..Default::default()
+    };
+    assert!(
+        crawl(&p, &source, false)
+            .unwrap_err()
+            .to_string()
+            .contains("delay")
+    );
+    assert!(
+        crawl(&p, &source, false)
+            .unwrap_err()
+            .to_string()
+            .contains("Retry after")
+    );
+    assert_eq!(
+        source.concurrent.borrow().as_slice(),
+        ["/docs/one", "/docs/two"]
+    );
+    assert!(source.serial.borrow().is_empty());
+    assert_eq!(read_progress(&p.output_dir)?.pending, 4);
+    Ok(())
+}
+
+#[test]
+fn concurrent_requests_use_one_pacing_clock_and_refresh_expiring_rules() -> Result<()> {
+    #[derive(Default)]
+    struct Timing(RefCell<Vec<Instant>>);
+    impl Fetch for Timing {
+        fn get(&self, url: &Url, _: usize) -> Result<Response> {
+            self.0.borrow_mut().push(Instant::now());
+            Ok(Response {
+                code: 200,
+                mime: "text/plain".into(),
+                location: None,
+                retry: None,
+                bytes: if url.path() == "/robots.txt" {
+                    b"User-agent: *\nDisallow: /docs/secret".to_vec()
+                } else {
+                    vec![7; 20]
+                },
+            })
+        }
+        fn pending<'a>(&'a self, url: &'a Url, limit: usize) -> network::Pending<'a> {
+            Box::pin(async move {
+                let response = self.get(url, limit);
+                tokio::time::sleep(Duration::from_millis(350)).await;
+                response
+            })
+        }
+    }
+    let root = tempfile::tempdir()?;
+    let mut p = project(root.path());
+    p.delay_ms = 200;
+    p.concurrency = 2;
+    p.start_urls = ["one", "two", "secret"]
+        .map(|name| format!("https://example.test/docs/{name}"))
+        .to_vec();
+    let (_lock, mut db) = project_db(&p)?;
+    let transport = Timing::default();
+    let mut session = Session {
+        p: &p,
+        rules: Rules::new(&p)?,
+        transport: &transport,
+        stop: &AtomicBool::new(false),
+        next: Instant::now(),
+        robots: HashMap::new(),
+        ready: HashMap::new(),
+        delay: Duration::from_millis(200),
+    };
+    session.robots.insert(
+        session.rules.root.origin(),
+        Policy {
+            rules: String::new(),
+            expires: now(),
+        },
+    );
+    let snapshots = RefCell::new(vec![]);
+    let state = session.crawl(&mut db, &|s| {
+        snapshots
+            .borrow_mut()
+            .push((s.done, s.pending, s.skipped, s.bytes))
+    })?;
+    assert_eq!((state.done, state.skipped, state.bytes), (2, 1, 40));
+    assert_eq!(
+        snapshots.borrow().as_slice(),
+        [(0, 3, 0, 0), (1, 2, 0, 20), (2, 1, 0, 40), (2, 0, 1, 40)]
+    );
+    let times = transport.0.borrow();
+    assert_eq!(times.len(), 3);
+    assert!(
+        times
+            .windows(2)
+            .all(|pair| pair[1] - pair[0] >= Duration::from_millis(195))
+    );
     Ok(())
 }

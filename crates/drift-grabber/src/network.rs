@@ -20,7 +20,11 @@ pub struct Response {
     pub retry: Option<u64>,
     pub bytes: Vec<u8>,
 }
+pub type Pending<'a> = std::pin::Pin<Box<dyn std::future::Future<Output = Result<Response>> + 'a>>;
 pub trait Fetch {
+    fn pending<'a>(&'a self, url: &'a Url, limit: usize) -> Pending<'a> {
+        Box::pin(async move { self.get(url, limit) })
+    }
     fn get(&self, url: &Url, limit: usize) -> Result<Response>;
     fn robots(&self, url: &Url, limit: usize) -> Result<Response> {
         self.get(url, limit)
@@ -117,6 +121,9 @@ impl Public {
     }
 }
 impl Fetch for Public {
+    fn pending<'a>(&'a self, url: &'a Url, limit: usize) -> Pending<'a> {
+        Box::pin(self.fetch(url, limit, false))
+    }
     fn get(&self, url: &Url, limit: usize) -> Result<Response> {
         RUNTIME.block_on(self.fetch(url, limit, false))
     }

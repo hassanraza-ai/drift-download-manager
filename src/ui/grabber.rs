@@ -260,6 +260,10 @@ impl Grabber {
                                 .range(200..=60000)
                                 .suffix(" ms"),
                         );
+                        ui.label("Concurrent requests");
+                        ui.add(egui::DragValue::new(&mut self.project.concurrency).range(1..=8));
+                    });
+                    ui.horizontal(|ui| {
                         ui.checkbox(&mut self.project.zip, "ZIP");
                         ui.checkbox(&mut self.project.warc, "WARC");
                         ui.checkbox(&mut self.project.rewrite_links, "Offline links");

@@ -1,6 +1,7 @@
 //! Resumable, offline documentation projects.
 mod export;
 mod network;
+mod parallel;
 mod rewrite;
 mod robots;
 use anyhow::{Context, Result, bail, ensure};
@@ -36,11 +37,16 @@ pub struct Project {
     pub exclude: Vec<String>,
     pub mime_allow: Vec<String>,
     pub delay_ms: u64,
+    #[serde(skip_serializing_if = "sequential")]
+    pub concurrency: usize,
     pub rewrite_links: bool,
     pub respect_robots: bool,
     pub same_host: bool,
     pub zip: bool,
     pub warc: bool,
+}
+fn sequential(n: &usize) -> bool {
+    *n == 1
 }
 impl Default for Project {
     fn default() -> Self {
@@ -59,6 +65,7 @@ impl Default for Project {
             exclude: vec![],
             mime_allow: vec![],
             delay_ms: 500,
+            concurrency: 1,
             rewrite_links: true,
             respect_robots: true,
             same_host: true,
@@ -108,6 +115,10 @@ impl Rules {
         ensure!(
             (200..=60000).contains(&p.delay_ms) && p.path_prefix.starts_with('/'),
             "Choose a 200–60000 ms delay and an absolute prefix"
+        );
+        ensure!(
+            (1..=8).contains(&p.concurrency),
+            "Choose 1–8 concurrent requests"
         );
         let root = drift_core::validate_url(p.start_urls.first().context("Missing start URL")?)?;
         if let Some(name) = &p.auth_profile {
@@ -257,13 +268,25 @@ fn now() -> i64 {
     jiff::Timestamp::now().as_second()
 }
 
+struct Policy {
+    rules: String,
+    expires: i64,
+}
+impl Policy {
+    // Leave time for a request waiting on the project pacing clock.
+    fn fresh(&self) -> bool {
+        self.expires > now() + 61
+    }
+}
+
 struct Session<'a> {
     p: &'a Project,
     rules: Rules,
     transport: &'a dyn Fetch,
     stop: &'a AtomicBool,
     next: Instant,
-    robots: HashMap<url::Origin, String>,
+    robots: HashMap<url::Origin, Policy>,
+    ready: HashMap<Url, Result<Response>>,
     delay: Duration,
 }
 impl Session<'_> {
@@ -287,26 +310,36 @@ impl Session<'_> {
         } else {
             self.transport.get(url, limit)?
         };
+        Self::check_delay(db, &response)?;
+        Ok(response)
+    }
+
+    fn check_delay(db: &Connection, response: &Response) -> Result<()> {
         if matches!(response.code, 429 | 503) {
             let retry =
                 now().saturating_add(response.retry.unwrap_or(60).clamp(1, i64::MAX as u64) as i64);
             db.execute("UPDATE config SET retry=?", [retry])?;
             bail!("Site requested a delay. Resume after Unix time {retry}.");
         }
-        Ok(response)
+        Ok(())
     }
 
     fn load_robots(&mut self, db: &Connection, target: &Url) -> Result<()> {
         let origin = target.origin();
-        if self.robots.contains_key(&origin) {
+        if self.robots.get(&origin).is_some_and(Policy::fresh) {
             return Ok(());
         }
         let key = origin.ascii_serialization();
         let cached = db
             .query_row(
-                "SELECT rules FROM robot_policies WHERE origin=? AND expires>?",
-                params![key, now()],
-                |r| r.get::<_, String>(0),
+                "SELECT rules,expires FROM robot_policies WHERE origin=? AND expires>?",
+                params![key, now() + 61],
+                |r| {
+                    Ok(Policy {
+                        rules: r.get(0)?,
+                        expires: r.get(1)?,
+                    })
+                },
             )
             .optional()?;
         if let Some(rules) = cached {
@@ -345,11 +378,18 @@ impl Session<'_> {
                 response.code
             ),
         };
+        let expires = now() + 86400;
         db.execute(
             "INSERT OR REPLACE INTO robot_policies(origin,rules,expires) VALUES(?,?,?)",
-            params![key, robots, now() + 86400],
+            params![key, robots, expires],
         )?;
-        self.robots.insert(origin, robots);
+        self.robots.insert(
+            origin,
+            Policy {
+                rules: robots,
+                expires,
+            },
+        );
         Ok(())
     }
 
@@ -365,10 +405,17 @@ impl Session<'_> {
                 return Ok(None);
             }
             self.load_robots(db, &url)?;
-            if !robots::allows(&self.robots[&origin], &url) {
+            if !robots::allows(&self.robots[&origin].rules, &url) {
+                self.ready.remove(&url);
                 return Ok(None);
             }
-            let response = self.request(db, &url, limit, false)?;
+            let response = if hop == 0
+                && let Some(result) = self.ready.remove(&url)
+            {
+                result?
+            } else {
+                self.request(db, &url, limit, false)?
+            };
             match response.code {
                 301 | 302 | 303 | 307 | 308 if hop < 10 => {
                     url = url.join(
@@ -422,6 +469,12 @@ impl Session<'_> {
                 db.execute("UPDATE pages SET state='skipped',reason='Project byte limit' WHERE state='pending'",[])?;
                 break;
             }
+            if self.p.concurrency > 1 && self.ready.is_empty() {
+                self.prefetch(db, depth, remaining)?;
+                if self.stop.load(Ordering::Relaxed) {
+                    break;
+                }
+            }
             let limit = remaining.min(self.p.max_file_bytes as u64) as usize;
             db.execute(
                 "UPDATE pages SET state='fetching',reason=NULL WHERE url=?",
@@ -441,7 +494,8 @@ impl Session<'_> {
                     tx.execute("INSERT INTO contents(sha,payload) VALUES (?,?) ON CONFLICT(sha) DO NOTHING",params![digest,body])?;
                     tx.execute("UPDATE pages SET state='done',base=?,mime=?,body=NULL,sha=?,stamp=? WHERE url=?",
                         params![base.as_str(),response.mime,digest,format!("{:.0}", jiff::Timestamp::now()),url])?;
-                    let mut count = state.done + state.failed + state.skipped + state.pending;
+                    let before = state.done + state.failed + state.skipped + state.pending;
+                    let mut count = before;
                     if depth < self.p.levels && count < self.p.max_pages {
                         let (_, links) =
                             rewrite::rewrite(base, &response.mime, body, &HashMap::new());
@@ -454,8 +508,12 @@ impl Session<'_> {
                             }
                         }
                     }
+                    state.done += 1;
+                    state.pending += count - before;
+                    state.bytes += body.len() as u64;
                 }
                 Ok(None) => {
+                    state.skipped += 1;
                     tx.execute("UPDATE pages SET state='skipped',reason='Scope, robots or MIME policy' WHERE url=?",[&url])?;
                 }
                 Err(error) => {
@@ -465,6 +523,8 @@ impl Session<'_> {
                     {
                         return Err(error);
                     }
+                    state.failed += 1;
+                    state.last_error = Some(error.to_string());
                     tx.execute(
                         "UPDATE pages SET state='failed',reason=? WHERE url=?",
                         params![error.to_string(), url],
@@ -472,7 +532,9 @@ impl Session<'_> {
                 }
             }
             tx.commit()?;
-            state = progress(db)?;
+            // Avoid rescanning every prior body and frontier row per request.
+            // The initial and final snapshots still come directly from SQLite.
+            state.pending -= 1;
             notify(&state);
         }
         let state = progress(db)?;
@@ -517,6 +579,7 @@ pub fn run(p: &Project, stop: &AtomicBool, notify: impl Fn(&Progress)) -> Result
         stop,
         next: Instant::now(),
         robots: HashMap::new(),
+        ready: HashMap::new(),
         delay: Duration::from_millis(p.delay_ms),
     }
     .crawl(&mut db, &notify)

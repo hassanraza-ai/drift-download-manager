@@ -26,7 +26,7 @@ This checklist follows [section 20 of the plan](idm-parity-plan.md#20-acceptance
 | Gate | Evidence | Outstanding |
 |---|---|---|
 | 15. Capture rate | 1,000 simulated races check a single final disposition. [100/100 Chromium handoffs](https://github.com/hassanraza-ai/drift-download-manager/actions/runs/52906643021/job/163793927929) from a single loopback origin preserved all bytes with no pending reservations. | Obtain the representative 100-site corpus, measure at least 98 successes and audit orphan reservations. |
-| 16. Browser matrix | Chromium exercised desktop cold launch, cancellation, the native host and popup. Two simulated WebExtension environments exercise cancellation and private-mode skip. | Closed-app launches and races in Chrome, Edge, Firefox and Brave. |
+| 16. Browser matrix | Chromium exercised desktop cold launch, cancellation, the native host and popup. [Firefox 161 on Ubuntu](https://github.com/hassanraza-ai/drift-download-manager/actions/runs/52948837071/job/163933097480) reported cancellation and left no duplicate file after a cold launch. Two simulated WebExtension environments exercise cancellation and private-mode skip. | Repeat across sites and operating systems, including stable Chrome, Edge and Brave. |
 | 17. HLS | A generated AES-128 VOD playlist with four byte ranges and a discontinuity decoded with sound and video tracks. | Repeat on each supported FFmpeg build. |
 | 18. DASH | Generated separate tracks using SegmentTemplate and SegmentTimeline decoded in the muxed MP4. | Repeat on each supported FFmpeg build. |
 | 19. Protected streams | Both Widevine and PlayReady markers aborted before a media request. | Expand manifest variations without requesting protected media. |

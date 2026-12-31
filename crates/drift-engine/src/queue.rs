@@ -46,6 +46,8 @@ struct Inner {
     state: State,
     workers: Vec<Worker>,
     save_error: String,
+    retry_save_at: Option<Instant>,
+    deferred_cleanup: std::collections::HashSet<String>,
     closing: bool,
     idle: bool,
     next_retry_ms: Option<i64>,
@@ -178,7 +180,41 @@ impl Inner {
     fn save(&mut self) -> io::Result<()> {
         self.database.save(&self.state)?;
         self.save_error.clear();
+        self.retry_save_at = None;
+        if !self.deferred_cleanup.is_empty() {
+            for job in &self.state.jobs {
+                if self.deferred_cleanup.contains(&job.id)
+                    && matches!(
+                        job.status,
+                        Status::Completed | Status::Skipped | Status::Cancelled
+                    )
+                {
+                    let _ = fs::remove_dir_all(job.stage());
+                }
+            }
+            self.deferred_cleanup.clear();
+        }
         Ok(())
+    }
+
+    fn defer_save(&mut self, error: io::Error) {
+        self.save_error = format!(
+            "Could not save the queue. Check the profile drive. Retrying in 5 seconds. {error}"
+        );
+        self.retry_save_at = Some(Instant::now() + Duration::from_secs(5));
+        self.dirty = true;
+    }
+
+    fn retry_save(&mut self, now: Instant) {
+        if self.closing || !self.retry_save_at.is_some_and(|deadline| now >= deadline) {
+            return;
+        }
+        // The in-memory status can be newer than SQLite after publication.
+        // Commit that state before removing staging links or starting more work.
+        match self.save() {
+            Ok(()) => self.dispatch(),
+            Err(error) => self.defer_save(error),
+        }
     }
 }
 
@@ -677,6 +713,8 @@ impl EngineHandle {
             tx: tx.clone(),
             workers: Vec::new(),
             save_error: String::new(),
+            retry_save_at: None,
+            deferred_cleanup: Default::default(),
             closing: false,
             idle: true,
             next_retry_ms: None,
@@ -707,6 +745,7 @@ impl Inner {
             let now = Instant::now();
             if now >= next {
                 next = now + Duration::from_millis(100);
+                self.retry_save(now);
                 if self.sample() || self.progress_changed {
                     self.progress_changed = false;
                     self.dirty = true;
@@ -1368,7 +1407,7 @@ impl Inner {
             worker.stop.store(true, Relaxed);
         }
         if let Err(e) = self.save() {
-            self.save_error = format!("Could not persist disk pause. {e}");
+            self.defer_save(e);
         }
         self.dirty = true;
     }
@@ -1390,7 +1429,7 @@ impl Inner {
         if !ids.is_empty()
             && let Err(e) = self.action(&ids, Action::Resume)
         {
-            self.save_error = format!("Could not resume after disk pause. {e}");
+            self.defer_save(e);
             self.dirty = true;
         }
     }
@@ -1426,7 +1465,7 @@ impl Inner {
                     .find(|j| j.id == job.id)
                     .unwrap()
                     .status = Status::Queued;
-                self.save_error = format!("Could not save the queue. {error}");
+                self.defer_save(error);
                 break;
             }
             let stop = Arc::new(AtomicBool::new(false));
@@ -1493,7 +1532,7 @@ impl Inner {
                     job.error = format!("Could not start the transfer. {error}");
                 }
                 if let Err(error) = self.save() {
-                    self.save_error = format!("Could not save the queue. {error}");
+                    self.defer_save(error);
                     break;
                 }
             }
@@ -1721,7 +1760,10 @@ impl Inner {
         if full {
             self.pause_storage();
         } else if let Err(error) = self.save_job(&job.id) {
-            self.save_error = format!("Could not save the queue. {error}");
+            if clean {
+                self.deferred_cleanup.insert(job.id.clone());
+            }
+            self.defer_save(error);
         } else if clean {
             let _ = fs::remove_dir_all(stage);
         }

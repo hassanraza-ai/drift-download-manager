@@ -41,6 +41,12 @@ To add fallback sources, enter one original link, its trusted `sha256:` checksum
 
 To change the priority, connection count, timeout, proxy or login for an existing direct download, pause it and right-click **Transfer settings**. Save and resume. Use **Limit speed** to change the speed while running.
 
+## When a drive fills up
+
+If the download drive fills up, Drift pauses active and queued jobs. It checks every 30 seconds for at least 16 MiB of free space in each affected destination. Free enough space to finish your downloads. Manually paused jobs stay paused.
+
+A queue save warning can also mean the drive holding your Drift profile is full. Free space on that drive and leave the desktop open. It retries failed job saves every five seconds. If the file already appears in the destination, avoid adding it again while Drift finishes saving its history.
+
 ## When a server asks Drift to wait
 
 A temporary HTTP failure returns the download to the queue and frees its slot. Select the job or use `drift list` to see the next eligible time and attempt number. Drift saves the deadline and source along with the retry count. Closing and reopening the app during that wait keeps the deadline. Pausing stops automatic dispatch. Resuming a paused job still honors any remaining wait.

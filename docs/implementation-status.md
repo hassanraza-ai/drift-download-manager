@@ -349,3 +349,7 @@ The HTTP modification date trial checked the final published file in a range dow
 ## Disk warning on the Linux desktop
 
 Run the accessibility probe with `--storage-restart` for a synthetic saved storage pause. In an isolated Xvfb session the accessibility client read the warning and the 30-second retry interval, verified that the job was paused without a published file and waited for automatic recovery. The notice disappeared and the 6 MiB payload matched. A separate CI step uses `--storage-volume` on a disposable, empty, privately mounted 32 MiB tmpfs to exercise a real write failure. The queue database remains on a separate volume.
+
+## Failed queue commit after publication
+
+After a debug build run `xvfb-run -a python3 tools/profile_probe.py`. A disposable SQLite trigger rejected the completed status after publication of the first file. The desktop kept the staging link and the second job remained queued. After removing the trigger, the desktop saved the first job, cleared its staging data and ran the second job. The loopback origin counted one request per file. Both matched their payloads and both completed statuses survived reopening. CI also tests the same scenario with the profile on a private 32 MiB volume.

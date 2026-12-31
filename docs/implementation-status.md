@@ -219,3 +219,7 @@ These checks cover pending HTTP retries. An interrupted active transfer still op
 ## Desktop and packaging cross-check
 
 [Hosted run on 08b4e95](https://github.com/hassanraza-ai/drift-download-manager/actions/runs/52901701096) passed dependencies, Windows, Ubuntu, macOS and Linux packaging. It includes the path alias regression for resumed jobs. This run predates the desktop rule editor and durable retry changes.
+
+## Scoped offline navigation trial
+
+The [first extended trial](https://github.com/hassanraza-ai/drift-download-manager/actions/runs/52902874960) passed 8 of 10 samples. It interrupted the Rust manual crawl after the index was committed. The resumed crawl preserved the index timestamp and SHA-256. Eight samples passed the ZIP, original checksum, re-export, CSS and local navigation checks. Django used a separate static origin and the PyTorch entry was a redirect page. The initial test found no usable stylesheet on either entry.

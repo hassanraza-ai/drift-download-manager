@@ -122,7 +122,7 @@ impl Grabber {
                 ui.label("Save public documentation you have permission to copy.");
                 ui.label(
                     egui::RichText::new(
-                        "One origin only. Drift respects robots.txt and skips external links.",
+                        "Pages stay on one origin. Drift checks robots.txt for each allowed host.",
                     )
                     .color(colors.muted),
                 );
@@ -170,6 +170,13 @@ impl Grabber {
                                 .hint_text("https://example.org/docs/"),
                         );
                     }
+                    ui.horizontal(|ui| {
+                        ui.label("Optional CSS origin");
+                        ui.add(
+                            egui::TextEdit::singleline(&mut self.project.stylesheet_origin)
+                                .hint_text("https://static.example.org"),
+                        );
+                    });
                     ui.horizontal(|ui| {
                         ui.label("Path prefix");
                         ui.text_edit_singleline(&mut self.project.path_prefix);

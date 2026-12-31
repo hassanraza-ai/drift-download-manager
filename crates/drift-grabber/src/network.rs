@@ -1,4 +1,4 @@
-//! One public origin per project. DNS is resolved once and pinned, with no
+//! Isolated client for each explicitly configured public origin. DNS is resolved once and pinned, with no
 //! implicit system proxies, redirects, cookies, or credential forwarding.
 use anyhow::{Context, Result, ensure};
 use reqwest::{blocking::Client, redirect::Policy};
@@ -20,8 +20,7 @@ pub trait Fetch {
     fn get(&self, url: &Url, limit: usize) -> Result<Response>;
 }
 pub struct Public {
-    client: Client,
-    origin: url::Origin,
+    clients: std::collections::HashMap<url::Origin, Client>,
 }
 
 fn allowed(ip: IpAddr) -> bool {
@@ -52,6 +51,14 @@ fn allowed(ip: IpAddr) -> bool {
 
 impl Public {
     pub fn new(seed: &Url) -> Result<Self> {
+        let mut public = Self {
+            clients: Default::default(),
+        };
+        public.add_origin(seed)?;
+        Ok(public)
+    }
+
+    pub fn add_origin(&mut self, seed: &Url) -> Result<()> {
         let host = seed
             .host_str()
             .context("Missing host")?
@@ -76,20 +83,20 @@ impl Public {
             .connect_timeout(Duration::from_secs(10))
             .timeout(Duration::from_secs(60))
             .build()?;
-        Ok(Self {
-            client,
-            origin: seed.origin(),
-        })
+        self.clients.insert(seed.origin(), client);
+        Ok(())
     }
 }
 impl Fetch for Public {
     fn get(&self, url: &Url, limit: usize) -> Result<Response> {
         ensure!(
-            url.origin() == self.origin && url.username().is_empty() && url.password().is_none(),
+            url.username().is_empty() && url.password().is_none(),
             "Out-of-scope request"
         );
         let response = self
-            .client
+            .clients
+            .get(&url.origin())
+            .context("Out-of-scope origin")?
             .get(url.clone())
             .header("Accept-Encoding", "identity")
             .send()

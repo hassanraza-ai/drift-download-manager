@@ -2,6 +2,8 @@
 
 Choose **Site grabber** in the desktop sidebar. Enter an HTTP or HTTPS start address and choose an empty folder dedicated to this project. The path prefix restricts which pages and assets Drift can request. For example, `/manual/` includes its subdirectories but excludes stylesheets at `/assets/`. Choose `/` if the site needs assets from other directories. Only copy content you have permission to save.
 
+If the site serves stylesheets from another host, enter its exact HTTPS origin in **Optional CSS origin**, such as `https://static.example.org`. The CLI project field is `stylesheet_origin`. Leave it empty to keep every request on the main origin. This option permits stylesheet URLs ending in `.css` on one additional public HTTPS origin. Drift accepts only `text/css` responses there. It checks that origin's robots rules separately. Page links and redirects cannot switch between the two origins.
+
 Choose the maximum depth, resource count, byte budget and time between requests. Start the project. Close the project window to keep working in Drift. Reopen it from the sidebar to see progress or pause. Pause takes effect between requests. A request may take up to 60 seconds, and DNS lookup or an export can take longer. To restart, select the original directory and choose **Load saved project from folder**, then **Start or resume**. Review the loaded URLs before starting.
 
 ## Command line
@@ -38,7 +40,7 @@ Run `drift grab manual.json --json`. Run it again with the same settings to retr
 
 ## Limits
 
-Projects use a single public origin and ports 80 or 443. Drift pins public DNS answers, ignores proxy settings and rechecks scope and robots rules at each redirect. It follows up to ten redirects per resource. Drift follows up to five same-origin redirects to retrieve robots rules and caches them for 24 hours. A missing robots file (404 or 410) allows crawling. Other errors stop the project. Requests are sequential with a minimum delay of 200 ms. No credentials or cookie jar are used.
+Pages use one public origin on port 80 or 443. An optional separate CSS origin must use port 443. Drift pins public DNS answers, ignores proxy settings and rechecks scope and robots rules at each redirect. It follows up to ten redirects per resource. Drift follows up to five same-origin redirects to retrieve robots rules and caches them for 24 hours. A missing robots file (404 or 410) allows crawling. Other errors stop the project. Requests are sequential with a minimum delay of 200 ms. No credentials or cookie jar are used.
 
 The page limit includes assets, failures and skipped entries. Depth starts at zero and applies to assets too. The byte budget counts stored original bodies, excluding headers and robots. Files are buffered in memory with a default 32 MiB cap and 64 MiB maximum. Filters use Rust regular expressions against normalized URLs. `include` applies to discovered links. `exclude` applies to all project URLs.
 
@@ -46,6 +48,6 @@ The exporter resolves links after crawling, so cycles can be resolved against th
 
 ## Scoped public verification
 
-The optional **public_docs** CI job runs `tools/docs_probe.py` on ten documentation origins. Each project is limited to 20 entries including stylesheets, two levels, 16 MiB of original bodies and at least one second between requests. The first trial interrupts a real crawl after the index commits and checks its timestamp and digest on restart.
+The optional **public_docs** CI job runs `tools/docs_probe.py` on ten documentation origins. The Django trial explicitly permits its static stylesheet host. For an HTML redirect, the probe follows a local fallback anchor to the saved manual without executing a script. Each project is limited to 20 entries including stylesheets, two levels, 16 MiB of original bodies and at least one second between requests. The first trial interrupts a real crawl after the index commits and checks its timestamp and digest on restart.
 
 The probe compares each original in SQLite with the report digest, every ZIP member with the corresponding exported file, and the complete set of files before and after re-export. A browser with scripts and network access disabled reads the ZIP through an intercepted test origin and checks for parsed stylesheets and a linked page with text. Only aggregate results are retained. These samples exercise a bounded part of each manual. Resources outside the project limits can still require network access in a normal browser.

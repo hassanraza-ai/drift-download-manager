@@ -39,7 +39,10 @@ PAGES = [
         "https://numpy.org/doc/stable/user/absolute_beginners.html",
         r"/doc/stable/user/[\w.-]+\.html",
     ),
-    ("https://docs.pytorch.org/docs/stable/index.html", r"/docs/stable/[\w.-]+\.html"),
+    (
+        "https://docs.pytorch.org/docs/stable/index.html",
+        r"/docs/(?:stable|[0-9.]+)/[\w.-]+\.html",
+    ),
 ]
 ORIGIN = "https://offline.invalid/"
 
@@ -167,8 +170,12 @@ def navigate(browser, files):
                 try { return s.cssRules.length > 0 } catch {return false}
             }).length""")
 
+        # A zero-delay redirect with an ordinary HTML fallback needs no
+        # scripting or refresh. Follow only its already saved local anchor.
+        redirect = page.title().startswith("Redirecting")
         sheets = styles()
-        require(sheets > 0, "No usable offline CSS")
+        if not redirect:
+            require(sheets > 0, "No usable offline CSS")
         links = page.locator("a[href]").evaluate_all(
             "(items) => items.map(a => a.href)"
         )
@@ -185,6 +192,9 @@ def navigate(browser, files):
         )
         require(destination, "No saved adjacent page")
         page.goto(destination)
+        if redirect:
+            sheets = styles()
+            require(sheets > 0, "No usable CSS on saved redirect destination")
         require(
             len(page.locator("body").inner_text().strip()) > 50, "Empty destination"
         )
@@ -200,6 +210,11 @@ def trial(browser, url, pages, interrupt):
             json.dumps(
                 dict(
                     start_urls=[url],
+                    stylesheet_origin=(
+                        "https://static.djangoproject.com"
+                        if urlsplit(url).hostname == "docs.djangoproject.com"
+                        else ""
+                    ),
                     output_dir=str(output),
                     max_pages=20,
                     levels=2,

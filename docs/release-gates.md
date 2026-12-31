@@ -38,9 +38,9 @@ This checklist follows [section 20 of the plan](idm-parity-plan.md#20-acceptance
 
 | Gate | Evidence | Outstanding |
 |---|---|---|
-| 23. Ten documentation sites | Ten live origins passed limited page and asset checks. | Complete scoped offline copies, navigation and stylesheet verification. |
+| 23. Ten documentation sites | Ten live origins passed limited page and asset checks. The first offline navigation and stylesheet trial passed 8/10. | Repeat the expanded test after correcting the two missing stylesheets. |
 | 24. Network restrictions | Address tests reject local, link-local, private and transition addresses. Scoped redirect tests include robots rules. | Repeat with controlled DNS changes and mixed IP results. |
-| 25. Interrupted crawl | A real process kill during a synthetic fetch preserved the committed page and hash. The interrupted fetch restarted exactly once. | Repeat with a live public source. |
+| 25. Interrupted crawl | A real process kill during a synthetic fetch preserved the committed page and hash. The interrupted fetch restarted exactly once. | A live Rust manual restart preserved the index timestamp and hash. Repeat on additional platforms. |
 | 26. Output paths | Test fixtures use URL-derived names and reject symlinked output. | Repeat Unicode, long names and collisions on each filesystem. |
 
 ## Desktop and release

@@ -74,7 +74,7 @@ fn crawl(p: &Project, transport: &dyn Fetch, pause: bool) -> Result<Progress> {
         transport,
         stop: &stop,
         next: Instant::now(),
-        robots: String::new(),
+        robots: HashMap::new(),
         delay: Duration::ZERO,
     };
     session.crawl(&mut db, &|state| {
@@ -354,5 +354,83 @@ fn shared_source_bodies_preserve_urls_and_legacy_projects() -> Result<()> {
     drop(db);
     let error = crawl(&p, &again, false).unwrap_err();
     assert!(error.to_string().contains("checksum mismatch"));
+    Ok(())
+}
+
+#[test]
+fn optional_stylesheets_require_their_own_policy_and_never_expand_page_scope() -> Result<()> {
+    #[derive(Default)]
+    struct Styles(RefCell<Vec<String>>);
+    impl Fetch for Styles {
+        fn get(&self, url: &Url, _: usize) -> Result<Response> {
+            self.0.borrow_mut().push(url.to_string());
+            let mut response = Response {
+                code: 200,
+                location: None,
+                mime: "text/html".into(),
+                retry: None,
+                bytes: vec![],
+            };
+            let body = match (url.host_str().unwrap(), url.path()) {
+                ("example.test", "/robots.txt") => "User-agent: *\nDisallow: /theme.css",
+                ("example.test", "/docs/") => {
+                    r#"<link rel="stylesheet" href="https://cdn.test/theme.css">
+                <link rel="stylesheet" href="https://cdn.test/deny.css">
+                <link rel="stylesheet" href="https://cdn.test/redirect.css">
+                <link rel="stylesheet" href="https://cdn.test/page.css">
+                <a href="https://cdn.test/page">Page</a><img src="https://cdn.test/logo.png">"#
+                }
+                ("cdn.test", "/robots.txt") => "User-agent: Drift\nDisallow: /deny.css",
+                ("cdn.test", "/theme.css") => {
+                    response.mime = "text/css".into();
+                    "body{color:blue}"
+                }
+                ("cdn.test", "/redirect.css") => {
+                    response.code = 302;
+                    response.location = Some("https://example.test/docs/redirected.css".into());
+                    ""
+                }
+                ("cdn.test", "/page.css") => "<a href='/docs/not-allowed'>No</a>",
+                _ => panic!("Unexpected request {url}"),
+            };
+            response.bytes = body.as_bytes().to_vec();
+            Ok(response)
+        }
+    }
+    let dir = tempfile::tempdir()?;
+    let mut p = project(&dir.path().join("default"));
+    let f = Styles::default();
+    assert_eq!(crawl(&p, &f, false)?.done, 1);
+    assert_eq!(f.0.borrow().len(), 2);
+    p.output_dir = dir.path().join("allowed");
+    for invalid in [
+        "http://cdn.test",
+        "https://cdn.test:444",
+        "https://user@cdn.test",
+        "https://cdn.test/a",
+        "https://example.test",
+    ] {
+        p.stylesheet_origin = invalid.into();
+        assert!(Rules::new(&p).is_err());
+    }
+    p.stylesheet_origin = "https://cdn.test".into();
+    let result = crawl(&p, &f, false)?;
+    assert_eq!((result.done, result.skipped, result.failed), (2, 3, 0));
+    assert_eq!(
+        f.0.borrow()
+            .iter()
+            .filter(|s| s.ends_with("cdn.test/robots.txt"))
+            .count(),
+        1
+    );
+    let index = std::fs::read_to_string(p.output_dir.join("site/index.html"))?;
+    assert!(index.contains(&rewrite::filename(
+        "https://cdn.test/theme.css",
+        "text/css",
+        false
+    )));
+    assert!(!index.contains("https://cdn.test/theme.css"));
+    p.start_urls.push("https://cdn.test/theme.css".into());
+    assert!(Rules::new(&p).is_err());
     Ok(())
 }

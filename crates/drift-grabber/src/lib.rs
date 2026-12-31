@@ -1,4 +1,4 @@
-//! Resumable, single-origin offline documentation projects.
+//! Resumable, offline documentation projects.
 mod export;
 mod network;
 mod rewrite;
@@ -27,6 +27,8 @@ pub struct Project {
     pub max_bytes: u64,
     pub max_file_bytes: usize,
     pub path_prefix: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub stylesheet_origin: String,
     pub include: Vec<String>,
     pub exclude: Vec<String>,
     pub mime_allow: Vec<String>,
@@ -48,6 +50,7 @@ impl Default for Project {
             max_bytes: 2_000_000_000,
             max_file_bytes: 32 * 1024 * 1024,
             path_prefix: "/".into(),
+            stylesheet_origin: String::new(),
             include: vec![],
             exclude: vec![],
             mime_allow: vec![],
@@ -73,6 +76,7 @@ pub struct Progress {
 
 struct Rules {
     root: Url,
+    styles: Option<Url>,
     include: RegexSet,
     exclude: RegexSet,
 }
@@ -102,25 +106,51 @@ impl Rules {
             "Choose a 200–60000 ms delay and an absolute prefix"
         );
         let root = drift_core::validate_url(p.start_urls.first().context("Missing start URL")?)?;
+        let styles = if p.stylesheet_origin.is_empty() {
+            None
+        } else {
+            let url = drift_core::validate_url(&p.stylesheet_origin)?;
+            ensure!(
+                url.scheme() == "https"
+                    && url.port().is_none()
+                    && url.path() == "/"
+                    && url.query().is_none()
+                    && url.fragment().is_none()
+                    && url.origin() != root.origin(),
+                "Use a separate HTTPS origin without a path, query, fragment or custom port for stylesheets"
+            );
+            Some(url)
+        };
         let rules = Self {
+            styles,
             root,
             include: RegexSet::new(&p.include)?,
             exclude: RegexSet::new(&p.exclude)?,
         };
         for seed in &p.start_urls {
             ensure!(
-                rules.scope(p, &drift_core::validate_url(seed)?),
+                rules.page(p, &drift_core::validate_url(seed)?),
                 "Start URL outside project scope"
             );
         }
         Ok(rules)
     }
+    fn page(&self, p: &Project, url: &Url) -> bool {
+        url.origin() == self.root.origin() && self.scope(p, url)
+    }
     fn scope(&self, p: &Project, url: &Url) -> bool {
-        url.origin() == self.root.origin()
+        let permitted = if url.origin() == self.root.origin() {
+            url.path().starts_with(&p.path_prefix)
+        } else {
+            self.styles
+                .as_ref()
+                .is_some_and(|style| style.origin() == url.origin())
+                && url.path().to_ascii_lowercase().ends_with(".css")
+        };
+        permitted
             && url.username().is_empty()
             && url.password().is_none()
             && url.as_str().len() <= 8192
-            && url.path().starts_with(&p.path_prefix)
             && !self.exclude.is_match(url.as_str())
     }
     fn follows(&self, p: &Project, url: &Url) -> bool {
@@ -177,6 +207,7 @@ fn project_db(p: &Project) -> Result<(File, Connection)> {
         CREATE TABLE IF NOT EXISTS pages(url TEXT PRIMARY KEY,depth INTEGER NOT NULL,state TEXT NOT NULL,
         base TEXT,mime TEXT,body BLOB,sha TEXT,stamp TEXT,reason TEXT);
         CREATE INDEX IF NOT EXISTS frontier ON pages(state,depth);
+        CREATE TABLE IF NOT EXISTS robot_policies(origin TEXT PRIMARY KEY, rules TEXT NOT NULL, expires INTEGER NOT NULL);
         CREATE TABLE IF NOT EXISTS contents(sha TEXT PRIMARY KEY, payload BLOB NOT NULL);")?;
     let config = serde_json::to_string(p)?;
     if let Some(old) = tx
@@ -224,7 +255,7 @@ struct Session<'a> {
     transport: &'a dyn Fetch,
     stop: &'a AtomicBool,
     next: Instant,
-    robots: String,
+    robots: HashMap<url::Origin, String>,
     delay: Duration,
 }
 impl Session<'_> {
@@ -247,18 +278,24 @@ impl Session<'_> {
         Ok(response)
     }
 
-    fn load_robots(&mut self, db: &Connection) -> Result<()> {
-        let (retry, robots) = db.query_row(
-            "SELECT coalesce(retry,0), CASE WHEN expires>? THEN robots END FROM config",
-            [now()],
-            |r| Ok((r.get::<_, i64>(0)?, r.get::<_, Option<String>>(1)?)),
-        )?;
-        ensure!(retry <= now(), "Retry after Unix time {retry}");
-        if let Some(rules) = robots {
-            self.robots = rules;
+    fn load_robots(&mut self, db: &Connection, target: &Url) -> Result<()> {
+        let origin = target.origin();
+        if self.robots.contains_key(&origin) {
             return Ok(());
         }
-        let mut url = self.rules.root.join("/robots.txt")?;
+        let key = origin.ascii_serialization();
+        let cached = db
+            .query_row(
+                "SELECT rules FROM robot_policies WHERE origin=? AND expires>?",
+                params![key, now()],
+                |r| r.get::<_, String>(0),
+            )
+            .optional()?;
+        if let Some(rules) = cached {
+            self.robots.insert(origin, rules);
+            return Ok(());
+        }
+        let mut url = target.join("/robots.txt")?;
         let mut visited = std::collections::HashSet::new();
         let response = loop {
             ensure!(
@@ -275,14 +312,14 @@ impl Session<'_> {
             url = url.join(&location)?;
             url.set_fragment(None);
             ensure!(
-                url.origin() == self.rules.root.origin()
+                url.origin() == origin
                     && url.username().is_empty()
                     && url.password().is_none()
                     && url.as_str().len() <= 8192,
                 "Refusing unsafe robots.txt redirect"
             );
         };
-        self.robots = match response.code {
+        let robots = match response.code {
             200 => String::from_utf8(response.bytes)?,
             404 | 410 => String::new(),
             _ => bail!(
@@ -291,9 +328,10 @@ impl Session<'_> {
             ),
         };
         db.execute(
-            "UPDATE config SET robots=?,expires=?",
-            params![self.robots, now() + 86400],
+            "INSERT OR REPLACE INTO robot_policies(origin,rules,expires) VALUES(?,?,?)",
+            params![key, robots, now() + 86400],
         )?;
+        self.robots.insert(origin, robots);
         Ok(())
     }
 
@@ -303,14 +341,17 @@ impl Session<'_> {
         mut url: Url,
         limit: usize,
     ) -> Result<Option<(Url, Response)>> {
+        let origin = url.origin();
         for hop in 0..=10 {
-            if !self.rules.scope(self.p, &url)
-                || !robotstxt::DefaultMatcher::default().one_agent_allowed_by_robots(
-                    &self.robots,
-                    "Drift",
-                    url.as_str(),
-                )
-            {
+            if url.origin() != origin || !self.rules.scope(self.p, &url) {
+                return Ok(None);
+            }
+            self.load_robots(db, &url)?;
+            if !robotstxt::DefaultMatcher::default().one_agent_allowed_by_robots(
+                &self.robots[&origin],
+                "Drift",
+                url.as_str(),
+            ) {
                 return Ok(None);
             }
             let response = self.request(db, &url, limit)?;
@@ -325,6 +366,9 @@ impl Session<'_> {
                     url.set_fragment(None);
                 }
                 200 => {
+                    if origin != self.rules.root.origin() && response.mime != "text/css" {
+                        return Ok(None);
+                    }
                     if !self.p.mime_allow.is_empty()
                         && !self.p.mime_allow.iter().any(|m| {
                             m == &response.mime
@@ -347,7 +391,11 @@ impl Session<'_> {
         let mut state = progress(db)?;
         notify(&state);
         if state.pending > 0 {
-            self.load_robots(db)?;
+            let retry = db.query_row("SELECT coalesce(retry,0) FROM config", [], |r| {
+                r.get::<_, i64>(0)
+            })?;
+            ensure!(retry <= now(), "Retry after Unix time {retry}");
+            self.load_robots(db, &self.rules.root.clone())?;
         }
         while state.pending > 0 && !self.stop.load(Ordering::Relaxed) {
             let (url, depth) = db.query_row(
@@ -429,14 +477,17 @@ pub fn run(p: &Project, stop: &AtomicBool, notify: impl Fn(&Progress)) -> Result
         export::write(p, &db, &result)?;
         return Ok(result);
     }
-    let client = Public::new(&rules.root)?;
+    let mut client = Public::new(&rules.root)?;
+    if let Some(styles) = &rules.styles {
+        client.add_origin(styles)?;
+    }
     Session {
         p,
         rules,
         transport: &client,
         stop,
         next: Instant::now(),
-        robots: String::new(),
+        robots: HashMap::new(),
         delay: Duration::from_millis(p.delay_ms),
     }
     .crawl(&mut db, &notify)

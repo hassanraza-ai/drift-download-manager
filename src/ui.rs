@@ -6,6 +6,7 @@ mod grabber;
 mod history;
 mod job_menu;
 mod quality;
+mod remote;
 mod shell;
 mod statistics;
 #[cfg(test)]
@@ -77,6 +78,7 @@ impl Filter {
 
 #[derive(Default)]
 struct Access {
+    remote: remote::Browser,
     checks: Option<batch::Checks>,
     preview: Option<quality::Preview>,
     connections: usize,
@@ -1612,6 +1614,9 @@ impl Drift {
                             links.lines().filter(|l| !l.trim().is_empty()).count()
                         ));
                     });
+                    if !*stream {
+                        access.remote_files(ui,links);
+                    }
                     ui.add_space(9.0);
                     ui.horizontal(|ui| {
                         use queue::Collision;

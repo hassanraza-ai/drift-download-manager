@@ -289,3 +289,5 @@ GSETTINGS_BACKEND=memory DRIFT_ISOLATED_BUS=1 xvfb-run -a dbus-run-session -- /u
 ```
 
 The initial inspection found unnamed input fields. After adding names, two local trials reached the empty state after an add, select, pause and confirmed remove. The test invokes AT-SPI actions by name and checks that the links field is focused before typing a synthetic URL. Xvfb has no window manager, so the fixture explicitly focuses its Drift window. The client reads the job name and state from a single selectable item. This does not assess spoken output, braille or usability with an actual screen reader.
+
+The desktop [directory browser](remote-files.md#browse-a-folder) was exercised with the same isolated AT-SPI command. The client entered a loopback WebDAV collection, opened a subfolder, added its file to the link list and verified that the server received no file GET until Start downloads. It then read the active and paused states and removed the job.

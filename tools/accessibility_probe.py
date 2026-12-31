@@ -20,7 +20,26 @@ class Source(http.server.BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
 
+    def do_PROPFIND(self):
+        if self.headers.get("Depth") != "1" or self.path not in ("/", "/folder/"):
+            return self.send_error(400)
+        href, properties = (
+            ("/folder/", "<collection/>")
+            if self.path == "/"
+            else ("/folder/fixture.bin", "")
+        )
+        body = f"""<multistatus xmlns="DAV:"><response><href>{href}</href>
+        <propstat><prop><resourcetype>{properties}</resourcetype></prop>
+        <status>HTTP/1.1 200 OK</status></propstat></response></multistatus>""".encode()
+        self.send_response(207)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Content-Type", "application/xml")
+        self.end_headers()
+        self.wfile.write(body)
+
     def do_GET(self):
+        if self.path != "/folder/fixture.bin":
+            return self.send_error(404)
         self.send_response(200)
         self.send_header("Content-Length", str(16 * 1024 * 1024))
         self.send_header("Content-Type", "application/octet-stream")
@@ -105,8 +124,19 @@ def trial(root, url):
         wait(root, "combo box", name)
     entry.clear_cache()
     assert entry.get_state_set().contains(Atspi.StateType.FOCUSED)
+    press(root, "Browse FTP or WebDAV", "toggle button")
+    field = wait(root, "entry", "Remote folder URL")
+    assert field.grab_focus()
+    time.sleep(0.3)
     subprocess.run(["xdotool", "type", "--delay", "12", url], check=True, timeout=10)
     time.sleep(0.4)
+    press(root, "List files")
+    press(root, "Open folder   folder")
+    press(root, "fixture.bin", "toggle button")
+    press(root, "Add 1 to link list")
+    wait(root, "label", "Added 1 new links for review.")
+    assert not Source.started.is_set()
+    press(root, "Browse FTP or WebDAV", "toggle button")
     press(root, "Start downloads")
     assert Source.started.wait(8), "No local request"
     press(root, "fixture.bin, Downloading", "toggle button")
@@ -163,7 +193,7 @@ def main():
             [Path(__file__).resolve().parents[1] / "target/debug/drift"], env=env
         )
         try:
-            trial(root, f"http://127.0.0.1:{server.server_port}/fixture.bin")
+            trial(root, f"http://127.0.0.1:{server.server_port}/")
         finally:
             if app.poll() is None:
                 app.terminate()

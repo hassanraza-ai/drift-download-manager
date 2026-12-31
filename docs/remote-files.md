@@ -2,6 +2,12 @@
 
 These instructions apply to source builds. Use only servers and files you have permission to access. Give Drift an explicit file URL. Browser capture, clipboard detection, stream playlists and site projects remain restricted to HTTP and HTTPS.
 
+## Browse a folder
+
+In **Add download**, expand **Browse FTP or WebDAV**. Enter a folder URL ending in a slash and choose **List files**. Open a folder to see its children. **Back** returns to the previous folder. Select individual files or **Select files** to include every file in the current folder. Add the selection to the link list before moving to another folder. Existing links are retained.
+
+Listing requests metadata only. Review the resulting links, destination and queue before choosing **Start downloads** or saving the jobs paused. The FTP browser uses anonymous MLSD. For a private WebDAV collection, enter the HTTPS login profile below the browser before requesting the listing. Custom proxy settings are unavailable for browsing.
+
 ## FTP and FTPS
 
 ```sh

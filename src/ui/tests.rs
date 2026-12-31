@@ -209,7 +209,31 @@ fn change_language_and_render_catalogs_at_two_widths() {
             app.dialog = Some(Dialog::Properties(jobs[0].id.clone(), Default::default()));
             frame(app, ctx, vec![], [925., 560.]);
             app.dialog = None;
+            for dialog in [
+                Dialog::Settings {
+                    startup: None,
+                    report: None,
+                    desktop: Box::new(saved.desktop.clone()),
+                    folder: FolderField::new(&saved.folder),
+                    active: saved.active,
+                    connections: saved.connections,
+                    watch_clipboard: saved.watch_clipboard,
+                    limits: saved.automation.limits,
+                },
+                Dialog::Automation(Box::new(automation::Editor::new(&saved.automation))),
+                Dialog::Welcome(Box::new(welcome::Setup::new(&saved))),
+            ] {
+                app.dialog = Some(dialog);
+                frame(app, ctx, vec![], [1366., 768.]);
+                frame(app, ctx, vec![], [925., 560.]);
+                app.dialog = None;
+            }
+            app.grabber.open = true;
+            frame(app, ctx, vec![], [1366., 768.]);
+            frame(app, ctx, vec![], [925., 560.]);
+            app.grabber.open = false;
             if code == "en-XA" {
+                assert!(tr("Queues and schedules").starts_with('['));
                 assert!(storage_message().starts_with('['));
                 assert!(tr("Verify checksum").ends_with(']'));
             }

@@ -112,7 +112,7 @@ impl Setup {
             "Offer to review links copied to the clipboard",
         );
         ui.separator();
-        ui.strong("Browser capture");
+        ui.strong(tr("Browser capture"));
         ui.label("Install the matching extension to capture downloads. Use Recent in its popup to review browser history.");
         ui.hyperlink_to("Open browser installation guide","https://github.com/hassanraza-ai/drift-download-manager/blob/parity/engine/docs/browser.md");
         ui.separator();
@@ -145,7 +145,7 @@ impl Setup {
         ui.separator();
         video_preference(ui, &mut self.video_helper);
         ui.separator();
-        ui.strong("Import links");
+        ui.strong(tr("Import links"));
         ui.label("Drop a text, Drift JSON, CSV, HTML or IDM export here, or paste its full path. You will review the links before anything is added.");
         ui.horizontal(|ui| {
             if ui
@@ -170,7 +170,7 @@ impl Setup {
             {
                 self.load();
             }
-            if ui.button("Clear").clicked() {
+            if ui.button(tr("Clear")).clicked() {
                 self.set_path(Path::new(""));
             }
         });
@@ -214,7 +214,7 @@ impl Setup {
             {
                 *pending = Some(self.save(queue, settings));
             }
-            !ui.button("Later").clicked()
+            !ui.button(tr("Later")).clicked()
         })
         .inner
     }

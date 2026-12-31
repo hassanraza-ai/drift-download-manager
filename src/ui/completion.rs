@@ -310,13 +310,13 @@ impl Completion {
             let modal =
                 egui::Modal::new(egui::Id::unique("completion-countdown")).show(ctx, |ui| {
                     ui.set_max_width(430.);
-                    ui.heading("Downloads complete");
+                    ui.heading(tr("Downloads complete"));
                     ui.label(format!(
                         "{} in {} seconds",
                         batch.name,
                         left.as_secs_f32().ceil()
                     ));
-                    cancel = ui.button("Cancel action").clicked();
+                    cancel = ui.button(tr("Cancel action")).clicked();
                 });
             if cancel || modal.should_close() {
                 self.cancel();
@@ -327,7 +327,7 @@ impl Completion {
                 return false;
             }
         }
-        let (latest, _, error) = queue.snapshot();
+        let (latest, settings, error) = queue.snapshot();
         if !error.is_empty() || batch.progress(&latest) != Progress::Ready {
             self.cancel();
             return false;
@@ -336,7 +336,13 @@ impl Completion {
         match batch.choice {
             Choice::Notify => {
                 let ctx = ctx.clone();
-                drift_platform::notify(false, batch.ids.len(), false, move |_| shell::show(&ctx));
+                drift_platform::notify(
+                    shell::notification_labels(&settings.desktop.language, false),
+                    false,
+                    batch.ids.len(),
+                    false,
+                    move |_| shell::show(&ctx),
+                );
                 self.message = "Requested a completion notification.".into();
             }
             Choice::Quit => return true,

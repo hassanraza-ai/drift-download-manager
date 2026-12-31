@@ -99,10 +99,10 @@ impl DropZone {
                 ui.strong(format!("Drift   •   {}/s", bytes(rate)));
                 ui.label("Drop a web shortcut or link file");
                 ui.horizontal(|ui| {
-                    if ui.button("Paste links").clicked() {
+                    if ui.button(tr("Paste links")).clicked() {
                         viewport.send_viewport_cmd(ViewportCommand::RequestPaste);
                     }
-                    if ui.button("Show Drift").clicked() {
+                    if ui.button(tr("Show Drift")).clicked() {
                         shell::show(ctx);
                     }
                 });

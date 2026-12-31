@@ -52,7 +52,7 @@ This checklist follows [section 20 of the plan](idm-parity-plan.md#20-acceptance
 | 29. Scheduling | Simulated DST transitions, missed intervals, rate windows and persisted schedule edits. | Actual OS sleep and wake or clock jumps with a running queue. |
 | 30. History | Hosted 10,000-row CPU layout and search timings met the targets. | GPU frame presentation and scroll measurements. |
 | 31. Screen readers | A Linux AT-SPI client located named fields, started a loopback transfer, read its status, paused it and confirmed removal. | Manual checks with Orca, NVDA and VoiceOver, including spoken output and focus order. |
-| 32. Languages | 31 draft catalogs and an expanded English layout test render at two widths. | Complete translation and review, truncation checks, RTL and mixed-script input. |
+| 32. Languages | 31 draft catalogs of 130 messages and expanded English render at two widths, including setup, scheduling, settings and the site wizard. | Complete translation and review, truncation checks, RTL and mixed-script input. |
 
 ## Beyond the acceptance catalog
 

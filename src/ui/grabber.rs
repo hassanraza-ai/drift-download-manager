@@ -214,9 +214,9 @@ impl Grabber {
         }
         ui.separator();
         ui.horizontal(|ui| {
-            ui.label("Project name");
+            ui.label(tr("Project name"));
             ui.text_edit_singleline(&mut self.project.name)
-                .accessible_name("Project name");
+                .accessible_name(tr("Project name"));
         });
         list_editor(
             ui,
@@ -254,9 +254,9 @@ impl Grabber {
             ui.label("Path prefix");
             ui.text_edit_singleline(&mut self.project.path_prefix)
                 .accessible_name("Path prefix");
-            ui.label("Depth");
+            ui.label(tr("Depth"));
             ui.add(egui::DragValue::new(&mut self.project.levels).range(0..=64))
-                .accessible_name("Depth");
+                .accessible_name(tr("Depth"));
         });
         if ui.button("Next to limits and filters").clicked() {
             self.step = Step::Rules;
@@ -360,7 +360,7 @@ impl Grabber {
             ));
         }
         ui.horizontal_wrapped(|ui| {
-            ui.strong("Output");
+            ui.strong(tr("Output"));
             ui.label(tr("Folder"));
             if self.project.zip {
                 ui.label("ZIP");
@@ -382,7 +382,7 @@ impl Grabber {
         let mut open = self.open;
         let mut show = None;
         let mut dismiss = false;
-        egui::Window::new("Site grabber")
+        egui::Window::new(tr("Site grabber"))
             .open(&mut open)
             .default_width(550.)
             .vscroll(true)
@@ -457,7 +457,7 @@ impl Grabber {
                     if self.running() {
                         ui.spinner();
                         if self.task.as_ref().is_some_and(|task| !task.preparing)
-                            && ui.button("Pause project").clicked()
+                            && ui.button(tr("Pause project")).clicked()
                         {
                             self.pause();
                             self.message = "Waiting for the current request to stop…".into();
@@ -465,7 +465,10 @@ impl Grabber {
                     } else {
                         if self.step == Step::Review
                             && ui
-                                .add_enabled(self.pending.is_none(), primary(ui, "Start or resume"))
+                                .add_enabled(
+                                    self.pending.is_none(),
+                                    primary(ui, tr("Start or resume")),
+                                )
                                 .clicked()
                         {
                             self.start(false);
@@ -480,7 +483,7 @@ impl Grabber {
                         {
                             self.start(true);
                         }
-                        if ui.button("Open output folder").clicked() {
+                        if ui.button(tr("Open output folder")).clicked() {
                             show = Some(PathBuf::from(self.folder.path.trim()));
                         }
                     }

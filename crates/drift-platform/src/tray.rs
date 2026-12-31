@@ -8,13 +8,26 @@ pub enum TrayAction {
     Unavailable,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TrayLabels {
+    pub show: &'static str,
+    pub pause: &'static str,
+    pub cap: &'static str,
+    pub configured: &'static str,
+    pub quit: &'static str,
+}
+
 type SendAction = Arc<dyn Fn(TrayAction) + Send + Sync>;
-const LIMITS: [(&str, u64); 4] = [
-    ("Use configured limits", 0),
-    ("256 KiB/s", 256),
-    ("1 MiB/s", 1024),
-    ("10 MiB/s", 10240),
-];
+impl TrayLabels {
+    fn limits(self) -> [(&'static str, u64); 4] {
+        [
+            (self.configured, 0),
+            ("256 KiB/s", 256),
+            ("1 MiB/s", 1024),
+            ("10 MiB/s", 10240),
+        ]
+    }
+}
 
 fn icon() -> Vec<u8> {
     let mut pixels = Vec::with_capacity(32 * 32 * 4);

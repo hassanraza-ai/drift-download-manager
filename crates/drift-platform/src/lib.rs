@@ -105,11 +105,18 @@ fn only_prefill_review_fields() {
 }
 
 mod tray;
-pub use tray::{Tray, TrayAction};
+pub use tray::{Tray, TrayAction, TrayLabels};
+
+pub struct NotificationLabels {
+    pub title: &'static str,
+    pub show: &'static str,
+    pub folder: &'static str,
+}
 
 /// Offload desktop IPC and bound the number of outstanding native listeners.
 /// Some notification hosts never send a dismissal event.
 pub fn notify(
+    labels: NotificationLabels,
     failed: bool,
     count: usize,
     sound: bool,
@@ -132,20 +139,15 @@ pub fn notify(
         .name("drift-notification".into())
         .spawn(move || {
             let _slot = slot;
-            let title = match (failed, count) {
-                (true, 1) => "Download failed".to_string(),
-                (false, 1) => "Download complete".into(),
-                (true, _) => format!("{count} downloads failed"),
-                (false, _) => format!("{count} downloads complete"),
-            };
+            let title = format!("{} ({count})", labels.title);
             let mut notice = notify_rust::Notification::new();
             notice
                 .appname("Drift")
                 .summary(&title)
                 .timeout(8000)
-                .action("show", "Open Drift");
+                .action("show", labels.show);
             if !failed && count == 1 {
-                notice.action("folder", "Show in folder");
+                notice.action("folder", labels.folder);
             }
             #[cfg(target_os = "linux")]
             {
@@ -166,8 +168,10 @@ pub fn notify(
             }
             if let Ok(handle) = notice.show() {
                 handle.wait_for_action(move |action| match action {
-                    "folder" | "Show in folder" => activate(true),
-                    "show" | "default" | "Open Drift" => activate(false),
+                    "folder" => activate(true),
+                    text if text == labels.folder => activate(true),
+                    "show" | "default" => activate(false),
+                    text if text == labels.show => activate(false),
                     _ => (),
                 });
             }

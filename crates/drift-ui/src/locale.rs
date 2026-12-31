@@ -6,7 +6,11 @@ use fluent_bundle::{FluentBundle, FluentResource};
 use std::{cell::Cell, collections::HashMap, sync::OnceLock};
 use unic_langid::LanguageIdentifier;
 
-type Messages = HashMap<&'static str, String>;
+struct Message {
+    visual: String,
+    logical: String,
+}
+type Messages = HashMap<&'static str, Message>;
 struct Catalog {
     tag: &'static str,
     name: &'static str,
@@ -85,7 +89,13 @@ impl Catalog {
             {
                 return Err(format!("{} {key} {errors:?}", self.tag));
             }
-            messages.insert(english, visual(self.tag, &translated));
+            let visual = visual(self.tag, &translated);
+            let logical = if self.tag == "en-XA" {
+                visual.clone()
+            } else {
+                translated.into_owned()
+            };
+            messages.insert(english, Message { visual, logical });
         }
         Ok(messages)
     }
@@ -101,8 +111,19 @@ pub fn tr(english: &'static str) -> &'static str {
             .messages
             .get_or_init(|| catalog.load().unwrap_or_default())
             .get(english)
-            .map_or(english, String::as_str)
+            .map_or(english, |message| message.visual.as_str())
     })
+}
+
+/// Native menus and notifications perform their own bidi layout. Resolve on the
+/// UI thread and send only the resulting static label across the platform API.
+pub fn native(tag: &str, english: &'static str) -> &'static str {
+    let catalog = resolve(tag);
+    catalog
+        .messages
+        .get_or_init(|| catalog.load().unwrap_or_default())
+        .get(english)
+        .map_or(english, |message| message.logical.as_str())
 }
 
 fn fallback(tag: &str) -> Option<FontData> {
@@ -222,11 +243,11 @@ mod tests {
                 .unwrap_or_else(|e| panic!("{} {e}", catalog.tag));
             assert_eq!(messages.len(), EN.lines().count());
             assert_eq!(catalog.source.lines().count(), messages.len());
-            assert!(
-                messages
-                    .values()
-                    .all(|s| !s.is_empty() && !s.contains('\u{fffd}'))
-            );
+            assert!(messages.values().all(|s| {
+                [&s.visual, &s.logical]
+                    .into_iter()
+                    .all(|text| !text.is_empty() && !text.contains('\u{fffd}'))
+            }));
         }
         assert_eq!(resolve("missing").tag, "en");
         let ctx = Context::default();
@@ -239,6 +260,10 @@ mod tests {
         assert!(tr("Settings").len() > "Settings".len());
         select(&ctx, "ar", &mut last);
         assert!(rtl());
+        assert_eq!(native("ar", "Show Drift"), "إظهار Drift");
+        assert_ne!(tr("Show Drift"), native("ar", "Show Drift"));
+        assert_eq!(native("en-XA", "Show Drift"), visual("en-XA", "Show Drift"));
+        assert_eq!(native("missing", "Show Drift"), "Show Drift");
         assert!(tr("Close Drift").contains("Drift"));
         select(&ctx, "en", &mut last);
     }

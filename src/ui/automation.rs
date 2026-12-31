@@ -114,7 +114,7 @@ impl Editor {
         pending: &mut Option<queue::Reply>,
         server_error: &mut String,
     ) -> bool {
-        ui.heading("Queues and schedules");
+        ui.heading(tr("Queues and schedules"));
         ui.horizontal_wrapped(|ui| {
             for (tab, label) in [
                 (Tab::Schedules, "Schedules"),
@@ -143,7 +143,7 @@ impl Editor {
         error_text(ui, &self.error);
         error_text(ui, server_error);
         ui.horizontal(|ui| {
-            if ui.add(primary(ui, "Save changes")).clicked() {
+            if ui.add(primary(ui, tr("Save changes"))).clicked() {
                 self.error.clear();
                 server_error.clear();
                 match self.prepared() {
@@ -161,7 +161,7 @@ impl Editor {
     fn queues(&mut self, ui: &mut egui::Ui) {
         ui.label("Main follows the global concurrency limit. A named queue can use up to five of those slots.");
         ui.horizontal_wrapped(|ui| {
-            field(ui, "New queue", &mut self.queue_name);
+            field(ui, tr("New queue"), &mut self.queue_name);
             let name = self.queue_name.trim();
             if ui
                 .add_enabled(
@@ -211,7 +211,7 @@ impl Editor {
 
     fn categories(&mut self, ui: &mut egui::Ui, names: &[String]) {
         ui.label("The first matching extension wins. Separate extensions with commas.");
-        if ui.button("Add category").clicked() {
+        if ui.button(tr("Add category")).clicked() {
             self.draft.categories.push(Category {
                 name: String::new(),
                 extensions: vec![],
@@ -227,7 +227,7 @@ impl Editor {
                 field(ui, tr("Category"), &mut item.name);
                 let mut text = item.extensions.join(",");
                 let before = text.clone();
-                field(ui, "Extensions", &mut text);
+                field(ui, tr("Extensions"), &mut text);
                 if text != before {
                     item.extensions = text.split(',').map(String::from).collect();
                 }
@@ -267,8 +267,8 @@ impl Editor {
         for (index, item) in self.draft.rate_profiles.iter_mut().enumerate() {
             ui.push_id(("rate", index), |ui| {
                 ui.separator();
-                field(ui, "Profile", &mut item.name);
-                field(ui, "Time zone", &mut item.timezone);
+                field(ui, tr("Profile"), &mut item.name);
+                field(ui, tr("Time zone"), &mut item.timezone);
                 ui.horizontal_wrapped(|ui| {
                     for day in DAYS {
                         let mut active = item.days.iter().any(|s| s == day);
@@ -285,7 +285,7 @@ impl Editor {
                         ui.label(label);
                         ui.add(egui::TextEdit::singleline(time).desired_width(60.));
                     }
-                    ui.label("Total");
+                    ui.label(tr("Total"));
                     ui.add(
                         egui::DragValue::new(&mut item.global_kib)
                             .range(0..=1_048_576)
@@ -312,7 +312,7 @@ impl Editor {
     fn schedules(&mut self, ui: &mut egui::Ui, names: &[String]) {
         ui.label("Keep Drift running. A start action also resumes manually paused jobs. New schedules start disabled.");
         ui.horizontal_wrapped(|ui| {
-            field(ui, "New schedule", &mut self.schedule_name);
+            field(ui, tr("New schedule"), &mut self.schedule_name);
             let name = self.schedule_name.trim();
             if ui
                 .add_enabled(
@@ -342,7 +342,7 @@ impl Editor {
                 ui.horizontal_wrapped(|ui| {
                     ui.strong(name);
                     let mut enabled = !entry.disabled;
-                    if ui.checkbox(&mut enabled, "Enabled").changed() {
+                    if ui.checkbox(&mut enabled, tr("Enabled")).changed() {
                         entry.disabled = !enabled;
                     }
                 });
@@ -384,7 +384,7 @@ impl Editor {
                     }
                     Trigger::Cron(pattern) => {
                         field(ui, "Cron with seconds", pattern);
-                        field(ui, "Time zone", &mut entry.timezone);
+                        field(ui, tr("Time zone"), &mut entry.timezone);
                         ui.label("Use a zone such as Europe/Berlin or Asia/Karachi.");
                     }
                     Trigger::Once(when) => {

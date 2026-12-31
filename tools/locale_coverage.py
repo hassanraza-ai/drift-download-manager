@@ -13,7 +13,7 @@ import re
 ROOT = Path(__file__).resolve().parents[1]
 CATALOGS = ROOT / "crates/drift-ui/locales"
 LITERAL = r'"((?:[^"\\]|\\.)*)"'
-TRANSLATED = re.compile(r"\btr\(\s*" + LITERAL)
+TRANSLATED = re.compile(r"(?:\btr\(\s*|locale::native\([^,]+,\s*)" + LITERAL)
 DIRECT = re.compile(
     r"(?:\.(?:label|heading|button|small_button|strong|accessible_name|hint_text|on_hover_text|collapsing|link)"
     r"|(?:Button|RichText|Label)::new|ComboBox::from_label)\(\s*"

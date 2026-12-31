@@ -9,6 +9,7 @@ use std::sync::{
 };
 
 struct Item {
+    labels: TrayLabels,
     label: String,
     send: SendAction,
     available: Arc<AtomicBool>,
@@ -66,29 +67,32 @@ impl ksni::Tray for Item {
                 ..Default::default()
             }
             .into(),
-            Self::entry("Show Drift", TrayAction::Show),
-            Self::entry("Pause all", TrayAction::Pause),
+            Self::entry(self.labels.show, TrayAction::Show),
+            Self::entry(self.labels.pause, TrayAction::Pause),
             Submenu {
-                label: "Session speed cap".into(),
-                submenu: LIMITS
+                label: self.labels.cap.into(),
+                submenu: self
+                    .labels
+                    .limits()
                     .into_iter()
                     .map(|(name, n)| Self::entry(name, TrayAction::Limit(n)))
                     .collect(),
                 ..Default::default()
             }
             .into(),
-            Self::entry("Quit", TrayAction::Quit),
+            Self::entry(self.labels.quit, TrayAction::Quit),
         ]
     }
 }
 pub struct Tray {
     available: Arc<AtomicBool>,
-    updates: mpsc::SyncSender<String>,
+    updates: mpsc::SyncSender<(String, TrayLabels)>,
 }
 impl Tray {
-    pub fn new(send: SendAction) -> Option<Self> {
+    pub fn new(labels: TrayLabels, send: SendAction) -> Option<Self> {
         let available = Arc::new(AtomicBool::new(false));
         let item = Item {
+            labels,
             label: "Drift".into(),
             send: send.clone(),
             available: available.clone(),
@@ -105,8 +109,14 @@ impl Tray {
                 live.store(true, Ordering::Release);
                 loop {
                     match rx.recv_timeout(std::time::Duration::from_secs(1)) {
-                        Ok(label) => {
-                            if handle.update(|state| state.label = label).is_none() {
+                        Ok((label, labels)) => {
+                            if handle
+                                .update(|state| {
+                                    state.label = label;
+                                    state.labels = labels;
+                                })
+                                .is_none()
+                            {
                                 break;
                             }
                         }
@@ -127,8 +137,8 @@ impl Tray {
     pub fn available(&self) -> bool {
         self.available.load(Ordering::Acquire)
     }
-    pub fn update(&self, label: &str) {
-        let _ = self.updates.try_send(label.to_owned());
+    pub fn update(&self, label: &str, labels: TrayLabels) {
+        let _ = self.updates.try_send((label.to_owned(), labels));
     }
 }
 
@@ -137,13 +147,81 @@ impl Tray {
 fn missing_watcher_does_not_allow_hiding_the_window() {
     assert_eq!(std::env::var("DRIFT_ISOLATED_BUS").as_deref(), Ok("1"));
     let (tx, rx) = mpsc::channel();
-    let tray = Tray::new(Arc::new(move |action| {
-        let _ = tx.send(action);
-    }))
+    let tray = Tray::new(
+        TrayLabels {
+            show: "Show",
+            pause: "Pause",
+            cap: "Cap",
+            configured: "Reset",
+            quit: "Quit",
+        },
+        Arc::new(move |action| {
+            let _ = tx.send(action);
+        }),
+    )
     .unwrap();
     assert_eq!(
         rx.recv_timeout(std::time::Duration::from_secs(15)).unwrap(),
         TrayAction::Unavailable
     );
     assert!(!tray.available());
+}
+
+#[test]
+fn menu_relabel_keeps_callbacks_and_speed_choices() {
+    use ksni::{MenuItem, Tray as _};
+    let (tx, rx) = mpsc::channel();
+    let labels = TrayLabels {
+        show: "Show",
+        pause: "Pause",
+        cap: "Cap",
+        configured: "Reset",
+        quit: "Quit",
+    };
+    let mut item = Item {
+        labels,
+        label: "Drift".into(),
+        send: Arc::new(move |a| tx.send(a).unwrap()),
+        available: Arc::new(AtomicBool::new(true)),
+    };
+    for language in [
+        labels,
+        TrayLabels {
+            show: "Mostrar",
+            pause: "Pausar",
+            cap: "Límite",
+            configured: "Restablecer",
+            quit: "Salir",
+        },
+    ] {
+        item.labels = language;
+        let menu = item.menu();
+        for (i, label, action) in [
+            (1, language.show, TrayAction::Show),
+            (2, language.pause, TrayAction::Pause),
+            (4, language.quit, TrayAction::Quit),
+        ] {
+            let MenuItem::Standard(button) = &menu[i] else {
+                panic!()
+            };
+            assert_eq!(button.label, label);
+            (button.activate)(&mut item, None);
+            assert_eq!(rx.try_recv().unwrap(), action);
+        }
+        let MenuItem::Submenu(limits) = &menu[3] else {
+            panic!()
+        };
+        assert_eq!(limits.label, language.cap);
+        assert_eq!(limits.submenu.len(), 4);
+        for (index, cap) in [0, 256, 1024, 10240].into_iter().enumerate() {
+            let MenuItem::Standard(button) = &limits.submenu[index] else {
+                panic!()
+            };
+            if index == 0 {
+                assert_eq!(button.label, language.configured);
+            }
+            (button.activate)(&mut item, None);
+            assert_eq!(rx.try_recv().unwrap(), TrayAction::Limit(cap));
+        }
+    }
 }

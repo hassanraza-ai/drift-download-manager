@@ -7,6 +7,28 @@ use std::{
     time::Instant,
 };
 
+fn tray_labels(tag: &str) -> drift_platform::TrayLabels {
+    drift_platform::TrayLabels {
+        show: locale::native(tag, "Show Drift"),
+        pause: locale::native(tag, "Pause all"),
+        cap: locale::native(tag, "Session speed cap"),
+        configured: locale::native(tag, "Use configured limits"),
+        quit: locale::native(tag, "Quit Drift"),
+    }
+}
+
+pub(super) fn notification_labels(tag: &str, failed: bool) -> drift_platform::NotificationLabels {
+    drift_platform::NotificationLabels {
+        title: if failed {
+            locale::native(tag, "Downloads failed")
+        } else {
+            locale::native(tag, "Downloads complete")
+        },
+        show: locale::native(tag, "Show Drift"),
+        folder: locale::native(tag, "Show in folder"),
+    }
+}
+
 enum Event {
     Tray(TrayAction),
     Notification(Option<String>),
@@ -120,10 +142,13 @@ impl Shell {
             if self.enabled {
                 let tx = self.tx.clone();
                 let ctx = ctx.clone();
-                self.tray = Tray::new(Arc::new(move |action| {
-                    let _ = tx.try_send(Event::Tray(action));
-                    ctx.request_repaint();
-                }));
+                self.tray = Tray::new(
+                    tray_labels(&desktop.language),
+                    Arc::new(move |action| {
+                        let _ = tx.try_send(Event::Tray(action));
+                        ctx.request_repaint();
+                    }),
+                );
                 if self.tray.is_none() {
                     self.problem =
                         Some("System tray unavailable. Drift can still minimize.".into());
@@ -133,24 +158,29 @@ impl Shell {
                 drift_engine::session_cap(0);
             }
         }
-        if let Some(tray) = &self.tray
+        if let Some(tray) = &mut self.tray
             && self
                 .updated
                 .is_none_or(|t| t.elapsed() >= Duration::from_secs(1))
         {
             let speed = event.jobs.iter().map(|j| j.rate).sum::<f64>();
             let schedules = event.settings.automation.schedules.len();
+            let tag = &desktop.language;
+            let schedule_label = locale::native(tag, "Schedules");
             let limit = if self.cap > 0 {
-                format!(" • cap {} KiB/s", self.cap)
+                format!(" • {} {} KiB/s", locale::native(tag, "Limit"), self.cap)
             } else {
                 String::new()
             };
-            tray.update(&format!(
-                "Drift • {}/s • {} schedules{}",
-                bytes(speed),
-                schedules,
-                limit
-            ));
+            tray.update(
+                &format!(
+                    "Drift • {}/s • {schedule_label} {}{}",
+                    bytes(speed),
+                    schedules,
+                    limit
+                ),
+                tray_labels(tag),
+            );
             self.updated = Some(Instant::now());
         }
         if self.previous.as_ptr() != Arc::as_ptr(event) {
@@ -172,10 +202,16 @@ impl Shell {
                     let id = ids[0].clone();
                     let tx = self.tx.clone();
                     let ctx = ctx.clone();
-                    drift_platform::notify(failure, ids.len(), sound, move |folder| {
-                        let _ = tx.try_send(Event::Notification(folder.then_some(id)));
-                        ctx.request_repaint();
-                    });
+                    drift_platform::notify(
+                        notification_labels(&desktop.language, failure),
+                        failure,
+                        ids.len(),
+                        sound,
+                        move |folder| {
+                            let _ = tx.try_send(Event::Notification(folder.then_some(id)));
+                            ctx.request_repaint();
+                        },
+                    );
                 }
             } else {
                 self.statuses = None;
@@ -326,4 +362,19 @@ fn tray_without_a_watcher_minimizes_and_explicit_exit_bypasses_hiding() {
             .iter()
             .any(|c| matches!(c, egui::ViewportCommand::Visible(false)))
     );
+}
+
+#[test]
+fn tray_and_notifications_follow_the_profile_language() {
+    for tag in locale::tags() {
+        let menu = tray_labels(tag);
+        let success = notification_labels(tag, false);
+        let failure = notification_labels(tag, true);
+        assert_eq!(success.show, menu.show);
+        assert_ne!(success.title, failure.title);
+        assert!(!menu.cap.is_empty() && !menu.configured.is_empty());
+    }
+    assert_eq!(tray_labels("ar").show, "إظهار Drift");
+    assert_eq!(tray_labels("fr").pause, "Tout suspendre");
+    assert_eq!(notification_labels("es", true).title, "Descargas fallidas");
 }

@@ -323,7 +323,7 @@ impl FolderField {
                 .show(ui, |ui| {
                     ui.horizontal(|ui| {
                         if ui
-                            .add_enabled(current.parent().is_some(), egui::Button::new("Up"))
+                            .add_enabled(current.parent().is_some(), egui::Button::new(tr("Up")))
                             .clicked()
                         {
                             navigate = current.parent().map(Path::to_path_buf);
@@ -341,7 +341,7 @@ impl FolderField {
                                 }
                             }
                         });
-                    if ui.button("Use this folder").clicked() {
+                    if ui.button(tr("Use this folder")).clicked() {
                         self.path = current.to_string_lossy().into_owned();
                         chosen = true;
                     }
@@ -722,7 +722,10 @@ impl Drift {
                             self.dialog = Some(Dialog::Statistics(Default::default()));
                         }
                         if ui
-                            .add_enabled(!self.closing, egui::Button::new("Queues and schedules"))
+                            .add_enabled(
+                                !self.closing,
+                                egui::Button::new(tr("Queues and schedules")),
+                            )
                             .clicked()
                         {
                             self.form_error.clear();
@@ -1289,7 +1292,7 @@ impl Drift {
                             && job.options.record_seconds.is_some()
                             && job.status == Status::Downloading
                             && ui
-                                .add_enabled(stable, egui::Button::new("Finish recording"))
+                                .add_enabled(stable, egui::Button::new(tr("Finish recording")))
                                 .on_hover_text("Save complete segments to MP4 now")
                                 .clicked()
                         {
@@ -1683,7 +1686,7 @@ impl Drift {
                                 for name in queue_names.iter() {
                                     ui.selectable_value(queue_name, Some(name.clone()), name);
                                 }
-                            }).response.accessible_name("Download queue");
+                            }).response.accessible_name(tr("Download queue"));
                         ui.label(tr("Priority"));
                         ui.add(egui::DragValue::new(priority).range(0..=10)).accessible_name(tr("Priority"));
                         ui.label(tr("Limit"));
@@ -1793,8 +1796,8 @@ impl Drift {
                     ui.heading(tr("Settings"));
                     locale::editor(ui,desktop);
                     ui.collapsing("History columns and grouping",|ui| history::editor(ui,&mut desktop.history));
-                    ui.collapsing("About and updates", |ui| self.updates.show(ui));
-                    ui.collapsing("Desktop integration",|ui|{
+                    ui.collapsing(tr("About and updates"), |ui| self.updates.show(ui));
+                    ui.collapsing(tr("Desktop integration"),|ui|{
                         drift_ui::integration(ui,desktop);
                         ui.checkbox(&mut desktop.prevent_sleep, "Keep the computer awake during downloads")
                             .on_hover_text("Ask the system to delay idle sleep while the desktop app is downloading. The screen may turn off.");
@@ -1830,7 +1833,7 @@ impl Drift {
                         ui.add(egui::DragValue::new(active).range(1..=5));
                     });
                     ui.horizontal(|ui| {
-                        ui.label("Connections per file");
+                        ui.label(tr("Connections per file"));
                         ui.add(egui::DragValue::new(connections).range(1..=32));
                     });
                     welcome::video_preference(ui, &mut desktop.video_helper);
@@ -1852,7 +1855,7 @@ impl Drift {
                     ui.strong("Shared limits");
                     ui.label("Pause active jobs before changing these limits. A speed of 0 is unlimited.");
                     egui::Grid::new("shared-limits").spacing([20.0,6.0]).show(ui,|ui|{
-                        ui.label("Scope");
+                        ui.label(tr("Scope"));
                         ui.label(tr("Connections"));
                         ui.label("Speed (KiB/s)");
                         ui.end_row();
@@ -1943,7 +1946,7 @@ impl Drift {
                     ui.add(egui::TextEdit::singleline(address).password(true).desired_width(490.).hint_text("New signed URL"));
                     error_text(ui,&self.form_error);
                     ui.horizontal(|ui|{
-                        if ui.add_enabled(!address.is_empty(),egui::Button::new("Verify and save")).clicked(){
+                        if ui.add_enabled(!address.is_empty(),egui::Button::new(tr("Verify and save"))).clicked(){
                             self.pending=Some(queue.request_refresh(id.clone(),address.clone()));
                         }
                         if ui.button(tr("Cancel")).clicked(){keep=false;}
@@ -1973,7 +1976,7 @@ impl Drift {
                     });
                 }
                 Dialog::Cancel(ids) => {
-                    ui.heading("Cancel downloads?");
+                    ui.heading(tr("Cancel downloads?"));
                     ui.label("Drift will delete partial data for the selected downloads.");
                     ui.horizontal(|ui| {
                         if ui.add(primary(ui, tr("Cancel downloads"))).clicked() {

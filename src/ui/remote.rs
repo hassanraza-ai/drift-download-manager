@@ -161,7 +161,7 @@ impl Browser {
             if ui
                 .add_enabled(
                     self.pending.is_none() && !self.address.trim().is_empty(),
-                    egui::Button::new("List files"),
+                    egui::Button::new(tr("List files")),
                 )
                 .clicked()
             {
@@ -212,7 +212,7 @@ impl Browser {
                     row.selected = !row.folder;
                 }
             }
-            if ui.button("Clear selection").clicked() {
+            if ui.button(tr("Clear selection")).clicked() {
                 for row in &mut self.rows {
                     row.selected = false;
                 }

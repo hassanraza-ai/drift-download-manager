@@ -197,7 +197,7 @@ impl Dashboard {
         if let Some(data) = &self.data {
             let rows = &data[usize::from(self.by_type)];
             if rows.is_empty() {
-                ui.label("No history");
+                ui.label(tr("No history"));
             } else {
                 let row = |ui: &mut egui::Ui, labels: [&str; 5]| {
                     ui.horizontal(|ui| {

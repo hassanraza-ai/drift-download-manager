@@ -1,3 +1,4 @@
+use super::tr;
 use eframe::egui;
 use std::{
     sync::mpsc,
@@ -66,7 +67,7 @@ impl Updates {
         ui.label("Stable channel · Checks daily while Drift is open.");
         if self.pending.is_some() {
             ui.spinner();
-        } else if ui.button("Check now").clicked() {
+        } else if ui.button(tr("Check now")).clicked() {
             self.check(ui.ctx());
         }
         if !self.status.is_empty() {

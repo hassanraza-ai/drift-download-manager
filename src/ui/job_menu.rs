@@ -94,7 +94,7 @@ impl Drift {
             && job.options.mirrors.is_empty()
             && queue::validate_url(&job.url).is_ok();
         if ui
-            .add_enabled(refresh, egui::Button::new("Refresh address"))
+            .add_enabled(refresh, egui::Button::new(tr("Refresh address")))
             .clicked()
         {
             self.form_error.clear();

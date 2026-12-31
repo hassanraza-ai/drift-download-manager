@@ -34,7 +34,7 @@ pub const HELP: &str = r#"Usage: drift [--portable] [COMMAND] [--json]
   serve [--port 0] [--token-file PATH]    Start the loopback API
   list [--queue NAME] [--status STATUS] | show ID | status
   inspect-stream URL [--login PROFILE] [--json]
-  pause|resume|cancel|remove|finish-recording ID... | pause-all | resume-all
+  pause|resume|cancel|remove|finish-recording ID... | pause-all [--queue NAME] | resume-all [--queue NAME]
   import FILE [--format auto|json|csv|text|html|idm] [--dry-run] [--later]
   export FILE [--format json|csv|text|html] [--status STATUS] [--include-private-urls]
   diagnostics preview | save FILE | clear
@@ -62,6 +62,10 @@ enum Command {
         queue_name: Option<String>,
         status: Option<String>,
         id: Option<String>,
+    },
+    QueueAction {
+        name: Option<String>,
+        start: bool,
     },
     Change {
         verb: String,
@@ -137,30 +141,29 @@ fn execute(queue: &Queue, cmd: Command) -> Result<Reply> {
                 return Err((3, "Job not found".into()));
             }
         }
-        Command::Change { verb, mut ids } => {
-            let jobs = queue.snapshot().0;
+        Command::QueueAction { name, start } => {
+            reply.ids = queue.change_queue(name, start).map_err(change_error)?;
+        }
+        Command::Change { verb, ids } => {
             if verb == "pause-all" || verb == "resume-all" {
-                ids = jobs
-                    .iter()
-                    .filter(|j| {
-                        if verb == "pause-all" {
-                            matches!(j.status, Status::Queued | Status::Downloading)
-                        } else {
-                            (j.status == Status::Paused
-                                || (j.status == Status::Queued && j.retry.is_some()))
-                                && !j.awaiting_browser()
-                        }
-                    })
-                    .map(|j| j.id.clone())
-                    .collect();
-            } else if ids.is_empty() {
+                // Older clients used Change with an empty list for global actions.
+                if !ids.is_empty() {
+                    return Err(usage("Bulk actions do not accept job IDs"));
+                }
+                reply.ids = queue
+                    .change_queue(None, verb == "resume-all")
+                    .map_err(change_error)?;
+                return Ok(reply);
+            }
+            let jobs = queue.snapshot().0;
+            if ids.is_empty() {
                 return Err(usage("Specify at least one job ID"));
             } else if ids.iter().any(|id| !jobs.iter().any(|j| j.id == *id)) {
                 return Err((3, "Job not found".into()));
             }
             let action = match verb.as_str() {
-                "pause" | "pause-all" => Action::Pause,
-                "resume" | "resume-all" => Action::Resume,
+                "pause" => Action::Pause,
+                "resume" => Action::Resume,
                 "remove" => Action::Remove,
                 "cancel" => Action::Cancel,
                 "finish-recording" => Action::FinishRecording,
@@ -208,8 +211,10 @@ fn send(cmd: Command) -> Result<Reply> {
         }
         return Ok(reply);
     }
-    let run = matches!(&cmd, Command::Add { later: false, .. })
-        || matches!(&cmd,Command::Change{verb,..} if verb.starts_with("resume"));
+    let run = matches!(
+        &cmd,
+        Command::Add { later: false, .. } | Command::QueueAction { start: true, .. }
+    ) || matches!(&cmd,Command::Change{verb,..} if verb.starts_with("resume"));
     let queue = Queue::open_idle(&dir).map_err(unavailable)?;
     let reply = execute(&queue, cmd)?;
     if run && !reply.ids.is_empty() {
@@ -581,8 +586,18 @@ pub fn run(args: Vec<String>) -> Result<()> {
                 queue_name: options.queue,
             }
         }
-        "finish-recording" | "pause" | "resume" | "cancel" | "remove" | "pause-all"
-        | "resume-all" => Command::Change {
+        "pause-all" | "resume-all" => {
+            if !items.is_empty() || status.is_some() || options.category.is_some() {
+                return Err(usage(
+                    "Use pause-all or resume-all with optional --queue NAME",
+                ));
+            }
+            Command::QueueAction {
+                name: options.queue,
+                start: verb == "resume-all",
+            }
+        }
+        "finish-recording" | "pause" | "resume" | "cancel" | "remove" => Command::Change {
             verb: verb.clone(),
             ids: items,
         },

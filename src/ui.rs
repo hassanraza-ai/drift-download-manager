@@ -621,6 +621,29 @@ impl Drift {
                     } else {
                         self.queue_filter = None;
                     }
+                    ui.add_enabled_ui(
+                        !self.closing && self.pending.is_none() && self.dialog.is_none(),
+                        |ui| {
+                            ui.menu_button("Queue actions", |ui| {
+                                ui.strong(self.queue_filter.as_deref().unwrap_or("All queues"));
+                                ui.label("Includes jobs hidden by search or status.");
+                                for (start, label) in
+                                    [(false, "Pause all"), (true, "Resume all paused")]
+                                {
+                                    if ui.button(label).clicked() {
+                                        if let Ok(queue) = &self.queue {
+                                            self.pending =
+                                                Some(queue.request_queue(
+                                                    self.queue_filter.clone(),
+                                                    start,
+                                                ));
+                                        }
+                                        ui.close();
+                                    }
+                                }
+                            });
+                        },
+                    );
                     for (filter, count) in Filter::ALL.into_iter().zip(self.history.counts) {
                         let selected = self.filter == filter;
                         let title = RichText::new(format!("{}    {count}", filter.label())).color(

@@ -44,6 +44,10 @@ Use `drift automation list` to inspect the current configuration. To replace it,
 
 The built-in Main queue follows global concurrency. Other queues can run 1 to 5 jobs under the same global ceiling. The first matching file extension selects a category, ignoring case. Desktop and CLI choices override automatic routing. Select a queue from the Library, or run `drift list --queue Media`.
 
+Use **Queue actions** under Library to pause active and queued jobs or resume paused downloads. These commands apply to every job in the selected queue, including jobs hidden by the search and status filters. Select **All queues** for a global action. Automatic resume skips browser reservations and jobs waiting for disk space.
+
+Run `drift pause-all --queue Media` or `drift resume-all --queue Media` from the command line. Omit the queue option for every queue. An unknown queue name stops the command without changing any jobs.
+
 Use `drift add URL --queue Media --priority 8 --later` to save a paused job. Priorities run from 0 to 10, highest first. Queues alternate turns. Waiting jobs gain one credit each time another job starts, equivalent to one priority level every four turns. FIFO queues use insertion order.
 
 The desktop checks schedules about once a second while awake. A schedule can start paused jobs, including manually paused jobs. Keep the desktop running for automatic starts and pauses. With the desktop closed, missed actions are evaluated the next time it opens. The standalone foreground CLI does not run the scheduler.

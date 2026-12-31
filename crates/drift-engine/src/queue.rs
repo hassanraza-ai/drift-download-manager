@@ -529,6 +529,19 @@ impl EngineHandle {
             Ok(())
         })
     }
+    pub fn change_queue(&self, name: Option<String>, start: bool) -> io::Result<Vec<String>> {
+        self.call(move |inner| inner.change_queue(name.as_deref(), start))
+    }
+
+    pub fn request_queue(&self, name: Option<String>, start: bool) -> Reply {
+        self.post(move |inner| {
+            inner
+                .change_queue(name.as_deref(), start)
+                .map(|_| ())
+                .map_err(|error| error.to_string())
+        })
+    }
+
     pub fn request_action(&self, ids: Vec<String>, action: Action) -> Reply {
         self.post(move |inner| inner.action(&ids, action).map_err(|e| e.to_string()))
     }
@@ -1148,6 +1161,35 @@ impl Inner {
             false,
         )?;
         Ok(())
+    }
+
+    // Resolve membership inside the command so a concurrent move cannot
+    // apply a group action to a job that has already left this queue.
+    fn change_queue(&mut self, name: Option<&str>, start: bool) -> io::Result<Vec<String>> {
+        if name.is_some_and(|q| !self.state.settings.automation.has_queue(q)) {
+            return Err(io::Error::new(io::ErrorKind::NotFound, "Queue not found."));
+        }
+        let ids = self
+            .state
+            .jobs
+            .iter()
+            .filter(|job| name.is_none_or(|q| q == job.queue()))
+            .filter(|job| {
+                if start {
+                    !job.awaiting_browser()
+                        && !job.storage_paused
+                        && (job.status == Status::Paused
+                            || (job.status == Status::Queued && job.retry.is_some()))
+                } else {
+                    matches!(job.status, Status::Queued | Status::Downloading) || job.storage_paused
+                }
+            })
+            .map(|job| job.id.clone())
+            .collect::<Vec<_>>();
+        if !ids.is_empty() {
+            self.action(&ids, if start { Action::Resume } else { Action::Pause })?;
+        }
+        Ok(ids)
     }
 
     fn action(&mut self, ids: &[String], action: Action) -> io::Result<()> {

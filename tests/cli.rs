@@ -527,3 +527,50 @@ fn killed_cli_resumes_the_waiting_mirror_with_original_deadline() {
     assert_eq!(primary.requests.lock().unwrap().len(), 5);
     assert_eq!(fs::read(tmp.0.join("retry.bin")).unwrap(), *body);
 }
+
+#[test]
+fn queue_scoped_controls_use_current_membership_and_skip_browser_reservations() {
+    use drift_engine::queue::{Queue, Status};
+    let tmp = Sandbox::new();
+    #[cfg(target_os = "macos")]
+    let dir = tmp.0.join("Library/Application Support/Drift");
+    #[cfg(not(target_os = "macos"))]
+    let dir = tmp.0.join("Drift");
+    let q = Queue::open_idle(&dir).unwrap();
+    q.configure(&tmp.0, 1, 2, false).unwrap();
+    q.automation(
+        serde_json::from_value(serde_json::json!({
+            "queues":{"Books":{"active":1,"fifo":true}}
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    let _listener = drift_cli::Server::start(&dir, q.clone(), || {}).unwrap();
+    let main = tmp.ok(&["add", "https://example.org/a", "--later"]);
+    let book = tmp.ok(&[
+        "add",
+        "https://example.org/b",
+        "--later",
+        "--queue",
+        "Books",
+    ]);
+    let reserved = q
+        .reserve_browser_download("https://example.org/c".parse().unwrap())
+        .unwrap();
+    assert_eq!(
+        tmp.invoke(&["resume-all", "--queue", "missing"])
+            .status
+            .code(),
+        Some(3)
+    );
+    assert_eq!(tmp.invoke(&["resume-all", "Books"]).status.code(), Some(2));
+    assert_eq!(tmp.ok(&["resume-all", "--queue", "Books"]), book);
+    let status = || q.snapshot().0.iter().map(|j| j.status).collect::<Vec<_>>();
+    assert_eq!(status(), [Status::Paused, Status::Queued, Status::Paused]);
+    assert_eq!(tmp.ok(&["resume-all"]), main);
+    assert_eq!(tmp.ok(&["pause-all", "--queue", "Books"]), book);
+    assert_eq!(status(), [Status::Queued, Status::Paused, Status::Paused]);
+    q.request_queue(None, false).recv().unwrap().unwrap();
+    assert_eq!(status(), [Status::Paused; 3]);
+    assert!(q.finish_browser_download(reserved, false).unwrap());
+}

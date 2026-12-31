@@ -1537,7 +1537,16 @@ impl Inner {
         let transfer_one = |address: &str| -> Result<PathBuf, Error> {
             let url = transfer::transfer_url(address)?;
             let path = if !matches!(url.scheme(), "http" | "https") {
-                drift_ftp::download(&url, &stage, &job.options, &stop, report, advance)?
+                drift_ftp::download(
+                    &url,
+                    &stage,
+                    &job.options,
+                    &stop,
+                    |name, size, received| {
+                        progress(name, size, received, job.options.network.ftp_ascii)
+                    },
+                    advance,
+                )?
             } else if job.options.stream {
                 crate::video::stream::capture(
                     url,

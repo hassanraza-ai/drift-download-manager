@@ -48,6 +48,20 @@ fn url_and_pin_policy() {
     assert!(validate(&url, &options).is_err());
 }
 
+#[test]
+fn ftp_text_only_for_csv_and_txt() {
+    let mut options = JobOptions::default();
+    options.network.ftp_ascii = true;
+    for (raw, ok) in [
+        ("ftp://files.example/text.TXT", true),
+        ("ftpes://files.example/log%2Ecsv", true),
+        ("ftps://files.example/a.txt.bin", false),
+        ("https://files.example/a.txt", false),
+    ] {
+        assert_eq!(validate(&transfer_url(raw).unwrap(), &options).is_ok(), ok);
+    }
+}
+
 struct Mock {
     expected_offset: u64,
     version: u8,

@@ -131,8 +131,13 @@ def ftp(root, env, scheme):
     offsets = []
 
     active_commands = []
+    transfer_types = []
 
     class Handler(FTPHandler if scheme == "ftp" else TLS_FTPHandler):
+        def ftp_TYPE(self, line):
+            transfer_types.append(line)
+            return super().ftp_TYPE(line)
+
         def ftp_PORT(self, line):
             active_commands.append("PORT")
             return super().ftp_PORT(line)
@@ -199,6 +204,28 @@ def ftp(root, env, scheme):
         transfer(root, env, scheme, port, offsets, "--ftp-active")
         assert len(active_commands) >= 2
         print(scheme, "active FTP listing and resume verified", flush=True)
+        text_folder = root / (scheme + "-text")
+        text_folder.mkdir()
+        transfer_types.clear()
+        subprocess.run(
+            [
+                BINARY,
+                "add",
+                address + "data.csv",
+                "--folder",
+                text_folder,
+                "--ftp-ascii",
+            ],
+            env=env,
+            check=True,
+            timeout=30,
+        )
+        assert "A" in transfer_types, transfer_types
+        assert (text_folder / "data.csv").read_bytes().splitlines() == [
+            b"row,value",
+            b"1,first",
+        ]
+        print(scheme, "ASCII transfer verified", flush=True)
     finally:
         server.close_all()
         thread.join(2)
@@ -281,6 +308,7 @@ if __name__ == "__main__":
         (root / "public/file.bin").write_bytes(DATA)
         (root / "public/nested").mkdir()
         (root / "public/nested/report #1.txt").write_bytes(b"example")
+        (root / "public/data.csv").write_bytes(b"row,value\n1,first\n")
         subprocess.run(
             [
                 "openssl",

@@ -22,8 +22,22 @@ fn message(s: &str) -> Error {
     Error::Message(s.into())
 }
 
+pub fn allows_ascii(url: &Url) -> bool {
+    matches!(url.scheme(), "ftp" | "ftpes" | "ftps")
+        && filename(url, None)
+            .rsplit_once('.')
+            .is_some_and(|(_, suffix)| {
+                suffix.eq_ignore_ascii_case("txt") || suffix.eq_ignore_ascii_case("csv")
+            })
+}
+
 pub fn validate(url: &Url, job: &JobOptions) -> Result<()> {
     let network = &job.network;
+    if network.ftp_ascii && !allows_ascii(url) {
+        return Err(message(
+            "FTP text mode requires an FTP, FTPES or FTPS .txt or .csv file.",
+        ));
+    }
     if network.ftp_active && !matches!(url.scheme(), "ftp" | "ftpes" | "ftps") {
         return Err(message("Active FTP requires an FTP, FTPES or FTPS URL."));
     }
@@ -290,6 +304,11 @@ pub fn download(
                 _=cancelled(stop)=>return Err(Error::Paused),
             };
             task.receive(ssh,report,advance).await
+        } else if job.network.ftp_ascii {
+            tokio::select! {
+                result=task.text(remote,report,advance)=>result,
+                _=cancelled(stop)=>Err(Error::Paused),
+            }
         } else {
             task.receive(remote,report,advance).await
         }
@@ -303,6 +322,55 @@ struct Destination<'a> {
     stop: &'a AtomicBool,
 }
 impl Destination<'_> {
+    // TYPE A changes the byte representation. A binary REST offset or length
+    // cannot describe a text partial. Always start with a fresh private file.
+    async fn text(
+        self,
+        remote: Remote<'_>,
+        report: impl Fn(&str, Option<u64>, u64),
+        advance: impl Fn(u64),
+    ) -> Result<PathBuf> {
+        use std::io::Write;
+        let meta = remote.stat().await?;
+        prepare_stage(self.stage)?;
+        let path = self.stage.join("text.part");
+        let mut file = drift_store::create_payload(&path)?;
+        report(&filename(self.url, None), None, 0);
+        let mut child = remote.command()?.arg("--use-ascii").spawn()?;
+        let mut output = child.stdout.take().unwrap();
+        let stall = Duration::from_secs(remote.network.stall_seconds.unwrap_or(30));
+        let mut buf = vec![0; 65536];
+        let mut count = 0u64;
+        loop {
+            let n = timeout(stall, output.read(&mut buf))
+                .await
+                .map_err(|_| message("FTP text transfer stalled."))??;
+            if n == 0 {
+                break;
+            }
+            count = count
+                .checked_add(n as u64)
+                .filter(|c| *c <= meta.size.saturating_mul(2))
+                .ok_or(Error::RangeMismatch)?;
+            self.profile.pace(self.url, n as u64).await;
+            file.write_all(&buf[..n])?;
+            advance(n as u64);
+        }
+        let status = timeout(stall, child.wait())
+            .await
+            .map_err(|_| message("FTP text transfer stalled."))??;
+        if !status.success() {
+            return Err(failure(status.code()));
+        }
+        if count < meta.size.div_ceil(2) || remote.stat().await? != meta {
+            return Err(message(
+                "Remote text changed or conversion returned an unexpected length.",
+            ));
+        }
+        file.sync_all()?;
+        Ok(path)
+    }
+
     async fn receive(
         self,
         mut remote: impl TransferSource,

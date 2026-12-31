@@ -264,6 +264,25 @@ impl super::Access {
             );
         }
         self.ftp_active = transfer && self.remote.active;
+        if transfer
+            && links
+                .lines()
+                .filter(|s| !s.trim().is_empty())
+                .all(|address| {
+                    queue::transfer_url(address.trim())
+                        .is_ok_and(|url| drift_engine::allows_ascii(&url))
+                })
+        {
+            ui.checkbox(
+                &mut self.ftp_ascii,
+                "Convert FTP text line endings (ASCII mode)",
+            );
+            if self.ftp_ascii {
+                ui.label("Converted files can differ from the original. Resume starts from zero.");
+            }
+        } else {
+            self.ftp_ascii = false;
+        }
     }
 }
 

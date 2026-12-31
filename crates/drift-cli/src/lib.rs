@@ -20,7 +20,7 @@ pub const HELP: &str = r#"Usage: drift [--portable] [COMMAND] [--json]
       [--stream] [--max-height N] [--record-seconds N [--record-kib N]]
       [--proxy URL] [--proxy-login NAME] [--no-proxy LIST] [--referer URL] [--user-agent UA]
       [--login NAME]
-      [--ftp-active] [--ssh-user USER --ssh-host-key SHA256:BASE64 [--ssh-login NAME]]
+      [--ftp-active] [--ftp-ascii] [--ssh-user USER --ssh-host-key SHA256:BASE64 [--ssh-login NAME]]
       [--connect-timeout SECONDS] [--stall-timeout SECONDS]
   batch PATTERN [--from N --to N] [--dry-run]
   login set NAME HTTPS_ORIGIN --stdin | login forget NAME
@@ -465,6 +465,7 @@ pub fn run(args: Vec<String>) -> Result<()> {
             }
             "--login" => options.network.login = Some(next()?),
             "--ftp-active" => options.network.ftp_active = true,
+            "--ftp-ascii" => options.network.ftp_ascii = true,
             "--ssh-login" => options.network.ssh_login = Some(next()?),
             "--ssh-user" => options.network.ssh_user = Some(next()?),
             "--ssh-host-key" => options.network.ssh_host_key = Some(next()?),

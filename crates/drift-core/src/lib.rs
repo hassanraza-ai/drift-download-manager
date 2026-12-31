@@ -135,6 +135,9 @@ impl Job {
         }
     }
     pub fn range_notice(&self) -> Option<&'static str> {
+        if self.options.network.ftp_ascii {
+            return Some("FTP text conversion. Resume restarts from zero.");
+        }
         self.single_stream
             .then_some("Single stream. Safe byte ranges unavailable. Resume restarts from zero.")
     }
@@ -451,6 +454,7 @@ pub struct Network {
     pub rate_profiles: Vec<automation::RateProfile>,
     pub login: Option<String>,
     pub ftp_active: bool,
+    pub ftp_ascii: bool,
     pub ssh_user: Option<String>,
     pub ssh_login: Option<String>,
     pub ssh_host_key: Option<String>,

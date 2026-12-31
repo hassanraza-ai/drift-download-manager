@@ -30,6 +30,10 @@ drift ftp-list ftpes://files.example/pub/ --ftp-active --json
 drift add ftpes://files.example/pub/report.csv --ftp-active
 ```
 
+### FTP text files
+
+Drift preserves the original bytes by default. For an FTP, FTPES or FTPS link ending in `.txt` or `.csv`, choose **Convert FTP text line endings** or run `drift add ftpes://files.example/pub/report.csv --ftp-ascii`. The server and client handle text mode. Conversion may change line endings and file size. Drift checks any supplied digest against the converted bytes. Pausing this mode loses the byte offset, so resuming starts from the beginning. Choose binary mode for exact copies or resumable downloads.
+
 ## SFTP
 
 ```sh

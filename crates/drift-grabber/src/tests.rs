@@ -526,3 +526,29 @@ fn unicode_and_colliding_urls_export_to_distinct_contained_files() -> Result<()>
     }
     Ok(())
 }
+
+#[test]
+fn url_filters_run_before_fetch_and_mime_filters_before_storage() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let mut p = project(root.path());
+    p.include = vec![r"\.(css|png)$".into()];
+    p.exclude = vec!["more.css".into()];
+    p.mime_allow = vec!["text/*".into()];
+    let fetch = Fixture::default();
+    let result = crawl(&p, &fetch, false)?;
+    assert_eq!((result.done, result.skipped, result.failed), (2, 1, 0));
+    let requests = fetch.0.borrow();
+    assert_eq!(requests.len(), 4);
+    assert!(requests.iter().any(|url| url.ends_with("/logo.png")));
+    assert!(
+        !requests
+            .iter()
+            .any(|url| url.ends_with("/more.css") || url.contains("guide"))
+    );
+    let saved = load(root.path())?;
+    assert_eq!(saved.include, p.include);
+    assert_eq!(saved.exclude, p.exclude);
+    assert_eq!(saved.mime_allow, p.mime_allow);
+    assert_eq!(root.path().join("site").read_dir()?.count(), 2);
+    Ok(())
+}

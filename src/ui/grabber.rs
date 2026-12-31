@@ -27,6 +27,41 @@ pub struct Grabber {
     message: String,
     error: String,
 }
+fn list_editor(
+    ui: &mut egui::Ui,
+    title: &str,
+    hint: &str,
+    values: &mut Vec<String>,
+    minimum: usize,
+) {
+    ui.horizontal(|ui| {
+        ui.label(title);
+        if ui.small_button(format!("Add {title}")).clicked() {
+            values.push(String::new());
+        }
+    });
+    let mut remove = None;
+    let can_remove = values.len() > minimum;
+    for (index, value) in values.iter_mut().enumerate() {
+        ui.horizontal(|ui| {
+            ui.add(
+                egui::TextEdit::singleline(value)
+                    .desired_width(385.)
+                    .hint_text(hint),
+            );
+            if ui
+                .add_enabled(can_remove, egui::Button::new("Remove"))
+                .clicked()
+            {
+                remove = Some(index);
+            }
+        });
+    }
+    if let Some(i) = remove {
+        values.remove(i);
+    }
+}
+
 impl Grabber {
     pub fn new(folder: &Path) -> Self {
         let project = Project {
@@ -65,6 +100,14 @@ impl Grabber {
         self.error.clear();
         self.message.clear();
         self.project.output_dir = PathBuf::from(self.folder.path.trim());
+        for list in [
+            &mut self.project.include,
+            &mut self.project.exclude,
+            &mut self.project.mime_allow,
+        ] {
+            list.retain(|v| !v.trim().is_empty());
+        }
+        self.progress = Progress::default();
         let p = self.project.clone();
         let stop = Arc::new(AtomicBool::new(false));
         let cancel = stop.clone();
@@ -162,14 +205,11 @@ impl Grabber {
                         }
                     }
                     ui.separator();
-                    ui.label("Start URL");
-                    for url in &mut self.project.start_urls {
-                        ui.add(
-                            egui::TextEdit::singleline(url)
-                                .desired_width(480.)
-                                .hint_text("https://example.org/docs/"),
-                        );
-                    }
+                    ui.horizontal(|ui| {
+                        ui.label("Project name");
+                        ui.text_edit_singleline(&mut self.project.name);
+                    });
+                    list_editor(ui, "start URL", "https://example.org/docs/", &mut self.project.start_urls, 1);
                     ui.horizontal(|ui| {
                         ui.label("HTTPS login");
                         let mut profile=self.project.auth_profile.clone().unwrap_or_default();
@@ -201,6 +241,17 @@ impl Grabber {
                             egui::DragValue::new(&mut self.project.max_bytes)
                                 .range(1..=21474836480u64),
                         );
+                    });
+                    ui.collapsing("Filters and file size", |ui| {
+                        ui.horizontal(|ui| {
+                            ui.label("Maximum bytes per file");
+                            ui.add(egui::DragValue::new(&mut self.project.max_file_bytes).range(1..=64*1024*1024));
+                        });
+                        ui.label("Use regular expressions on full URLs. Include rules apply to discovered links. Exclusions also apply to start URLs and redirects.");
+                        list_editor(ui, "include rule", r"\.(html?|css|png)$", &mut self.project.include, 0);
+                        list_editor(ui, "exclude rule", "/private/", &mut self.project.exclude, 0);
+                        ui.label("Keep only responses matching an allowed type. Empty lists allow all. Blank filter rows are ignored.");
+                        list_editor(ui, "MIME type", "text/html or image/*", &mut self.project.mime_allow, 0);
                     });
                     ui.horizontal(|ui| {
                         ui.label("Request interval");

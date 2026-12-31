@@ -17,9 +17,18 @@ drift add ftps://files.example/pub/archive.zip --later
 drift add ftp://files.example/pub/readme.txt
 ```
 
-The scheme `ftpes` requires explicit TLS on the FTP control connection, usually port 21. The scheme `ftps` starts with TLS, usually on port 990. Both require TLS 1.2 or newer and a trusted server certificate. Plain FTP is unencrypted. All three use anonymous login and passive binary transfers. Drift uses system curl at `/usr/bin/curl` on Linux and macOS or `System32\curl.exe` on Windows. The executable must support the selected protocol. These transfers run directly, with curl's user configuration disabled. Credentials in URLs, HTTP headers, proxies and mirror options are rejected. The file path is visible to local process inspection.
+The scheme `ftpes` requires explicit TLS on the FTP control connection, usually port 21. The scheme `ftps` starts with TLS, usually on port 990. Both require TLS 1.2 or newer and a trusted server certificate. Plain FTP is unencrypted. All three use anonymous login and binary transfers. Passive mode is the default. Drift uses system curl at `/usr/bin/curl` on Linux and macOS or `System32\curl.exe` on Windows. The executable must support the selected protocol. These transfers run directly, with curl's user configuration disabled. Credentials in URLs, HTTP headers, proxies and mirror options are rejected. The file path is visible to local process inspection.
 
 Use `ftp-list` with a directory URL ending in a slash. The server must support MLSD and return UTF-8 names. Drift lists one level and accepts at most 4 MiB or 10,000 child entries. Use the displayed URL with `add` for a file or with `ftp-list` for another directory. The JSON format also reports collection status, size and the server's modification time when available. Directory traversal entries and links reported as special file types are skipped.
+
+### Active FTP
+
+For a server that requires an incoming data connection, select **Use active FTP** in Add download after entering an FTP directory or file URL. The option applies to the current dialog and persists with the jobs it creates. It does not change network settings. Both computers must be able to establish the data connection. A firewall or NAT may block it.
+
+```sh
+drift ftp-list ftpes://files.example/pub/ --ftp-active --json
+drift add ftpes://files.example/pub/report.csv --ftp-active
+```
 
 ## SFTP
 

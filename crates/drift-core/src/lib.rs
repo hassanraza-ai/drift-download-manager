@@ -450,6 +450,7 @@ pub struct Network {
     #[serde(skip)]
     pub rate_profiles: Vec<automation::RateProfile>,
     pub login: Option<String>,
+    pub ftp_active: bool,
     pub ssh_user: Option<String>,
     pub ssh_login: Option<String>,
     pub ssh_host_key: Option<String>,

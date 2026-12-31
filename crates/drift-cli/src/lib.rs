@@ -20,13 +20,13 @@ pub const HELP: &str = r#"Usage: drift [--portable] [COMMAND] [--json]
       [--stream] [--max-height N] [--record-seconds N [--record-kib N]]
       [--proxy URL] [--proxy-login NAME] [--no-proxy LIST] [--referer URL] [--user-agent UA]
       [--login NAME]
-      [--ssh-user USER --ssh-host-key SHA256:BASE64 [--ssh-login NAME]]
+      [--ftp-active] [--ssh-user USER --ssh-host-key SHA256:BASE64 [--ssh-login NAME]]
       [--connect-timeout SECONDS] [--stall-timeout SECONDS]
   batch PATTERN [--from N --to N] [--dry-run]
   login set NAME HTTPS_ORIGIN --stdin | login forget NAME
   login set-sftp NAME SFTP_ORIGIN USER SHA256:BASE64 --stdin | login forget-sftp NAME
   dav COLLECTION_URL [--login NAME] [--json]
-  ftp-list DIRECTORY_URL [--json]
+  ftp-list DIRECTORY_URL [--ftp-active] [--json]
   grab PROJECT.json [--json]
   automation list | automation apply FILE
   schedule list | schedule add NAME FILE | schedule remove NAME
@@ -359,14 +359,15 @@ pub fn run(args: Vec<String>) -> Result<()> {
     {
         let ftp = args[0] == "ftp-list";
         let json = args.last().is_some_and(|s| s == "--json");
-        let (url, login) = match &args[1..args.len() - usize::from(json)] {
-            [url] => (url, None),
-            [url, flag, name] if !ftp && flag == "--login" => (url, Some(name.clone())),
-            _ if ftp => return Err(usage("Use ftp-list DIRECTORY_URL [--json]")),
+        let (url, login, active) = match &args[1..args.len() - usize::from(json)] {
+            [url] => (url, None, false),
+            [url, flag] if ftp && flag == "--ftp-active" => (url, None, true),
+            [url, flag, name] if !ftp && flag == "--login" => (url, Some(name.clone()), false),
+            _ if ftp => return Err(usage("Use ftp-list DIRECTORY_URL [--ftp-active] [--json]")),
             _ => return Err(usage("Use dav COLLECTION_URL [--login NAME] [--json]")),
         };
         let entries = if ftp {
-            drift_engine::listing::list(url)
+            drift_engine::listing::list_with_mode(url, active)
         } else {
             drift_engine::dav::list(url, login)
         }
@@ -463,6 +464,7 @@ pub fn run(args: Vec<String>) -> Result<()> {
                 options.max_height = Some(next()?.parse().map_err(usage)?);
             }
             "--login" => options.network.login = Some(next()?),
+            "--ftp-active" => options.network.ftp_active = true,
             "--ssh-login" => options.network.ssh_login = Some(next()?),
             "--ssh-user" => options.network.ssh_user = Some(next()?),
             "--ssh-host-key" => options.network.ssh_host_key = Some(next()?),

@@ -23,7 +23,7 @@ DATA = hashlib.shake_128(b"test fixture").digest(5 * 1024**2 + 11)
 
 
 def transfer(root, env, scheme, port, offsets, *args):
-    folder = root / scheme
+    folder = root / (scheme + "-active" if "--ftp-active" in args else scheme)
     folder.mkdir()
     address = f"{scheme}://{HOST}:{port}/file.bin"
     check = "sha256:" + hashlib.sha256(DATA).hexdigest()
@@ -130,7 +130,17 @@ def webdav(root, env):
 def ftp(root, env, scheme):
     offsets = []
 
+    active_commands = []
+
     class Handler(FTPHandler if scheme == "ftp" else TLS_FTPHandler):
+        def ftp_PORT(self, line):
+            active_commands.append("PORT")
+            return super().ftp_PORT(line)
+
+        def ftp_EPRT(self, line):
+            active_commands.append("EPRT")
+            return super().ftp_EPRT(line)
+
         if scheme == "ftps":
 
             def handle(self):
@@ -176,6 +186,19 @@ def ftp(root, env, scheme):
         )
         print(scheme, "MLSD sizes and escaped nested file verified", flush=True)
         transfer(root, env, scheme, port, offsets)
+        assert not active_commands
+        entries = json.loads(
+            subprocess.check_output(
+                [BINARY, "ftp-list", address, "--ftp-active", "--json"],
+                env=env,
+                timeout=20,
+            )
+        )
+        assert active_commands and {e["url"] for e in entries} == set(rows)
+        active_commands.clear()
+        transfer(root, env, scheme, port, offsets, "--ftp-active")
+        assert len(active_commands) >= 2
+        print(scheme, "active FTP listing and resume verified", flush=True)
     finally:
         server.close_all()
         thread.join(2)

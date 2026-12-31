@@ -13,6 +13,22 @@ fn url_and_pin_policy() {
             scheme != "sftp"
         );
     }
+    let mut active = JobOptions::default();
+    active.network.ftp_active = true;
+    assert!(
+        validate(
+            &transfer_url("ftp://files.example/file.bin").unwrap(),
+            &active
+        )
+        .is_ok()
+    );
+    assert!(
+        validate(
+            &transfer_url("https://files.example/file.bin").unwrap(),
+            &active
+        )
+        .is_err()
+    );
     for value in [
         "ftp://server.example/",
         "ftps://user:secret@server.example/test",

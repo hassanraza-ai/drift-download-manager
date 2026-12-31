@@ -79,6 +79,7 @@ impl Filter {
 #[derive(Default)]
 struct Access {
     remote: remote::Browser,
+    ftp_active: bool,
     checks: Option<batch::Checks>,
     preview: Option<quality::Preview>,
     connections: usize,
@@ -216,6 +217,7 @@ impl Access {
         let field = |s: &str| (!sftp && !s.trim().is_empty()).then(|| s.trim().to_owned());
         queue::Network {
             limit,
+            ftp_active: self.ftp_active && !sftp,
             proxy: field(&self.proxy),
             proxy_login: field(&self.proxy_login),
             no_proxy: field(&self.no_proxy),
@@ -1616,7 +1618,7 @@ impl Drift {
                     });
                     if !*stream {
                         access.remote_files(ui,links);
-                    }
+                    }else{access.ftp_active=false;}
                     ui.add_space(9.0);
                     ui.horizontal(|ui| {
                         use queue::Collision;

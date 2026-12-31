@@ -38,10 +38,10 @@ impl Row {
 }
 
 type Listing = Result<Vec<Row>, String>;
-fn list(address: &str, login: &str) -> Listing {
+fn list(address: &str, login: &str, active: bool) -> Listing {
     let url = Url::parse(address).map_err(|_| "Enter a directory URL ending in /.")?;
     let entries = match url.scheme() {
-        "ftp" | "ftps" | "ftpes" if login.is_empty() => listing::list(address),
+        "ftp" | "ftps" | "ftpes" if login.is_empty() => listing::list_with_mode(address, active),
         "https" => dav::list(address, (!login.is_empty()).then(|| login.to_owned())),
         "http" if login.is_empty() => dav::list(address, None),
         "ftp" | "ftps" | "ftpes" | "http" => {
@@ -57,6 +57,7 @@ fn list(address: &str, login: &str) -> Listing {
 
 #[derive(Default)]
 pub(super) struct Browser {
+    pub(super) active: bool,
     address: String,
     parents: Vec<String>,
     pending: Option<mpsc::Receiver<Listing>>,
@@ -69,6 +70,7 @@ impl Browser {
     fn load(&mut self, login: &str) {
         let address = self.address.trim().to_owned();
         let profile = login.to_owned();
+        let active = self.active;
         self.login.clone_from(&profile);
         self.rows.clear();
         self.message.clear();
@@ -76,7 +78,7 @@ impl Browser {
         match std::thread::Builder::new()
             .name("list-directory".into())
             .spawn(move || {
-                let _ = tx.send(list(&address, &profile));
+                let _ = tx.send(list(&address, &profile, active));
             }) {
             Ok(_) => self.pending = Some(rx),
             Err(_) => self.message = "Could not start directory listing.".into(),
@@ -230,7 +232,9 @@ impl Browser {
 
 impl super::Access {
     pub(super) fn remote_files(&mut self, ui: &mut egui::Ui, links: &mut String) {
+        let mut show_mode = false;
         ui.collapsing("Browse FTP or WebDAV", |ui| {
+            show_mode = true;
             if !self.proxy.trim().is_empty() || !self.proxy_login.trim().is_empty() {
                 ui.label(
                     "Directory browsing does not use custom proxy settings. Clear them to browse.",
@@ -239,6 +243,27 @@ impl super::Access {
             }
             self.remote.show(ui, self.login.trim(), links);
         });
+        let ftp = |url: &str| {
+            url.trim().split_once("://").is_some_and(|(scheme, _)| {
+                matches!(
+                    scheme.to_ascii_lowercase().as_str(),
+                    "ftp" | "ftpes" | "ftps"
+                )
+            })
+        };
+        let mut items = links.lines().filter(|s| !s.trim().is_empty()).peekable();
+        let transfer = items.peek().is_some() && items.all(ftp);
+        let browse = show_mode && ftp(&self.remote.address);
+        if transfer || browse {
+            ui.checkbox(
+                &mut self.remote.active,
+                "Use active FTP (allow an incoming data connection)",
+            )
+            .on_hover_text(
+                "Passive is the default. Enable only if the server requires active FTP.",
+            );
+        }
+        self.ftp_active = transfer && self.remote.active;
     }
 }
 
@@ -273,6 +298,6 @@ fn append_only_files_preserving_url_escapes_and_existing_text() {
     browser.append(&mut links);
     assert_eq!(links, format!("{first}\n{second}"));
     assert!(browser.rows.iter().all(|r| !r.selected));
-    assert!(list("ftp://files.example/", "credential").is_err());
-    assert!(list("http://files.example/", "credential").is_err());
+    assert!(list("ftp://files.example/", "credential", false).is_err());
+    assert!(list("http://files.example/", "credential", false).is_err());
 }

@@ -24,6 +24,9 @@ fn message(s: &str) -> Error {
 
 pub fn validate(url: &Url, job: &JobOptions) -> Result<()> {
     let network = &job.network;
+    if network.ftp_active && !matches!(url.scheme(), "ftp" | "ftpes" | "ftps") {
+        return Err(message("Active FTP requires an FTP, FTPES or FTPS URL."));
+    }
     if url.scheme() == "sftp" {
         drift_http::auth::ssh::Scope::new(url, network)?;
         if let Some(name) = &network.ssh_login {
@@ -121,6 +124,11 @@ impl Remote<'_> {
             .arg(self.network.connect_seconds.unwrap_or(15).to_string())
             .args(["--speed-limit", "1", "--speed-time"])
             .arg(self.network.stall_seconds.unwrap_or(30).to_string());
+        if self.network.ftp_active {
+            // Let curl choose the local address of the control connection.
+            // Never accept an address or port supplied in the link.
+            cmd.args(["--ftp-port", "-"]);
+        }
         let mut address = self.url.as_str().to_owned();
         match self.url.scheme() {
             "ftpes" => {

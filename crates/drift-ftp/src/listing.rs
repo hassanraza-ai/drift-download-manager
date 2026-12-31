@@ -1,4 +1,4 @@
-//! A single passive FTP directory listing using structured MLSD facts.
+//! A single FTP directory listing using structured MLSD facts.
 use super::{dav::Entry, *};
 use std::collections::HashSet;
 
@@ -21,8 +21,15 @@ fn directory(address: &str) -> Result<Url> {
 }
 
 pub fn list(address: &str) -> Result<Vec<Entry>> {
+    list_with_mode(address, false)
+}
+
+pub fn list_with_mode(address: &str, ftp_active: bool) -> Result<Vec<Entry>> {
     let url = directory(address)?;
-    let network = Network::default();
+    let network = Network {
+        ftp_active,
+        ..Default::default()
+    };
     let remote = Remote {
         url: &url,
         network: &network,

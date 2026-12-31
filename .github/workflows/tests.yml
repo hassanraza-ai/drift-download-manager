@@ -73,6 +73,19 @@ jobs:
             clean.log
             lan.log
 
+  generated-fixtures:
+    if: github.event_name != 'workflow_dispatch' || (!inputs.public_docs && !inputs.benchmark)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install nightly --profile minimal --no-self-update
+      - run: cargo +stable install cargo-fuzz --version 0.13.2 --locked
+      - run: cargo fmt --manifest-path fuzz/Cargo.toml --check
+      - run: tools/fixture_properties.sh
+
   dependencies:
     if: github.event_name != 'workflow_dispatch' || (!inputs.public_docs && !inputs.benchmark)
     runs-on: ubuntu-24.04

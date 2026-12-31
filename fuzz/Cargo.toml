@@ -1,0 +1,40 @@
+[package]
+name = "drift-properties"
+version = "0.0.0"
+publish = false
+edition = "2024"
+license-file = "../LICENSE"
+
+[package.metadata]
+cargo-fuzz = true
+
+[workspace]
+
+[dependencies]
+drift-core = { path = "../crates/drift-core" }
+drift-ipc = { path = "../crates/drift-ipc" }
+drift-media = { path = "../crates/drift-media", features = ["test-fixtures"] }
+drift-browser-host = { path = "../crates/drift-browser-host" }
+http = "1"
+libfuzzer-sys = "0.4"
+
+[[bin]]
+name = "filenames"
+path = "fuzz_targets/filenames.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "frames"
+path = "fuzz_targets/frames.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "manifests"
+path = "fuzz_targets/manifests.rs"
+test = false
+doc = false
+bench = false

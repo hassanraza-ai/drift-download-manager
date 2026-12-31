@@ -287,22 +287,27 @@ mod tests {
 
 #[test]
 fn input_smoke_hls_byte_ranges() {
-    let url = Url::parse("https://media.example.test/demo.m3u8").unwrap();
     for i in 1..=256u64 {
         let offset = i * 31;
         let size = 1 + i * 97 % 4096;
-        let raw = format!(
-            "#EXTM3U\n#EXT-X-TARGETDURATION:2\n#EXTINF:1,\n#EXT-X-BYTERANGE:{size}@{offset}\nclip\n#EXTINF:1,\n#EXT-X-BYTERANGE:{size}\nclip\n#EXT-X-ENDLIST\n"
-        );
-        let Playlist::MediaPlaylist(list) = parse(raw.as_bytes()).unwrap() else {
-            panic!()
-        };
-        let track = media(&url, list).unwrap();
-        assert_eq!(track.parts.len(), 2);
-        assert_eq!(track.parts[0].range, Some((offset, offset + size - 1)));
-        assert_eq!(
-            track.parts[1].range,
-            Some((offset + size, offset + 2 * size - 1))
-        );
+        check_generated(offset, size);
     }
+}
+
+#[cfg(any(test, feature = "test-fixtures"))]
+pub(super) fn check_generated(offset: u64, size: u64) {
+    let url = Url::parse("https://media.example.test/demo.m3u8").unwrap();
+    let raw = format!(
+        "#EXTM3U\n#EXT-X-TARGETDURATION:2\n#EXTINF:1,\n#EXT-X-BYTERANGE:{size}@{offset}\nclip\n#EXTINF:1,\n#EXT-X-BYTERANGE:{size}\nclip\n#EXT-X-ENDLIST\n"
+    );
+    let Playlist::MediaPlaylist(list) = parse(raw.as_bytes()).unwrap() else {
+        panic!()
+    };
+    let track = media(&url, list).unwrap();
+    assert_eq!(track.parts.len(), 2);
+    assert_eq!(track.parts[0].range, Some((offset, offset + size - 1)));
+    assert_eq!(
+        track.parts[1].range,
+        Some((offset + size, offset + 2 * size - 1))
+    );
 }

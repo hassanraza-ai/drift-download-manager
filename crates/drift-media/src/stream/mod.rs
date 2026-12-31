@@ -331,3 +331,10 @@ pub fn capture(
     report(&name, Some(len), len);
     Ok(output)
 }
+
+/// Offline property checks shared with the generated fixture harness.
+#[cfg(feature = "test-fixtures")]
+pub fn check_generated_manifests(start: u64, size: u64, duration: usize, repeat: usize) {
+    hls::check_generated(start, size);
+    dash::check_generated(start as usize, duration, repeat);
+}

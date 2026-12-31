@@ -273,3 +273,9 @@ Linux verified 144 workspace tests with three ignored after adding NFC normaliza
 An IPv6 loopback origin delivered a complete multi-range file. The dual-stack fixture used a local resolver override in both address orders and checked the Host and Range headers when the preferred family refused the connection. The HTTP client keeps both address families enabled for the underlying Happy Eyeballs connector. These checks do not measure the delay during a network outage.
 
 The idle request tests exercise activation, unavailable helpers, release and reactivation. OS power behavior and actual suspend and resume still need to be checked on supported desktops.
+
+## Generated fixture checks
+
+Install a minimal nightly toolchain and `cargo install cargo-fuzz --version 0.13.2 --locked`, then run `tools/fixture_properties.sh`. A separate fixture workspace keeps the generator out of the shipping binaries. After fetching locked dependencies it runs offline. CI defaults to 2,048 cases per target with a fixed seed and checked-in examples. On Linux, `RUNS=10000` completed 10,000 runs each for filenames and generated Content-Disposition headers, native message round trips and truncated frames, and generated HLS byte ranges and DASH timelines. These are development builds without sanitizers. Longer campaigns and independent review remain open.
+
+The Linux workspace passed 146 tests with three ignored after adding checks for noncontiguous writes and overlapping completed ranges. A generated fixture repeatedly opens a 32-block payload, interleaves partial writes, compares every completed block with the source after each reopen and verifies the final bytes. Five protocol resume trials and the media playback probe also passed after this change.

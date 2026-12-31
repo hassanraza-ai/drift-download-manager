@@ -212,6 +212,18 @@ def checksum_trial(root, folder, url):
     wait(root, Atspi.Role.TOGGLE_BUTTON, "check.bin, Completed")
     assert (output / "check.bin").read_bytes() == Source.valid
     print("AT-SPI checksum mismatch, retention, confirmed discard and retry verified")
+    press(root, "Properties")
+    press(root, "Verify checksum")
+    wait(root, Atspi.Role.LABEL, "The saved file matches the expected checksum.")
+    (output / "check.bin").write_bytes(Source.invalid)
+    press(root, "Verify checksum")
+    wait(root, Atspi.Role.LABEL, "Checksum mismatch. Do not open the file.")
+    wait(root, Atspi.Role.LABEL, "sha256:" + actual)
+    press(root, "Close")
+    assert (output / "check.bin").read_bytes() == Source.invalid
+    print(
+        "AT-SPI verified match and detected post-download changes without modifying the file"
+    )
 
 
 def review_ssh(root, folder, python):

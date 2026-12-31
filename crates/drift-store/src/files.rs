@@ -117,6 +117,23 @@ pub fn read(path: &Path) -> io::Result<File> {
     Ok(file)
 }
 
+/// Compare two open handles so replacing a pathname during a recheck
+/// cannot make a fingerprint appear to belong to a different file.
+pub fn same_identity(first: &File, second: &File) -> io::Result<bool> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let a = first.metadata()?;
+        let b = second.metadata()?;
+        Ok(a.dev() == b.dev() && a.ino() == b.ino())
+    }
+    #[cfg(windows)]
+    {
+        use same_file::Handle;
+        Ok(Handle::from_file(first.try_clone()?)? == Handle::from_file(second.try_clone()?)?)
+    }
+}
+
 /// Open a private file for writes, preserving existing data for resume.
 pub fn open_payload(path: &Path) -> io::Result<File> {
     match path.symlink_metadata() {

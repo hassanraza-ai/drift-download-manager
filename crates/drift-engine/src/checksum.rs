@@ -2,7 +2,7 @@
 //! supported for compatibility with existing download lists.
 use drift_core::{Error, check};
 use sha2::{Digest, Sha256};
-use std::{fs::File, io::Read, path::Path, sync::atomic::AtomicBool};
+use std::{io::Read, path::Path, sync::atomic::AtomicBool};
 
 pub fn validate(value: &str) -> Result<(&str, &str), Error> {
     let invalid =
@@ -64,9 +64,43 @@ fn calculate(input: impl Read, kind: &str, stop: &AtomicBool) -> Result<String, 
     }
 }
 
+/// Read a completed or staged file through a single checked handle.
+/// The progress callback counts newly read bytes. No job state is changed.
+pub fn digest(
+    path: &Path,
+    kind: &str,
+    stop: &AtomicBool,
+    progress: impl Fn(u64),
+) -> Result<String, Error> {
+    struct Progress<'a, F>(&'a mut std::fs::File, F);
+    impl<F: Fn(u64)> Read for Progress<'_, F> {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            let n = self.0.read(buf)?;
+            (self.1)(n as u64);
+            Ok(n)
+        }
+    }
+    check(stop)?;
+    let mut file = drift_store::read_private(path)?;
+    let before = file.metadata()?;
+    let actual = calculate(Progress(&mut file, progress), kind, stop)?;
+    check(stop)?;
+    let after = file.metadata()?;
+    let current = drift_store::read_private(path)?;
+    if before.len() != after.len()
+        || before.modified()? != after.modified()?
+        || !drift_store::same_identity(&file, &current)?
+    {
+        return Err(Error::Message(
+            "The file changed during verification. Check it again.".into(),
+        ));
+    }
+    Ok(actual)
+}
+
 pub fn verify(path: &Path, value: &str, stop: &AtomicBool) -> Result<(), Error> {
     let (kind, expected) = validate(value)?;
-    let actual = calculate(File::open(path)?, kind, stop)?;
+    let actual = digest(path, kind, stop, |_| {})?;
     if !expected.eq_ignore_ascii_case(&actual) {
         return Err(Error::NeedsRepair(format!(
             "{kind} mismatch. Expected {expected}, received {actual}. Staged file retained. Cancel and resume to restart."

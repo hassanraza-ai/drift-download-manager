@@ -43,7 +43,7 @@ impl Drift {
             ui.close();
         }
         if ui.button("Properties").clicked() {
-            self.dialog = Some(Dialog::Properties(id.clone()));
+            self.dialog = Some(Dialog::Properties(id.clone(), Default::default()));
             ui.close();
         }
         ui.separator();

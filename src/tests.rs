@@ -582,6 +582,34 @@ fn stalled_probe_can_be_cancelled() {
 }
 
 #[test]
+fn reading_a_digest_can_be_cancelled_and_rejects_replaced_files() {
+    use drift_engine::checksum::digest;
+    use std::sync::atomic::Ordering::Relaxed;
+    let tmp = Scratch::new();
+    let path = tmp.0.join("file");
+    let cancel = AtomicBool::new(false);
+    fs::write(&path, b"abc").unwrap();
+    assert_eq!(
+        digest(&path, "sha256", &cancel, |_| {}).unwrap(),
+        "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+    );
+    let result = digest(&path, "sha256", &cancel, |_| cancel.store(true, Relaxed));
+    assert!(matches!(result, Err(transfer::Error::Paused)));
+    cancel.store(false, Relaxed);
+    let result = digest(&path, "sha256", &cancel, |n| {
+        if n != 0 {
+            fs::rename(&path, tmp.0.join("old")).unwrap();
+            fs::write(&path, b"xyz").unwrap();
+        }
+    });
+    assert!(result.is_err());
+    assert_eq!(fs::read(&path).unwrap(), b"xyz");
+    assert_eq!(fs::read(tmp.0.join("old")).unwrap(), b"abc");
+    fs::hard_link(&path, tmp.0.join("alias")).unwrap();
+    assert!(digest(&path, "sha256", &cancel, |_| {}).is_err());
+}
+
+#[test]
 fn checksums_gate_publication_and_survive_reopen() {
     let (tmp, queue, folder) = setup();
     let server = Server::new(Mode::Ignore, Duration::ZERO);

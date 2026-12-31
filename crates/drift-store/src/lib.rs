@@ -169,7 +169,7 @@ pub fn recover_published(stage: &Path, folder: &Path) -> Option<PathBuf> {
 }
 
 mod files;
-pub use files::{atomic_write, create_payload, open_payload, read as read_private};
+pub use files::{atomic_write, create_payload, open_payload, read as read_private, same_identity};
 mod database;
 pub use database::Database;
 

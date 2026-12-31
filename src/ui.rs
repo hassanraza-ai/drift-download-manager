@@ -13,6 +13,7 @@ mod statistics;
 #[cfg(test)]
 mod tests;
 mod updates;
+mod verification;
 mod welcome;
 use crate::queue::{self, Action, Job, Queue, Settings, Status};
 use eframe::egui::{self, Color32, RichText};
@@ -276,7 +277,7 @@ enum Dialog {
     Refresh(String, String),
     HttpSettings(String, u8, Box<Access>),
     Speed(String, u64),
-    Properties(String),
+    Properties(String, Box<verification::Review>),
     Remove(Vec<String>),
     Cancel(Vec<String>),
     Message(String),
@@ -1275,6 +1276,15 @@ impl Drift {
                             self.act(queue, &ids(), Action::Resume);
                         }
                         if let [job] = selected.as_slice()
+                            && job.status == Status::Completed
+                            && ui
+                                .add_enabled(stable, egui::Button::new("Properties"))
+                                .clicked()
+                        {
+                            self.dialog =
+                                Some(Dialog::Properties(job.id.clone(), Default::default()));
+                        }
+                        if let [job] = selected.as_slice()
                             && job.options.record_seconds.is_some()
                             && job.status == Status::Downloading
                             && ui
@@ -1889,10 +1899,11 @@ impl Drift {
                     let event=self.events.as_ref().unwrap().borrow().clone();
                     keep=self.completion.editor(ui,draft,&event.jobs,self.queue_filter.as_deref());
                 }
-                Dialog::Properties(id)=>{
+                Dialog::Properties(id,review)=>{
                     let event=self.events.as_ref().unwrap().borrow().clone();
                     if let Some(job)=event.jobs.iter().find(|j|j.id==*id) {
                         job_menu::properties(ui,job);
+                        review.render(ui,job);
                     }else{ui.label("This entry was removed.");}
                     keep = !ui.button("Close").clicked();
                 }

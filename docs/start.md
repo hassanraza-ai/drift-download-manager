@@ -33,6 +33,12 @@ Select the job marked **Needs repair**. Compare the expected and received digest
 
 If you need to retain the partial data, leave the job in place. In the cancellation dialog, **Keep downloads** closes the dialog without removing the bytes. Once you have confirmed the source and checksum, choose **Cancel**, confirm **Cancel downloads**, then choose **Resume / Retry** to fetch a fresh copy with the same expected digest. If the original digest was entered incorrectly, add a new job with the corrected value.
 
+## Check a saved file
+
+Select one completed download and open **Properties**. If you supplied a checksum, choose **Verify checksum** to compare the file on disk against that original value. Otherwise use **Calculate SHA-256** and compare it with a digest from the publisher. **Copy checksum** copies the algorithm and digest.
+
+The check runs in the background. Choose **Stop checking** or close the dialog to stop. Drift reads the file without changing it or the download history. A mismatch after completion means you should avoid opening the file. If the path is missing, linked, or changes during the check, resolve the file issue and check again.
+
 ## Set connections and mirrors
 
 For direct HTTP and HTTPS files, expand **Connection and proxy** to choose 1–32 connections. A zero uses the app default. The global and per-origin ceilings still apply. If the server lacks safe byte ranges, Drift uses one stream.

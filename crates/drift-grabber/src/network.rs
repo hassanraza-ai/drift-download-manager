@@ -2,9 +2,13 @@
 //! implicit system proxies, redirects, cookies, or credential forwarding.
 use anyhow::{Context, Result, ensure};
 use drift_http::{RUNTIME, auth::SiteClient};
-use reqwest::Client;
+use reqwest::{
+    Client,
+    dns::{Addrs, Name, Resolve, Resolving},
+};
 use std::{
-    net::{IpAddr, ToSocketAddrs},
+    net::{IpAddr, SocketAddr, ToSocketAddrs},
+    sync::Arc,
     time::Duration,
 };
 use url::Url;
@@ -52,6 +56,34 @@ fn allowed(ip: IpAddr) -> bool {
     }
 }
 
+// Install a closed resolver instead of an override with a system DNS fallback.
+// New connections must use the original, fully validated answer set.
+struct Pinned {
+    host: String,
+    addresses: Vec<SocketAddr>,
+}
+impl Pinned {
+    fn new(host: &str, addresses: Vec<SocketAddr>) -> Result<Self> {
+        ensure!(
+            !addresses.is_empty() && addresses.iter().all(|addr| allowed(addr.ip())),
+            "Refusing a non-public destination"
+        );
+        Ok(Self {
+            host: host.to_owned(),
+            addresses,
+        })
+    }
+}
+impl Resolve for Pinned {
+    fn resolve(&self, name: Name) -> Resolving {
+        if !name.as_str().eq_ignore_ascii_case(&self.host) {
+            return Box::pin(async { Err("Out-of-scope host".into()) });
+        }
+        let iter: Addrs = Box::new(self.addresses.clone().into_iter());
+        Box::pin(async move { Ok(iter) })
+    }
+}
+
 impl Public {
     pub fn new(seed: &Url, profile: Option<&str>) -> Result<Self> {
         let mut public = Self {
@@ -73,13 +105,9 @@ impl Public {
             matches!(port, 80 | 443),
             "Only public web ports are supported"
         );
-        let addresses = (host, port).to_socket_addrs()?.collect::<Vec<_>>();
-        ensure!(
-            !addresses.is_empty() && addresses.iter().all(|addr| allowed(addr.ip())),
-            "Refusing a non-public destination"
-        );
+        let resolver = Pinned::new(host, (host, port).to_socket_addrs()?.collect())?;
         let client = Client::builder()
-            .resolve_to_addrs(host, &addresses)
+            .dns_resolver(Arc::new(resolver))
             .user_agent("Drift/0.4 (+https://github.com/hassanraza-ai/drift-download-manager)")
             .connect_timeout(Duration::from_secs(10))
             .timeout(Duration::from_secs(60));
@@ -183,4 +211,37 @@ fn private_and_transition_addresses_are_refused() {
         assert!(Public::new(&Url::parse(url).unwrap(), None).is_err());
     }
     assert!(allowed("1.1.1.1".parse().unwrap()));
+}
+
+#[test]
+fn dns_answers_are_validated_together_and_reused() {
+    let host = "site.example";
+    let public = ["1.1.1.1:443", "[2606:4700:4700::1111]:443"].map(|a| a.parse().unwrap());
+    assert!(Pinned::new(host, vec![]).is_err());
+    for ip in [
+        "127.0.0.1:443",
+        "169.254.169.254:443",
+        "[::1]:443",
+        "[::ffff:10.0.0.1]:443",
+    ] {
+        let local = ip.parse().unwrap();
+        for mixed in [vec![public[0], local], vec![local, public[1]]] {
+            assert!(Pinned::new(host, mixed).is_err());
+        }
+    }
+    let mut answers = public.to_vec();
+    let resolver = Pinned::new(host, answers.clone()).unwrap();
+    answers.fill("127.0.0.1:443".parse().unwrap());
+    assert!(Pinned::new(host, answers).is_err());
+    for request in [host, "SITE.EXAMPLE", host] {
+        let addresses = RUNTIME
+            .block_on(resolver.resolve(request.parse().unwrap()))
+            .unwrap();
+        assert_eq!(addresses.collect::<Vec<_>>(), public);
+    }
+    assert!(
+        RUNTIME
+            .block_on(resolver.resolve("cdn.example".parse().unwrap()))
+            .is_err()
+    );
 }

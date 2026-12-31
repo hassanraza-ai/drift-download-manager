@@ -466,3 +466,63 @@ fn wildcard_robots_exclusion_prevents_static_stylesheet_request() -> Result<()> 
     );
     Ok(())
 }
+
+#[test]
+fn unicode_and_colliding_urls_export_to_distinct_contained_files() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let mut p = project(&temp.path().join("دریافت-資料"));
+    let inputs = [
+        "A/same",
+        "a/same",
+        "same?q=1",
+        "same?q=2",
+        "é",
+        "e\u{301}",
+        "資料",
+        "%2f..%2f",
+        "%5c..%5c",
+        "NUL.txt",
+        "index.html",
+        &"x".repeat(7800),
+    ];
+    p.start_urls = inputs
+        .iter()
+        .map(|path| {
+            Url::parse(&format!("https://example.test/docs/{path}"))
+                .unwrap()
+                .to_string()
+        })
+        .collect();
+    struct Echo;
+    impl Fetch for Echo {
+        fn get(&self, url: &Url, _: usize) -> Result<Response> {
+            Ok(Response {
+                code: 200,
+                location: None,
+                retry: None,
+                mime: "text/plain".into(),
+                bytes: if url.path() == "/robots.txt" {
+                    vec![]
+                } else {
+                    url.as_str().as_bytes().to_vec()
+                },
+            })
+        }
+    }
+    let result = crawl(&p, &Echo, false)?;
+    assert_eq!(result.done as usize, inputs.len());
+    let root = p.output_dir.join("site").canonicalize()?;
+    let mut zip = zip::ZipArchive::new(File::open(p.output_dir.join("site.zip"))?)?;
+    assert_eq!(zip.len(), inputs.len());
+    assert_eq!(root.read_dir()?.count(), inputs.len());
+    for url in &p.start_urls {
+        let name = rewrite::filename(url, "text/plain", false);
+        let target = root.join(&name).canonicalize()?;
+        assert_eq!(target.parent(), Some(root.as_path()));
+        assert_eq!(fs::read_to_string(target)?, *url);
+        let mut entry = zip.by_name(&name)?;
+        assert_eq!(entry.enclosed_name(), Some(PathBuf::from(&name)));
+        assert_eq!(std::io::read_to_string(&mut entry)?, *url);
+    }
+    Ok(())
+}

@@ -3,6 +3,7 @@
 use super::files;
 use drift_core::Error;
 use std::{
+    collections::BTreeMap,
     fs::File,
     io::{self, Read, Seek, SeekFrom, Write},
     ops::Range,
@@ -17,6 +18,8 @@ pub struct SegmentSink {
     file: File,
     size: u64,
     map: Vec<u8>,
+    // Next expected byte in each partially written block. Never persisted.
+    prefixes: BTreeMap<u64, u64>,
     last: Instant,
     dirty: bool,
 }
@@ -62,6 +65,7 @@ impl SegmentSink {
             file,
             size,
             map,
+            prefixes: BTreeMap::new(),
             last: Instant::now(),
             dirty: false,
         })
@@ -120,6 +124,22 @@ impl SegmentSink {
             .checked_add(data.len() as u64)
             .filter(|&n| n <= self.size)
             .ok_or_else(|| io::Error::other("Write exceeds expected length"))?;
+        if data.is_empty() {
+            return Ok(());
+        }
+        let first = offset / BLOCK;
+        let last = (end - 1) / BLOCK;
+        // An unaligned suffix alone can never establish that the prefix
+        // survived a restart. Check for overlap before touching any bytes.
+        if (!offset.is_multiple_of(BLOCK) && self.prefixes.get(&first) != Some(&offset))
+            || (first..=last).any(|i| self.done(i))
+            || (last > first && self.prefixes.range((first + 1)..=last).next().is_some())
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "Non-contiguous or overlapping download block",
+            ));
+        }
         #[cfg(unix)]
         {
             use std::os::unix::fs::FileExt;
@@ -129,6 +149,10 @@ impl SegmentSink {
         {
             self.file.seek(SeekFrom::Start(offset))?;
             self.file.write_all(data)?;
+        }
+        self.prefixes.remove(&first);
+        if end < self.size && !end.is_multiple_of(BLOCK) {
+            self.prefixes.insert(last, end);
         }
         let complete = if end == self.size {
             end.div_ceil(BLOCK)
@@ -158,5 +182,81 @@ impl SegmentSink {
         self.last = Instant::now();
         self.dirty = false;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn gaps_and_overlaps_cannot_mark_a_block_complete() {
+        let dir = tempfile::tempdir().unwrap();
+        let size = BLOCK + 3;
+        let mut sink = SegmentSink::open(dir.path(), size).unwrap();
+        sink.write(0, b"a").unwrap();
+        assert!(sink.write(BLOCK - 1, b"x").is_err());
+        assert!(sink.write(size - 1, b"z").is_err());
+        sink.write(size, &[]).unwrap();
+        assert_eq!(sink.missing().first(), Some(&(0..size)));
+        sink.write(BLOCK, b"xyz").unwrap();
+        assert!(sink.write(BLOCK, b"abc").is_err());
+        assert!(sink.write(1, &vec![0; BLOCK as usize]).is_err());
+        sink.flush().unwrap();
+        drop(sink);
+        let mut sink = SegmentSink::open(dir.path(), size).unwrap();
+        assert!(sink.write(1, b"b").is_err());
+        assert_eq!(sink.missing().first(), Some(&(0..BLOCK)));
+        sink.write(0, &vec![7; BLOCK as usize]).unwrap();
+        assert!(sink.missing().is_empty());
+        assert_eq!(&std::fs::read(sink.path).unwrap()[BLOCK as usize..], b"xyz");
+    }
+
+    #[test]
+    fn interleaved_ranges_survive_generated_pause_and_reopen_points() {
+        let dir = tempfile::tempdir().unwrap();
+        let size = BLOCK * 31 + 137;
+        let mut seed = 583u64;
+        let mut next = || {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
+            seed >> 32
+        };
+        let source: Vec<u8> = (0..size).map(|_| next() as u8).collect();
+        let mut sink = SegmentSink::open(dir.path(), size).unwrap();
+        let mut cursors: Vec<_> = (0..size.div_ceil(BLOCK)).map(|i| i * BLOCK).collect();
+        let mut count = 0;
+        while !cursors.is_empty() {
+            let i = next() as usize % cursors.len();
+            let start = cursors[i];
+            let limit = ((start / BLOCK + 1) * BLOCK).min(size);
+            let end = (start + 1 + next() % BLOCK).min(limit);
+            sink.write(start, &source[start as usize..end as usize])
+                .unwrap();
+            if end == limit {
+                cursors.swap_remove(i);
+            } else {
+                cursors[i] = end;
+            }
+            if next() % 9 == 0 || cursors.is_empty() {
+                count += 1;
+                sink.flush().unwrap();
+                drop(sink);
+                sink = SegmentSink::open(dir.path(), size).unwrap();
+                let actual = std::fs::read(&sink.path).unwrap();
+                for block in 0..size.div_ceil(BLOCK) {
+                    if sink.done(block) {
+                        let span =
+                            (block * BLOCK) as usize..((block + 1) * BLOCK).min(size) as usize;
+                        assert_eq!(actual[span.clone()], source[span]);
+                    }
+                }
+                for cursor in &mut cursors {
+                    *cursor = *cursor / BLOCK * BLOCK;
+                }
+            }
+        }
+        assert!(count > 1);
+        assert!(sink.missing().is_empty());
+        assert_eq!(std::fs::read(sink.path).unwrap(), source);
     }
 }

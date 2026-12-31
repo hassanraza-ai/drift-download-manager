@@ -284,3 +284,63 @@ fn welcome_saves_once_then_opens_paused_import_review() {
         assert_eq!(saved.folder, fs::canonicalize(&settings.folder).unwrap());
     });
 }
+
+#[test]
+fn edit_http_settings_keeps_live_rate_and_rejects_invalid_or_running_changes() {
+    with_desktop(|app, ctx, dir| {
+        let queue = app.queue.as_ref().unwrap().clone();
+        let mut options = queue::JobOptions {
+            connections: Some(6),
+            priority: 3,
+            ..Default::default()
+        };
+        options.network.connect_seconds = Some(55);
+        let id = queue
+            .enqueue("http://example.org/file", dir, true, options)
+            .unwrap()
+            .remove(0);
+        let original = queue.snapshot().0.remove(0);
+        assert!(queue::can_edit_http(&original));
+        let mut access = Access::from_job(&original);
+        assert_eq!(access.connections(), Some(6));
+        assert_eq!(access.connect_seconds, 55);
+        access.connections = 16;
+        access.stall_seconds = 77;
+        let mut network = access.network(false, 0);
+        app.dialog = Some(Dialog::HttpSettings(id.clone(), 7, Box::new(access)));
+        frame(app, ctx, vec![], [925., 560.]);
+        queue.speed(Some(id.clone()), 128).unwrap();
+        let edit = |priority, connections, net| {
+            queue
+                .request_http_settings(id.clone(), priority, connections, net)
+                .recv()
+                .unwrap()
+        };
+        assert!(edit(11, Some(16), network.clone()).is_err());
+        assert!(edit(7, Some(33), network.clone()).is_err());
+        network.login = Some("site".into());
+        assert!(edit(7, Some(16), network.clone()).is_err());
+        network.login = None;
+        network.proxy = Some("http://user:pass@proxy.test".into());
+        assert!(edit(7, Some(16), network.clone()).is_err());
+        let before = queue.snapshot().0.remove(0);
+        assert_eq!(
+            (before.options.priority, before.options.connections),
+            (3, Some(6))
+        );
+        network.proxy = None;
+        edit(7, Some(16), network.clone()).unwrap();
+        let saved = queue.snapshot().0.remove(0);
+        assert_eq!(saved.status, Status::Paused);
+        assert_eq!(
+            (saved.options.priority, saved.options.connections),
+            (7, Some(16))
+        );
+        assert_eq!(saved.options.network.limit, 128 * 1024);
+        assert_eq!(saved.options.network.stall_seconds, Some(77));
+        queue
+            .action(std::slice::from_ref(&id), Action::Resume)
+            .unwrap();
+        assert!(edit(1, None, network).is_err());
+    });
+}

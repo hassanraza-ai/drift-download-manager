@@ -19,6 +19,14 @@ To import links, drop a list into the setup window or paste its full path. Choos
 
 If the source changes or stops accepting ranges, Drift may have to start again. **Cancel** discards partial data. **Remove** clears the history entry and any partial files. Already completed files remain on disk.
 
+## Set connections and mirrors
+
+For direct HTTP and HTTPS files, expand **Connection and proxy** to choose 1–32 connections. A zero uses the app default. The global and per-origin ceilings still apply. If the server lacks safe byte ranges, Drift uses one stream.
+
+To add fallback sources, enter one original link, its trusted `sha256:` checksum and one mirror URL per line under **Alternate download links**. Mirrors cannot use a saved site login. Checksum verification applies to every source.
+
+To change the priority, connection count, timeout, proxy or login for an existing direct download, pause it and right-click **Transfer settings**. Save and resume. Use **Limit speed** to change the speed while running.
+
 ## When a server asks Drift to wait
 
 A temporary HTTP failure returns the download to the queue and frees its slot. Select the job or use `drift list` to see the next eligible time and attempt number. Drift saves the deadline and source along with the retry count. Closing and reopening the app during that wait keeps the deadline. Pausing stops automatic dispatch. Resuming a paused job still honors any remaining wait.

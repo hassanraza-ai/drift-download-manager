@@ -304,6 +304,42 @@ impl EngineHandle {
         self.post(move |inner| inner.speed(Some(id), kib).map_err(|e| e.to_string()))
     }
 
+    pub fn request_http_settings(
+        &self,
+        id: String,
+        priority: u8,
+        connections: Option<usize>,
+        mut network: Network,
+    ) -> Reply {
+        self.post(move |inner| {
+            let job = inner
+                .state
+                .jobs
+                .iter_mut()
+                .find(|j| j.id == id)
+                .ok_or("Download no longer exists.")?;
+            if inner.closing || !can_edit_http(job) {
+                return Err("Pause a direct HTTP download before editing its connections.".into());
+            }
+            if priority > 10 || connections.is_some_and(|n| !(1..=32).contains(&n)) {
+                return Err("Choose priority 0–10 and 1–32 connections or the default.".into());
+            }
+            // A live speed edit made while the dialog was open has its own command.
+            network.limit = job.options.network.limit;
+            drift_http::validate(&network).map_err(|e| e.to_string())?;
+            let mut updated = job.clone();
+            updated.options.connections = connections;
+            updated.options.priority = priority;
+            updated.options.network = network;
+            let url = validate_url(&job.url).map_err(|e| e.to_string())?;
+            validate_access(&url, &updated.options).map_err(|e| e.to_string())?;
+            inner.database.update(&updated).map_err(|e| e.to_string())?;
+            *job = updated;
+            inner.dirty = true;
+            Ok(())
+        })
+    }
+
     pub fn request_refresh(&self, id: String, address: String) -> Reply {
         let (send, reply) = mpsc::channel();
         let queue = self.clone();
@@ -897,13 +933,7 @@ impl Inner {
             .filter(|line| !line.trim().is_empty())
             .map(|link| {
                 let url = transfer::transfer_url(link)?;
-                drift_ftp::validate(&url, &options)?;
-                if options.network.proxy.is_some() && crate::video::youtube_host(&url){
-                    return Err(Error::Message("This external video tool cannot use Drift proxy settings.".into()));
-                }
-                if options.network.login.is_some() && (url.scheme()!="https" || !options.mirrors.is_empty() || crate::video::youtube_host(&url)) {
-                    return Err(Error::Message("A site login requires direct HTTPS links without mirrors or external video tools.".into()));
-                }
+                validate_access(&url, &options)?;
                 if matches!(url.scheme(), "http" | "https") {
                     crate::video::normalize(url)
                 } else {
@@ -1578,6 +1608,36 @@ impl Inner {
         self.lock.unlock()?;
         Ok(true)
     }
+}
+
+pub fn can_edit_http(job: &Job) -> bool {
+    matches!(
+        job.status,
+        Status::Paused | Status::Failed | Status::Cancelled
+    ) && !job.awaiting_browser()
+        && !job.storage_paused
+        && !job.options.stream
+        && validate_url(&job.url).is_ok_and(|url| !crate::video::youtube_host(&url))
+}
+
+fn validate_access(url: &Url, options: &JobOptions) -> Result<(), Error> {
+    drift_ftp::validate(url, options)?;
+    if options.network.proxy.is_some() && crate::video::youtube_host(url) {
+        return Err(Error::Message(
+            "This external video tool cannot use Drift proxy settings.".into(),
+        ));
+    }
+    if options.network.login.is_some()
+        && (url.scheme() != "https"
+            || !options.mirrors.is_empty()
+            || crate::video::youtube_host(url))
+    {
+        return Err(Error::Message(
+            "A site login requires direct HTTPS links without mirrors or external video tools."
+                .into(),
+        ));
+    }
+    Ok(())
 }
 
 fn create_folder(path: &Path) -> io::Result<PathBuf> {

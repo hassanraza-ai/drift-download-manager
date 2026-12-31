@@ -72,6 +72,21 @@ impl Drift {
             self.dialog = Some(Dialog::Rename(id.clone(), job.name.clone()));
             ui.close();
         }
+        if ui
+            .add_enabled(
+                queue::can_edit_http(job),
+                egui::Button::new("Transfer settings"),
+            )
+            .clicked()
+        {
+            self.form_error.clear();
+            self.dialog = Some(Dialog::HttpSettings(
+                id.clone(),
+                job.options.priority,
+                Box::new(Access::from_job(job)),
+            ));
+            ui.close();
+        }
         let refresh = ready
             && matches!(job.status, Status::Paused | Status::Failed)
             && !job.single_stream
@@ -144,7 +159,23 @@ pub(super) fn properties(ui: &mut egui::Ui, job: &Job) {
     if let Ok(url) = Url::parse(&job.url) {
         ui.label(format!("Site   {}", url.host_str().unwrap_or_default()));
     }
-    ui.label(format!("Queue   {}", job.queue()));
+    ui.label(format!(
+        "Queue   {}   ·   Priority {}",
+        job.queue(),
+        job.options.priority
+    ));
+    if !job.options.stream
+        && queue::validate_url(&job.url).is_ok_and(|url| !crate::video::youtube_host(&url))
+    {
+        let connections = job
+            .options
+            .connections
+            .map_or_else(|| "App default".into(), |n| n.to_string());
+        ui.label(format!(
+            "Connections   {connections}   ·   Mirrors {}",
+            job.options.mirrors.len()
+        ));
+    }
     ui.label(format!("Folder   {}", job.folder.display()));
     ui.label(format!(
         "Received   {} / {}",

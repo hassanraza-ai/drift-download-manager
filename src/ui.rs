@@ -75,6 +75,8 @@ impl Filter {
 
 #[derive(Default)]
 struct Access {
+    connections: usize,
+    mirrors: String,
     proxy: String,
     proxy_login: String,
     no_proxy: String,
@@ -88,7 +90,25 @@ struct Access {
 }
 
 impl Access {
-    fn edit(&mut self, ui: &mut egui::Ui, sftp: bool) {
+    fn from_job(job: &Job) -> Self {
+        let net = &job.options.network;
+        Self {
+            connections: job.options.connections.unwrap_or_default(),
+            proxy: net.proxy.clone().unwrap_or_default(),
+            proxy_login: net.proxy_login.clone().unwrap_or_default(),
+            no_proxy: net.no_proxy.clone().unwrap_or_default(),
+            user_agent: net.user_agent.clone().unwrap_or_default(),
+            connect_seconds: net.connect_seconds.unwrap_or_default(),
+            stall_seconds: net.stall_seconds.unwrap_or_default(),
+            referer: net.referer.clone().unwrap_or_default(),
+            login: net.login.clone().unwrap_or_default(),
+            ..Self::default()
+        }
+    }
+    fn connections(&self) -> Option<usize> {
+        (self.connections != 0).then_some(self.connections)
+    }
+    fn edit(&mut self, ui: &mut egui::Ui, sftp: bool, direct: bool) {
         if sftp {
             ui.horizontal(|ui| {
                 ui.label("SSH user");
@@ -114,6 +134,14 @@ impl Access {
                 egui::Grid::new("job-connection")
                     .num_columns(2)
                     .show(ui, |ui| {
+                        if direct {
+                            ui.label("Connections");
+                            ui.horizontal(|ui| {
+                                ui.add(egui::DragValue::new(&mut self.connections).range(0..=32));
+                                ui.label("0 uses the app default");
+                            });
+                            ui.end_row();
+                        }
                         for (label, field, hint) in [
                             (
                                 "Proxy",
@@ -216,6 +244,7 @@ enum Dialog {
     },
     Rename(String, String),
     Refresh(String, String),
+    HttpSettings(String, u8, Box<Access>),
     Speed(String, u64),
     Properties(String),
     Remove(Vec<String>),
@@ -1246,6 +1275,7 @@ impl Drift {
                             | Dialog::Settings { .. }
                             | Dialog::Rename(..)
                             | Dialog::Refresh(..)
+                            | Dialog::HttpSettings(..)
                             | Dialog::Speed(..)
                     )
                 ) {
@@ -1512,7 +1542,15 @@ impl Drift {
                         });
                     }
                     let sftp=links.lines().any(|url|url.trim_start().get(..7).is_some_and(|s|s.eq_ignore_ascii_case("sftp://")));
-                    access.edit(ui,sftp);
+                    let direct=!*stream && links.lines().filter(|line| !line.trim().is_empty()).all(|line|
+                        queue::validate_url(line.trim()).is_ok_and(|url|!crate::video::youtube_host(&url)));
+                    access.edit(ui,sftp,direct);
+                    if direct {
+                        ui.collapsing("Alternate download links",|ui|{
+                            ui.label("For one file only. Enter a trusted SHA-256 checksum above and one mirror per line. Site logins cannot be used with mirrors.");
+                            ui.add(egui::TextEdit::multiline(&mut access.mirrors).desired_rows(2).desired_width(460.));
+                        });
+                    }
                     ui.checkbox(later, "Save paused for later");
                     folder.render(ui);
                     error_text(ui, &self.form_error);
@@ -1527,6 +1565,8 @@ impl Drift {
                         {
                             let options = queue::JobOptions {
                                 collision: *collision,
+                                connections: if direct {access.connections()} else {None},
+                                mirrors: if direct {access.mirrors.lines().map(str::trim).filter(|s|!s.is_empty()).map(str::to_owned).collect()} else {Vec::new()},
                                 name: (!name.is_empty()).then(|| name.clone()),
                                 stream: *stream,
                                 max_height: (*stream && *record_seconds==0 && *height>0).then_some(*height),
@@ -1661,6 +1701,22 @@ impl Drift {
                         job_menu::properties(ui,job);
                     }else{ui.label("This entry was removed.");}
                     keep = !ui.button("Close").clicked();
+                }
+                Dialog::HttpSettings(id,priority,access)=>{
+                    ui.heading("Transfer settings");
+                    ui.label("Changes apply when you resume. Existing partial data stays in place.");
+                    ui.horizontal(|ui|{
+                        ui.label(tr("Priority"));
+                        ui.add(egui::DragValue::new(priority).range(0..=10));
+                    });
+                    access.edit(ui,false,true);
+                    error_text(ui,&self.form_error);
+                    ui.horizontal(|ui|{
+                        if ui.button("Apply").clicked(){
+                            self.pending=Some(queue.request_http_settings(id.clone(), *priority, access.connections(), access.network(false,0)));
+                        }
+                        if ui.button(tr("Cancel")).clicked(){keep=false;}
+                    });
                 }
                 Dialog::Speed(id,limit)=>{
                     ui.heading("Limit speed");

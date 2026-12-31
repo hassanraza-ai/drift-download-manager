@@ -92,8 +92,23 @@ impl Inner {
     // Round robin across queues, then priority with one credit per skipped
     // dispatch. A newly added high priority job cannot starve an older one.
     fn candidate(&mut self) -> Option<usize> {
+        let now = automation::now();
         let mut active = std::collections::HashMap::new();
+        let mut limited = std::collections::HashMap::new();
+        let origin = |job: &Job| {
+            validate_url(job.transfer_address()?)
+                .ok()
+                .map(|url| url.origin())
+        };
         for job in &self.state.jobs {
+            // One vote per waiting job, independent of the number of ranges.
+            // Rebuild from saved deadlines on startup and after pause/cancel.
+            if job.status == Status::Queued
+                && job.retry.is_some_and(|r| r.rate_limited && r.at > now)
+                && let Some(key) = origin(job)
+            {
+                *limited.entry(key).or_insert(0_usize) += 1;
+            }
             if matches!(
                 job.status,
                 Status::Downloading | Status::Pausing | Status::Cancelling
@@ -101,7 +116,7 @@ impl Inner {
                 *active.entry(job.queue()).or_insert(0usize) += 1;
             }
         }
-        let now = automation::now();
+        limited.retain(|_, count| *count >= 5);
         let mut eligible = std::collections::BTreeMap::new();
         for (i, j) in self.state.jobs.iter().enumerate() {
             if j.status != Status::Queued {
@@ -113,6 +128,9 @@ impl Inner {
                 let at = retry.at.as_millisecond();
                 self.next_retry_ms =
                     Some(self.next_retry_ms.map_or(at, |previous| previous.min(at)));
+                continue;
+            }
+            if !limited.is_empty() && origin(j).is_some_and(|key| limited.contains_key(&key)) {
                 continue;
             }
             let name = j.queue();
@@ -1457,12 +1475,10 @@ impl Inner {
             }
             Ok(path)
         };
-        let source = job.retry.map_or(0, |retry| retry.source);
-        let result = std::iter::once(&job.url)
-            .chain(&job.options.mirrors)
-            .nth(source)
+        let result = job
+            .transfer_address()
             .ok_or_else(|| Error::Message("The saved retry source is unavailable.".into()))
-            .and_then(|address| transfer_one(address));
+            .and_then(transfer_one);
         let _ = tx.send(Box::new(move |inner| {
             inner.finish(job, stage, stop, result);
             inner.publish();
@@ -1470,13 +1486,14 @@ impl Inner {
     }
 
     fn retry_for(job: &Job, error: &Error) -> Option<Retry> {
-        if !matches!(error, Error::Transient(..)) || job.options.stream {
+        let Error::Transient(reason, _) = error else {
+            return None;
+        };
+        if job.options.stream {
             return None;
         }
         let (source, attempt) = job.retry.map_or((0, 0), |r| (r.source, r.attempt));
-        let address = std::iter::once(&job.url)
-            .chain(&job.options.mirrors)
-            .nth(source)?;
+        let address = job.transfer_address()?;
         let now = automation::now();
         if validate_url(address).is_ok()
             && let Some(wait) = transfer::retry_delay(error, attempt)
@@ -1485,12 +1502,14 @@ impl Inner {
                 at: now.checked_add(wait).ok()?,
                 source,
                 attempt: attempt + 1,
+                rate_limited: reason == "HTTP 429",
             });
         }
         (source < job.options.mirrors.len()).then(|| Retry {
             at: now,
             source: source + 1,
             attempt: 0,
+            rate_limited: false,
         })
     }
 

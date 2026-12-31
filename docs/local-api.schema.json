@@ -36,6 +36,7 @@
           "properties": {
             "at": {"type": "string", "format": "date-time"},
             "source": {"type": "integer", "minimum": 0},
+            "rate_limited": {"type": "boolean"},
             "attempt": {"type": "integer", "minimum": 0, "maximum": 9}
           }
         },

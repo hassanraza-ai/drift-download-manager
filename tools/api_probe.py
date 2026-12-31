@@ -150,6 +150,7 @@ with tempfile.TemporaryDirectory() as tmp, http.server.ThreadingHTTPServer(
         for _ in range(65):
             current = request(item)["job"]
             if current["status"] == "Queued" and current["retry"]:
+                assert current["retry"]["rate_limited"] is True
                 assert current["retry"]["source"] == 0
                 assert current["retry"]["attempt"] == 1
                 observed = True

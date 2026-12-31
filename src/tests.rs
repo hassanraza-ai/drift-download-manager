@@ -961,3 +961,41 @@ fn manual_pause_keeps_a_delayed_retry_stopped_and_cancel_clears_it() {
     assert!(queue.snapshot().0[0].retry.is_none());
     assert_eq!(busy.requests.lock().unwrap().len(), 1);
 }
+
+#[test]
+fn five_rate_limited_jobs_hold_only_their_source_origin_across_restart() {
+    let (tmp, queue, folder) = setup();
+    let limited = Server::new(Mode::RateLimited, Duration::from_secs(4));
+    let other = Server::new(Mode::Ignore, Duration::ZERO);
+    let body = Arc::new(vec![13; 8192]);
+    other.state.lock().unwrap().data = body.clone();
+    let urls = (0..6)
+        .map(|i| format!("{}/limited-{i}", limited.url))
+        .collect::<Vec<_>>()
+        .join("\n");
+    queue.add(&urls, &folder).unwrap();
+    eventually(|| {
+        let records = queue.snapshot().0;
+        records
+            .iter()
+            .take(5)
+            .all(|j| j.retry.is_some_and(|retry| retry.rate_limited))
+            .then_some(())
+    });
+    drop(queue);
+    let queue = Queue::open(&tmp.0.join("state")).unwrap();
+    queue.add(&other.url, &folder).unwrap();
+    verify(&wait(&queue, 6, Status::Completed), &body);
+    assert_eq!(limited.requests.lock().unwrap().len(), 5);
+    assert!(queue.snapshot().0[5].retry.is_none());
+    {
+        let mut fixture = limited.state.lock().unwrap();
+        fixture.mode = Mode::Ignore;
+        fixture.delay = Duration::ZERO;
+        fixture.data = body.clone();
+    }
+    for i in 0..6 {
+        verify(&wait(&queue, i, Status::Completed), &body);
+    }
+    assert_eq!(limited.requests.lock().unwrap().len(), 11);
+}

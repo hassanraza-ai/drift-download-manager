@@ -77,6 +77,8 @@ pub struct Retry {
     pub at: jiff::Timestamp,
     pub source: usize,
     pub attempt: u8,
+    #[serde(default)]
+    pub rate_limited: bool,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -109,6 +111,12 @@ pub struct Job {
 }
 
 impl Job {
+    pub fn transfer_address(&self) -> Option<&str> {
+        match self.retry.map_or(0, |r| r.source) {
+            0 => Some(&self.url),
+            index => self.options.mirrors.get(index - 1).map(String::as_str),
+        }
+    }
     pub fn retry_notice(&self) -> Option<String> {
         let retry = self.retry?;
         let source = if retry.source == 0 {

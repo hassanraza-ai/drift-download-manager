@@ -37,7 +37,7 @@ To change the priority, connection count, timeout, proxy or login for an existin
 
 A temporary HTTP failure returns the download to the queue and frees its slot. Select the job or use `drift list` to see the next eligible time and attempt number. Drift saves the deadline and source along with the retry count. Closing and reopening the app during that wait keeps the deadline. Pausing stops automatic dispatch. Resuming a paused job still honors any remaining wait.
 
-The queue allows up to ten attempts per source for transient network errors, five for retryable server errors and three for interrupted bodies. Server delays take precedence up to one day. Without one, HTTP 429 waits 30 seconds and retryable 5xx responses wait five seconds. If the budget runs out, a configured mirror gets its own attempts. Drift checks the trusted SHA-256 before publishing.
+The queue allows up to ten attempts per source for transient network errors, five for retryable server errors and three for interrupted bodies. Server delays take precedence up to one day. Without one, HTTP 429 waits 30 seconds and retryable 5xx responses wait five seconds. When five queued downloads from the same source origin are waiting after HTTP 429 responses, Drift holds new starts for that origin. Downloads from other origins can continue. The hold ends when fewer than five of the waits are still pending. If the budget runs out, a configured mirror gets its own attempts. Drift checks the trusted SHA-256 before publishing.
 
 ## Find a job
 

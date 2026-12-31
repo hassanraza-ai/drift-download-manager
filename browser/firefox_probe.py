@@ -28,7 +28,21 @@ class Origin(cap.File):
             self.end_headers()
             self.wfile.write(body)
             return
-        if self.path in ("/interrupted", "/complete", "/other"):
+        if self.path == "/stopping":
+            self.server.stopping.set()
+            self.send_response(204)
+            self.end_headers()
+            return
+        if self.path in (
+            "/interrupted",
+            "/complete",
+            "/other",
+            "/missing",
+            "/network",
+            "/file",
+            "/paused",
+            "/unsettled",
+        ):
             self.server.outcome = self.path[1:]
             self.server.observed.set()
             self.send_response(204)
@@ -45,7 +59,7 @@ class Origin(cap.File):
             self.wfile.write(cap.BODY[:1024])
             # A cancelled browser can keep reading from its HTTP connection.
             # Complete the HTTP response after the browser reports its decision.
-            if self.server.observed.wait(25):
+            if self.server.stopping.wait(25):
                 self.wfile.write(cap.BODY[1024:])
         except (ConnectionResetError, BrokenPipeError):
             pass
@@ -72,12 +86,27 @@ def observe(driver, root, origin):
     }
     script = """
     const origin=ORIGIN;
+    let checking=false;
     browser.downloads.onChanged.addListener(async delta => {
         if (!["complete","interrupted"].includes(delta.state?.current)) return;
-        const [item] = await browser.downloads.search({id:delta.id});
-        if (item?.url !== origin+"/fixture.txt" || item.incognito) return;
-        const cancelled = item.state === "interrupted" && item.error === "USER_CANCELED";
-        const result = cancelled ? "interrupted" : item.state==="complete" ? "complete" : "other";
+        let [item] = await browser.downloads.search({id:delta.id});
+        if (checking || item?.url !== origin+"/fixture.txt" || item.incognito) return;
+        checking=true;
+        // Firefox can notify interrupted before the download has stopped.
+        // Release the local response, then wait for a terminal error code.
+        await browser.tabs.create({url:origin+"/stopping",active:false});
+        let result="unsettled";
+        for (let retry=0; retry<80; retry++) {
+            [item] = await browser.downloads.search({id:delta.id});
+            if (!item) { result="missing"; break; }
+            if (item.state==="complete") { result="complete"; break; }
+            if (item.state==="interrupted" && item.error) {
+                if (item.error==="USER_CANCELED" && !item.paused) { result="interrupted"; break; }
+                result=item.paused ? "paused" : item.error==="NETWORK_FAILED" ? "network"
+                    : item.error==="FILE_FAILED" ? "file" : "other";
+            }
+            await new Promise(resolve=>setTimeout(resolve,100));
+        }
         await browser.tabs.create({url:origin+"/"+result,active:false});
     });
     """.replace("ORIGIN", json.dumps(origin))
@@ -156,6 +185,7 @@ def main():
         root = Path(folder)
         host = cap.install(root, binary)
         server.started = threading.Event()
+        server.stopping = threading.Event()
         server.observed = threading.Event()
         server.outcome = "unknown"
         threading.Thread(target=server.serve_forever, daemon=True).start()

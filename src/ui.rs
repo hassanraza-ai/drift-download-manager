@@ -1,3 +1,4 @@
+mod automation;
 mod completion;
 mod drop_zone;
 mod grabber;
@@ -183,6 +184,7 @@ impl Access {
 }
 
 enum Dialog {
+    Automation(Box<automation::Editor>),
     Welcome(Box<welcome::Setup>),
     Statistics(statistics::Dashboard),
     Completion(completion::Draft),
@@ -518,7 +520,7 @@ impl Drift {
         .exact_size(width)
         .frame(egui::Frame::new().fill(colors.side).inner_margin(16))
         .show(ui, |ui| {
-            let sidebar_height = ui.available_height().max(536.);
+            let sidebar_height = ui.available_height().max(568.);
             egui::ScrollArea::vertical()
                 .id_salt("library-scroll")
                 .show(ui, |ui| {
@@ -625,6 +627,15 @@ impl Drift {
                             .clicked()
                         {
                             self.dialog = Some(Dialog::Statistics(Default::default()));
+                        }
+                        if ui
+                            .add_enabled(!self.closing, egui::Button::new("Queues and schedules"))
+                            .clicked()
+                        {
+                            self.form_error.clear();
+                            self.dialog = Some(Dialog::Automation(Box::new(
+                                automation::Editor::new(&settings.automation),
+                            )));
                         }
                         if !self.closing && self.completion.button(ui) {
                             self.dialog = Some(Dialog::Completion(Default::default()));
@@ -1227,7 +1238,8 @@ impl Drift {
                 if matches!(
                     self.dialog,
                     Some(
-                        Dialog::Welcome(..)
+                        Dialog::Automation(..)
+                            | Dialog::Welcome(..)
                             | Dialog::Add { .. }
                             | Dialog::Settings { .. }
                             | Dialog::Rename(..)
@@ -1346,6 +1358,9 @@ impl Drift {
             let mut body = |ui: &mut egui::Ui| {
             ui.set_width(510.0);
             match &mut dialog {
+                Dialog::Automation(editor)=>{
+                    keep=editor.show(ui,queue,&mut self.pending,&mut self.form_error);
+                }
                 Dialog::Welcome(setup)=>{
                     let settings=self.events.as_ref().unwrap().borrow().settings.clone();
                     keep=setup.show(ui,queue,&settings,&mut self.pending,&self.form_error);

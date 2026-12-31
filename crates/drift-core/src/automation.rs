@@ -4,7 +4,7 @@ use jiff::{SignedDuration, Timestamp, tz::TimeZone};
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, path::PathBuf};
 
-#[derive(Clone, Default, Debug, Serialize, Deserialize)]
+#[derive(Clone, Default, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Automation {
     pub limits: Limits,
@@ -14,7 +14,7 @@ pub struct Automation {
     pub schedules: BTreeMap<String, Schedule>,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct QueueRule {
     pub folder: Option<PathBuf>,
@@ -23,7 +23,7 @@ pub struct QueueRule {
     pub fifo: bool,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Category {
     pub name: String,
@@ -32,7 +32,7 @@ pub struct Category {
     pub folder: Option<PathBuf>,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Trigger {
     Once(Timestamp),
@@ -40,7 +40,7 @@ pub enum Trigger {
     Cron(String),
 }
 
-#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Operation {
     StartQueue,
@@ -49,7 +49,7 @@ pub enum Operation {
     PauseAll,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Schedule {
     pub trigger: Trigger,
@@ -192,6 +192,23 @@ impl Automation {
         name == "Main" || self.queues.contains_key(name)
     }
     pub fn initialize(&mut self, now: Timestamp) -> Result<(), String> {
+        self.initialize_edit(now, None)
+    }
+
+    /// Ignore normal clock advancement when comparing an open editor to current rules.
+    pub fn same_rules(&self, other: &Self) -> bool {
+        let mut copy = self.clone();
+        for (name, rule) in &mut copy.schedules {
+            rule.next = other.schedules.get(name).and_then(|s| s.next);
+        }
+        copy == *other
+    }
+
+    pub fn initialize_edit(
+        &mut self,
+        now: Timestamp,
+        previous: Option<&Self>,
+    ) -> Result<(), String> {
         self.limits.validate()?;
         if self.rate_profiles.len() > 64 || !self.rate_profiles.iter().all(RateProfile::valid) {
             return Err("Use up to 64 named rate profiles with Mon–Sun, distinct HH:MM boundaries, time zone and 0–1048576 KiB/s.".into());
@@ -226,6 +243,12 @@ impl Automation {
                     .is_some_and(|q| q != "Main" && !self.queues.contains_key(q))
             {
                 return Err("Invalid schedule name or queue.".into());
+            }
+            if let Some(existing) = previous.and_then(|old| old.schedules.get(name)) {
+                s.next = existing.next;
+                if s == existing {
+                    continue;
+                }
             }
             s.initialize(now)?;
         }

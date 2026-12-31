@@ -1,5 +1,18 @@
 # Organize downloads
 
+## Edit rules on the desktop
+
+Open **Queues and schedules** in the sidebar. Changes stay in a draft until you choose **Save changes**. Use **Cancel** to discard all four tabs.
+
+- In **Queues**, add a name, choose the number of simultaneous jobs and optionally set a folder. Move existing jobs and change rules that reference a queue before removing it.
+- In **Categories**, enter comma-separated extensions and pick a queue. Use **Move up** to give a rule precedence.
+- In **Schedules**, choose an interval, a cron expression with a time zone or a single timestamp with its UTC offset. Choose the action and turn on **Enabled** when ready. New schedules start disabled.
+- In **Speed profiles**, set the days, start and end times, time zone and global rate. Put the most specific rules first.
+
+Editing one rule preserves the next run of other schedules. If someone changes the saved rules or a one-time schedule finishes while the editor is open, reopen the editor to review the current rules before saving.
+
+## Replace the configuration from the CLI
+
 Use `drift automation list` to inspect the current configuration. To replace it, save a JSON document and run `drift automation apply settings.json`. Use absolute paths for custom folders. Omit a folder to inherit the default. Applying a configuration resets its timer anchors. Keep a copy before replacing it.
 
 ```json

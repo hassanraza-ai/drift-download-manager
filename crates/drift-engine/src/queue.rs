@@ -229,7 +229,22 @@ impl EngineHandle {
         })
     }
     pub fn automation(&self, config: automation::Automation) -> io::Result<()> {
-        self.call(move |inner| inner.automation(config))
+        self.call(move |inner| inner.automation(config, false))
+    }
+
+    pub fn request_automation(
+        &self,
+        original: automation::Automation,
+        updated: automation::Automation,
+    ) -> Reply {
+        self.post(move |inner| {
+            if !inner.state.settings.automation.same_rules(&original) {
+                return Err(
+                    "Rules changed while you were editing. Reopen the editor before saving.".into(),
+                );
+            }
+            inner.automation(updated, true).map_err(|e| e.to_string())
+        })
     }
     /// Edit a single rule without advancing unrelated interval or catch-up anchors.
     pub fn schedule(
@@ -685,10 +700,13 @@ impl Inner {
         (jobs, self.state.settings.clone(), self.save_error.clone())
     }
 
-    fn automation(&mut self, mut config: automation::Automation) -> io::Result<()> {
+    fn automation(&mut self, mut config: automation::Automation, preserve: bool) -> io::Result<()> {
         portable::routes(&config)?;
         config
-            .initialize(automation::now())
+            .initialize_edit(
+                automation::now(),
+                preserve.then_some(&self.state.settings.automation),
+            )
             .map_err(io::Error::other)?;
         if self.state.jobs.iter().any(|j| {
             !config.has_queue(j.queue())
@@ -712,6 +730,7 @@ impl Inner {
             self.state.settings.automation = previous;
             return Err(e);
         }
+        self.dirty = true;
         self.dispatch();
         Ok(())
     }

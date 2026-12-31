@@ -16,7 +16,7 @@ if os.name == "nt":
     binary = binary.with_suffix(".exe")
 if binary.with_name("drift.portable").exists():
     raise SystemExit("Use a non-portable test build")
-with TemporaryDirectory() as d:
+with TemporaryDirectory() as d, TemporaryDirectory() as helpers:
     work = Path(d)
     env = dict(os.environ, HOME=d, XDG_DATA_HOME=d, LOCALAPPDATA=d, USERPROFILE=d)
     base = [
@@ -448,8 +448,7 @@ with TemporaryDirectory() as d:
             # Report a bogus duration once. Real media tools must be able to
             # finish the same job after the origin becomes unavailable.
             (work / "retry.mpd").write_bytes((work / "separate.mpd").read_bytes())
-            stub = work / "test-tools" / "ffprobe"
-            stub.parent.mkdir()
+            stub = Path(helpers) / "ffprobe"
             stub.write_text("#!/bin/sh\necho 999\n")
             stub.chmod(0o700)
             url = f"http://127.0.0.1:{server.server_port}/retry.mpd"

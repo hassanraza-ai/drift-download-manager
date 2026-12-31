@@ -169,6 +169,8 @@ pub(super) fn finish(stage: &Path, tracks: Tracks, stop: &AtomicBool) -> Result<
     };
     let ffmpeg = ffmpeg().ok_or_else(missing)?;
     let ffprobe = crate::ffprobe().ok_or_else(missing)?;
+    crate::check_tool(&ffmpeg, stage)?;
+    crate::check_tool(&ffprobe, stage)?;
     let output = stage.join("stream.mp4");
     match std::fs::remove_file(&output) {
         Ok(()) => (),

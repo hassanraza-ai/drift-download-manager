@@ -1,6 +1,6 @@
 use drift_core::{self as transfer, Error};
 use std::{
-    env, fs, io,
+    env, fs,
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
     sync::atomic::AtomicBool,
@@ -113,6 +113,19 @@ fn stop_child(child: &mut Child) {
         // The provider may spawn a JavaScript runtime. Stop the whole transfer group.
         unsafe { libc::kill(-(child.id() as i32), libc::SIGKILL) };
     }
+    #[cfg(windows)]
+    if let Some(root) = env::var_os("SystemRoot") {
+        let taskkill = PathBuf::from(root).join("System32").join("taskkill.exe");
+        if taskkill.is_absolute() {
+            let _ = Command::new(taskkill)
+                .args(["/T", "/F", "/PID"])
+                .arg(child.id().to_string())
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status();
+        }
+    }
     let _ = child.kill();
     let _ = child.wait();
 }
@@ -130,149 +143,28 @@ pub fn download(
     run_provider(&provider, url, stage, stop, report, advance)
 }
 
-fn run_provider(
-    provider: &Path,
-    url: &Url,
-    stage: &Path,
-    stop: &AtomicBool,
-    report: impl Fn(&str, Option<u64>, u64),
-    advance: impl Fn(u64),
-) -> Result<PathBuf, Error> {
-    let title = stage.join("video-title.json");
-    match fs::remove_file(&title) {
-        Ok(()) => (),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => (),
-        Err(error) => return Err(error.into()),
-    }
-    let log = drift_store::create_payload(&stage.join("video.log"))?;
-    let mut command = Command::new(provider);
-    command.arg("--no-js-runtimes");
-    for runtime in ["deno", "node"] {
-        let suffix = if cfg!(windows) { ".exe" } else { "" };
-        if let Some(executable) = find_executable(&format!("{runtime}{suffix}")) {
-            let mut argument = std::ffi::OsString::from(format!("{runtime}:"));
-            argument.push(executable);
-            command.arg("--js-runtimes").arg(argument);
-        }
-    }
-    command
-        .current_dir(stage)
-        .args([
-            "--ignore-config",
-            "--no-playlist",
-            "--no-simulate",
-            "--no-progress",
-            "--socket-timeout",
-            "12",
-            "--retries",
-            "2",
-            "--no-overwrites",
-            "--no-mtime",
-            "--format",
-            "best[ext=mp4]/best",
-            "--output",
-            "media.%(ext)s",
-            "--print-to-file",
-            "after_move:%(title)j",
-            "video-title.json",
-            "--",
-        ])
-        .arg(url.as_str())
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(log);
-    #[cfg(unix)]
-    {
-        use std::os::unix::process::CommandExt;
-        command.process_group(0);
-    }
+mod provider;
+use provider::run_provider;
 
-    let mut current = video_bytes(stage);
-    let id = url.query_pairs().find(|(key, _)| key == "v").map_or_else(
-        || "YouTube video".to_owned(),
-        |(_, id)| format!("YouTube {id}"),
-    );
-    report(&id, None, current);
-    let mut child = command.spawn()?;
-    let status = loop {
-        if let Err(error) = transfer::check(stop) {
-            stop_child(&mut child);
-            return Err(error);
-        }
-        match child.try_wait() {
-            Ok(Some(status)) => break status,
-            Ok(None) => (),
-            Err(error) => {
-                stop_child(&mut child);
-                return Err(error.into());
-            }
-        }
-        let bytes = video_bytes(stage);
-        if bytes < current {
-            report(&id, None, bytes);
-        } else if bytes > current {
-            advance(bytes - current);
-        }
-        current = bytes;
-        thread::sleep(Duration::from_millis(160));
-    };
-
-    if !status.success() {
-        let details = fs::read_to_string(stage.join("video.log")).unwrap_or_default();
-        let reason = details
-            .lines()
-            .rev()
-            .find(|line| line.starts_with("ERROR: "))
-            .unwrap_or("yt-dlp could not download this video.")
-            .chars()
-            .take(450)
-            .collect::<String>();
-        return Err(Error::Message(reason));
-    }
-    let title: String = drift_store::read_json(&title)?;
-    let mut files = stage
-        .read_dir()?
-        .filter_map(std::result::Result::ok)
-        .filter_map(|entry| {
-            let name = entry.file_name().into_string().ok()?;
-            let extension = name.strip_prefix("media.")?;
-            if !(2..=5).contains(&extension.len())
-                || !extension.bytes().all(|byte| byte.is_ascii_alphanumeric())
-            {
-                return None;
-            }
-            let metadata = fs::symlink_metadata(entry.path()).ok()?;
-            (metadata.is_file() && metadata.len() > 0)
-                .then(|| (entry.path(), extension.to_owned(), metadata.len()))
-        });
-    let (path, extension, size) = files
-        .next()
-        .filter(|_| files.next().is_none())
-        .ok_or_else(|| Error::Message("yt-dlp did not produce one complete video file.".into()))?;
-    report(
-        &transfer::safe_name(&format!("{title}.{extension}")),
-        Some(size),
-        size,
-    );
-    fs::File::open(&path)?.sync_all()?;
-    Ok(path)
-}
-
-fn video_bytes(stage: &Path) -> u64 {
-    stage
-        .read_dir()
-        .into_iter()
-        .flatten()
-        .filter_map(std::result::Result::ok)
-        .filter(|entry| {
-            let name = entry.file_name();
-            let name = name.to_string_lossy();
-            name.strip_prefix("media.")
-                .is_some_and(|suffix| suffix.ends_with(".part") || !suffix.contains('.'))
+// A PATH entry or symlink pointing back into the active destination must
+// never turn a downloaded file into a media helper.
+fn check_tool(path: &Path, stage: &Path) -> Result<(), Error> {
+    let folder = stage.canonicalize()?;
+    let destination = folder
+        .parent()
+        .ok_or_else(|| Error::Message("Invalid staging directory.".into()))?;
+    let executable = path.canonicalize()?;
+    if executable.starts_with(destination)
+        || path.parent().is_some_and(|p| {
+            p.canonicalize()
+                .is_ok_and(|dir| dir.starts_with(destination))
         })
-        .filter_map(|entry| entry.metadata().ok().map(|metadata| metadata.len()))
-        .max()
-        .unwrap_or_default()
+    {
+        return Err(Error::Message(
+            "Install media tools outside the download folder.".into(),
+        ));
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -305,15 +197,22 @@ mod tests {
     fn provider_output_stays_staged_until_it_can_be_published() {
         use std::os::unix::fs::PermissionsExt;
         let root = std::env::temp_dir().join(format!("drift-video-test-{}", uuid::Uuid::new_v4()));
-        fs::create_dir(&root).unwrap();
+        let stage = root.join("downloads/partial");
+        fs::create_dir_all(&stage).unwrap();
         let provider = root.join("yt-dlp-fixture");
         fs::write(
             &provider,
             r#"#!/bin/sh
-for last; do :; done
+for last; do
+  if [ "$last" = --version ]; then echo 2025.11.12; exit; fi
+  if [ "$last" = -J ]; then
+    echo '{"id":"aqz-KE-bpKQ","title":"A title / with a slash","filesize":13}'
+    exit
+  fi
+done
 [ "$last" = 'https://www.youtube.com/watch?v=aqz-KE-bpKQ' ] || exit 1
 printf 'mock download' > media.mp4
-printf '"A title / with a slash"\n' > video-title.json
+echo "private diagnostic" >&2
 "#,
         )
         .unwrap();
@@ -323,7 +222,7 @@ printf '"A title / with a slash"\n' > video-title.json
         let staged = run_provider(
             &provider,
             &url,
-            &root,
+            &stage,
             &AtomicBool::new(false),
             |name, size, bytes| {
                 report.replace((name.into(), size, bytes));
@@ -331,6 +230,7 @@ printf '"A title / with a slash"\n' > video-title.json
             |_| (),
         );
         let staged = staged.unwrap();
+        assert!(!stage.join("video.log").exists());
         assert_eq!(fs::read(staged).unwrap(), b"mock download");
         assert_eq!(
             report.into_inner(),

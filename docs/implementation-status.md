@@ -379,3 +379,7 @@ The Linux loopback test in `tools/media_probe.py` converts FFmpeg's generated st
 ## Packaging recovery and duration verification
 
 The Linux media probe used a test ffprobe executable to report 999 seconds for a four-second clip. Drift withheld the MP4 and retained both tracks. The initial retry failed because the queue blocks jobs that need repair. Missing tools and duration failures now enter Failed, while changed source files still require repair. After removing the manifest and restoring the real tool, a CLI retry made zero HTTP requests and the MP4 decoded. The local checksum record contains a digest of the capture settings and source link, without the raw URL. If FFmpeg is missing, the queue still shows Failed with an installation message. Standalone named tracks and a separate unmerged completion status are outstanding.
+
+## External video helper
+
+With FFmpeg and yt-dlp on PATH, `python3 tools/provider_probe.py` serves a generated one-second MP4 from 127.0.0.1 and exercises the Rust adapter. Linux trials with 2025.11.12 and 2026.12.12 completed the JSON preflight and matched the source SHA-256 without staging raw diagnostics or extracted metadata. This exercises the generic provider, not a remote site's availability. Metadata is bounded at 8 MiB. The helper has a two-hour transfer deadline and a 64 GiB size guard. Polling can overshoot the limit between samples. No helper is bundled or automatically updated.

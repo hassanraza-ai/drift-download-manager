@@ -12,8 +12,6 @@ use std::{
     fs::OpenOptions,
     io::Write,
     path::{Path, PathBuf},
-    thread,
-    time::Duration,
 };
 
 pub const HELP: &str = r#"Usage: drift [--portable] [COMMAND] [--json]
@@ -222,23 +220,11 @@ fn send(cmd: Command) -> Result<Reply> {
     if run && !reply.ids.is_empty() {
         queue.start();
         let _server = Server::start(&dir, queue.clone(), || {}).map_err(unavailable)?;
-        loop {
-            let (jobs, _, error) = queue.snapshot();
-            if !error.is_empty() {
-                return Err(unavailable(error));
-            }
-            if !jobs.iter().any(|j| j.status.busy()) {
-                if let Some(j) = jobs.iter().find(|j| {
-                    reply.ids.contains(&j.id)
-                        && (j.storage_paused
-                            || matches!(j.status, Status::Failed | Status::NeedsRepair))
-                }) {
-                    return Err(unavailable(&j.error));
-                }
-                break;
-            }
-            thread::sleep(Duration::from_millis(100));
-        }
+        queue
+            .when_idle(&reply.ids)
+            .recv()
+            .map_err(unavailable)?
+            .map_err(unavailable)?;
     }
     Ok(reply)
 }

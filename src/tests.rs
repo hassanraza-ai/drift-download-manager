@@ -962,6 +962,31 @@ fn retry_deadline_and_budget_survive_restart_without_occupying_a_slot() {
 }
 
 #[test]
+fn idle_reply_includes_pending_retries_and_only_requested_failures() {
+    let (_tmp, queue, folder) = setup();
+    let receive = |reply: crate::queue::Reply| reply.recv_timeout(Duration::from_secs(10)).unwrap();
+    receive(queue.when_idle(&[])).unwrap();
+    let server = Server::new(Mode::LimitedOnce, Duration::from_secs(3));
+    queue.add(&server.url, &folder).unwrap();
+    let job = eventually(|| {
+        let job = queue.snapshot().0.remove(0);
+        job.retry.map(|_| job.id)
+    });
+    let waiting = queue.when_idle(std::slice::from_ref(&job));
+    assert!(matches!(
+        waiting.try_recv(),
+        Err(std::sync::mpsc::TryRecvError::Empty)
+    ));
+    queue.action(&[job], Action::Pause).unwrap();
+    receive(waiting).unwrap();
+    let failure = Server::new(Mode::NotFound, Duration::ZERO);
+    queue.add(&failure.url, &folder).unwrap();
+    let failed = wait(&queue, 1, Status::Failed);
+    assert_eq!(receive(queue.when_idle(&[failed.id])), Err(failed.error));
+    receive(queue.when_idle(&[])).unwrap();
+}
+
+#[test]
 fn manual_pause_keeps_a_delayed_retry_stopped_and_cancel_clears_it() {
     let (tmp, queue, folder) = setup();
     let busy = Server::new(Mode::LimitedOnce, Duration::from_secs(1));

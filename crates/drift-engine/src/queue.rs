@@ -28,11 +28,17 @@ struct Worker {
     bytes: u64,
 }
 
+struct Completion {
+    ids: std::collections::HashSet<String>,
+    tx: mpsc::Sender<Result<(), String>>,
+}
+
 struct Inner {
     global_kib: Arc<AtomicU64>,
     tx: Sender,
     quit: bool,
     subscribers: Vec<Subscriber>,
+    completions: Vec<Completion>,
     dirty: bool,
     progress_changed: bool,
     database: drift_store::Database,
@@ -239,6 +245,20 @@ impl EngineHandle {
             inner.subscribers.push((tx, Box::new(repaint)));
             rx
         })
+    }
+
+    /// Wait for the entire foreground queue, including persisted retries.
+    /// Report errors only for the requested jobs or a queue-wide save error.
+    /// This does not subscribe a desktop or turn on scheduled actions.
+    pub fn when_idle(&self, ids: &[String]) -> Reply {
+        let (tx, rx) = mpsc::channel();
+        let ids = ids.iter().cloned().collect();
+        self.call(move |inner| {
+            inner.completions.push(Completion { ids, tx });
+            // Check in the same command in case work finished before registration.
+            inner.notify_idle();
+        });
+        rx
     }
 
     pub fn start(&self) {
@@ -664,6 +684,7 @@ impl EngineHandle {
             ages: Default::default(),
             quit: false,
             subscribers: Vec::new(),
+            completions: Vec::new(),
             dirty: false,
             progress_changed: false,
         };
@@ -742,10 +763,34 @@ impl Inner {
             error,
         })
     }
+    fn notify_idle(&mut self) {
+        if self.completions.is_empty()
+            || (self.save_error.is_empty()
+                && (!self.workers.is_empty()
+                    || self.state.jobs.iter().any(|job| job.status.busy())))
+        {
+            return;
+        }
+        for request in self.completions.drain(..) {
+            let result = if !self.save_error.is_empty() {
+                Err(self.save_error.clone())
+            } else if let Some(job) = self.state.jobs.iter().find(|job| {
+                (job.storage_paused || matches!(job.status, Status::Failed | Status::NeedsRepair))
+                    && request.ids.contains(&job.id)
+            }) {
+                Err(job.error.clone())
+            } else {
+                Ok(())
+            };
+            let _ = request.tx.send(result);
+        }
+    }
+
     fn publish(&mut self) {
         if !std::mem::take(&mut self.dirty) {
             return;
         }
+        self.notify_idle();
         self.subscribers.retain(|(tx, _)| !tx.is_closed());
         if !self.subscribers.is_empty() {
             let event = self.event();

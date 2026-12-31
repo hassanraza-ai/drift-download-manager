@@ -111,7 +111,9 @@ with tempfile.TemporaryDirectory() as tmp, http.server.ThreadingHTTPServer(
             )
             connection.close()
             value = json.loads(body)
-            if status < 300 and (path.startswith("jobs") or path == "stats"):
+            if status < 300 and (
+                path.startswith(("jobs", "grabber/", "media/")) or path == "stats"
+            ):
                 validator.validate(value)
             return value
 
@@ -129,7 +131,6 @@ with tempfile.TemporaryDirectory() as tmp, http.server.ThreadingHTTPServer(
         request("media/probe", "POST", 400, dict(manifest, login="private"))
         request("media/probe", "POST", 400, {"url": "file:///tmp/foo"})
         choices = request("media/probe", "POST", 200, manifest)
-        validator.validate(choices)
         assert choices == {
             "schema": 1,
             "format": "HLS",
@@ -137,6 +138,41 @@ with tempfile.TemporaryDirectory() as tmp, http.server.ThreadingHTTPServer(
             "heights": [360],
         }
         assert not Source.limited.is_set()
+        projects = "grabber/projects"
+        assert request(projects)["projects"] == []
+        project = {
+            "start_urls": ["http://127.0.0.1/index.html?secret-query=a"],
+            "levels": 1,
+        }
+        for bad in [
+            dict(output_dir=tmp),
+            dict(auth_profile="mine"),
+            dict(respect_robots=False),
+            dict(same_host=False),
+        ]:
+            request(projects, "POST", 400, dict(project, **bad))
+        pid = request(projects, "POST", 201, project)["id"]
+        assert request(projects)["projects"] == [pid]
+        assert (root / "data/projects" / pid / "project.sqlite").is_file()
+        item = projects + "/" + pid
+        assert request(item)["pending"] == 1
+        request(item + "/pause", "POST", 409)
+        request(projects + "/..", status=404)
+        request(item + "/resume", "POST", 202)
+        for _ in range(30):
+            state = request(item)
+            if not state["running"]:
+                break
+            time.sleep(0.1)
+        assert state["run_error"] and state["pending"] == 1 and not state["done"]
+        if os.name == "posix":
+            link = root / "data/projects" / ("a" * 32)
+            link.symlink_to(root / "data/projects" / pid, target_is_directory=True)
+            assert request(projects)["projects"] == [pid]
+            request(projects + "/" + link.name, status=404)
+        print(
+            "Verified anonymous media inspection, paused project creation, loopback refusal and path restrictions"
+        )
         events = connect()
         events.request("GET", "/v1/events", headers=auth)
         stream = events.getresponse()

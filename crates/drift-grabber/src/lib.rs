@@ -483,6 +483,21 @@ impl Session<'_> {
     }
 }
 
+/// Initialize a paused project without DNS, HTTP or keyring access.
+pub fn prepare(p: &Project) -> Result<()> {
+    Rules::new(p)?;
+    drop(project_db(p)?);
+    Ok(())
+}
+
+/// Snapshot aggregate counts without resetting a running or interrupted frontier.
+pub fn read_progress(dir: &Path) -> Result<Progress> {
+    let path = dir.join("project.sqlite");
+    regular_or_absent(&path)?;
+    let conn = Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    progress(&conn)
+}
+
 pub fn run(p: &Project, stop: &AtomicBool, notify: impl Fn(&Progress)) -> Result<Progress> {
     let rules = Rules::new(p)?;
     let (_lock, mut db) = project_db(p)?;

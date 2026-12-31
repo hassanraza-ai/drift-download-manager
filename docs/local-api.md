@@ -46,7 +46,7 @@ with subprocess.Popen(
 
 ## Routes
 
-Use the paths below after the endpoint prefix. The JSON envelope uses schema version 1. See the [job request and response schema](local-api.schema.json). A successful create returns 201. Other successful calls return 200.
+Use the paths below after the endpoint prefix. The JSON envelope uses schema version 1. See the [job request and response schema](local-api.schema.json). A successful create returns 201. Asynchronous project actions return 202. Other successful calls return 200.
 
 | Method | Path | Result |
 |---|---|---|
@@ -56,6 +56,10 @@ Use the paths below after the endpoint prefix. The JSON envelope uses schema ver
 | POST | `/jobs/{id}/pause`, `/resume`, `/retry`, `/cancel`, `/finish-recording` | Append the action to the job path. Send an empty body. Cancel discards partial data. Finish recording saves complete segments of a running live HLS job. |
 | DELETE | `/jobs/{id}` | Remove an inactive job and partial data. Published files remain. |
 | POST | `/media/probe` | Send only `{"url":"https://example.org/master.m3u8"}` to inspect one anonymous HLS or DASH root manifest. Returns `format`, `heights` and `live_playlist`. The live flag applies to an HLS media playlist. Drift skips child playlists, keys and media. Two simultaneous probes are allowed. Protected or unreadable roots return 422. |
+| GET | `/grabber/projects` | IDs for API projects in this profile |
+| POST | `/grabber/projects` | Create an anonymous, paused project and return its ID |
+| GET | `/grabber/projects/{id}` | Counts and execution status without URLs, paths or error text |
+| POST | `/grabber/projects/{id}/resume`, `/pause` | Start or resume a project, or request a pause. Send an empty body. |
 | GET | `/queues`, `/schedules` | Queue names and scheduled operations |
 | GET | `/settings` | Concurrency and configured shared limits |
 | GET | `/stats` | Job count, completed count and active transfer summaries |
@@ -65,8 +69,14 @@ Each event is a current snapshot. Delivery coalesces rapid changes. An idle conn
 
 The service caps bodies at 1 MiB, processes at most 100 requests in a rolling second and accepts up to 32 simultaneous connections, including event streams. Expect standard HTTP errors for missing authorization (401), forbidden browser or Host headers (403), missing jobs (404), conflicting actions (409), excess payload (413), unsupported content type (415) and request throttling (429).
 
+## Manage offline projects
+
+Send a [project configuration](grabber.md) such as `{"start_urls":["https://example.org/manual/"],"levels":2,"max_pages":20,"zip":true}`. Omit `output_dir` and `auth_profile`. The API assigns a new directory under `projects/{id}` inside Drift's data directory. Only save documentation you have permission to copy. URLs and response bodies can contain sensitive information. Keep the project directory private.
+
+Creation stores the frontier without accessing the network. Use the returned ID with the resume route to start. One API project can run at a time. A 202 response acknowledges the action. Poll the project until `running` becomes false. Check `pending`, `failed`, `skipped`, `done` and `bytes` for saved progress. The `run_error` flag records a fatal error for the latest run in the current API session. It clears on the next start. A pause takes effect between requests, and shutdown waits for any current request or export. After a restart the saved project remains paused until resumed. Use the desktop to review saved project settings.
+
 ## Stop the server
 
 Press Ctrl+C in the foreground terminal. The server stops accepting requests, removes its token file on graceful shutdown and pauses transfers before releasing the queue. A forced exit can leave a token file behind. A fresh session uses a different token. Check that an old process has exited before removing any stale file.
 
-The API has no remote access mode. Authenticated media probing and site-project management use the desktop or CLI.
+The API has no remote access mode. Use the desktop or CLI for authenticated media and projects.

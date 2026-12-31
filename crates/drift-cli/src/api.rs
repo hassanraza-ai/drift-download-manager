@@ -1,5 +1,6 @@
 //! Explicit foreground API. All routes require a per-process bearer token.
 //! No browser access, arbitrary output paths, shell commands or remote listener.
+mod projects;
 use super::{Command, Job, Queue, Server, Status, execute, queue, unavailable, usage};
 use futures_util::stream;
 use http_body_util::{BodyExt, Full, Limited, StreamBody, combinators::UnsyncBoxBody};
@@ -68,6 +69,7 @@ struct State {
     events: queue::Events,
     requests: Mutex<VecDeque<Instant>>,
     probes: Arc<Semaphore>,
+    projects: projects::Projects,
 }
 impl State {
     fn allowed(&self) -> bool {
@@ -128,6 +130,7 @@ pub(super) fn serve(args: &[String]) -> super::Result<()> {
         events: queue.subscribe(|| {}),
         requests: Default::default(),
         probes: Arc::new(Semaphore::new(2)),
+        projects: Default::default(),
     });
     queue.start();
     println!(
@@ -276,6 +279,14 @@ async fn handle(state: Arc<State>, request: Request<Incoming>) -> Reply {
     };
     if !bytes.is_empty() && !json {
         return error(415);
+    }
+    if let Some(suffix) = path.strip_prefix("/v1/grabber/projects")
+        && (suffix.is_empty() || suffix.starts_with('/'))
+    {
+        let suffix = suffix.to_owned();
+        return tokio::task::spawn_blocking(move || state.projects.route(&method, &suffix, &bytes))
+            .await
+            .unwrap_or_else(|_| error(500));
     }
     if method == "POST" && path == "/v1/media/probe" {
         let Ok(slot) = state.probes.clone().try_acquire_owned() else {
@@ -447,6 +458,7 @@ mod tests {
             queue,
             requests: Default::default(),
             probes: Arc::new(Semaphore::new(2)),
+            projects: Default::default(),
         };
         assert!((0..100).all(|_| state.allowed()));
         assert!(!state.allowed());

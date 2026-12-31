@@ -1,12 +1,15 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "Drift local API v1 jobs and media",
+  "title": "Drift local API v1 jobs, media and projects",
   "oneOf": [
     {"$ref": "#/$defs/create"},
     {"$ref": "#/$defs/ids"},
     {"$ref": "#/$defs/list"},
     {"$ref": "#/$defs/detail"},
     {"$ref": "#/$defs/choices"},
+    {"$ref": "#/$defs/projectId"},
+    {"$ref": "#/$defs/projectList"},
+    {"$ref": "#/$defs/projectState"},
     {"$ref": "#/$defs/stats"}
   ],
   "$defs": {
@@ -59,6 +62,25 @@
     "detail": {
       "type": "object", "required": ["schema","job"], "additionalProperties": false,
       "properties": {"schema":{"const":1},"job":{"$ref":"#/$defs/job"}}
+    },
+    "projectKey": {"type":"string","pattern":"^[0-9a-f]{32}$"},
+    "projectId": {
+      "type":"object","required":["schema","id"],"additionalProperties":false,
+      "properties":{"schema":{"const":1},"id":{"$ref":"#/$defs/projectKey"}}
+    },
+    "projectList": {
+      "type":"object","required":["schema","projects"],"additionalProperties":false,
+      "properties":{"schema":{"const":1},"projects":{"type":"array","items":{"$ref":"#/$defs/projectKey"}}}
+    },
+    "projectState": {
+      "type":"object","required":["schema","id","running","run_error","done","failed","pending","skipped","bytes"],"additionalProperties":false,
+      "properties":{
+        "schema":{"const":1},"id":{"$ref":"#/$defs/projectKey"},
+        "running":{"type":"boolean"},"run_error":{"type":"boolean"},
+        "done":{"type":"integer","minimum":0},"failed":{"type":"integer","minimum":0},
+        "skipped":{"type":"integer","minimum":0},"pending":{"type":"integer","minimum":0},
+        "bytes":{"type":"integer","minimum":0}
+      }
     },
     "choices": {
       "type": "object", "required": ["schema","format","live_playlist","heights"], "additionalProperties": false,

@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Drift · Downloads</title>
+<link rel="stylesheet" href="/style.css">
+<script defer src="/app.js"></script>
+<header><strong>Drift</strong><span>Download Manager</span><button id="logout" hidden>Sign out</button></header>
+<main>
+  <form id="login" method="post">
+    <h1>Sign in to Drift</h1>
+    <label>Password<input name="password" type="password" required autocomplete="current-password" maxlength="64"></label>
+    <label>Authenticator code<input name="code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" required autocomplete="one-time-code" placeholder="6 digits"></label>
+    <button class="primary">Sign in</button>
+    <p>Use a new code each time you sign in.</p>
+  </form>
+  <section id="queue" hidden>
+    <div class="toolbar"><h1>Downloads</h1><button id="refresh">Refresh</button></div>
+    <p id="stats"></p>
+    <label>Filter by file or queue<input id="filter" type="search" maxlength="200"></label>
+    <ul id="jobs"></ul>
+    <div class="toolbar"><button id="prev">Previous</button><span id="page"></span><button id="next">Next</button></div>
+  </section>
+  <p role="status" id="status"></p>
+</main>
+<template id="row">
+  <li>
+    <div class="info">
+      <strong dir="auto"></strong>
+      <p dir="auto"></p>
+      <progress max="1" aria-label="Download progress"></progress>
+    </div>
+    <button hidden></button>
+  </li>
+</template>
+</html>

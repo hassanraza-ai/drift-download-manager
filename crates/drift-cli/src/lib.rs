@@ -33,6 +33,8 @@ pub const HELP: &str = r#"Usage: drift [--portable] [COMMAND] [--json]
   schedule list | schedule add NAME FILE | schedule remove NAME
   speed --global RATE | speed --job ID RATE    RATE is 0, KiB/s or MiB/s
   serve [--port 0] [--token-file PATH]    Start the loopback API
+  web-init                               Create private web enrollment files
+  serve --remote --tls-cert FILE --tls-key FILE [--web-host NAME] [--web-port 0]
   list [--queue NAME] [--status STATUS] | show ID | status
   video-helper status|enable|disable   Use yt-dlp only for permitted videos under site terms
   inspect-stream URL [--login PROFILE] [--json]
@@ -342,6 +344,9 @@ pub fn run(args: Vec<String>) -> Result<()> {
             println!("Unknown host. Verify the fingerprint separately before using --trust.");
         }
         return Ok(());
+    }
+    if args == ["web-init"] {
+        return api::enroll();
     }
     if args.first().is_some_and(|s| s == "serve") {
         return api::serve(&args[1..]);

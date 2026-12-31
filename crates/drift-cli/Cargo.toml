@@ -22,3 +22,6 @@ hyper-util = { version = "0.1", features = ["tokio"] }
 subtle = "2"
 tokio = { workspace = true, features = ["net", "signal"] }
 uuid.workspace = true
+data-encoding = "2"
+ring = "0.17"
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }

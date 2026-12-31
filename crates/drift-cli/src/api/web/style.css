@@ -1,0 +1,40 @@
+:root {
+  color-scheme: light dark;
+  --paper: light-dark(#fff, #192329);
+  --line: light-dark(#cedbdc, #405054);
+  --accent: light-dark(#00695d, #76e4ce);
+  --subtle: light-dark(#496065, #abc1c6);
+  background: light-dark(#f5f8f8, #10181c);
+  color: light-dark(#132a32, #e9f6f5);
+  font: 100%/1.5 system-ui, sans-serif;
+}
+* { box-sizing: border-box }
+[hidden] { display: none !important }
+body, h1 { margin: 0 }
+h1 { font-size: clamp(1.4rem, 4vw, 2rem); letter-spacing: -.04em }
+header, .toolbar, li { display: flex; align-items: center; gap: .8rem; flex-wrap: wrap }
+header { background: var(--paper); border-bottom: 1px solid var(--line); padding: .9rem 5vw }
+header strong { color: var(--accent); font-size: 1.6rem; letter-spacing: -.05em }
+header span, p { color: var(--subtle); font-size: .91rem }
+#logout { margin-left: auto }
+main { width: min(92%, 52rem); margin: 5vh auto }
+form, ul { background: var(--paper); border: 1px solid var(--line); border-radius: 1rem }
+form { max-width: 26rem; padding: clamp(1rem, 5vw, 2rem); margin: 9vh auto 0 }
+label { display: block; margin-top: 1rem; font-size: .92rem; font-weight: 600 }
+input, button { min-height: 2.75rem; border-radius: .55rem; font: inherit; padding: .45rem .8rem }
+input { background: var(--paper); width: 100%; margin-top: .35rem; border: 1px solid var(--subtle); font-size: 1rem; font-weight: 400 }
+button { color: var(--accent); background: var(--paper); border: 1px solid var(--accent); cursor: pointer; font-weight: 600 }
+.primary, button:enabled:hover { color: var(--paper); background: var(--accent) }
+.primary { width: 100%; margin-top: 1.4rem }
+button:disabled { opacity: .55; cursor: default }
+:focus-visible { outline: 3px solid var(--accent); outline-offset: 3px }
+#status, form p { text-align: center }
+#status { color: inherit; font-weight: 600 }
+.toolbar { justify-content: space-between }
+ul { list-style: none; padding: 0; overflow: hidden }
+ul:empty { display: none }
+li { padding: 1rem }
+li + li { border-top: 1px solid var(--line) }
+.info { flex: 1 1 13rem; min-width: 0; overflow-wrap: anywhere }
+.info p { margin: .2rem 0 }
+progress { display: block; width: 100%; accent-color: var(--accent); height: .65rem }

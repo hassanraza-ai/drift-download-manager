@@ -79,4 +79,27 @@ Creation stores the frontier without accessing the network. Use the returned ID 
 
 Press Ctrl+C in the foreground terminal. The server stops accepting requests, removes its token file on graceful shutdown and pauses transfers before releasing the queue. A forced exit can leave a token file behind. A fresh session uses a different token. Check that an old process has exited before removing any stale file.
 
-The API has no remote access mode. Use the desktop or CLI for authenticated media and projects.
+## Optional web controls
+
+The web preview shows job names, queues, progress and speeds. You can filter the list and pause, resume or retry existing downloads. Resuming can use a job's saved credentials and network permissions. Give access only to someone you trust with those operations. The dashboard has no add, delete, file browsing or settings routes. Use the desktop or CLI for authenticated media and projects.
+
+### Enroll one operator
+
+1. Keep the profile on a private disk. Close Drift and run `drift web-init`. For a portable installation, include `--portable` before both commands.
+2. Open the printed `web-pair.json` path privately. Save the generated password in a password manager. Set up the separate `totp_secret` in an authenticator that supports **SHA-256**, **six digits** and a **30-second** interval. Select the algorithm explicitly. Keep the device clocks synchronized.
+3. Remove `web-pair.json` before starting the server. Never share this file or put it in a backup. Protect the profile's `web-auth` file, which contains a password digest, authenticator seed and last accepted counter.
+4. Provide a PEM certificate chain valid for the dedicated host and trusted by your browser, plus the matching private key. Restrict the key and profile to the account running Drift. Unix rejects group or world permissions on the key and verifier. Use a private ACL on Windows.
+
+```sh
+drift serve --remote --web-host drift.example.org --web-port 8443 --tls-cert chain.pem --tls-key key.pem
+```
+
+The startup JSON now includes a `web` URL. The optional host sets the expected Host and Origin. The separate HTTPS listener always binds to 127.0.0.1. Defaults are 127.0.0.1 and an ephemeral port. Use a certificate with the matching IP subject alternative name if using the default. Do not bypass certificate warnings.
+
+For another device, use a private tunnel over Tailscale or WireGuard with TLS passthrough to the **web port only**. Preserve the name and port in the browser URL. Keep the API port and native socket private. Do not expose either listener publicly. Give the dashboard its own host name because browsers share cookies across ports.
+
+### Sign in and rotate keys
+
+Enter the generated password and a fresh authenticator code. Five login attempts per minute are allowed. One sign-in replaces the previous session. A separate request token stays in page memory. Reloading requires signing in again. The session ends on sign-out, server restart, 15 minutes of inactivity or eight hours of use. The dashboard refreshes every five seconds while visible. Sign out before leaving the computer.
+
+To rotate both factors, stop the server, remove the old `web-auth` and any remaining `web-pair.json` from the profile and repeat enrollment. Rotate after restoring a backup. Starting without `--remote` keeps the dashboard off.

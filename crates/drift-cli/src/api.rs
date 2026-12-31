@@ -1,6 +1,7 @@
 //! Explicit foreground API. All routes require a per-process bearer token.
 //! No browser access, arbitrary output paths, shell commands or remote listener.
 mod projects;
+mod web;
 use super::{Command, Job, Queue, Server, Status, execute, queue, unavailable, usage};
 use futures_util::stream;
 use http_body_util::{BodyExt, Full, Limited, StreamBody, combinators::UnsyncBoxBody};
@@ -26,6 +27,7 @@ use std::{
 use subtle::ConstantTimeEq;
 use tokio::{sync::Semaphore, time::timeout};
 use uuid::Uuid;
+pub(super) use web::enroll;
 
 type Body = UnsyncBoxBody<Bytes, Infallible>;
 type Reply = Response<Body>;
@@ -93,21 +95,32 @@ pub(super) fn serve(args: &[String]) -> super::Result<()> {
     let dir = queue::data_dir();
     let mut port = None;
     let mut path = None;
-    for pair in args.chunks(2) {
-        match pair {
-            [flag, value] if flag == "--port" && port.is_none() => {
-                port = Some(value.parse::<u16>().map_err(usage)?)
+    let mut web = web::Options::default();
+    let mut flags = args.iter();
+    while let Some(flag) = flags.next() {
+        let mut value = || {
+            flags
+                .next()
+                .ok_or_else(|| usage("Missing argument to serve."))
+        };
+        match flag.as_str() {
+            "--port" if port.is_none() => port = Some(value()?.parse::<u16>().map_err(usage)?),
+            "--token-file" if path.is_none() => {
+                path = Some(std::path::absolute(value()?).map_err(usage)?)
             }
-            [flag, value] if flag == "--token-file" && path.is_none() => {
-                path = Some(std::path::absolute(value).map_err(usage)?)
-            }
+            "--remote" if !web.enabled => web.enabled = true,
+            "--tls-cert" if web.cert.is_none() => web.cert = Some(value()?.into()),
+            "--tls-key" if web.key.is_none() => web.key = Some(value()?.into()),
+            "--web-host" if web.host.is_none() => web.host = Some(value()?.clone()),
+            "--web-port" if web.port.is_none() => web.port = Some(value()?.parse().map_err(usage)?),
             _ => {
                 return Err(usage(
-                    "Use serve [--port 0] [--token-file PATH]. Only loopback is supported.",
+                    "Unknown or duplicate serve option. See drift --help.",
                 ));
             }
         }
     }
+    let web = web.open(&dir)?;
     let queue = Queue::open_idle(&dir).map_err(unavailable)?;
     let listener = std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, port.unwrap_or(0)))
         .map_err(unavailable)?;
@@ -133,12 +146,23 @@ pub(super) fn serve(args: &[String]) -> super::Result<()> {
         projects: Default::default(),
     });
     queue.start();
-    println!(
-        "{}",
-        json!({"schema":1,"endpoint":format!("http://{host}/v1"),"token_file":token.path})
-    );
+    let mut config =
+        json!({"schema":1,"endpoint":format!("http://{host}/v1"),"token_file":token.path});
+    if let Some(server) = &web {
+        config["web"] = json!(server.origin());
+    }
+    println!("{config}");
     io::stdout().flush().map_err(unavailable)?;
-    let result = runtime.block_on(listen(listener, state));
+    let result = runtime.block_on(async {
+        if let Some(web) = web {
+            tokio::select! {
+                result = listen(listener, state.clone()) => result,
+                result = web.listen(state) => result,
+            }
+        } else {
+            listen(listener, state).await
+        }
+    });
     drop(runtime);
     drop(local);
     drop(token);

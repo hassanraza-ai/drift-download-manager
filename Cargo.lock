@@ -1265,6 +1265,7 @@ name = "drift-cli"
 version = "0.4.0"
 dependencies = [
  "csv",
+ "data-encoding",
  "drift-engine",
  "drift-grabber",
  "drift-ipc",
@@ -1272,11 +1273,13 @@ dependencies = [
  "http-body-util",
  "hyper",
  "hyper-util",
+ "ring",
  "scraper",
  "serde",
  "serde_json",
  "subtle",
  "tokio",
+ "tokio-rustls",
  "toml",
  "uuid",
 ]

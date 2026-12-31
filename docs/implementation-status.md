@@ -395,3 +395,7 @@ The TOML and JSON CLI fixtures produced identical versioned progress output for 
 ## Bounded mirror selection
 
 A Linux test delayed the primary, served a malformed range from mirror 1 and a valid fast response from mirror 2. Drift saved the order 2, primary, 1, published the expected one MiB and preserved the order across a queue reopen. A pause during comparison retained no sample bytes. With disposable HTTPS certificates, `tools/login_probe.py` verified one primary request for a speed-selected mirror and five primary attempts before ordinary failover. Both jobs recovered the original one MiB with the custom header markers confined to the primary. These short loopback measurements do not predict Internet throughput.
+
+## Opt-in HTTPS web controls
+
+The [web preview](local-api.md#optional-web-controls) uses a separate, loopback-only TLS listener. Run `python3 tools/web_probe.py` after a debug build. Linux verified enrollment, owner-only Unix files, rejection of an unprotected TLS key, password and TOTP checks, rejection of reused codes across restart, request tokens, restricted operations, throttling and logout. A loopback transfer moved from paused to downloading, received bytes and paused again. The original API probe still passed. Unit tests cover expiry and three SHA-256 authenticator vectors. The hosted Ubuntu check adds Playwright sign-in, filtering and logout at two widths using an isolated self-signed test origin. Private tunnel interoperability, external review, production certificate deployment and non-Linux browser checks remain open.

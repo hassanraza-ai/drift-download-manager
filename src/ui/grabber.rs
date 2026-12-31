@@ -1,3 +1,4 @@
+use super::tr;
 use super::{FolderField, egui, primary};
 use drift_grabber::{Progress, Project};
 use std::{
@@ -50,7 +51,7 @@ fn list_editor(
                     .hint_text(hint),
             );
             if ui
-                .add_enabled(can_remove, egui::Button::new("Remove"))
+                .add_enabled(can_remove, egui::Button::new(tr("Remove")))
                 .clicked()
             {
                 remove = Some(index);
@@ -184,7 +185,7 @@ impl Grabber {
                             self.project.start_urls = vec![url];
                             self.pending = None;
                         }
-                        if ui.button("Dismiss").clicked() {
+                        if ui.button(tr("Dismiss")).clicked() {
                             self.pending = None;
                         }
                     });

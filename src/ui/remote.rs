@@ -1,4 +1,5 @@
 //! Directory listings are requested explicitly and never start downloads.
+use super::tr;
 use super::{Url, egui, queue};
 use drift_engine::{dav, listing};
 use std::{collections::HashSet, sync::mpsc, time::Duration};
@@ -136,7 +137,7 @@ impl Browser {
         }
         ui.horizontal(|ui| {
             if ui
-                .add_enabled(!self.parents.is_empty(), egui::Button::new("Back"))
+                .add_enabled(!self.parents.is_empty(), egui::Button::new(tr("Back")))
                 .clicked()
                 && let Some(parent) = self.parents.pop()
             {
@@ -206,7 +207,7 @@ impl Browser {
             return;
         }
         ui.horizontal(|ui| {
-            if ui.button("Select files").clicked() {
+            if ui.button(tr("Select files")).clicked() {
                 for row in &mut self.rows {
                     row.selected = !row.folder;
                 }

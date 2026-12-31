@@ -177,6 +177,11 @@ fn change_language_and_render_catalogs_at_two_widths() {
             )
             .unwrap();
         let (_, mut settings, _) = queue.snapshot();
+        settings.desktop.history.queue = true;
+        settings.desktop.history.category = true;
+        settings.desktop.history.received = true;
+        settings.desktop.history.limit = true;
+        settings.desktop.history.folder = true;
         for code in locale::tags().chain(["en"]) {
             settings.desktop.language = code.into();
             queue
@@ -201,6 +206,13 @@ fn change_language_and_render_catalogs_at_two_widths() {
             let (jobs, saved, _) = queue.snapshot();
             assert_eq!(saved.desktop.language, code);
             assert_eq!(jobs[0].name, "Settings");
+            app.dialog = Some(Dialog::Properties(jobs[0].id.clone(), Default::default()));
+            frame(app, ctx, vec![], [925., 560.]);
+            app.dialog = None;
+            if code == "en-XA" {
+                assert!(storage_message().starts_with('['));
+                assert!(tr("Verify checksum").ends_with(']'));
+            }
         }
     });
 }

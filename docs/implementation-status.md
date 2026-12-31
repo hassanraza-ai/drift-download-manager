@@ -178,7 +178,7 @@ The [loopback API](local-api.md) has a synthetic integration test. Build the deb
 
 ## Language verification
 
-The desktop uses 31 Fluent catalogs with 54 core labels each and an expanded English pseudo-locale. The catalog test exercises parsing, formatting, fallback and switching. A headless test changes each language through the engine settings, renders history at 1366 × 768 and 925 × 560, and opens Add download. It verifies a filename matching a translated label survives unchanged. This does not measure 95% string coverage, assess translation quality or certify correct rendering. Remaining work includes the other dialogs, regional formatting, native font and layout review, and screen-reader checks.
+The desktop uses 31 Fluent catalogs with 85 core messages each and an expanded English pseudo-locale. The catalog test exercises parsing, formatting, fallback and switching. A headless test changes each language through the engine settings, renders history at 1366 × 768 and 925 × 560, and opens Add download and Properties. It verifies a filename matching a translated label survives unchanged. This does not measure 95% string coverage, assess translation quality or certify correct rendering. Remaining work includes the other dialogs, regional formatting, native font and layout review, and screen-reader checks.
 
 ## Early recording finish
 
@@ -363,3 +363,7 @@ The same job verified Firefox 161 cancellation after waiting for a terminal down
 ## Rechecking completed downloads
 
 On a local Linux AT-SPI run the desktop checked a published file against its original SHA-256, reported a match, then detected replacement contents and displayed the newly calculated checksum. The final bytes were unchanged by the check. A separate regression test cancels a read, replaces the file while it is being read and checks rejection of hard-linked inputs. The reader checks handle identity, size and modification time. This does not lock out simultaneous writers.
+
+## Desktop message inventory
+
+The additional 31 entries per catalog cover common actions, history columns, dialog buttons, checksum results and disk warnings. The [source inventory](languages.md#find-labels-that-still-need-work) found three places where labels already in the catalogs bypassed translation. After those corrections it reported 74 distinct literal lookups and 203 direct-label candidates for review. Some catalog entries are used through dynamic keys such as job status. These counts exclude other UI surfaces.

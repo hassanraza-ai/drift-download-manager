@@ -36,7 +36,7 @@ fn folder(ui: &mut egui::Ui, target: &mut Option<PathBuf>) {
         .map(|p| p.display().to_string())
         .unwrap_or_default();
     ui.horizontal_wrapped(|ui| {
-        ui.label("Save to");
+        ui.label(tr("Save to"));
         if ui
             .add(
                 egui::TextEdit::singleline(&mut path)
@@ -51,7 +51,7 @@ fn folder(ui: &mut egui::Ui, target: &mut Option<PathBuf>) {
 }
 
 fn select_queue(ui: &mut egui::Ui, names: &[String], selected: &mut String) {
-    egui::ComboBox::from_label("Queue")
+    egui::ComboBox::from_label(tr("Queue"))
         .selected_text(&*selected)
         .show_ui(ui, |ui| {
             for name in names {
@@ -168,7 +168,7 @@ impl Editor {
                     !name.is_empty()
                         && !name.eq_ignore_ascii_case("Main")
                         && !self.draft.has_queue(name),
-                    egui::Button::new("Add"),
+                    egui::Button::new(tr("Add")),
                 )
                 .clicked()
             {
@@ -194,7 +194,7 @@ impl Editor {
                     ui.checkbox(&mut rule.fifo, "First in, first out");
                 });
                 ui.horizontal_wrapped(|ui| {
-                    ui.label("Combined speed");
+                    ui.label(tr("Combined speed"));
                     ui.add(
                         egui::DragValue::new(&mut rule.limit_kib)
                             .range(0..=1_048_576)
@@ -224,7 +224,7 @@ impl Editor {
         for (index, item) in self.draft.categories.iter_mut().enumerate() {
             ui.push_id(("cat", index), |ui| {
                 ui.separator();
-                field(ui, "Category", &mut item.name);
+                field(ui, tr("Category"), &mut item.name);
                 let mut text = item.extensions.join(",");
                 let before = text.clone();
                 field(ui, "Extensions", &mut text);
@@ -234,7 +234,7 @@ impl Editor {
                 select_queue(ui, names, &mut item.queue);
                 folder(ui, &mut item.folder);
                 ui.horizontal(|ui| {
-                    if index > 0 && ui.button("Move up").clicked() {
+                    if index > 0 && ui.button(tr("Move up")).clicked() {
                         earlier = Some(index);
                     }
                     if ui.button("Remove category").clicked() {
@@ -293,7 +293,7 @@ impl Editor {
                     );
                 });
                 ui.horizontal(|ui| {
-                    if index > 0 && ui.button("Move up").clicked() {
+                    if index > 0 && ui.button(tr("Move up")).clicked() {
                         earlier = Some(index);
                     }
                     if ui.button("Remove profile").clicked() {
@@ -317,7 +317,7 @@ impl Editor {
             if ui
                 .add_enabled(
                     !name.is_empty() && !self.draft.schedules.contains_key(name),
-                    egui::Button::new("Add"),
+                    egui::Button::new(tr("Add")),
                 )
                 .clicked()
             {

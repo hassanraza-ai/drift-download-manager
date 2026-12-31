@@ -1,4 +1,5 @@
 use super::egui;
+use super::tr;
 use drift_engine::hosts::{Endpoint, Review};
 use std::{sync::mpsc, time::Duration};
 
@@ -78,7 +79,7 @@ impl Check {
                             *pin = review.fingerprint();
                             return Some(Ok(()));
                         }
-                        ui.button("Dismiss").clicked().then_some(Ok(()))
+                        ui.button(tr("Dismiss")).clicked().then_some(Ok(()))
                     })
                     .inner;
                 if let Some(action) = action {

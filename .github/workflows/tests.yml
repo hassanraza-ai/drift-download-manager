@@ -95,6 +95,7 @@ jobs:
         with:
           persist-credentials: false
       - run: rustup update stable
+      - run: python3 tools/locale_coverage.py
       - run: tools/audit.sh
       - uses: actions/upload-artifact@v7
         with:

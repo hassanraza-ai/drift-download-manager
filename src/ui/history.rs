@@ -1,4 +1,5 @@
 //! Reuse counts and row order while scrolling the same immutable queue event.
+use super::tr;
 use super::{Filter, Job, Status, queue::EngineEvent};
 use super::{
     egui,
@@ -150,21 +151,21 @@ pub(super) fn editor(ui: &mut egui::Ui, settings: &mut HistoryOptions) {
     ui.horizontal_wrapped(|ui| {
         for (value, label) in [
             (HistoryGroup::None, "None"),
-            (HistoryGroup::Status, "Status"),
-            (HistoryGroup::Queue, "Queue"),
-            (HistoryGroup::Category, "Category"),
+            (HistoryGroup::Status, tr("Status")),
+            (HistoryGroup::Queue, tr("Queue")),
+            (HistoryGroup::Category, tr("Category")),
         ] {
             ui.selectable_value(&mut settings.group, value, label);
         }
     });
     ui.label("Extra columns. The grouping column is always visible.");
     ui.horizontal_wrapped(|ui| {
-        ui.checkbox(&mut settings.queue, "Queue");
-        ui.checkbox(&mut settings.category, "Category");
-        ui.checkbox(&mut settings.priority, "Priority");
-        ui.checkbox(&mut settings.received, "Received");
-        ui.checkbox(&mut settings.limit, "Speed limit");
-        ui.checkbox(&mut settings.folder, "Folder");
+        ui.checkbox(&mut settings.queue, tr("Queue"));
+        ui.checkbox(&mut settings.category, tr("Category"));
+        ui.checkbox(&mut settings.priority, tr("Priority"));
+        ui.checkbox(&mut settings.received, tr("Received"));
+        ui.checkbox(&mut settings.limit, tr("Speed limit"));
+        ui.checkbox(&mut settings.folder, tr("Folder"));
     });
 }
 

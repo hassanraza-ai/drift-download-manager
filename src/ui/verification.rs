@@ -1,4 +1,5 @@
 //! A read-only check explicitly started by the user for a published file.
+use super::tr;
 use super::{Job, Status, bytes, egui};
 use drift_engine::checksum;
 use std::{
@@ -75,7 +76,7 @@ impl Review {
                         "Checked {}",
                         bytes(task.received.load(Relaxed) as f64)
                     ));
-                    if ui.button("Stop checking").clicked() {
+                    if ui.button(tr("Stop checking")).clicked() {
                         self.running = None;
                     }
                     ui.ctx().request_repaint_after(Duration::from_millis(100));
@@ -86,9 +87,9 @@ impl Review {
             self.running = None;
         }
         let label = if job.options.checksum.is_some() {
-            "Verify checksum"
+            tr("Verify checksum")
         } else {
-            "Calculate SHA-256"
+            tr("Calculate SHA-256")
         };
         if ui.button(label).clicked() {
             self.start(job);
@@ -98,18 +99,18 @@ impl Review {
             Some(Ok(actual)) => {
                 if let Some(expected) = &job.options.checksum {
                     if expected.eq_ignore_ascii_case(actual) {
-                        ui.label("The saved file matches the expected checksum.");
+                        ui.label(tr("The saved file matches the expected checksum."));
                     } else {
                         ui.colored_label(
                             ui.visuals().error_fg_color,
-                            "Checksum mismatch. Do not open the file.",
+                            tr("Checksum mismatch. Do not open the file."),
                         );
                     }
                 } else {
-                    ui.label("Compare this value with the publisher’s checksum.");
+                    ui.label(tr("Compare this value with the publisher’s checksum."));
                 }
                 ui.monospace(actual);
-                if ui.button("Copy checksum").clicked() {
+                if ui.button(tr("Copy checksum")).clicked() {
                     ui.ctx().copy_text(actual.clone());
                 }
             }

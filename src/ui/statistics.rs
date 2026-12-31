@@ -160,7 +160,7 @@ impl Dashboard {
             .horizontal(|ui| {
                 ui.selectable_value(&mut self.by_type, false, "Site");
                 ui.selectable_value(&mut self.by_type, true, "File type");
-                ui.add_enabled(self.waiting.is_none(), egui::Button::new("Refresh"))
+                ui.add_enabled(self.waiting.is_none(), egui::Button::new(tr("Refresh")))
                     .clicked()
             })
             .inner;
@@ -214,7 +214,7 @@ impl Dashboard {
                         "Jobs",
                         tr("Completed"),
                         tr("Failed"),
-                        "Received",
+                        tr("Received"),
                     ],
                 );
                 egui::ScrollArea::vertical()
@@ -236,7 +236,7 @@ impl Dashboard {
                     });
             }
         }
-        ui.button("Close").clicked()
+        ui.button(tr("Close")).clicked()
     }
 }
 

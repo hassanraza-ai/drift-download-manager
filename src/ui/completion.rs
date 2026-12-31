@@ -247,7 +247,9 @@ impl Completion {
         ui.horizontal(|ui| {
             ui.add(egui::Label::new(&self.message).truncate())
                 .on_hover_text(&self.message);
-            if self.batch.is_none() && self.result.is_none() && ui.small_button("Dismiss").clicked()
+            if self.batch.is_none()
+                && self.result.is_none()
+                && ui.small_button(tr("Dismiss")).clicked()
             {
                 self.message.clear();
             }

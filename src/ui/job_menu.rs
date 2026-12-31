@@ -35,14 +35,14 @@ impl Drift {
             ui.close();
         }
         if ui
-            .button("Copy URL")
+            .button(tr("Copy URL"))
             .on_hover_text("Includes the full query. Treat signed links as private.")
             .clicked()
         {
             ui.ctx().copy_text(job.url.clone());
             ui.close();
         }
-        if ui.button("Properties").clicked() {
+        if ui.button(tr("Properties")).clicked() {
             self.dialog = Some(Dialog::Properties(id.clone(), Default::default()));
             ui.close();
         }
@@ -75,7 +75,7 @@ impl Drift {
         if ui
             .add_enabled(
                 queue::can_edit_http(job),
-                egui::Button::new("Transfer settings"),
+                egui::Button::new(tr("Transfer settings")),
             )
             .clicked()
         {
@@ -104,7 +104,7 @@ impl Drift {
         if ui
             .add_enabled(
                 !matches!(job.status, Status::Completed | Status::Skipped),
-                egui::Button::new("Limit speed"),
+                egui::Button::new(tr("Limit speed")),
             )
             .clicked()
         {
@@ -143,7 +143,10 @@ impl Drift {
             ui.close();
         }
         if ui
-            .add_enabled(!job.status.busy(), egui::Button::new("Remove from list"))
+            .add_enabled(
+                !job.status.busy(),
+                egui::Button::new(tr("Remove from list")),
+            )
             .clicked()
         {
             self.dialog = Some(Dialog::Remove(ids.to_vec()));
@@ -153,7 +156,7 @@ impl Drift {
 }
 
 pub(super) fn properties(ui: &mut egui::Ui, job: &Job) {
-    ui.heading("Properties");
+    ui.heading(tr("Properties"));
     ui.strong(&job.name);
     ui.label(tr(job.status.label()));
     if let Ok(url) = Url::parse(&job.url) {
@@ -193,7 +196,9 @@ pub(super) fn properties(ui: &mut egui::Ui, job: &Job) {
     if let Some(notice) = job.range_notice() {
         ui.label(notice);
     }
-    if !job.error.is_empty() {
+    if job.storage_paused {
+        ui.label(storage_message());
+    } else if !job.error.is_empty() {
         ui.label(&job.error);
     }
     ui.monospace(&job.id);

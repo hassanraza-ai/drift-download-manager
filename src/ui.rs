@@ -157,10 +157,10 @@ impl Access {
                     .num_columns(2)
                     .show(ui, |ui| {
                         if direct {
-                            ui.label("Connections");
+                            ui.label(tr("Connections"));
                             ui.horizontal(|ui| {
                                 ui.add(egui::DragValue::new(&mut self.connections).range(0..=32))
-                                    .accessible_name("Connections");
+                                    .accessible_name(tr("Connections"));
                                 ui.label("0 uses the app default");
                             });
                             ui.end_row();
@@ -791,12 +791,12 @@ impl Drift {
                     tr("Size"),
                     tr("Speed"),
                     tr("Time left"),
-                    "Queue",
-                    "Category",
+                    tr("Queue"),
+                    tr("Category"),
                     tr("Priority"),
-                    "Received",
-                    "Speed limit",
-                    "Folder",
+                    tr("Received"),
+                    tr("Speed limit"),
+                    tr("Folder"),
                 ];
                 let mut widths = history::widths(settings.desktop.history);
                 for (width, label) in widths.iter_mut().zip(headers) {
@@ -868,11 +868,11 @@ impl Drift {
                                 format!("{} links copied to clipboard", links.lines().count())
                             };
                             ui.label(RichText::new(caption).color(colors.accent));
-                            if ui.button("Review links").clicked() {
+                            if ui.button(tr("Review links")).clicked() {
                                 self.clipboard.dismiss();
                                 self.add_dialog(settings, links);
                             }
-                            if ui.button("Dismiss").clicked() {
+                            if ui.button(tr("Dismiss")).clicked() {
                                 self.clipboard.dismiss();
                             }
                         });
@@ -1278,7 +1278,7 @@ impl Drift {
                         if let [job] = selected.as_slice()
                             && job.status == Status::Completed
                             && ui
-                                .add_enabled(stable, egui::Button::new("Properties"))
+                                .add_enabled(stable, egui::Button::new(tr("Properties")))
                                 .clicked()
                         {
                             self.dialog =
@@ -1353,6 +1353,8 @@ impl Drift {
                     } else if let [job] = selected.as_slice() {
                         if let Some(notice) = job.retry_notice() {
                             notice
+                        } else if job.storage_paused {
+                            storage_message().to_owned()
                         } else if job.error.is_empty() {
                             let host = Url::parse(&job.url)
                                 .ok()
@@ -1849,7 +1851,7 @@ impl Drift {
                     ui.label("Pause active jobs before changing these limits. A speed of 0 is unlimited.");
                     egui::Grid::new("shared-limits").spacing([20.0,6.0]).show(ui,|ui|{
                         ui.label("Scope");
-                        ui.label("Connections");
+                        ui.label(tr("Connections"));
                         ui.label("Speed (KiB/s)");
                         ui.end_row();
                         ui.label(tr("All downloads"));
@@ -1905,10 +1907,10 @@ impl Drift {
                         job_menu::properties(ui,job);
                         review.render(ui,job);
                     }else{ui.label("This entry was removed.");}
-                    keep = !ui.button("Close").clicked();
+                    keep = !ui.button(tr("Close")).clicked();
                 }
                 Dialog::HttpSettings(id,priority,access)=>{
-                    ui.heading("Transfer settings");
+                    ui.heading(tr("Transfer settings"));
                     ui.label("Changes apply when you resume. Existing partial data stays in place.");
                     ui.horizontal(|ui|{
                         ui.label(tr("Priority"));
@@ -1917,19 +1919,19 @@ impl Drift {
                     access.edit(ui,false,true);
                     error_text(ui,&self.form_error);
                     ui.horizontal(|ui|{
-                        if ui.button("Apply").clicked(){
+                        if ui.button(tr("Apply")).clicked(){
                             self.pending=Some(queue.request_http_settings(id.clone(), *priority, access.connections(), access.network(false,0)));
                         }
                         if ui.button(tr("Cancel")).clicked(){keep=false;}
                     });
                 }
                 Dialog::Speed(id,limit)=>{
-                    ui.heading("Limit speed");
+                    ui.heading(tr("Limit speed"));
                     ui.label("Use 0 for no job limit. Global and site limits still apply.");
                     ui.add(egui::DragValue::new(limit).range(0..=1048576).suffix(" KiB/s"));
                     error_text(ui,&self.form_error);
                     ui.horizontal(|ui|{
-                        if ui.button("Apply").clicked(){self.pending=Some(queue.request_speed(id.clone(),*limit));}
+                        if ui.button(tr("Apply")).clicked(){self.pending=Some(queue.request_speed(id.clone(),*limit));}
                         if ui.button(tr("Cancel")).clicked(){keep=false;}
                     });
                 }
@@ -1972,11 +1974,11 @@ impl Drift {
                     ui.heading("Cancel downloads?");
                     ui.label("Drift will delete partial data for the selected downloads.");
                     ui.horizontal(|ui| {
-                        if ui.add(primary(ui, "Cancel downloads")).clicked() {
+                        if ui.add(primary(ui, tr("Cancel downloads"))).clicked() {
                             self.act(queue, ids, Action::Cancel);
                             keep = false;
                         }
-                        if ui.button("Keep downloads").clicked() {
+                        if ui.button(tr("Keep downloads")).clicked() {
                             keep = false;
                         }
                     });
@@ -2133,14 +2135,14 @@ impl Drift {
             self.closing = true;
             ctx.request_repaint();
         }
-        if let Some(index) = self.history.storage_warning {
-            let job = &jobs[index];
+        if self.history.storage_warning.is_some() {
             egui::Area::new(egui::Id::unique("storage-warning"))
                 .anchor(egui::Align2::RIGHT_BOTTOM, [-20.0, -36.0])
                 .show(&ctx, |ui| {
                     egui::Frame::popup(ui.style()).show(ui, |ui| {
-                        ui.colored_label(theme.red, &job.error);
-                        ui.label("Drift checks for space every 30 seconds.");
+                        ui.set_max_width(420.0);
+                        ui.colored_label(theme.red, storage_message());
+                        ui.label(tr("Drift checks for space every 30 seconds."));
                     });
                 });
         }
@@ -2148,6 +2150,10 @@ impl Drift {
             ctx.request_repaint_after(Duration::from_millis(220));
         }
     }
+}
+
+fn storage_message() -> &'static str {
+    tr("Downloads paused. Free disk space or increase your storage quota to resume.")
 }
 
 fn measure(ui: &egui::Ui, text: &str, size: f32) -> f32 {

@@ -1830,6 +1830,7 @@ impl Drift {
                         ui.label("Connections per file");
                         ui.add(egui::DragValue::new(connections).range(1..=32));
                     });
+                    welcome::video_preference(ui, &mut desktop.video_helper);
                     ui.checkbox(watch_clipboard, "Detect links on the clipboard");
                     if *watch_clipboard {
                         ui.collapsing("Clipboard filters", |ui|{

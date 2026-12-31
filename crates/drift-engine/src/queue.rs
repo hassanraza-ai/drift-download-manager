@@ -327,6 +327,22 @@ impl EngineHandle {
             inner.snapshot()
         })
     }
+    pub fn video_helper(&self, enabled: Option<bool>) -> io::Result<bool> {
+        self.call(move |inner| {
+            let old = inner.state.settings.desktop.video_helper;
+            if let Some(next) = enabled
+                && next != old
+            {
+                inner.state.settings.desktop.video_helper = next;
+                if let Err(error) = inner.save() {
+                    inner.state.settings.desktop.video_helper = old;
+                    return Err(error);
+                }
+            }
+            Ok(inner.state.settings.desktop.video_helper)
+        })
+    }
+
     pub fn automation(&self, config: automation::Automation) -> io::Result<()> {
         self.call(move |inner| inner.automation(config, false))
     }
@@ -1112,6 +1128,14 @@ impl Inner {
         )
     }
 
+    fn require_video_helper(&self) -> Result<(), Error> {
+        if self.state.settings.desktop.video_helper {
+            Ok(())
+        } else {
+            Err(Error::Message("External video helper is off. Enable it in Settings or run drift video-helper enable. Only save videos you have permission to download under the site's terms.".into()))
+        }
+    }
+
     fn add_jobs(
         &mut self,
         urls: Vec<Url>,
@@ -1120,6 +1144,9 @@ impl Inner {
         options: JobOptions,
         browser: bool,
     ) -> Result<Vec<String>, Error> {
+        if !options.stream && urls.iter().any(crate::video::youtube_host) {
+            self.require_video_helper()?;
+        }
         let folder = create_folder(folder)?;
         if self.closing {
             return Err(Error::Message("Drift is closing.".into()));
@@ -1246,6 +1273,7 @@ impl Inner {
     fn add_browser_video(&mut self, url: Url) -> Result<(), Error> {
         let url = crate::video::youtube_url(&url)
             .ok_or_else(|| Error::Message("Expected a single YouTube video URL.".into()))?;
+        self.require_video_helper()?;
         crate::video::tool()?;
         let folder = self.state.settings.folder.clone();
         self.add_jobs(
@@ -1597,6 +1625,9 @@ impl Inner {
                     advance,
                 )?
             } else if let Some(url) = crate::video::youtube_url(&url) {
+                // Also cover old profiles, mirrors and jobs queued before a
+                // change of preference. Do not launch a helper until enabled.
+                call(&tx, |inner| inner.require_video_helper())?;
                 crate::video::download(&url, &stage, &stop, report, advance)?
             } else {
                 transfer::download_once(

@@ -134,6 +134,14 @@ def trial(root, url):
         check=True,
         timeout=5,
     )
+    helper = "Enable YouTube downloads with yt-dlp"
+    checkbox = wait(root, Atspi.Role.CHECK_BOX, helper)
+    assert not checkbox.get_state_set().contains(Atspi.StateType.CHECKED)
+    press(root, helper, Atspi.Role.CHECK_BOX)
+    checkbox = wait(root, Atspi.Role.CHECK_BOX, helper)
+    checkbox.clear_cache()
+    assert checkbox.get_state_set().contains(Atspi.StateType.CHECKED)
+    # Discard this draft preference without starting any provider.
     press(root, "Later")
     wait(root, Atspi.Role.ENTRY, "Search files and sites")
     press(root, "Add download")

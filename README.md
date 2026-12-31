@@ -60,9 +60,12 @@ See [HLS, DASH and recording](docs/streams.md) for source-build instructions, su
 
 1. Install a current [yt-dlp standalone executable](https://github.com/yt-dlp/yt-dlp/releases/latest) on your PATH, for example at `~/.local/bin/yt-dlp` on Linux. Make it executable. Drift’s DEB runs without Python, and the standalone yt-dlp executable also needs no system Python.
 2. Install [Deno](https://docs.deno.com/runtime/getting_started/installation/) or [Node.js 22 or later](https://nodejs.org/en/download). Ensure it is on the desktop session’s PATH. See the [yt-dlp YouTube runtime guide](https://github.com/yt-dlp/yt-dlp/wiki/EJS).
-3. Click **Download with Drift** on a YouTube video, or paste the video address into Drift and start it.
+3. In the development build, open **Settings** or **Setup and import** and select **Enable YouTube downloads with yt-dlp**. This is off by default. Only save videos you have permission to download under the site’s terms.
+4. Click **Download with Drift** on a YouTube video, or paste the video address into Drift and start it.
 
-Drift downloads one video per link and uses an available format with audio and video together, preferring MP4. Restricted, live, or unavailable videos can fail. Drift shows the provider’s error on the queue entry.
+Drift downloads one video per link and uses an available format with audio and video together, preferring MP4. Drift passes the single video URL to the external helper. The development build rejects live, protected and playlist results. It keeps raw metadata and error logs out of the profile.
+
+Use `drift video-helper status`, `drift video-helper enable` or `drift video-helper disable` to manage the setting from a terminal. See [optional video helper](docs/streams.md#optional-video-helper) for version requirements and limits.
 
 ## Use Drift
 

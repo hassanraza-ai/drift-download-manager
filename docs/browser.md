@@ -17,6 +17,10 @@ If the host moved, register the new path before testing again. A sandboxed brows
 
 The extension checks host capabilities before sending a new URL. A 0.4 host with the original ping reply can still handle ordinary downloads. Update the native host to send batches or media manifests. If the versions are incompatible, automatic capture leaves the download in the browser.
 
+## Optional video button
+
+The YouTube button sends a single video link to Drift when you click it. Before using it, enable the [external video helper](streams.md#optional-video-helper) in Drift’s settings. Site terms apply. Use this only for videos you have permission to save.
+
 ## Choose what to capture
 
 Use **Open Drift** to launch or bring the desktop to the front. **Check transfers** takes a snapshot without launching the app. Each running transfer shows the percentage or bytes received and current speed. The desktop leaves out filenames, IDs, paths and URLs. These buttons appear with a compatible native host.

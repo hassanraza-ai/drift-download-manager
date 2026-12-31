@@ -383,3 +383,7 @@ The Linux media probe used a test ffprobe executable to report 999 seconds for a
 ## External video helper
 
 With FFmpeg and yt-dlp on PATH, `python3 tools/provider_probe.py` serves a generated one-second MP4 from 127.0.0.1 and exercises the Rust adapter. Linux trials with 2025.11.12 and 2026.12.12 completed the JSON preflight and matched the source SHA-256 without staging raw diagnostics or extracted metadata. This exercises the generic provider, not a remote site's availability. Metadata is bounded at 8 MiB. The helper has a two-hour transfer deadline and a 64 GiB size guard. Polling can overshoot the limit between samples. No helper is bundled or automatically updated.
+
+## Hosted playback matrix
+
+The [macOS](https://github.com/hassanraza-ai/drift-download-manager/actions/runs/53010198156/job/164137823586), [Windows](https://github.com/hassanraza-ai/drift-download-manager/actions/runs/53010198156/job/164137823879) and [Ubuntu](https://github.com/hassanraza-ai/drift-download-manager/actions/runs/53010198156/job/164137823832) media steps passed at 99e51b7. These jobs ran the generated static and live media, forced restarts, decoder checks and protection refusals. This run predates runtime output-duration validation and the external helper improvements.

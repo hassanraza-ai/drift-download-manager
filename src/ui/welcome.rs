@@ -5,6 +5,7 @@ use std::sync::mpsc::{self, Receiver, TryRecvError};
 pub(super) struct Setup {
     folder: FolderField,
     watch: bool,
+    video_helper: bool,
     path: String,
     pending: Option<Receiver<Result<String, String>>>,
     pub links: Option<String>,
@@ -50,6 +51,7 @@ impl Setup {
         Self {
             folder: FolderField::new(&settings.folder),
             watch: settings.watch_clipboard,
+            video_helper: settings.desktop.video_helper,
             path: String::new(),
             pending: None,
             links: None,
@@ -79,6 +81,7 @@ impl Setup {
     pub(super) fn save(&self, queue: &Queue, settings: &Settings) -> queue::Reply {
         let mut desktop = settings.desktop.clone();
         desktop.setup_pending = false;
+        desktop.video_helper = self.video_helper;
         queue.request_settings(
             PathBuf::from(self.folder.path.trim()),
             settings.active,
@@ -139,6 +142,8 @@ impl Setup {
                 ui.label("For stream capture, install FFmpeg with ffprobe and add both tools to PATH. You can retry packaging after installation.");
             }
         }
+        ui.separator();
+        video_preference(ui, &mut self.video_helper);
         ui.separator();
         ui.strong("Import links");
         ui.label("Drop a text, Drift JSON, CSV, HTML or IDM export here, or paste its full path. You will review the links before anything is added.");
@@ -237,4 +242,9 @@ fn list_review_rejects_invalid_links_and_understands_drift_and_idm() {
     fs::write(&list, "https://user:password@example.org/file").unwrap();
     assert!(!read(&list).unwrap_err().contains("password"));
     fs::remove_dir_all(path).unwrap();
+}
+
+pub(super) fn video_preference(ui: &mut egui::Ui, enabled: &mut bool) {
+    ui.checkbox(enabled, "Enable YouTube downloads with yt-dlp");
+    ui.label("This external tool receives the video link. Only save videos you have permission to download under the site’s terms.");
 }

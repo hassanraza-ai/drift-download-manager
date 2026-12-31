@@ -34,6 +34,7 @@ pub const HELP: &str = r#"Usage: drift [--portable] [COMMAND] [--json]
   speed --global RATE | speed --job ID RATE    RATE is 0, KiB/s or MiB/s
   serve [--port 0] [--token-file PATH]    Start the loopback API
   list [--queue NAME] [--status STATUS] | show ID | status
+  video-helper status|enable|disable   Use yt-dlp only for permitted videos under site terms
   inspect-stream URL [--login PROFILE] [--json]
   pause|resume|cancel|remove|finish-recording ID... | pause-all [--queue NAME] | resume-all [--queue NAME]
   import FILE [--format auto|json|csv|text|html|idm] [--dry-run] [--later]
@@ -50,6 +51,7 @@ Export and --dry-run remove queries and fragments by default. Use --include-priv
 #[derive(Serialize, Deserialize)]
 enum Command {
     Launch(Option<String>),
+    VideoHelper(Option<bool>),
     Automation(Option<Box<queue::automation::Automation>>),
     Schedule(String, Option<Box<queue::automation::Schedule>>),
     Speed(Option<String>, u64),
@@ -75,6 +77,7 @@ enum Command {
 }
 #[derive(Default, Serialize, Deserialize)]
 struct Reply {
+    video_helper: Option<bool>,
     automation: Option<queue::automation::Automation>,
     jobs: Vec<Job>,
     ids: Vec<String>,
@@ -92,6 +95,9 @@ fn execute(queue: &Queue, cmd: Command) -> Result<Reply> {
     let mut reply = Reply::default();
     match cmd {
         Command::Launch(_) => return Err(unavailable("The foreground CLI has no desktop window.")),
+        Command::VideoHelper(next) => {
+            reply.video_helper = Some(queue.video_helper(next).map_err(change_error)?);
+        }
         Command::Speed(job, kib) => {
             queue.speed(job, kib).map_err(change_error)?;
         }
@@ -572,6 +578,12 @@ pub fn run(args: Vec<String>) -> Result<()> {
             }
             return Ok(());
         }
+        "video-helper" => Command::VideoHelper(match items.as_slice() {
+            [op] if op == "status" => None,
+            [op] if op == "enable" => Some(true),
+            [op] if op == "disable" => Some(false),
+            _ => return Err(usage("Use video-helper status, enable or disable.")),
+        }),
         "automation" => {
             let config = match items.as_slice() {
                 [op] if op == "list" => None,
@@ -650,6 +662,18 @@ pub fn run(args: Vec<String>) -> Result<()> {
         _ => return Err(usage(HELP)),
     };
     let mut reply = send(cmd)?;
+    if let Some(enabled) = reply.video_helper {
+        if json {
+            println!("{}", json!({"schema":1, "video_helper":enabled}));
+        } else if enabled {
+            println!(
+                "External video helper enabled. Only download videos you have permission to save under the site's terms."
+            );
+        } else {
+            println!("External video helper disabled.");
+        }
+        return Ok(());
+    }
     if let Some(config) = reply.automation {
         println!("{}", serde_json::to_string_pretty(&config).map_err(usage)?);
         return Ok(());

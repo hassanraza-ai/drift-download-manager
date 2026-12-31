@@ -574,3 +574,27 @@ fn queue_scoped_controls_use_current_membership_and_skip_browser_reservations() 
     assert_eq!(status(), [Status::Paused; 3]);
     assert!(q.finish_browser_download(reserved, false).unwrap());
 }
+
+#[test]
+fn external_video_helper_is_opt_in_and_checked_again_at_start() {
+    let tmp = Sandbox::new();
+    let item = "https://www.youtube.com/watch?v=aqz-KE-bpKQ";
+    let status = || {
+        let raw = tmp.ok(&["video-helper", "status", "--json"]);
+        serde_json::from_str::<serde_json::Value>(&raw).unwrap()["video_helper"]
+            .as_bool()
+            .unwrap()
+    };
+    assert!(!status());
+    assert!(!tmp.invoke(&["add", item, "--later"]).status.success());
+    tmp.ok(&["video-helper", "enable"]);
+    assert!(status());
+    tmp.ok(&["add", item, "--later"]);
+    let list: serde_json::Value = serde_json::from_str(&tmp.ok(&["list", "--json"])).unwrap();
+    let id = list["jobs"][0]["id"].as_str().unwrap();
+    tmp.ok(&["video-helper", "disable"]);
+    assert!(!status());
+    let result = tmp.invoke(&["resume", id]);
+    assert!(!result.status.success());
+    assert!(String::from_utf8_lossy(&result.stderr).contains("video helper is off"));
+}

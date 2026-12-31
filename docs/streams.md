@@ -38,6 +38,14 @@ When all tracks finish, Drift saves their SHA-256 checksums and uses FFmpeg to p
 
 If a tool is missing or packaging fails, the job stays in **Failed** and keeps its source tracks. Install or fix the tools, restart Drift if you changed PATH, then select **Resume / Retry**. As long as the source, options and saved tracks still match, Drift retries locally. It does not need another request for the manifest or segments. If the saved bytes changed, the job needs repair. Choosing **Cancel** removes staged files.
 
+## Optional video helper
+
+To use the separate YouTube integration, install yt-dlp 2025.11.12 or later and a supported JavaScript runtime outside your download folder. Drift never installs or updates the tool for you. Open **Settings** or **Setup and import**, select **Enable YouTube downloads with yt-dlp** and save. The profile setting starts off, including for upgraded profiles. The external tool receives the single video link. Only download videos you have permission to save under the site’s terms.
+
+From the terminal use `drift video-helper status`, `drift video-helper enable` or `drift video-helper disable`. Turning it off blocks new launches, including queued items. Pause an already running job to stop its process.
+
+Drift checks the version, asks for up to 8 MiB of JSON metadata and rejects playlists, live items and protected results. The metadata check has a 90-second deadline. The download has a two-hour deadline and a 64 GiB limit. An unknown-size transfer may temporarily overshoot between checks. Raw provider diagnostics and metadata are not saved in the profile. Download errors use general messages to avoid disclosing temporary links.
+
 ## Compatibility
 
 - HLS supports VOD master and media playlists, separate audio renditions, byte ranges, initialization maps, unencrypted segments and standard AES-128 playlists. SAMPLE-AES and nonidentity key formats are refused.

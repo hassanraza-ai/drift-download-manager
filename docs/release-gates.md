@@ -17,7 +17,7 @@ This checklist follows [section 20 of the plan](idm-parity-plan.md#20-acceptance
 | 9. Bandwidth | Job, host and global repeats met the tolerance. Earlier trials missed it. | Repeat on controlled hardware, including scheduled rates. |
 | 10. Full disk | A constrained Linux volume paused both jobs and recovered after space was freed. A manually paused job stayed paused. | Verify the desktop warning and the full profile volume case. |
 | 11. Mirror | After five primary failures, a killed CLI resumed the waiting mirror without contacting the primary again and verified the 1 MiB SHA-256. | Repeat over TLS and on the full OS matrix. |
-| 12. Checksum | Tests check publication, reported digests and retention after reopening. | Exercise recovery through the desktop. |
+| 12. Checksum | A Linux AT-SPI trial read both digests, retained the mismatched partial, confirmed discard, then retried and verified the corrected file. | Repeat on Windows and macOS with screen readers. |
 | 13. Reboot and upgrade | The published Linux 0.4.0 desktop was killed mid-transfer. A development CLI imported four parts, resumed and verified the result. The portable updater has a separate trial. | Real OS reboot, same test through the platform updaters and more packaged versions. |
 | 14. Remote protocols | Linux resumed five local [file protocol fixtures](remote-files.md) at checkpoint offsets and verified SHA-256. Separate Linux tests covered FTP directory listings and pinned SFTP password authentication. | Native Windows and macOS protocol trials. |
 

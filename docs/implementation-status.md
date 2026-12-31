@@ -339,3 +339,9 @@ In one 160 MiB loopback comparison at a simulated 100 Mbps with four connections
 The HTTP scheduler now checks rates every 500 ms independently of persistence. An early checkpoint establishes the first restore point. Subsequent dirty bitmaps are due every two seconds. A separate timer covers stalled streams and explicit flushes still run on pause and completion. Payload synchronization still precedes bitmap publication.
 
 A Linux debug run with `python3 tools/crash_probe.py --mib 256 --kills 5 --mbps 110 --seed 419` completed after five kills and a connection fault. The slowest recovery to first bytes was 0.824 s, within the two-second recovery target and above the separate 500 ms resume goal. SHA-256 was `d7e04a60d3e6f356976b97e95a6aac3f73116dab3e6c67e79aafa44e1e9edf26`. A simultaneous workspace test run contributed contention. The split feedback trial also passed after separating these timers.
+
+## Desktop checksum recovery
+
+The Linux accessibility probe entered a trusted SHA-256 in Add download. On a deliberately wrong response, the client read both digests from the selected row’s status details. The fixture confirmed the wrong bytes remained staged and no file appeared under the final name. Choosing Keep downloads retained the bytes. After explicit cancellation removed them, a corrected source passed verification on Resume / Retry. The trial then checked the final file contents.
+
+The HTTP modification date trial checked the final published file in a range download, a plain single stream and fallback from a malformed range. All three retained a valid server timestamp on Linux. A separate test ignored invalid and conflicting dates.

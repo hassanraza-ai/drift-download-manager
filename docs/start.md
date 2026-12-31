@@ -25,6 +25,14 @@ Drift reads clipboard text locally to apply these filters. It only suggests link
 
 If the source changes or stops accepting ranges, Drift may have to start again. **Cancel** discards partial data. **Remove** clears the history entry and any partial files. Already completed files remain on disk.
 
+When an HTTP server supplies a valid modification date, Drift tries to preserve it on the saved file. The date comes from the server. Use the publisher’s checksum to verify the contents.
+
+## Handle a checksum mismatch
+
+Select the job marked **Needs repair**. Compare the expected and received digests in the status details. Drift keeps the mismatched bytes in the partial folder and leaves the final filename unused. Do not open or run the partial file.
+
+If you need to retain the partial data, leave the job in place. In the cancellation dialog, **Keep downloads** closes the dialog without removing the bytes. Once you have confirmed the source and checksum, choose **Cancel**, confirm **Cancel downloads**, then choose **Resume / Retry** to fetch a fresh copy with the same expected digest. If the original digest was entered incorrectly, add a new job with the corrected value.
+
 ## Set connections and mirrors
 
 For direct HTTP and HTTPS files, expand **Connection and proxy** to choose 1–32 connections. A zero uses the app default. The global and per-origin ceilings still apply. If the server lacks safe byte ranges, Drift uses one stream.

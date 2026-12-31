@@ -1,6 +1,7 @@
 """Exercise Drift's AT-SPI actions under an isolated Linux display and session bus."""
 
 import argparse
+import hashlib
 import http.server
 import os
 from pathlib import Path
@@ -17,6 +18,9 @@ from gi.repository import Atspi, Gio, GLib
 
 class Source(http.server.BaseHTTPRequestHandler):
     started = threading.Event()
+    repaired = threading.Event()
+    valid = b"correct file"
+    invalid = b"wrong file"
 
     def log_message(self, *args):
         pass
@@ -39,6 +43,14 @@ class Source(http.server.BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def do_GET(self):
+        if self.path == "/check.bin":
+            body = self.valid if self.repaired.is_set() else self.invalid
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Content-Type", "application/octet-stream")
+            self.end_headers()
+            self.wfile.write(body)
+            return
         if self.path != "/folder/fixture.bin":
             return self.send_error(404)
         self.send_response(200)
@@ -150,6 +162,45 @@ def trial(root, url):
     print("AT-SPI add, select, pause and remove verified")
 
 
+def checksum_trial(root, folder, url):
+    expected = hashlib.sha256(Source.valid).hexdigest()
+    actual = hashlib.sha256(Source.invalid).hexdigest()
+    output = Path(folder) / "Downloads"
+    press(root, "Add download")
+    for name, value in [
+        ("Download links", url + "check.bin"),
+        ("File checksum", "sha256:" + expected),
+    ]:
+        field = wait(root, Atspi.Role.ENTRY, name)
+        assert field.grab_focus()
+        time.sleep(0.3)
+        subprocess.run(
+            ["xdotool", "type", "--delay", "10", value], check=True, timeout=10
+        )
+        time.sleep(0.2)
+    press(root, "Start downloads")
+    press(root, "check.bin, Needs repair", Atspi.Role.TOGGLE_BUTTON)
+    wait(
+        root,
+        Atspi.Role.LABEL,
+        f"sha256 mismatch. Expected {expected}, received {actual}. Staged file retained. Cancel and resume to restart.",
+    )
+    (staged,) = output.glob(".drift-*.partial/full")
+    assert staged.read_bytes() == Source.invalid and not (output / "check.bin").exists()
+    press(root, "Cancel")
+    press(root, "Keep downloads")
+    assert staged.read_bytes() == Source.invalid
+    press(root, "Cancel")
+    press(root, "Cancel downloads")
+    wait(root, Atspi.Role.TOGGLE_BUTTON, "check.bin, Cancelled")
+    assert not staged.exists()
+    Source.repaired.set()
+    press(root, "Resume / Retry")
+    wait(root, Atspi.Role.TOGGLE_BUTTON, "check.bin, Completed")
+    assert (output / "check.bin").read_bytes() == Source.valid
+    print("AT-SPI checksum mismatch, retention, confirmed discard and retry verified")
+
+
 def review_ssh(root, folder, python):
     fixture = Path(__file__).with_name("ssh_review_fixture.py")
     with subprocess.Popen(
@@ -239,6 +290,7 @@ def main():
         )
         try:
             trial(root, f"http://127.0.0.1:{server.server_port}/")
+            checksum_trial(root, folder, f"http://127.0.0.1:{server.server_port}/")
             if args.ssh_python:
                 review_ssh(root, folder, args.ssh_python)
         finally:

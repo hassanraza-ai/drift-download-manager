@@ -9,8 +9,11 @@ import os
 import re
 import subprocess
 import threading
+import xml.etree.ElementTree as ET
 
 binary = Path(__file__).resolve().parents[1] / "target/debug/drift"
+if os.name == "nt":
+    binary = binary.with_suffix(".exe")
 if binary.with_name("drift.portable").exists():
     raise SystemExit("Use a non-portable test build")
 with TemporaryDirectory() as d:
@@ -64,12 +67,42 @@ with TemporaryDirectory() as d:
         cwd=d,
         check=True,
     )
-    (work / "protected.mpd").write_text(
-        '<MPD><Period><ContentProtection schemeIdUri="urn:uuid:edef8ba9"/><BaseURL>never.mp4</BaseURL></Period></MPD>'
-    )
-    (work / "playready.mpd").write_text(
-        '<MPD><Period><ContentProtection schemeIdUri="urn:uuid:9a04f079-9840-4286-ab92-e65be0885f95"/><BaseURL>never.mp4</BaseURL></Period></MPD>'
-    )
+
+    def dash_window(index):
+        # Reuse real FFmpeg segments. Each rendition has its own timescale
+        # and the last audio segment can be shorter than the video segment.
+        root = ET.parse(work / "separate.mpd").getroot()
+        if index < 2:
+            root.set("type", "dynamic")
+            root.set("minimumUpdatePeriod", "PT0.5S")
+            root.attrib.pop("mediaPresentationDuration", None)
+        for template in root.iterfind(".//{*}SegmentTemplate"):
+            timeline = template.find("{*}SegmentTimeline")
+            pos = 0
+            segments = []
+            for entry in list(timeline):
+                pos = int(entry.get("t", pos))
+                step = int(entry.get("d"))
+                for _ in range(1 + int(entry.get("r", 0))):
+                    segments.append((pos, step))
+                    pos += step
+            timeline.clear()
+            template.set("startNumber", str(1 + index))
+            for start, length in segments[index : index + 2 if index < 2 else None]:
+                ET.SubElement(timeline, entry.tag, t=str(start), d=str(length))
+        return ET.tostring(root)
+
+    (work / "preview.mpd").write_bytes(dash_window(0))
+    protected = {
+        "protected.mpd": '<MPD><Period><ContentProtection schemeIdUri="urn:uuid:edef8ba9"/><BaseURL>never.mp4</BaseURL></Period></MPD>',
+        "playready.mpd": '<MPD><Period><ContentProtection schemeIdUri="urn:uuid:9a04f079-9840-4286-ab92-e65be0885f95"/><BaseURL>never.mp4</BaseURL></Period></MPD>',
+        "default-key.mpd": '<MPD xmlns:cenc="urn:mpeg:cenc:2013"><Period><AdaptationSet cenc:default_KID="00000000-0000-0000-0000-000000000000"/></Period></MPD>',
+        "sample.m3u8": '#EXTM3U\n#EXT-X-KEY:METHOD=SAMPLE-AES,URI="never.key"\n#EXTINF:1,\nnever.ts\n#EXT-X-ENDLIST\n',
+        "session.m3u8": '#EXTM3U\n#EXT-X-SESSION-KEY:METHOD=SAMPLE-AES,URI="never.key"\n#EXT-X-STREAM-INF:BANDWIDTH=10000\nnever.m3u8\n',
+        "fairplay.m3u8": '#EXTM3U\n#EXT-X-KEY:METHOD=AES-128,KEYFORMAT="com.apple.streamingkeydelivery",URI="never.key"\n#EXTINF:1,\nnever.ts\n#EXT-X-ENDLIST\n',
+    }
+    for name, body in protected.items():
+        (work / name).write_text(body)
     long_video = base.copy()
     long_video[long_video.index("-t") + 1] = "12"
     subprocess.run(
@@ -166,11 +199,16 @@ with TemporaryDirectory() as d:
                 self.send_header("Location", "/encrypted.m3u8")
                 self.end_headers()
                 return
-            if self.path == "/restart.m3u8":
+            if self.path in ("/restart.m3u8", "/continued.mpd"):
                 if self.path in requests and not restarted.is_set():
                     ready_to_kill.set()
                     restarted.wait(15)
                     return
+            if self.path in ("/dynamic.mpd", "/continued.mpd"):
+                (work / self.path[1:]).write_bytes(
+                    dash_window(requests.count(self.path))
+                )
+            if self.path == "/restart.m3u8":
                 (work / "restart.m3u8").write_text(
                     sliding(min(requests.count(self.path) * 2, 8))
                 )
@@ -193,8 +231,8 @@ with TemporaryDirectory() as d:
             ("quality.m3u8", [720, 90]),
             ("early.m3u8", []),
             ("separate.mpd", [90]),
-            ("protected.mpd", None),
-            ("playready.mpd", None),
+            ("preview.mpd", [90]),
+            *((name, None) for name in protected),
         ]:
             before = len(requests)
             result = subprocess.run(
@@ -219,7 +257,7 @@ with TemporaryDirectory() as d:
                 assert result.returncode == 0, result
                 assert json.loads(result.stdout)["heights"] == heights, result
                 assert json.loads(result.stdout)["live_playlist"] == (
-                    manifest == "early.m3u8"
+                    manifest in ("early.m3u8", "preview.mpd")
                 )
         print(
             "Verified manifest-only HLS and DASH previews, advertised heights and protection checks"
@@ -235,12 +273,15 @@ with TemporaryDirectory() as d:
             "restart.m3u8",
             "early.m3u8",
             "separate.mpd",
-            "protected.mpd",
-            "playready.mpd",
+            "dynamic.mpd",
+            "continued.mpd",
+            *protected,
         ]:
             before = len(requests)
             url = f"http://127.0.0.1:{server.server_port}/{name}"
-            if name == "restart.m3u8":
+            if name in ("restart.m3u8", "continued.mpd"):
+                ready_to_kill.clear()
+                restarted.clear()
                 process = subprocess.Popen(
                     [binary, "add", url, "--record-seconds", "12", "--folder", d],
                     env=env,
@@ -255,11 +296,20 @@ with TemporaryDirectory() as d:
                         process.kill()
                     process.wait(timeout=5)
                     restarted.set()
-                (marker,) = work.rglob("recording.json")
-                cursor = json.loads(marker.read_text())
-                assert cursor["next"] == 4 and cursor["elapsed"] == 4, cursor
-                with (marker.parent / "track0.bin").open("ab") as track:
-                    track.write(b"uncommitted next segment")
+                if name == "restart.m3u8":
+                    (marker,) = work.rglob("recording.json")
+                    cursor = json.loads(marker.read_text())
+                    assert cursor["next"] == 4 and cursor["elapsed"] == 4, cursor
+                else:
+                    markers = list(work.rglob("*.dash.json"))
+                    assert len(markers) == 2, markers
+                    marker = markers[0]
+                    for m in markers:
+                        cursor = json.loads(m.read_text())
+                        assert 0 < cursor["elapsed"] <= 2 and cursor["bytes"], cursor
+                for path in marker.parent.glob("track*.bin"):
+                    with path.open("ab") as track:
+                        track.write(b"uncommitted next segment")
                 jobs = json.loads(
                     subprocess.check_output(
                         [binary, "list", "--json"], env=env, timeout=5
@@ -315,6 +365,11 @@ with TemporaryDirectory() as d:
                         else []
                     )
                     + (["--record-seconds", "12"] if name == "moving.m3u8" else [])
+                    + (
+                        ["--record-seconds", "8", "--max-height", "90"]
+                        if name == "dynamic.mpd"
+                        else []
+                    )
                     + (["--max-height", "90"] if name == "quality.m3u8" else []),
                     env=env,
                     capture_output=True,
@@ -322,16 +377,22 @@ with TemporaryDirectory() as d:
                     timeout=30,
                 )
             output = work / Path(name).with_suffix(".mp4").name
-            if name in ("protected.mpd", "playready.mpd"):
+            if name in protected:
                 assert (
                     result.returncode
                     and "DRM" in result.stderr
                     and not output.exists()
-                    and "/never.mp4" not in requests
+                    and requests[before:] == ["/" + name]
                 ), result
-                print("Protected manifest refused before media fetch")
+                print(name, "refused before a key or media fetch")
                 continue
             assert result.returncode == 0, result
+            if name in ("dynamic.mpd", "continued.mpd"):
+                entries = requests[before:]
+                assert entries.count("/" + name) == 3, entries
+                assert sorted(p for p in entries if p.endswith(".m4s")) == sorted(
+                    "/" + p.name for p in work.glob("*.m4s")
+                ), entries
             if name == "ranges.m3u8":
                 assert sorted(observed) == ranges, observed
             info = json.loads(

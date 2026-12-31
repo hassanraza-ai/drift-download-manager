@@ -190,7 +190,7 @@ pub(super) async fn record(
     let (mut state, mut file) = recovery::Recorder::open(path, url, &recording).await?;
     let mut recorded = state.elapsed();
     let mut first = true;
-    let deadline = Instant::now() + Duration::from_secs_f64(duration as f64 - recorded);
+    let deadline = Instant::now() + Duration::from_secs_f64((duration as f64 - recorded).max(0.));
     let windows = async {
         loop {
             let Playlist::MediaPlaylist(mut list) = parse(&data)? else {

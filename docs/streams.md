@@ -4,9 +4,9 @@ Use this feature only for media you are authorized to save. Install FFmpeg separ
 
 ## Check available resolutions
 
-Paste one manifest link, choose **Capture HLS or DASH** and click **Check qualities**. Select a maximum height from the advertised choices. A direct media playlist may have no alternative resolutions. For live HLS, use a direct media playlist and set a recording duration.
+Paste one manifest link, choose **Capture HLS or DASH** and click **Check qualities**. Select a maximum height from the advertised choices. A direct media playlist may have no alternative resolutions. Set a recording duration for live HLS media playlists and dynamic DASH manifests.
 
-Run `drift inspect-stream URL --json` for the same check from the command line. It reports the format, advertised heights and whether the root is a live media playlist. The preview reads only the root manifest, up to 4 MiB, with the chosen connection settings. It cannot verify the availability or protection status of child playlists until capture. A selected height cap excludes variants with unknown heights. A cap below all advertised video heights stops the download.
+Run `drift inspect-stream URL --json` for the same check from the command line. It reports the format, advertised heights and whether the root is live. The preview reads only the root manifest, up to 4 MiB, with the chosen connection settings. It cannot verify the availability or protection status of child playlists until capture. A selected height cap excludes variants with unknown heights. A cap below all advertised video heights stops the download.
 
 ## Start a capture
 
@@ -15,21 +15,27 @@ Choose **Capture HLS or DASH** when adding a manifest, or select one manifest in
 ```sh
 drift add https://example.org/video/master.m3u8 --stream --max-height 1080
 drift add https://example.org/video/movie.mpd --stream
+drift add https://example.org/live/channel.mpd --record-seconds 600 --max-height 720
 drift add https://example.org/live/channel.m3u8 --record-seconds 600 --record-kib 102400
 ```
 
-Recording accepts a direct HLS **media playlist** and a duration from 1 to 7,200 seconds. It follows media sequence numbers across playlist refreshes. The duration is an upper bound on the sum of complete segments. A 4 GiB payload cap also applies. In the desktop, enter **Live HLS recording** seconds when adding a stream. Zero selects on-demand mode. To reduce the cap, set **Maximum recorded payload** or use `--record-kib` with a value from 1 to 4,194,304. The example caps the recorded payload at 100 MiB. Drift counts complete media data before FFmpeg packaging. A segment may be fetched and discarded if it cannot fit. The final MP4 size and network usage can differ from this limit.
+For a live stream, choose a duration from 1 to 7,200 seconds.
+
+- HLS requires a direct **media playlist**. Drift follows media sequence numbers across playlist refreshes.
+- DASH requires a dynamic manifest with a single period and a continuous, explicit SegmentTimeline for each selected track. Drift starts at the first listed segment and uses the minimum update period, with a half-second minimum and a five-second default. It finishes when the presentation becomes static or reaches a limit. A gap or a change of representation stops capture. The two tracks share one size limit.
+
+The duration is an upper bound on the sum of complete segments. A 4 GiB payload cap also applies. In the desktop, enter **Live HLS or DASH recording** seconds when adding a stream. Zero selects on-demand mode. To reduce the cap, set **Maximum recorded payload** or use `--record-kib` with a value from 1 to 4,194,304. The example caps the recorded payload at 100 MiB. Drift counts complete media data before FFmpeg packaging. A segment may be fetched and discarded if it cannot fit. The final MP4 size and network usage can differ from this limit.
 
 Select the active job and choose **Finish recording** to save the completed segments early. From another terminal, find the job with `drift list` and run `drift finish-recording JOB_ID`. Drift drops any unfinished segment, synchronizes the last complete prefix and runs FFmpeg. The job reports an error if no media segment has finished yet. Wait for **Completed** before opening the MP4.
 
-**Pause** stops without muxing. After a pause or process interruption, choose **Resume / Retry** while the playlist still includes the last completed HLS segment. Drift verifies the saved bytes, matches that segment in the current playlist and discards any incomplete tail before continuing. Time and size limits include the saved portion. Verification can take a while on large recordings.
+**Pause** stops without muxing. After a pause or process interruption, choose **Resume / Retry** while the playlist still includes the last completed segment of each recorded track. Drift verifies the saved bytes, matches that segment in the current playlist and discards any incomplete tail before continuing. Time and size limits include the saved portion. Verification can take a while on large recordings.
 
 If the playlist moved past the saved segment, the source changed, or validation failed, Drift keeps the staged files. Old recordings without a checkpoint cannot be resumed safely. Copy any partial recording you need before choosing **Cancel**, which discards the staged files.
 
 ## Compatibility
 
 - HLS supports VOD master and media playlists, separate audio renditions, byte ranges, initialization maps, unencrypted segments and standard AES-128 playlists. SAMPLE-AES and nonidentity key formats are refused.
-- DASH supports single-period static MPDs, separate audio/video, inherited BaseURL, SegmentTemplate, SegmentTimeline, SegmentList and simple whole-file representations. Dynamic MPDs, multiple periods and subtitle selection are not implemented.
+- DASH supports single-period static MPDs, separate audio/video, inherited BaseURL, SegmentTemplate, SegmentTimeline, SegmentList and simple whole-file representations. Dynamic MPDs need the timeline described above. Multiple periods and subtitle selection are not implemented.
 - For both formats, segment, playlist, key and redirect targets must stay on the original origin. Multi-CDN playlists can fail. Manifest size is limited to 4 MiB and each media resource to 128 MiB. Partial files remain staged on errors. Muxing uses stream copy into MP4 and cannot convert incompatible codecs.
 - A successful stream capture may need roughly twice the final file size for tracks and the muxed file. HTTP file downloads use a separate sparse-file path.
 

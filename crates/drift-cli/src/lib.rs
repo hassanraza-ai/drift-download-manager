@@ -555,7 +555,9 @@ pub fn run(args: Vec<String>) -> Result<()> {
                 println!(
                     "{}{}",
                     choices.format,
-                    if choices.live {
+                    if choices.live && choices.format == "DASH" {
+                        " live manifest"
+                    } else if choices.live {
                         " live media playlist"
                     } else {
                         ""

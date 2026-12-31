@@ -83,10 +83,10 @@ impl super::Access {
             if let Some(result)=self.preview.as_ref().and_then(|p|p.result.as_ref()){
                 match result {
                     Err(message)=>super::error_text(ui,message),
-                    Ok(choices) if choices.live=>{ui.label("Live HLS. Choose a recording duration below.");}
+                    Ok(choices) if choices.live && choices.heights.is_empty()=>{ui.label(format!("Live {}. Choose a recording duration below.", choices.format));}
                     Ok(choices) if choices.heights.is_empty()=>{ui.label(format!("{} · No alternative heights advertised",choices.format));}
                     Ok(choices)=>{
-                        ui.label(choices.format);
+                        if choices.live { ui.label(format!("Live {}. Choose a recording duration below.", choices.format)); } else { ui.label(choices.format); }
                         egui::ComboBox::from_id_salt("stream-height")
                         .selected_text(if *height==0 {"Highest bitrate".to_owned()}else{format!("Up to {height}p")})
                         .show_ui(ui,|ui|{

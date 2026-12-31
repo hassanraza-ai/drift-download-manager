@@ -1697,22 +1697,20 @@ impl Drift {
                         ui.checkbox(stream, "Capture HLS or DASH (FFmpeg)");
                         if *stream {
                             ui.label("Max height");
-                            ui.add_enabled_ui(*record_seconds==0,|ui|{
                             ui.add(egui::DragValue::new(height).range(0..=16384))
                                 .accessible_name("Maximum video height").on_hover_text("0 for highest quality");
-                            });
                         }
                     });
-                    if *stream && *record_seconds==0 {
+                    if *stream {
                         access.quality(ui,links,height);
                     }else{
                         access.preview=None;
                     }
                     if *stream{
                         ui.horizontal_wrapped(|ui|{
-                            ui.label("Live HLS recording");
+                            ui.label("Live HLS or DASH recording");
                             ui.add(egui::DragValue::new(record_seconds).range(0..=7200).suffix(" s")).accessible_name("Live recording duration in seconds");
-                            ui.label("0 for on-demand video. Live requires a direct media playlist.");
+                            ui.label("0 for on-demand video. Live requires an HLS media playlist or a dynamic DASH timeline.");
                         });
                     }
                     if *stream && *record_seconds>0 {
@@ -1758,7 +1756,7 @@ impl Drift {
                                 mirrors: if direct {access.mirrors.lines().map(str::trim).filter(|s|!s.is_empty()).map(str::to_owned).collect()} else {Vec::new()},
                                 name: (!name.is_empty()).then(|| name.clone()),
                                 stream: *stream,
-                                max_height: (*stream && *record_seconds==0 && *height>0).then_some(*height),
+                                max_height: (*stream && *height>0).then_some(*height),
                                 record_kib:(*stream && *record_seconds>0).then_some(*record_kib),
                                 record_seconds:(*stream && *record_seconds>0).then_some(*record_seconds),
                                 queue: queue_name.clone(),

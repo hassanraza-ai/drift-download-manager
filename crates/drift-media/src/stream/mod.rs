@@ -33,7 +33,20 @@ struct Encryption {
     key: Url,
     iv: [u8; 16],
 }
+#[derive(Clone, Copy)]
+struct Timing {
+    start: u64,
+    end: u64,
+    scale: u64,
+}
+impl Timing {
+    fn seconds(self) -> f64 {
+        (self.end - self.start) as f64 / self.scale as f64
+    }
+}
+
 struct Part {
+    timing: Option<Timing>,
     initialization: bool,
     duration: f32,
     discontinuity: u64,
@@ -53,6 +66,7 @@ impl Part {
         Ok(Self {
             url: validate_url(url.as_str())?,
             initialization: false,
+            timing: None,
             duration: 0.,
             discontinuity: 0,
             map: None,
@@ -64,6 +78,7 @@ impl Part {
 
 #[derive(Default)]
 struct Track {
+    dash_identity: Option<[u8; 32]>,
     parts: Vec<Part>,
     duration: f64,
 }
@@ -276,14 +291,26 @@ pub fn capture(
         let work = async {
             let (url, root) = fetch(&profile, &Part::new(&url, url.as_str())?, MANIFEST).await?;
             if let Some(duration) = options.record_seconds {
+                let limits = Recording {
+                    duration,
+                    max_bytes: options.record_kib.unwrap_or(4_194_304).min(4_194_304) * 1024,
+                };
+                if !root.starts_with(b"#EXTM3U") {
+                    return dash::record(
+                        &profile,
+                        dash::Window::parse(&url, &root, options.max_height)?,
+                        limits,
+                        stage,
+                        finish_recording,
+                        &advance,
+                    )
+                    .await;
+                }
                 hls::record(
                     &profile,
                     &url,
                     &root,
-                    Recording {
-                        duration,
-                        max_bytes: options.record_kib.unwrap_or(4_194_304).min(4_194_304) * 1024,
-                    },
+                    limits,
                     &stage.join("track0.bin"),
                     finish_recording,
                     &advance,

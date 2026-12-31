@@ -1,4 +1,6 @@
+mod live;
 use super::*;
+pub(super) use live::{Window, record};
 use roxmltree::{Document, Node};
 fn child<'a, 'd>(node: Node<'a, 'd>, name: &str) -> Option<Node<'a, 'd>> {
     node.children().find(|n| n.tag_name().name() == name)
@@ -57,6 +59,7 @@ fn listed(base: &Url, node: Node<'_, '_>, init: bool) -> Result<Part> {
         ("media", "mediaRange")
     };
     let mut part = Part::new(base, node.attribute(name).unwrap_or(""))?;
+    part.initialization = init;
     if let Some(s) = node.attribute(range) {
         let (a, b) = s.split_once('-').ok_or_else(invalid)?;
         part.range = Some((
@@ -116,22 +119,58 @@ fn track(url: &Url, rep: Node<'_, '_>, duration: Option<f64>) -> Result<Track> {
     }
     let end = duration.map(|sec| (sec * scale as f64).ceil() as u64);
     if let Some(init) = value("initialization") {
-        track
-            .parts
-            .push(Part::new(&base, &expand(init, rep, num, 0)?)?);
+        let mut part = Part::new(&base, &expand(init, rep, num, 0)?)?;
+        part.initialization = true;
+        track.parts.push(part);
+    }
+    let timeline = templates.iter().find_map(|t| child(*t, "SegmentTimeline"));
+    if timeline.is_some() {
+        use sha2::{Digest, Sha256};
+        let mut hash = Sha256::new();
+        let period = rep
+            .ancestors()
+            .find(|n| n.has_tag_name("Period"))
+            .ok_or_else(invalid)?;
+        for field in [
+            Some(url.as_str()),
+            Some(base.as_str()),
+            period.attribute("id"),
+            period.attribute("start"),
+            rep.attribute("id"),
+            attr(rep, "codecs"),
+            attr(rep, "mimeType"),
+            attr(rep, "contentType"),
+            attr(rep, "lang"),
+            attr(rep, "height"),
+            rep.attribute("bandwidth"),
+            value("initialization"),
+            Some(media),
+            value("presentationTimeOffset"),
+        ] {
+            hash.update(Sha256::digest(field.unwrap_or_default()));
+        }
+        if let Some(init) = track.parts.first() {
+            hash.update(recovery::reference(init));
+        }
+        hash.update(scale.to_be_bytes());
+        track.dash_identity = Some(hash.finalize().into());
     }
     let mut time = 0u64;
-    let mut append = |time: u64| -> Result<()> {
+    let mut append = |time: u64, d: u64| -> Result<()> {
         if track.parts.len() >= MAX_PARTS {
             return Err(invalid());
         }
-        track
-            .parts
-            .push(Part::new(&base, &expand(media, rep, num, time)?)?);
+        let mut part = Part::new(&base, &expand(media, rep, num, time)?)?;
+        part.timing = Some(Timing {
+            start: time,
+            end: time.checked_add(d).ok_or_else(invalid)?,
+            scale,
+        });
+        track.parts.push(part);
         num = num.checked_add(1).ok_or_else(invalid)?;
         Ok(())
     };
-    if let Some(timeline) = templates.iter().find_map(|t| child(*t, "SegmentTimeline")) {
+    if let Some(timeline) = timeline {
         let entries = timeline
             .children()
             .filter(|n| n.tag_name().name() == "S")
@@ -162,7 +201,7 @@ fn track(url: &Url, rep: Node<'_, '_>, duration: Option<f64>) -> Result<Track> {
                 _ => return Err(invalid()),
             };
             for _ in 0..count {
-                append(time)?;
+                append(time, d)?;
                 time = time.checked_add(d).ok_or_else(invalid)?;
             }
         }
@@ -172,7 +211,7 @@ fn track(url: &Url, rep: Node<'_, '_>, duration: Option<f64>) -> Result<Track> {
             return Err(invalid());
         }
         for _ in 0..end.ok_or_else(invalid)?.div_ceil(d) {
-            append(time)?;
+            append(time, d)?;
             time = time.checked_add(d).ok_or_else(invalid)?;
         }
     }
@@ -190,7 +229,7 @@ fn document(data: &[u8]) -> Result<Document<'_>> {
         return Err(drm());
     }
     if root.tag_name().name() != "MPD"
-        || root.attribute("type") == Some("dynamic")
+        || !matches!(root.attribute("type"), None | Some("static" | "dynamic"))
         || root
             .children()
             .filter(|n| n.tag_name().name() == "Period")
@@ -221,7 +260,7 @@ pub(super) fn choices(data: &[u8]) -> Result<Choices> {
         .collect();
     Ok(Choices {
         format: "DASH",
-        live: false,
+        live: doc.root_element().attribute("type") == Some("dynamic"),
         heights,
     })
 }
@@ -229,6 +268,15 @@ pub(super) fn choices(data: &[u8]) -> Result<Choices> {
 pub(super) fn tracks(url: &Url, data: &[u8], height: Option<u64>) -> Result<Vec<Track>> {
     let doc = document(data)?;
     let root = doc.root_element();
+    if root.attribute("type") == Some("dynamic") {
+        return Err(Error::Message(
+            "Live DASH requires a recording duration.".into(),
+        ));
+    }
+    select(url, root, height)
+}
+
+fn select(url: &Url, root: Node<'_, '_>, height: Option<u64>) -> Result<Vec<Track>> {
     let period = child(root, "Period").ok_or_else(invalid)?;
     let duration = period
         .attribute("duration")

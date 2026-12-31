@@ -21,6 +21,11 @@ pub(super) fn reference(part: &Part) -> Fingerprint {
     let mut hash = Sha256::new();
     hash.update(Sha256::digest(part.url.as_str()));
     hash.update(part.duration.to_be_bytes());
+    if let Some(timing) = part.timing {
+        hash.update(timing.start.to_be_bytes());
+        hash.update(timing.end.to_be_bytes());
+        hash.update(timing.scale.to_be_bytes());
+    }
     hash.update(part.discontinuity.to_be_bytes());
     if let Some(map) = part.map {
         hash.update(map);
@@ -70,9 +75,22 @@ pub(super) struct Recorder {
 
 impl Recorder {
     pub async fn open(path: &Path, url: &Url, limits: &Recording) -> Result<(Self, File)> {
+        Self::open_track(
+            path,
+            path.with_file_name("recording.json"),
+            Sha256::digest(url.as_str()).into(),
+            limits,
+        )
+        .await
+    }
+
+    pub async fn open_track(
+        path: &Path,
+        marker: PathBuf,
+        source: Fingerprint,
+        limits: &Recording,
+    ) -> Result<(Self, File)> {
         let file = drift_store::open_payload(path)?;
-        let marker = path.with_file_name("recording.json");
-        let source: Fingerprint = Sha256::digest(url.as_str()).into();
         let cursor: Cursor = match drift_store::read_json(&marker) {
             Ok(cursor) => cursor,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound && file.metadata()?.len() == 0 => {
@@ -94,7 +112,7 @@ impl Recorder {
         if cursor.version != 1
             || cursor.source != source
             || cursor.bytes > limits.max_bytes
-            || !(0.0..=limits.duration as f64).contains(&cursor.elapsed)
+            || !(0.0..=limits.duration as f64 + 1e-8).contains(&cursor.elapsed)
             || cursor.next == Some(0)
             || cursor.next.is_some() != (cursor.bytes > 0)
             || cursor.next.is_some() != (cursor.elapsed > 0.)
@@ -152,14 +170,17 @@ impl Recorder {
             self.cursor.bytes = file.metadata()?.len();
             self.cursor.payload = self.hash.clone().finalize().into();
             self.cursor.last = reference(part);
-            self.cursor.next = Some(
-                self.cursor
-                    .next
-                    .ok_or_else(invalid)?
-                    .checked_add(1)
-                    .ok_or_else(invalid)?,
-            );
-            self.cursor.elapsed += f64::from(part.duration);
+            let next = self.cursor.next.ok_or_else(invalid)?;
+            if let Some(timing) = part.timing {
+                if next != timing.start {
+                    return Err(invalid());
+                }
+                self.cursor.next = Some(timing.end);
+                self.cursor.elapsed += timing.seconds();
+            } else {
+                self.cursor.next = Some(next.checked_add(1).ok_or_else(invalid)?);
+                self.cursor.elapsed += f64::from(part.duration);
+            }
             drift_store::write_json(&self.marker, &self.cursor)?;
         }
         Ok(())

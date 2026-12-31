@@ -34,9 +34,12 @@
       </label>
       <button id="send" disabled>Send to Drift</button>
     </section>
-    <details><summary>Capture exclusions</summary>
-      <label>Sites <input id="excludedSites" placeholder="example.org, cdn.test"></label>
-      <label>Types <input id="excludedTypes" placeholder="pdf, jpg"></label>
+    <details><summary>Automatic capture rules</summary>
+      <p>Leave both allow lists blank for all sites and file types. Exclusions take priority. Turn off Capture downloads for manual use only.</p>
+      <label>Only sites <input id="includedSites" placeholder="example.org"></label>
+      <label>Only types <input id="includedTypes" placeholder="zip, tar.gz"></label>
+      <label>Skip sites <input id="excludedSites" placeholder="example.org, cdn.test"></label>
+      <label>Skip types <input id="excludedTypes" placeholder="pdf, jpg"></label>
       <label>Minimum KiB <input id="minKiB" type="number" min="0" max="1073741824" value="0"></label>
       <button id="save">Save rules</button>
     </details>

@@ -23,14 +23,18 @@ function captureAllowed(item, url, settings) {
   const tokens = (value) => String(value ?? "").toLowerCase().split(/[,\s]+/).filter(Boolean);
   const parsed = new URL(url);
   const host = parsed.hostname.toLowerCase().replace(/\.$/, "");
-  if (tokens(settings.excludedSites).some(site => {
+  const siteMatches = site => {
     const domain = site.replace(/^\*?\./, "").replace(/\.$/, "");
-    return host === domain || host.endsWith("." + domain);
-  })) return false;
+    return domain && (host === domain || host.endsWith("." + domain));
+  };
   const path = parsed.pathname.toLowerCase();
-  if (tokens(settings.excludedTypes).some(ext => path.endsWith("." + ext.replace(/^\./, "")))) {
-    return false;
-  }
+  const typeMatches = ext => path.endsWith("." + ext.replace(/^\*?\./, ""));
+  const includedSites = tokens(settings.includedSites);
+  const includedTypes = tokens(settings.includedTypes);
+  if (includedSites.length && !includedSites.some(siteMatches)) return false;
+  if (includedTypes.length && !includedTypes.some(typeMatches)) return false;
+  if (tokens(settings.excludedSites).some(siteMatches) ||
+      tokens(settings.excludedTypes).some(typeMatches)) return false;
   const min = Number(settings.minKiB ?? 0);
   return !min || (Number.isSafeInteger(item.totalBytes) && item.totalBytes >= min * 1024);
 }

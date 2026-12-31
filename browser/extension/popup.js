@@ -30,7 +30,7 @@ initialize().catch(() => {
 });
 
 const byId = id => document.getElementById(id);
-const ruleKeys = ["excludedSites", "excludedTypes", "minKiB"];
+const ruleKeys = ["includedSites", "includedTypes", "excludedSites", "excludedTypes", "minKiB"];
 driftBrowser.storage.local.get(ruleKeys).then(values => {
   for (const key of ruleKeys) if (key in values) byId(key).value = values[key];
 });

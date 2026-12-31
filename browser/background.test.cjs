@@ -42,6 +42,7 @@ function browserFixture(browser, options = {}) {
           assert.equal(message.url, "https://www.youtube.com/watch?v=aqz-KE-bpKQ");
           return { ok: true };
         }
+        if (message.action === "reserve" && options.newRules) Object.assign(store, options.newRules);
         if (message.action === "finish") {
           assert.equal(message.id, reservation);
           events.push(message.start ? "start" : "discard");
@@ -286,4 +287,18 @@ test("transfer summaries contain anonymous counters only", () => {
     total: 4 * 1048576, received: 1048576, bytes_per_second: 32768};
   assert.equal(ctx.transferSummary(row), "25% received · 32 KiB/s");
   assert.equal(ctx.transferSummary({...row, total: null}), "1.0 MiB received · 32 KiB/s");
+});
+
+test("allow lists intersect, exclusions win, and late changes discard the reservation", async () => {
+  for (const browser of ["chrome", "browser"]) {
+    const rules = {includedSites:"*.example.test", includedTypes:"pdf, *.tar.gz"};
+    const item = {url:"https://cdn.example.test/package.TAR.GZ?private=1"};
+    assert.deepEqual(await browserFixture(browser, {item, rules})(), ["check","reserve","cancel","start"]);
+    for (const blocked of [{includedSites:"ample.test"}, {includedTypes:"zip"}, {excludedTypes:".gz"}, {excludedSites:"cdn.example.test"}]) {
+      assert.deepEqual(await browserFixture(browser, {item, rules:{...rules,...blocked}})(), []);
+    }
+    for (const newRules of [{enabled:false}, {includedTypes:"zip"}, {excludedSites:"example.test"}]) {
+      assert.deepEqual(await browserFixture(browser, {item, rules, newRules})(), ["check","reserve","discard"]);
+    }
+  }
 });

@@ -57,13 +57,19 @@ async function replayDecisions() {
 
 driftBrowser.runtime.onStartup.addListener(() => replayDecisions().catch(() => {}));
 
+async function allowedNow(item, url) {
+  const settings = await driftBrowser.storage.local.get([
+    "enabled", "includedSites", "includedTypes", "excludedSites", "excludedTypes", "minKiB",
+  ]);
+  return settings.enabled !== false && captureAllowed(item, url, settings);
+}
+
 async function capture(item) {
   const url = downloadUrl(item);
   if (!url || item.paused) {
     return;
   }
-  const settings = await driftBrowser.storage.local.get(["enabled", "excludedSites", "excludedTypes", "minKiB"]);
-  if (settings.enabled === false || !captureAllowed(item, url, settings)) {
+  if (!await allowedNow(item, url)) {
     return;
   }
 
@@ -85,7 +91,7 @@ async function capture(item) {
   let start = false;
   try {
     const [latest] = await driftBrowser.downloads.search({ id: item.id });
-    if (downloadUrl(latest) === url && !latest.paused) {
+    if (downloadUrl(latest) === url && !latest.paused && await allowedNow(latest, url)) {
       await driftBrowser.downloads.cancel(item.id);
       // A resolved cancellation can also mean the browser finished first.
       // If history disappeared after cancellation, retain the reserved copy.

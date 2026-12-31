@@ -1,6 +1,8 @@
 """Firefox handoff fixture for a disposable Linux CI runner with Xvfb."""
 
 import http.server
+import json
+from zipfile import ZipFile
 import os
 from pathlib import Path
 import tempfile
@@ -26,6 +28,12 @@ class Origin(cap.File):
             self.end_headers()
             self.wfile.write(body)
             return
+        if self.path in ("/interrupted", "/complete", "/other"):
+            self.server.outcome = self.path[1:]
+            self.server.observed.set()
+            self.send_response(204)
+            self.end_headers()
+            return
         if self.path != "/fixture.txt":
             self.send_error(404)
             return
@@ -35,13 +43,49 @@ class Origin(cap.File):
         self.server.started.set()
         try:
             self.wfile.write(cap.BODY[:1024])
-            self.connection.settimeout(20)
-            if not self.connection.recv(1):
-                self.server.cancelled.set()
-        except TimeoutError:
-            return
+            # A cancelled browser can keep reading from its HTTP connection.
+            # Complete the HTTP response after the browser reports its decision.
+            if self.server.observed.wait(25):
+                self.wfile.write(cap.BODY[1024:])
         except (ConnectionResetError, BrokenPipeError):
-            self.server.cancelled.set()
+            pass
+
+
+def observe(driver, root, origin):
+    """A second disposable extension reports one synthetic download's state.
+
+    The packaged Drift extension stays unchanged. Only fixed state strings
+    are sent to this test's loopback server.
+    """
+    manifest = {
+        "manifest_version": 3,
+        "name": "Drift test observer",
+        "version": "1.0",
+        "permissions": ["downloads"],
+        "background": {"scripts": ["observe.js"]},
+        "browser_specific_settings": {
+            "gecko": {
+                "id": "fixture@drift.example",
+                "data_collection_permissions": {"required": ["none"]},
+            }
+        },
+    }
+    script = """
+    const origin=ORIGIN;
+    browser.downloads.onChanged.addListener(async delta => {
+        if (!["complete","interrupted"].includes(delta.state?.current)) return;
+        const [item] = await browser.downloads.search({id:delta.id});
+        if (item?.url !== origin+"/fixture.txt" || item.incognito) return;
+        const cancelled = item.state === "interrupted" && item.error === "USER_CANCELED";
+        const result = cancelled ? "interrupted" : item.state==="complete" ? "complete" : "other";
+        await browser.tabs.create({url:origin+"/"+result,active:false});
+    });
+    """.replace("ORIGIN", json.dumps(origin))
+    observer = root / "observer.xpi"
+    with ZipFile(observer, "w") as archive:
+        archive.writestr("manifest.json", json.dumps(manifest))
+        archive.writestr("observe.js", script)
+    driver.install_addon(str(observer), temporary=True)
 
 
 def capture(root, server, host):
@@ -67,12 +111,14 @@ def capture(root, server, host):
         addon = driver.install_addon(str(root / "drift-firefox.xpi"), temporary=True)
         assert addon == manifests["firefox"]["browser_specific_settings"]["gecko"]["id"]
         origin = f"http://127.0.0.1:{server.server_port}"
+        observe(driver, root, origin)
         driver.get(origin + "/")
         assert not (root / "desktop.pid").exists()
         driver.find_element(By.ID, "save").click()
         assert server.started.wait(10), "Firefox did not start the attachment"
-        assert server.cancelled.wait(18), (
-            "Firefox did not cancel the attachment",
+        assert server.observed.wait(20) and server.outcome == "interrupted", (
+            "Firefox did not report user cancellation",
+            server.outcome,
             cap.diagnostics(root),
         )
         deadline = time.monotonic() + 20
@@ -110,7 +156,8 @@ def main():
         root = Path(folder)
         host = cap.install(root, binary)
         server.started = threading.Event()
-        server.cancelled = threading.Event()
+        server.observed = threading.Event()
+        server.outcome = "unknown"
         threading.Thread(target=server.serve_forever, daemon=True).start()
         try:
             capture(root, server, host)

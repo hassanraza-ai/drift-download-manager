@@ -27,6 +27,6 @@ Some downloads require a logged-in session. The extension does not automatically
 
 ## Recover an interrupted handoff
 
-The desktop reserves a paused job before the extension cancels a browser download. The extension checks the item again and sends the final decision. A lost acknowledgement can be retried after the browser restarts. A short-lived reservation can remain in the desktop for manual review.
+The desktop reserves a paused job before the extension cancels a browser download. The extension checks the item again before cancellation. If the browser finished first, Drift discards the reservation. If cancellation succeeded and the browser history entry disappeared, Drift keeps the reserved copy. A lost acknowledgement can be retried after the browser restarts. A short-lived reservation can remain in the desktop for manual review.
 
 If a job appears twice, pause it and check the browser's download history and destination folder before resuming. A completed browser download should stay intact. Avoid removing a partial transfer until you know which copy to keep.

@@ -87,7 +87,10 @@ async function capture(item) {
     const [latest] = await driftBrowser.downloads.search({ id: item.id });
     if (downloadUrl(latest) === url && !latest.paused) {
       await driftBrowser.downloads.cancel(item.id);
-      start = true;
+      // A resolved cancellation can also mean the browser finished first.
+      // If history disappeared after cancellation, retain the reserved copy.
+      const [after] = await driftBrowser.downloads.search({ id: item.id }).catch(() => []);
+      start = after?.state !== "complete";
     }
   } finally {
     await finishReservation(reservation.id, start);

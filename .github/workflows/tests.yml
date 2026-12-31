@@ -237,7 +237,7 @@ jobs:
           cargo build --workspace --locked
           python browser/package_test.py
           sudo apt-get update
-          sudo apt-get install -y ffmpeg gnome-keyring dbus-daemon pandoc
+          sudo apt-get install -y ffmpeg gnome-keyring dbus-daemon pandoc xvfb xauth
       - name: Check the offline manual at two widths in light and dark mode
         if: matrix.os == 'ubuntu-24.04'
         run: |
@@ -250,7 +250,7 @@ jobs:
           source "$RUNNER_TEMP/drift-playwright/bin/activate"
           timeout 60 python tools/api_probe.py
           python tools/media_probe.py
-          python browser/smoke.py
+          timeout 300 xvfb-run -a python browser/smoke.py --captures 100
       - name: Test remote files and the desktop keyring
         if: matrix.os == 'ubuntu-24.04'
         run: |

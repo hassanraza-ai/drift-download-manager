@@ -61,6 +61,10 @@ function browserFixture(browser, options = {}) {
       async search(query) {
         assert.equal(query.id, current.id);
         searches += 1;
+        if (searches > 2) {
+          if (options.historyMissing) return [];
+          return [{ ...current, state: options.completedDuringCancel ? "complete" : "interrupted" }];
+        }
         return [{ ...current, ...(searches === 1 ? options.updated : options.afterReservation) }];
       },
       async cancel(id) {
@@ -125,6 +129,13 @@ for (const browser of ["chrome", "browser"]) {
     );
   });
 
+  test(`${browser} handles completion during cancellation and disappearing history`, async () => {
+    assert.deepEqual(await browserFixture(browser, { completedDuringCancel: true })(),
+      ["check", "reserve", "cancel", "discard"]);
+    assert.deepEqual(await browserFixture(browser, { historyMissing: true })(),
+      ["check", "reserve", "cancel", "start"]);
+  });
+
   test(`${browser} discards the reservation if cancellation fails`, async () => {
     assert.deepEqual(
       await browserFixture(browser, { cancelFails: true })(),
@@ -183,10 +194,10 @@ test("exclusions run before native handoff", async () => {
 test("1000 browser cancellation races each end with exactly one disposition", async () => {
   for (const browser of ["chrome", "browser"]) {
     for (let i = 0; i < 500; i++) {
-      const afterReservation = i % 3 === 0 ? {state: "complete"} : {};
-      const events = await browserFixture(browser, { afterReservation, cancelFails: i % 3 === 1 })();
+      const afterReservation = i % 4 === 0 ? {state: "complete"} : {};
+      const events = await browserFixture(browser, { afterReservation, cancelFails: i % 4 === 1, completedDuringCancel: i % 4 === 3 })();
       assert.equal(events.filter(e => e === "start" || e === "discard").length, 1);
-      assert.equal(events.at(-1), i % 3 === 2 ? "start" : "discard");
+      assert.equal(events.at(-1), i % 4 === 2 ? "start" : "discard");
     }
   }
 });

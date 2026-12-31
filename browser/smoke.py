@@ -3,6 +3,8 @@
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from zipfile import ZipFile
+import argparse
+import capture_probe
 import json
 import os
 import shlex
@@ -11,6 +13,11 @@ from package import load_manifests, write_extensions, write_hosts, HOST
 
 
 def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument(
+        "--captures", type=int, choices=range(101), default=0, metavar="0-100"
+    )
+    captures = parser.parse_args().captures
     binary = Path(__file__).resolve().parents[1] / "target/debug/drift-browser-host"
     assert binary.is_file(), "Build Drift first"
     with TemporaryDirectory() as tmp, sync_playwright() as playwright:
@@ -21,8 +28,9 @@ def main():
         extension = root / "extension"
         with ZipFile(root / "drift-chrome.zip") as zipfile:
             zipfile.extractall(extension)
+        host = capture_probe.install(root, binary) if captures else binary
         script = root / "drift-host"
-        script.write_text("#!/bin/sh\nexec " + shlex.quote(str(binary)) + "\n")
+        script.write_text("#!/bin/sh\nexec " + shlex.quote(str(host)) + "\n")
         script.chmod(0o700)
         profile = root / "profile"
         hosts = profile / "NativeMessagingHosts"
@@ -59,6 +67,8 @@ def main():
             expect(status).to_contain_text("is available")
             result = page.evaluate("sendToDrift({action:'hello'})")
             assert result["proto"] == 2 and "batch" in result["caps"]
+            if captures:
+                capture_probe.exercise(page, root, captures)
             # Render safe synthetic review data without requesting host permissions.
             page.evaluate("""() => {
                 candidates = ["https://docs.example.org/file.PDF?token=secret",
@@ -92,6 +102,8 @@ def main():
             )
         finally:
             context.close()
+            if captures:
+                capture_probe.shutdown(root, binary)
 
 
 if __name__ == "__main__":

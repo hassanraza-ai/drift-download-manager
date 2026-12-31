@@ -279,3 +279,13 @@ The idle request tests exercise activation, unavailable helpers, release and rea
 Install a minimal nightly toolchain and `cargo install cargo-fuzz --version 0.13.2 --locked`, then run `tools/fixture_properties.sh`. A separate fixture workspace keeps the generator out of the shipping binaries. After fetching locked dependencies it runs offline. CI defaults to 2,048 cases per target with a fixed seed and checked-in examples. On Linux, `RUNS=10000` completed 10,000 runs each for filenames and generated Content-Disposition headers, native message round trips and truncated frames, and generated HLS byte ranges and DASH timelines. These are development builds without sanitizers. Longer campaigns and independent review remain open.
 
 The Linux workspace passed 146 tests with three ignored after adding checks for noncontiguous writes and overlapping completed ranges. A generated fixture repeatedly opens a 32-block payload, interleaves partial writes, compares every completed block with the source after each reopen and verifies the final bytes. Five protocol resume trials and the media playback probe also passed after this change.
+
+## Linux accessibility trial
+
+Build the debug workspace. On Linux with Xvfb, xauth, D-Bus, AT-SPI, Python GObject bindings, the Atspi 2.0 typelib and xdotool, run:
+
+```sh
+GSETTINGS_BACKEND=memory DRIFT_ISOLATED_BUS=1 xvfb-run -a dbus-run-session -- /usr/bin/python3 -P tools/accessibility_probe.py
+```
+
+The initial inspection found unnamed input fields. After adding names, two local trials reached the empty state after an add, select, pause and confirmed remove. The test invokes AT-SPI actions by name and checks that the links field is focused before typing a synthetic URL. Xvfb has no window manager, so the fixture explicitly focuses its Drift window. The client reads the job name and state from a single selectable item. This does not assess spoken output, braille or usability with an actual screen reader.

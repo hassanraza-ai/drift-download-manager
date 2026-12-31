@@ -117,20 +117,23 @@ impl Access {
         if sftp {
             ui.horizontal(|ui| {
                 ui.label("SSH user");
-                ui.add(egui::TextEdit::singleline(&mut self.ssh_user).desired_width(150.0));
+                ui.add(egui::TextEdit::singleline(&mut self.ssh_user).desired_width(150.0))
+                    .accessible_name("SSH user");
             });
             ui.horizontal(|ui| {
                 ui.label("SFTP login");
                 ui.add(
                     egui::TextEdit::singleline(&mut self.ssh_login)
                         .hint_text("Profile name or blank for SSH agent"),
-                );
+                )
+                .accessible_name("SFTP login");
             });
             ui.add(
                 egui::TextEdit::singleline(&mut self.ssh_host_key)
                     .desired_width(490.0)
                     .hint_text("Verified host fingerprint (SHA256:…)"),
-            );
+            )
+            .accessible_name("Verified SSH host fingerprint");
         } else {
             ui.horizontal(|ui| {
                 ui.label("HTTPS login");
@@ -139,6 +142,7 @@ impl Access {
                         .desired_width(305.0)
                         .hint_text("Optional saved profile name"),
                 )
+                .accessible_name("HTTPS login")
                 .on_hover_text("Use the name from drift login set. Never paste passwords here.");
             });
             ui.collapsing("Connection and proxy", |ui| {
@@ -148,7 +152,8 @@ impl Access {
                         if direct {
                             ui.label("Connections");
                             ui.horizontal(|ui| {
-                                ui.add(egui::DragValue::new(&mut self.connections).range(0..=32));
+                                ui.add(egui::DragValue::new(&mut self.connections).range(0..=32))
+                                    .accessible_name("Connections");
                                 ui.label("0 uses the app default");
                             });
                             ui.end_row();
@@ -176,7 +181,8 @@ impl Access {
                                 egui::TextEdit::singleline(field)
                                     .desired_width(340.)
                                     .hint_text(hint),
-                            );
+                            )
+                            .accessible_name(label);
                             ui.end_row();
                         }
                         for (label, field, default) in [
@@ -185,7 +191,8 @@ impl Access {
                         ] {
                             ui.label(label);
                             ui.horizontal(|ui| {
-                                ui.add(egui::DragValue::new(field).range(0..=3600).suffix(" s"));
+                                ui.add(egui::DragValue::new(field).range(0..=3600).suffix(" s"))
+                                    .accessible_name(label);
                                 ui.label(format!("0 uses {default} seconds"));
                             });
                             ui.end_row();
@@ -198,7 +205,8 @@ impl Access {
                     egui::TextEdit::singleline(&mut self.referer)
                         .desired_width(390.)
                         .hint_text("Optional HTTP(S) page without query or fragment"),
-                );
+                )
+                .accessible_name("Referrer");
             });
         }
     }
@@ -281,9 +289,10 @@ impl FolderField {
     }
 
     fn render(&mut self, ui: &mut egui::Ui) {
-        ui.label(RichText::new(tr("Save to")).strong());
+        let destination = ui.label(RichText::new(tr("Save to")).strong());
         ui.horizontal(|ui| {
-            ui.add(egui::TextEdit::singleline(&mut self.path).desired_width(385.0));
+            ui.add(egui::TextEdit::singleline(&mut self.path).desired_width(385.0))
+                .labelled_by(destination.id);
             if ui.button(tr("Browse…")).clicked() {
                 if self.browsing.is_some() {
                     self.browsing = None;
@@ -823,12 +832,14 @@ impl Drift {
                             {
                                 self.add_dialog(settings, String::new());
                             }
-                            let search = ui.add(
-                                egui::TextEdit::singleline(&mut self.search)
-                                    .id(egui::Id::unique("history-search"))
-                                    .desired_width(185.0)
-                                    .hint_text(tr("Search files and sites")),
-                            );
+                            let search = ui
+                                .add(
+                                    egui::TextEdit::singleline(&mut self.search)
+                                        .id(egui::Id::unique("history-search"))
+                                        .desired_width(185.0)
+                                        .hint_text(tr("Search files and sites")),
+                                )
+                                .accessible_name(tr("Search files and sites"));
                             if self.shortcut == Some(Shortcut::Search) {
                                 search.request_focus();
                             }
@@ -1010,13 +1021,19 @@ impl Drift {
                                                     .show(ui, |ui| {
                                                         row(ui, &columns, |ui, index, size| {
                                                             if index == 0 {
-                                                                let response = ui.add_sized(
-                                                                    size,
-                                                                    egui::Button::selectable(
-                                                                        selected, &job.name,
+                                                                let response = ui
+                                                                    .add_sized(
+                                                                        size,
+                                                                        egui::Button::selectable(
+                                                                            selected, &job.name,
+                                                                        )
+                                                                        .truncate(),
                                                                     )
-                                                                    .truncate(),
-                                                                );
+                                                                    .accessible_name(format!(
+                                                                        "{}, {}",
+                                                                        job.name,
+                                                                        tr(job.status.label())
+                                                                    ));
                                                                 if response.double_clicked()
                                                                     && job.status
                                                                         == Status::Completed
@@ -1542,7 +1559,7 @@ impl Drift {
                     limit,
                     later,
                 } => {
-                    ui.heading(tr("Download links"));
+                    let links_label = ui.heading(tr("Download links"));
                     ui.label(
                         RichText::new("Paste one file or YouTube video link per line.")
                             .color(colors.muted),
@@ -1551,7 +1568,7 @@ impl Drift {
                         egui::TextEdit::multiline(links)
                             .desired_rows(6)
                             .desired_width(490.0),
-                    );
+                    ).labelled_by(links_label.id);
                     if std::mem::take(&mut self.focus_links) {
                         entry.request_focus();
                     }
@@ -1565,12 +1582,12 @@ impl Drift {
                             ui.add(
                                 egui::TextEdit::singleline(&mut self.wildcard[0])
                                     .desired_width(50.0),
-                            );
+                            ).accessible_name("First wildcard number");
                             ui.label("to");
                             ui.add(
                                 egui::TextEdit::singleline(&mut self.wildcard[1])
                                     .desired_width(50.0),
-                            );
+                            ).accessible_name("Last wildcard number");
                         }
                         if ui
                             .button(tr("Expand batch"))
@@ -1602,7 +1619,7 @@ impl Drift {
                             egui::TextEdit::singleline(name)
                                 .desired_width(265.0)
                                 .hint_text("Filename for a single download"),
-                        );
+                        ).accessible_name("Filename for a single download");
                         egui::ComboBox::from_id_salt("collision")
                             .selected_text(match collision {
                                 Collision::Number => "Number duplicates",
@@ -1621,7 +1638,7 @@ impl Drift {
                                     Collision::Replace,
                                     "Replace existing file",
                                 );
-                            });
+                            }).response.accessible_name("File collision policy");
                     });
                     if *collision == queue::Collision::Replace {
                         ui.colored_label(
@@ -1633,7 +1650,7 @@ impl Drift {
                         egui::TextEdit::singleline(checksum)
                             .desired_width(490.0)
                             .hint_text("Optional checksum for one file, e.g. sha256:…"),
-                    );
+                    ).accessible_name("File checksum");
                     ui.horizontal(|ui| {
                         egui::ComboBox::from_id_salt("route")
                             .selected_text(queue_name.as_deref().unwrap_or(tr("Automatic")))
@@ -1642,16 +1659,16 @@ impl Drift {
                                 for name in queue_names.iter() {
                                     ui.selectable_value(queue_name, Some(name.clone()), name);
                                 }
-                            });
+                            }).response.accessible_name("Download queue");
                         ui.label(tr("Priority"));
-                        ui.add(egui::DragValue::new(priority).range(0..=10));
+                        ui.add(egui::DragValue::new(priority).range(0..=10)).accessible_name(tr("Priority"));
                         ui.label(tr("Limit"));
                         ui.add(
                             egui::DragValue::new(limit)
                                 .range(0..=1048576)
                                 .suffix(" KiB/s"),
                         )
-                        .on_hover_text("0 for unlimited");
+                        .accessible_name(tr("Limit")).on_hover_text("0 for unlimited");
                     });
                     ui.horizontal(|ui| {
                         ui.checkbox(stream, "Capture HLS or DASH (FFmpeg)");
@@ -1659,7 +1676,7 @@ impl Drift {
                             ui.label("Max height");
                             ui.add_enabled_ui(*record_seconds==0,|ui|{
                             ui.add(egui::DragValue::new(height).range(0..=16384))
-                                .on_hover_text("0 for highest quality");
+                                .accessible_name("Maximum video height").on_hover_text("0 for highest quality");
                             });
                         }
                     });
@@ -1671,14 +1688,14 @@ impl Drift {
                     if *stream{
                         ui.horizontal_wrapped(|ui|{
                             ui.label("Live HLS recording");
-                            ui.add(egui::DragValue::new(record_seconds).range(0..=7200).suffix(" s"));
+                            ui.add(egui::DragValue::new(record_seconds).range(0..=7200).suffix(" s")).accessible_name("Live recording duration in seconds");
                             ui.label("0 for on-demand video. Live requires a direct media playlist.");
                         });
                     }
                     if *stream && *record_seconds>0 {
                         ui.horizontal_wrapped(|ui|{
                             ui.label("Maximum recorded payload");
-                            ui.add(egui::DragValue::new(record_kib).range(1..=4_194_304).suffix(" KiB"));
+                            ui.add(egui::DragValue::new(record_kib).range(1..=4_194_304).suffix(" KiB")).accessible_name("Maximum recorded payload in KiB");
                             ui.label("Complete segments before muxing");
                         });
                     }
@@ -1689,7 +1706,7 @@ impl Drift {
                     if direct {
                         ui.collapsing("Alternate download links",|ui|{
                             ui.label("For one file only. Enter a trusted SHA-256 checksum above and one mirror per line. Site logins cannot be used with mirrors.");
-                            ui.add(egui::TextEdit::multiline(&mut access.mirrors).desired_rows(2).desired_width(460.));
+                            ui.add(egui::TextEdit::multiline(&mut access.mirrors).desired_rows(2).desired_width(460.)).accessible_name("Alternate download links");
                         });
                     }
                     ui.checkbox(later, "Save paused for later");

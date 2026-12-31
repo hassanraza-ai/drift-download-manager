@@ -145,6 +145,7 @@ impl Setup {
                         .desired_width(338.)
                         .hint_text("Optional list file"),
                 )
+                .accessible_name("Optional list file")
                 .changed()
             {
                 self.message.clear();

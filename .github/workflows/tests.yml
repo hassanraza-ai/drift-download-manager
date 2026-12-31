@@ -250,7 +250,12 @@ jobs:
           cargo build --workspace --locked
           python browser/package_test.py
           sudo apt-get update
-          sudo apt-get install -y ffmpeg gnome-keyring dbus-daemon pandoc xvfb xauth libxkbcommon-x11-0 libgl1-mesa-dri libgl1 libegl1
+          sudo apt-get install -y ffmpeg gnome-keyring dbus-daemon pandoc xvfb xauth libxkbcommon-x11-0 libgl1-mesa-dri libgl1 libegl1 at-spi2-core python3-gi gir1.2-atspi-2.0 xdotool
+      - name: Add, pause and remove a download through Linux assistive technology
+        if: matrix.os == 'ubuntu-24.04'
+        run: |
+          export GSETTINGS_BACKEND=memory DRIFT_ISOLATED_BUS=1
+          timeout 90 xvfb-run -a dbus-run-session -- /usr/bin/python3 -P tools/accessibility_probe.py
       - name: Check the offline manual at two widths in light and dark mode
         if: matrix.os == 'ubuntu-24.04'
         run: |

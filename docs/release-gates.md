@@ -30,7 +30,7 @@ This checklist follows [section 20 of the plan](idm-parity-plan.md#20-acceptance
 | 17. HLS | A generated AES-128 VOD playlist with four byte ranges and a discontinuity decoded with sound and video tracks. | Repeat on each supported FFmpeg build. |
 | 18. DASH | Generated separate tracks using SegmentTemplate and SegmentTimeline decoded in the muxed MP4. | Repeat on each supported FFmpeg build. |
 | 19. Protected streams | Both Widevine and PlayReady markers aborted before a media request. | Expand manifest variations without requesting protected media. |
-| 20. Live capture | Duration, early finish, a 26 KiB payload cap and five overlapping windows produced playable files. All 12 sliding-window segments arrived in order without duplicates. | Longer recordings, discontinuities across window changes and recovery after process loss. |
+| 20. Live capture | Duration, early finish, a 26 KiB payload cap and five overlapping windows produced playable files. All 12 sliding-window segments arrived in order without duplicates, including after a process kill and a simulated torn write. | Longer recordings, discontinuities across window changes and additional platforms. |
 | 21. Link filtering | Tests exercise domains, extensions, URL parameters, credentials, fragments and duplicate links. | Repeat with real pages in each browser. |
 | 22. Upgrade | The current extension scripts handed off a simulated download to the published Linux 0.4.0 host. The new build imported and reopened its queue. | Repeat in actual browser installations and on other supported platforms. |
 

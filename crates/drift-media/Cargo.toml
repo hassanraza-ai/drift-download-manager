@@ -16,6 +16,8 @@ cbc = { version="0.1", features=["alloc"] }
 drift-core.workspace = true
 drift-store.workspace = true
 url.workspace = true
+serde.workspace = true
+sha2.workspace = true
 
 [dev-dependencies]
 uuid.workspace = true

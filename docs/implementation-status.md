@@ -367,3 +367,7 @@ On a local Linux AT-SPI run the desktop checked a published file against its ori
 ## Desktop message inventory
 
 The additional 31 entries per catalog cover common actions, history columns, dialog buttons, checksum results and disk warnings. The [source inventory](languages.md#find-labels-that-still-need-work) found three places where labels already in the catalogs bypassed translation. After those corrections it reported 74 distinct literal lookups and 203 direct-label candidates for review. Some catalog entries are used through dynamic keys such as job status. These counts exclude other UI surfaces.
+
+## Live HLS recovery
+
+On Linux, `python3 tools/media_probe.py` terminated the recording process while it waited for its second playlist, appended an incomplete tail and resumed through the CLI. The server saw each of twelve media segments exactly once. Both the uninterrupted and restarted captures decoded to 12.032 seconds of audio and video. The checkpoint records source and segment digests, byte count, SHA-256 of saved data, elapsed media time and next sequence. It excludes raw URLs and key material. This protects against accidental corruption. A matching playlist reference cannot establish whether a server silently replaced bytes at the same address. A missed window stops recovery and leaves the recording staged.

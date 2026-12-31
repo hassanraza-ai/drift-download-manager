@@ -1399,6 +1399,8 @@ dependencies = [
  "libc",
  "m3u8-rs",
  "roxmltree",
+ "serde",
+ "sha2 0.10.9",
  "tokio",
  "url",
  "uuid",

@@ -121,6 +121,8 @@ with TemporaryDirectory() as d:
     requests = []
     in_flight = threading.Event()
     release = threading.Event()
+    ready_to_kill = threading.Event()
+    restarted = threading.Event()
     assert "encrypted3.ts" in full
     (work / "early.m3u8").write_text(
         full.replace("#EXT-X-ENDLIST", "").replace("encrypted3.ts", "in-flight.ts")
@@ -164,6 +166,14 @@ with TemporaryDirectory() as d:
                 self.send_header("Location", "/encrypted.m3u8")
                 self.end_headers()
                 return
+            if self.path == "/restart.m3u8":
+                if self.path in requests and not restarted.is_set():
+                    ready_to_kill.set()
+                    restarted.wait(15)
+                    return
+                (work / "restart.m3u8").write_text(
+                    sliding(min(requests.count(self.path) * 2, 8))
+                )
             if self.path == "/moving.m3u8":
                 (work / "moving.m3u8").write_text(
                     sliding(min(requests.count(self.path) * 2, 8))
@@ -222,6 +232,7 @@ with TemporaryDirectory() as d:
             "live.m3u8",
             "capped.m3u8",
             "moving.m3u8",
+            "restart.m3u8",
             "early.m3u8",
             "separate.mpd",
             "protected.mpd",
@@ -229,7 +240,40 @@ with TemporaryDirectory() as d:
         ]:
             before = len(requests)
             url = f"http://127.0.0.1:{server.server_port}/{name}"
-            if name == "early.m3u8":
+            if name == "restart.m3u8":
+                process = subprocess.Popen(
+                    [binary, "add", url, "--record-seconds", "12", "--folder", d],
+                    env=env,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    text=True,
+                )
+                try:
+                    assert ready_to_kill.wait(10), "no second window requested"
+                finally:
+                    if process.poll() is None:
+                        process.kill()
+                    process.wait(timeout=5)
+                    restarted.set()
+                (marker,) = work.rglob("recording.json")
+                cursor = json.loads(marker.read_text())
+                assert cursor["next"] == 4 and cursor["elapsed"] == 4, cursor
+                with (marker.parent / "track0.bin").open("ab") as track:
+                    track.write(b"uncommitted next segment")
+                jobs = json.loads(
+                    subprocess.check_output(
+                        [binary, "list", "--json"], env=env, timeout=5
+                    )
+                )["jobs"]
+                job = next(job for job in jobs if job["url"] == url)
+                result = subprocess.run(
+                    [binary, "resume", job["id"]],
+                    env=env,
+                    text=True,
+                    capture_output=True,
+                    timeout=30,
+                )
+            elif name == "early.m3u8":
                 process = subprocess.Popen(
                     [binary, "add", url, "--record-seconds", "60", "--folder", d],
                     env=env,
@@ -305,12 +349,15 @@ with TemporaryDirectory() as d:
                 )
             )
             assert {s["codec_type"] for s in info["streams"]} == {"video", "audio"}
-            expected = {"early.m3u8": 3, "capped.m3u8": 2, "moving.m3u8": 12}.get(
-                name, 4
-            )
-            if name == "moving.m3u8":
+            expected = {
+                "early.m3u8": 3,
+                "capped.m3u8": 2,
+                "moving.m3u8": 12,
+                "restart.m3u8": 12,
+            }.get(name, 4)
+            if name in ("moving.m3u8", "restart.m3u8"):
                 entries = requests[before:]
-                assert entries.count("/moving.m3u8") == 5, entries
+                assert entries.count("/" + name) == 5, entries
                 assert [p for p in entries if p.endswith(".ts")] == [
                     f"/window{i}.ts" for i in range(12)
                 ], entries

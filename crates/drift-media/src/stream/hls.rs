@@ -40,6 +40,8 @@ fn media(base: &Url, list: MediaPlaylist) -> Result<Track> {
     }
     let mut track = Track::default();
     let mut active = None;
+    let mut map = None;
+    let mut discontinuity = list.discontinuity_sequence;
     for (index, segment) in list.segments.into_iter().enumerate() {
         if let Some(key) = segment.key {
             match key.method {
@@ -62,10 +64,10 @@ fn media(base: &Url, list: MediaPlaylist) -> Result<Track> {
                 _ => return Err(drm()),
             }
         }
-        if let Some(map) = segment.map {
-            let mut init = Part::new(base, &map.uri)?;
+        if let Some(init_map) = segment.map {
+            let mut init = Part::new(base, &init_map.uri)?;
             init.initialization = true;
-            if let Some(range) = map.byte_range {
+            if let Some(range) = init_map.byte_range {
                 set_range(&mut init, range, track.parts.last())?
             }
             if let Some((key, iv)) = &active {
@@ -74,6 +76,7 @@ fn media(base: &Url, list: MediaPlaylist) -> Result<Track> {
                     iv: iv.ok_or_else(invalid)?,
                 })
             }
+            map = Some(recovery::reference(&init));
             track.parts.push(init);
         }
         let mut part = Part::new(base, &segment.uri)?;
@@ -90,6 +93,12 @@ fn media(base: &Url, list: MediaPlaylist) -> Result<Track> {
                 iv: iv.unwrap_or((sequence as u128).to_be_bytes()),
             });
         }
+        if segment.discontinuity {
+            discontinuity = discontinuity.checked_add(1).ok_or_else(invalid)?;
+        }
+        part.discontinuity = discontinuity;
+        part.map = map;
+        part.duration = segment.duration;
         track.duration += f64::from(segment.duration);
         track.parts.push(part);
     }
@@ -178,11 +187,10 @@ pub(super) async fn record(
     let duration = recording.duration;
     let mut data = root.to_vec();
     let mut base = url.clone();
-    let mut cursor = None;
-    let mut recorded = 0.;
-    let deadline = Instant::now() + Duration::from_secs(duration);
-    let mut file = drift_store::create_payload(path)?;
-    let boundary = &recording.boundary;
+    let (mut state, mut file) = recovery::Recorder::open(path, url, &recording).await?;
+    let mut recorded = state.elapsed();
+    let mut first = true;
+    let deadline = Instant::now() + Duration::from_secs_f64(duration as f64 - recorded);
     let windows = async {
         loop {
             let Playlist::MediaPlaylist(mut list) = parse(&data)? else {
@@ -191,7 +199,7 @@ pub(super) async fn record(
                 ));
             };
             let start = list.media_sequence;
-            let next = cursor.unwrap_or(start);
+            let next = state.next().unwrap_or(start);
             if next < start {
                 return Err(Error::Message(
                     "Missed live segments. Staged prefix retained.".into(),
@@ -220,12 +228,21 @@ pub(super) async fn record(
             list.segments.truncate(keep);
             list.end_list = true;
             let mut track = media(&base, list)?;
-            track.parts.drain(..skip);
-            if !track.parts.is_empty() {
-                if !save_track(profile, track, &mut file, Some(&recording), advance).await? {
-                    break;
+            if first {
+                if next - start > keep as u64 {
+                    return Err(Error::NeedsRepair(
+                        "Live sequence reset. Staged recording retained.".into(),
+                    ));
                 }
-                cursor = Some(start.checked_add(keep as u64).ok_or_else(invalid)?);
+                state.resume(&mut file, start, &track.parts[..skip])?;
+                advance(state.boundary());
+                first = false;
+            }
+            track.parts.drain(..skip);
+            if !track.parts.is_empty()
+                && !save_track(profile, track, &mut file, Some(&mut state), advance).await?
+            {
+                break;
             }
             if ended || capped || Instant::now() >= deadline {
                 break;
@@ -251,9 +268,9 @@ pub(super) async fn record(
     }
     // A request may be in flight after a new initialization map. Only
     // publish the prefix through the last completely written media part.
-    file.set_len(boundary.get())?;
+    file.set_len(state.boundary())?;
     file.sync_all()?;
-    if boundary.get() == 0 {
+    if state.boundary() == 0 {
         return Err(Error::Message(
             "Recording ended before a complete media segment was saved.".into(),
         ));

@@ -22,7 +22,9 @@ Recording accepts a direct HLS **media playlist** and a duration from 1 to 7,200
 
 Select the active job and choose **Finish recording** to save the completed segments early. From another terminal, find the job with `drift list` and run `drift finish-recording JOB_ID`. Drift drops any unfinished segment, synchronizes the last complete prefix and runs FFmpeg. The job reports an error if no media segment has finished yet. Wait for **Completed** before opening the MP4.
 
-**Pause** stops without muxing. Resume starts capture again. **Cancel** discards the staged recording. Copy any partial recording you need to keep before restarting.
+**Pause** stops without muxing. After a pause or process interruption, choose **Resume / Retry** while the playlist still includes the last completed HLS segment. Drift verifies the saved bytes, matches that segment in the current playlist and discards any incomplete tail before continuing. Time and size limits include the saved portion. Verification can take a while on large recordings.
+
+If the playlist moved past the saved segment, the source changed, or validation failed, Drift keeps the staged files. Old recordings without a checkpoint cannot be resumed safely. Copy any partial recording you need before choosing **Cancel**, which discards the staged files.
 
 ## Compatibility
 

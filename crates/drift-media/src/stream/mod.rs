@@ -2,6 +2,7 @@
 //! receives only local track files and a restricted set of demuxers.
 mod dash;
 mod hls;
+mod recovery;
 use super::{ffmpeg, stop_child};
 use drift_core::{Error, check, filename, safe_name, validate_url};
 use drift_http::{Profile, RUNTIME};
@@ -34,6 +35,9 @@ struct Encryption {
 }
 struct Part {
     initialization: bool,
+    duration: f32,
+    discontinuity: u64,
+    map: Option<[u8; 32]>,
     url: Url,
     range: Option<(u64, u64)>,
     encryption: Option<Encryption>,
@@ -49,6 +53,9 @@ impl Part {
         Ok(Self {
             url: validate_url(url.as_str())?,
             initialization: false,
+            duration: 0.,
+            discontinuity: 0,
+            map: None,
             range: None,
             encryption: None,
         })
@@ -114,14 +121,13 @@ async fn fetch(profile: &Profile, part: &Part, cap: usize) -> Result<(Url, Vec<u
 struct Recording {
     duration: u64,
     max_bytes: u64,
-    boundary: std::cell::Cell<u64>,
 }
 
 async fn save_track(
     profile: &Profile,
     track: Track,
     file: &mut File,
-    recording: Option<&Recording>,
+    mut recording: Option<&mut recovery::Recorder>,
     advance: &impl Fn(u64),
 ) -> Result<bool> {
     use aes::cipher::{BlockDecryptMut, KeyIvInit, block_padding::Pkcs7};
@@ -129,23 +135,13 @@ async fn save_track(
         return Err(invalid());
     }
 
-    let mut cached: Option<(Url, Vec<u8>)> = None;
+    let mut cached: Option<(Encryption, Vec<u8>)> = None;
     for part in track.parts {
         let mut bytes = get(profile, &part, PART).await?;
-        let plain = if let Some(enc) = part.encryption {
-            if !cached.as_ref().is_some_and(|(url, _)| *url == enc.key) {
-                let key = get(
-                    profile,
-                    &Part {
-                        url: enc.key.clone(),
-                        initialization: false,
-                        range: None,
-                        encryption: None,
-                    },
-                    16,
-                )
-                .await?;
-                cached = Some((enc.key, key));
+        let plain = if let Some(enc) = &part.encryption {
+            if !cached.as_ref().is_some_and(|(source, _)| source == enc) {
+                let key = get(profile, &Part::new(&enc.key, enc.key.as_str())?, 16).await?;
+                cached = Some((enc.clone(), key));
             }
             let key = &cached.as_ref().unwrap().1;
             cbc::Decryptor::<aes::Aes128>::new_from_slices(key, &enc.iv)
@@ -155,16 +151,14 @@ async fn save_track(
         } else {
             bytes.as_slice()
         };
-        if let Some(cap) = recording
+        if let Some(cap) = &recording
             && file.metadata()?.len().saturating_add(plain.len() as u64) > cap.max_bytes
         {
             return Ok(false);
         }
         file.write_all(plain)?;
-        if !part.initialization
-            && let Some(cap) = recording
-        {
-            cap.boundary.set(file.metadata()?.len());
+        if let Some(state) = recording.as_deref_mut() {
+            state.written(file, &part, plain)?;
         }
         advance(plain.len() as u64);
     }
@@ -289,7 +283,6 @@ pub fn capture(
                     Recording {
                         duration,
                         max_bytes: options.record_kib.unwrap_or(4_194_304).min(4_194_304) * 1024,
-                        boundary: Default::default(),
                     },
                     &stage.join("track0.bin"),
                     finish_recording,

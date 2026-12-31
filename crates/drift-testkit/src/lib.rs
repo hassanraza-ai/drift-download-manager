@@ -64,7 +64,10 @@ pub struct Server {
 
 impl Server {
     pub fn new(mode: Mode, delay: Duration) -> Self {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        Self::listen(TcpListener::bind("127.0.0.1:0").unwrap(), mode, delay)
+    }
+
+    pub fn listen(listener: TcpListener, mode: Mode, delay: Duration) -> Self {
         let url = format!("http://{}", listener.local_addr().unwrap());
         listener.set_nonblocking(true).unwrap();
         let state = Arc::new(Mutex::new(Source {

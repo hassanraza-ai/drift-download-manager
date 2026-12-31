@@ -69,6 +69,26 @@ fn verify(job: &Job, bytes: &[u8]) {
 }
 
 #[test]
+fn ipv6_only_parallel_download() {
+    let listener = std::net::TcpListener::bind("[::1]:0").unwrap();
+    let server = Server::listen(listener, Mode::Ranges, Duration::ZERO);
+    let (_tmp, queue, folder) = setup();
+    queue.add(&server.url, &folder).unwrap();
+    let job = wait(&queue, 0, Status::Completed);
+    verify(&job, &payload());
+    assert!(
+        server
+            .requests
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(_, v)| v.is_some())
+            .count()
+            >= 2
+    );
+}
+
+#[test]
 fn redirect_parallel_download_and_collision() {
     let (_tmp, queue, folder) = setup();
     let server = Server::new(Mode::Ranges, Duration::ZERO);

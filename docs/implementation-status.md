@@ -265,3 +265,11 @@ The 18 grabber tests passed on Linux after adding optional concurrency. One fixt
 Linux loopback fixtures verified anonymous MLSD directory listings over FTP, explicit TLS and implicit TLS, including nested filenames with spaces and a hash sign. All five remote protocols resumed at checkpoint offsets and matched SHA-256. A separate disposable Secret Service test transferred an SFTP file with a saved password. The fixture observed one password attempt for the matching account, none for a username mismatch or wrong host key, and none after deleting the profile. Queue files and CLI output did not contain the generated password.
 
 The hosted [885501f build](https://github.com/hassanraza-ai/drift-download-manager/actions/runs/52909318481) passed the three operating system jobs, packaging and dependencies. It includes the 31-language quick start and bounded parallel crawl tests.
+
+## File handling, power and address families
+
+Linux verified 144 workspace tests with three ignored after adding NFC normalization, linked partial and checkpoint checks, opt-in idle sleep delay and dual-stack fixtures. The Windows GNU cross-check covered all targets. The rebuilt Linux media probe played generated audio and video. Five file-protocol fixtures resumed with matching SHA-256 digests.
+
+An IPv6 loopback origin delivered a complete multi-range file. The dual-stack fixture used a local resolver override in both address orders and checked the Host and Range headers when the preferred family refused the connection. The HTTP client keeps both address families enabled for the underlying Happy Eyeballs connector. These checks do not measure the delay during a network outage.
+
+The idle request tests exercise activation, unavailable helpers, release and reactivation. OS power behavior and actual suspend and resume still need to be checked on supported desktops.

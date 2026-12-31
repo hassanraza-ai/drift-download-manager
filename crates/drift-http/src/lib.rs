@@ -26,7 +26,9 @@ pub static RUNTIME: LazyLock<Runtime> = LazyLock::new(|| {
         .expect("start async runtime")
 });
 
-fn build_client(network: &Network) -> Result<Client, Error> {
+// Leave both address families available to hyper's Happy Eyeballs connector.
+// A family-specific local_address would suppress its fallback attempt.
+fn client_builder(network: &Network) -> Result<reqwest::ClientBuilder, Error> {
     let mut builder = Client::builder()
         .connect_timeout(Duration::from_secs(network.connect_seconds.unwrap_or(15)))
         .read_timeout(Duration::from_secs(network.stall_seconds.unwrap_or(30)))
@@ -48,7 +50,11 @@ fn build_client(network: &Network) -> Result<Client, Error> {
         }
         builder = builder.proxy(transport);
     }
-    builder
+    Ok(builder)
+}
+
+fn build_client(network: &Network) -> Result<Client, Error> {
+    client_builder(network)?
         .build()
         .map_err(|_| Error::Message("Could not initialize the HTTP client.".into()))
 }
@@ -605,6 +611,43 @@ mod tests {
             .unwrap();
             req.to_lowercase()
         })
+    }
+
+    #[test]
+    fn dual_stack_falls_back_in_both_directions_and_keeps_range() {
+        for (listen, unavailable) in [("127.0.0.1:0", "::1"), ("[::1]:0", "127.0.0.1")] {
+            let listener = TcpListener::bind(listen).unwrap();
+            let addr = listener.local_addr().unwrap();
+            let port = addr.port();
+            let url = Url::parse(&format!("http://dual.test:{port}/data")).unwrap();
+            let worker = mock(listener, "206 Partial Content".into());
+            let network = Network::default();
+            let mut profile = Profile::new(url.clone(), &network).unwrap();
+            profile.client = client_builder(&network)
+                .unwrap()
+                .no_proxy()
+                .resolve_to_addrs(
+                    "dual.test",
+                    &[
+                        std::net::SocketAddr::new(unavailable.parse().unwrap(), port),
+                        addr,
+                    ],
+                )
+                .build()
+                .unwrap();
+            RUNTIME.block_on(async {
+                tokio::time::timeout(
+                    Duration::from_secs(5),
+                    profile.request(url, false, Some((0, 7)), None),
+                )
+                .await
+                .unwrap()
+                .unwrap();
+            });
+            let headers = worker.join().unwrap();
+            assert!(headers.contains(&format!("host: dual.test:{port}")));
+            assert!(headers.contains("range: bytes=0-7"));
+        }
     }
 
     #[test]

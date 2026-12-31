@@ -186,9 +186,24 @@ fn regular_or_absent(path: &Path) -> Result<()> {
     Ok(())
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum OpenMode {
+    StartOrResume,
+    Start,
+    Resume,
+}
+
 fn project_db(p: &Project) -> Result<(File, Connection)> {
+    open_project(p, OpenMode::StartOrResume)
+}
+
+fn open_project(p: &Project, mode: OpenMode) -> Result<(File, Connection)> {
     let dir = &p.output_dir;
     drift_core::portable::check(dir)?;
+    let db = dir.join("project.sqlite");
+    if mode == OpenMode::Resume {
+        ensure!(db.try_exists()?, "No saved project to resume");
+    }
     let mut builder = fs::DirBuilder::new();
     #[cfg(unix)]
     {
@@ -208,11 +223,20 @@ fn project_db(p: &Project) -> Result<(File, Connection)> {
         .truncate(false)
         .open(lock_path)?;
     lock.try_lock().context("This project is already running")?;
-    let db = dir.join("project.sqlite");
     for suffix in ["", "-journal", "-shm", "-wal"] {
         regular_or_absent(&dir.join(format!("project.sqlite{suffix}")))?;
     }
-    if !db.exists() {
+    // Check again under the exclusive project lock before any SQL writes.
+    let exists = db.try_exists()?;
+    ensure!(
+        mode != OpenMode::Start || !exists,
+        "Project already exists. Use --resume or choose an empty directory"
+    );
+    ensure!(
+        mode != OpenMode::Resume || exists,
+        "No saved project to resume"
+    );
+    if !exists {
         for item in dir.read_dir()? {
             ensure!(
                 item?.file_name() == ".drift.lock",
@@ -220,7 +244,11 @@ fn project_db(p: &Project) -> Result<(File, Connection)> {
             );
         }
     }
-    let mut conn = Connection::open(db)?;
+    let mut conn = if exists {
+        Connection::open_with_flags(db, rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE)?
+    } else {
+        Connection::open(db)?
+    };
     let tx = conn.transaction()?;
     tx.execute_batch("CREATE TABLE IF NOT EXISTS config(project TEXT NOT NULL,robots TEXT,expires INTEGER, retry INTEGER);
         CREATE TABLE IF NOT EXISTS pages(url TEXT PRIMARY KEY,depth INTEGER NOT NULL,state TEXT NOT NULL,
@@ -242,6 +270,10 @@ fn project_db(p: &Project) -> Result<(File, Connection)> {
             [],
         )?;
     } else {
+        ensure!(
+            mode != OpenMode::Resume,
+            "The project has no saved configuration"
+        );
         tx.execute("INSERT INTO config(project) VALUES(?)", [config])?;
         for seed in &p.start_urls {
             let mut seed = Url::parse(seed)?;
@@ -561,8 +593,17 @@ pub fn read_progress(dir: &Path) -> Result<Progress> {
 }
 
 pub fn run(p: &Project, stop: &AtomicBool, notify: impl Fn(&Progress)) -> Result<Progress> {
+    run_with_mode(p, OpenMode::StartOrResume, stop, notify)
+}
+
+pub fn run_with_mode(
+    p: &Project,
+    mode: OpenMode,
+    stop: &AtomicBool,
+    notify: impl Fn(&Progress),
+) -> Result<Progress> {
     let rules = Rules::new(p)?;
-    let (_lock, mut db) = project_db(p)?;
+    let (_lock, mut db) = open_project(p, mode)?;
     if progress(&db)?.pending == 0 {
         let result = progress(&db)?;
         export::write(p, &db, &result)?;

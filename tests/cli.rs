@@ -598,3 +598,56 @@ fn external_video_helper_is_opt_in_and_checked_again_at_start() {
     assert!(!result.status.success());
     assert!(String::from_utf8_lossy(&result.stderr).contains("video helper is off"));
 }
+
+#[test]
+fn grab_toml_and_json_share_the_saved_project_and_guard_explicit_modes() {
+    let tmp = Sandbox::new();
+    let project = drift_grabber::Project {
+        start_urls: vec!["https://example.invalid/docs/".into()],
+        output_dir: tmp.0.join("archive"),
+        max_pages: 3,
+        ..Default::default()
+    };
+    fs::write(
+        tmp.0.join("manual.json"),
+        serde_json::to_vec(&project).unwrap(),
+    )
+    .unwrap();
+    fs::write(
+        tmp.0.join("manual.toml"),
+        format!(
+            "start_urls = [\"https://example.invalid/docs/\"]\noutput_dir = {}\nmax_pages = 3\n",
+            serde_json::to_string(&project.output_dir).unwrap()
+        ),
+    )
+    .unwrap();
+    let missing = tmp.invoke(&["grab", "manual.toml", "--resume"]);
+    assert!(String::from_utf8_lossy(&missing.stderr).contains("No saved project"));
+    assert!(!project.output_dir.exists());
+    assert_eq!(
+        tmp.invoke(&["grab", "manual.toml", "--resume", "--start"])
+            .status
+            .code(),
+        Some(2)
+    );
+    drift_grabber::prepare(&project).unwrap();
+    {
+        let db = rusqlite::Connection::open(project.output_dir.join("project.sqlite")).unwrap();
+        // Make a terminal project that exports without DNS or network access.
+        db.execute("UPDATE pages SET state='skipped',reason='fixture'", [])
+            .unwrap();
+    }
+    let duplicate = tmp.invoke(&["grab", "manual.json", "--start"]);
+    assert!(String::from_utf8_lossy(&duplicate.stderr).contains("already exists"));
+    let legacy = tmp.ok(&["grab", "manual.json", "--json"]);
+    let explicit = tmp.ok(&["grab", "manual.toml", "--json", "--resume"]);
+    assert_eq!(legacy, explicit);
+    let status: serde_json::Value = serde_json::from_str(&explicit).unwrap();
+    assert_eq!(status["schema"], 1);
+    assert_eq!(status["skipped"], 1);
+    assert!(project.output_dir.join("report.json").is_file());
+    fs::write(tmp.0.join("bad.toml"), "max_pages = 'private-seed-token'").unwrap();
+    let invalid = tmp.invoke(&["grab", "bad.toml", "--start"]);
+    assert_eq!(invalid.status.code(), Some(2));
+    assert!(!String::from_utf8_lossy(&invalid.stderr).contains("private-seed-token"));
+}

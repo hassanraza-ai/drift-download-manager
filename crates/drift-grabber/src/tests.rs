@@ -728,3 +728,26 @@ fn concurrent_requests_use_one_pacing_clock_and_refresh_expiring_rules() -> Resu
     );
     Ok(())
 }
+
+#[test]
+fn explicit_start_and_resume_guard_existing_project_under_lock() -> Result<()> {
+    let dir = std::env::temp_dir().join(format!("drift-modes-{}", uuid::Uuid::new_v4()));
+    let p = project(&dir);
+    assert!(open_project(&p, OpenMode::Resume).is_err());
+    assert!(!dir.exists());
+    {
+        let (_lock, db) = open_project(&p, OpenMode::Start)?;
+        assert!(open_project(&p, OpenMode::Resume).is_err());
+        db.execute("UPDATE pages SET state='failed'", [])?;
+    }
+    assert!(open_project(&p, OpenMode::Start).is_err());
+    assert_eq!(read_progress(&dir)?.failed, 1);
+    let mut changed = p.clone();
+    changed.max_pages += 1;
+    assert!(open_project(&changed, OpenMode::Resume).is_err());
+    assert_eq!(read_progress(&dir)?.failed, 1);
+    drop(open_project(&p, OpenMode::Resume)?);
+    assert_eq!(read_progress(&dir)?.pending, 1);
+    fs::remove_dir_all(&dir)?;
+    Ok(())
+}

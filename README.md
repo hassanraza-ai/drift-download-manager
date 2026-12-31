@@ -50,7 +50,7 @@ For the isolated Chromium test on Linux, install Python Playwright and its Chrom
 
 ## Save a documentation site
 
-In a source build, choose **Site grabber** in the sidebar or run `drift grab PROJECT.json`. See [offline projects](docs/grabber.md) for the configuration, resume behavior, limits and archive formats.
+In a source build, choose **Site grabber** in the sidebar or run `drift grab PROJECT.json` or `drift grab PROJECT.toml`. See [offline projects](docs/grabber.md) for the configuration, resume behavior, limits and archive formats.
 
 ## Capture a stream
 

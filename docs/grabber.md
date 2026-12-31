@@ -40,6 +40,24 @@ Save the following example outside the output directory as `manual.json`. Change
 
 Run `drift grab manual.json --json`. Run it again with the same settings to retry failures or finish an interrupted project. The CLI returns an error if pages failed. If the site responds with HTTP 429 or 503, Drift stops and saves the retry time. Wait until that time before resuming. A new configuration needs a new output directory.
 
+### TOML and explicit start modes
+
+A file ending in `.toml` accepts the same fields and defaults. For example, save the following as `manual.toml` outside the project directory.
+
+```toml
+name = "Manual"
+start_urls = ["https://example.org/manual/"]
+output_dir = "./offline-manual"
+path_prefix = "/manual/"
+levels = 3
+max_pages = 250
+delay_ms = 500
+```
+
+- `drift grab manual.toml --start` starts a new project and refuses an existing database.
+- `drift grab manual.toml --resume --json` requires an existing project with matching settings. The progress object includes `schema`, `done`, `pending`, `failed`, `skipped`, `bytes` and `last_error`.
+- Omit both flags to start or resume automatically. Both flags also work with JSON. A relative output path is resolved against the working directory.
+
 ## Files
 
 - Open `site/index.html` for an HTML starting page. Assets get a fixed-length hash of the URL and a MIME-based extension. Different queries have different names. The first start URL must return HTML to create an index.

@@ -28,7 +28,7 @@ pub const HELP: &str = r#"Usage: drift [--portable] [COMMAND] [--json]
   dav COLLECTION_URL [--login NAME] [--json]
   ssh-check SFTP_FILE_URL [--trust SHA256:BASE64]
   ftp-list DIRECTORY_URL [--ftp-active] [--json]
-  grab PROJECT.json [--json]
+  grab PROJECT.toml|PROJECT.json [--start|--resume] [--json]
   automation list | automation apply FILE
   schedule list | schedule add NAME FILE | schedule remove NAME
   speed --global RATE | speed --job ID RATE    RATE is 0, KiB/s or MiB/s
@@ -411,14 +411,47 @@ pub fn run(args: Vec<String>) -> Result<()> {
         return Ok(());
     }
     if args.first().is_some_and(|s| s == "grab") {
-        let json = matches!(args.get(2),Some(flag) if flag=="--json");
-        if args.len() != 2 + usize::from(json) {
-            return Err(usage("Use grab PROJECT.json [--json]"));
+        use drift_grabber::OpenMode;
+        let help = "Use grab PROJECT.toml|PROJECT.json [--start|--resume] [--json]";
+        let path = Path::new(args.get(1).ok_or_else(|| usage(help))?);
+        let mut mode = OpenMode::StartOrResume;
+        let mut json = false;
+        for flag in &args[2..] {
+            match flag.as_str() {
+                "--json" if !json => json = true,
+                "--start" if mode == OpenMode::StartOrResume => mode = OpenMode::Start,
+                "--resume" if mode == OpenMode::StartOrResume => mode = OpenMode::Resume,
+                _ => return Err(usage(help)),
+            }
         }
-        let project =
-            serde_json::from_slice(&std::fs::read(&args[1]).map_err(usage)?).map_err(usage)?;
-        let result = drift_grabber::run(
+        let text = std::fs::read_to_string(path).map_err(usage)?;
+        let project = if path
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("toml"))
+        {
+            // A parser excerpt can include a private seed URL.
+            toml::from_str(&text).map_err(|error| {
+                let line = error
+                    .span()
+                    .and_then(|span| text.get(..span.start))
+                    .map_or(1, |prefix| {
+                        prefix.bytes().filter(|b| *b == b'\n').count() + 1
+                    });
+                usage(format!(
+                    "Invalid TOML project near line {line}. Check field names and types."
+                ))
+            })?
+        } else {
+            serde_json::from_str(&text).map_err(|error| {
+                usage(format!(
+                    "Invalid JSON project near line {}. Check field names and types.",
+                    error.line()
+                ))
+            })?
+        };
+        let result = drift_grabber::run_with_mode(
             &project,
+            mode,
             &std::sync::atomic::AtomicBool::new(false),
             |progress| {
                 if !json {
@@ -435,7 +468,9 @@ pub fn run(args: Vec<String>) -> Result<()> {
         )
         .map_err(unavailable)?;
         if json {
-            println!("{}", serde_json::to_string(&result).map_err(unavailable)?);
+            let mut value = serde_json::to_value(&result).map_err(unavailable)?;
+            value["schema"] = json!(1);
+            println!("{value}");
         } else {
             eprintln!();
         }

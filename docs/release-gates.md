@@ -38,7 +38,7 @@ This checklist follows [section 20 of the plan](idm-parity-plan.md#20-acceptance
 
 | Gate | Evidence | Outstanding |
 |---|---|---|
-| 23. Ten documentation sites | Ten live origins passed limited page and asset checks. The first two offline navigation and stylesheet trials passed 8/10 and 9/10. | Use a tenth manual whose robots rules permit downloading its CSS. |
+| 23. Ten documentation sites | [10/10 bounded samples](https://github.com/hassanraza-ai/drift-download-manager/actions/runs/52906299466) passed offline navigation and stylesheet checks after earlier 8/10 and 9/10 trials. | Verify full copies with permission, beyond the 20-entry sample cap. |
 | 24. Network restrictions | Address tests reject local, link-local, private and transition addresses. The resolver refuses mixed results and uses the initially validated answers for repeat lookups. Scoped redirect tests include robots rules. | Repeat with an isolated DNS server and real connection changes. |
 | 25. Interrupted crawl | A real process kill during a synthetic fetch preserved the committed page and hash. The interrupted fetch restarted exactly once. | A live Rust manual restart preserved the index timestamp and hash. Repeat on additional platforms. |
 | 26. Output paths | Linux site and ZIP exports verified distinct bytes for twelve names including equivalent Unicode spellings, case variants, query variants, reserved names and a 7,800-character path. A separate test rejected a symlinked site folder. | Repeat on Windows and macOS. |

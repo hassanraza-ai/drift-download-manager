@@ -239,3 +239,9 @@ An isolated X11 desktop trial passed 100/100 synthetic native host requests. Col
 ## Named queue rate probe
 
 `python3 tools/queue_rate_probe.py` uses an isolated Linux profile, two different loopback origins and a shared Media queue. Both servers wait for their peer's GET before supplying the body. The first version of the probe did not recognize GETs carrying Range when the fixture ignored the range and supplied the whole body. After the fixture correction, both 4 MiB files matched the expected bytes on each run. The first rate was 954.1 KiB/s and the repeat was 994.2 KiB/s against a 1,024 KiB/s combined budget. These include CLI startup time.
+
+## Offline navigation and X11 follow-up
+
+[The third offline trial](https://github.com/hassanraza-ai/drift-download-manager/actions/runs/52906299466) on 969de34 passed 10/10 scoped samples. The Rust book contributed 15 entries and each other origin contributed 20, with no skipped resources among the 195 admitted entries. The sites were Rust, Python, Go, Serde, Django, SQLite, Git, Julia, NumPy and pytest. The test checked offline links, CSS, original hashes, ZIP bytes, repeat export and recovery after interruption of the Rust sample. The test budgets and scope are in the [grabber manual](grabber.md). The earlier results and wildcard limitation still apply to earlier versions. This run preceded the closed DNS resolver change.
+
+The headed Chromium handoff trials on ff179cd and 969de34 both failed on the first item. Diagnostics showed an X11 startup panic after desktop launch. Neither run reached the listening socket, and the browser completed its own download. The next run installs the XKB and Mesa libraries used for Linux desktop testing.

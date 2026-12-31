@@ -33,6 +33,14 @@ with sync_playwright() as playwright:
                 assert page.evaluate(
                     "document.documentElement.scrollWidth <= window.innerWidth"
                 ), path
+                if path.name == "quickstart.html":
+                    assert page.locator(".guide").count() == 31
+                    assert page.locator(".languages a").count() == 31
+                    assert page.locator('.guide[dir="rtl"]').count() == 4
+                    assert page.locator(".guide").evaluate_all(
+                        """els => els.every(s => s.querySelectorAll("li").length === 3 &&
+                        s.scrollWidth <= s.clientWidth && getComputedStyle(s).direction === s.dir)"""
+                    )
                 if width == 360:
                     page.locator("summary").click()
                 assert page.locator("nav [aria-current]:visible").count() == 1, path

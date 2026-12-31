@@ -16,3 +16,7 @@ Missing glyphs can appear as boxes. On Debian and Ubuntu, check for the system p
 2. Run `cargo test --locked -p drift-ui` to parse and format every message. Run `cargo test --locked change_language_and_render_catalogs` to exercise language changes while displaying a queue and opening Add download.
 3. Check the library, table, action buttons and dialogs at 100%, 150% and 200% scale. Try the expanded English test locale `en-XA` to spot narrow controls. Verify keyboard focus and reading order, especially for right-to-left languages.
 4. Report clipped labels, missing characters and confusing wording with the locale, operating system, text scale, current label and suggested wording. Use synthetic filenames in screenshots.
+
+## Offline quick starts
+
+Choose **Quick start by language** in the offline manual. The three steps for each language use the button labels from its desktop catalog. The explanations are drafts and need review by fluent readers. To correct a guide, update [the quick start text](site/quickstart.json) and rebuild the manual with `python3 tools/build_docs.py`. The builder checks that each catalog has a guide and that each referenced button exists.

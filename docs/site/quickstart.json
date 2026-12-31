@@ -1,0 +1,281 @@
+{
+  "ar": {
+    "label": "العربية",
+    "title": "تنزيل ملف",
+    "steps": [
+      "الصق رابطًا مباشرًا واحدًا في كل سطر. تأكد من أن لديك إذنًا بتنزيل الملف.",
+      "اختر مجلدًا فيه مساحة كافية، ثم ابدأ التنزيل.",
+      "يمكنك إيقاف التنزيل مؤقتًا ومتابعته لاحقًا. يؤدي الإلغاء إلى حذف البيانات غير المكتملة."
+    ]
+  },
+  "bg": {
+    "label": "Български",
+    "title": "Изтегляне на файл",
+    "steps": [
+      "Поставете по една пряка връзка на ред. Уверете се, че имате разрешение да изтеглите файла.",
+      "Изберете папка с достатъчно свободно място и започнете изтеглянето.",
+      "Можете да поставите изтеглянето на пауза и да го продължите по-късно. Отказът изтрива частично изтеглените данни."
+    ]
+  },
+  "cs": {
+    "label": "Čeština",
+    "title": "Stažení souboru",
+    "steps": [
+      "Na každý řádek vložte jeden přímý odkaz. Stahujte pouze soubory, ke kterým máte oprávnění.",
+      "Vyberte složku s dostatkem volného místa a spusťte stahování.",
+      "Stahování můžete pozastavit a později obnovit. Zrušením se odstraní neúplná data."
+    ]
+  },
+  "da": {
+    "label": "Dansk",
+    "title": "Hent en fil",
+    "steps": [
+      "Indsæt ét direkte link pr. linje. Hent kun filer, du har tilladelse til at gemme.",
+      "Vælg en mappe med nok ledig plads, og start overførslen.",
+      "Du kan sætte overførslen på pause og fortsætte senere. Hvis du annullerer, slettes de delvist hentede data."
+    ]
+  },
+  "de": {
+    "label": "Deutsch",
+    "title": "Eine Datei herunterladen",
+    "steps": [
+      "Füge pro Zeile einen direkten Link ein. Lade nur Dateien herunter, die du speichern darfst.",
+      "Wähle einen Ordner mit genügend freiem Speicherplatz und starte den Download.",
+      "Du kannst den Download pausieren und später fortsetzen. Beim Abbrechen werden unvollständige Daten gelöscht."
+    ]
+  },
+  "el": {
+    "label": "Ελληνικά",
+    "title": "Λήψη αρχείου",
+    "steps": [
+      "Επικολλήστε έναν απευθείας σύνδεσμο ανά γραμμή. Βεβαιωθείτε ότι έχετε άδεια να αποθηκεύσετε το αρχείο.",
+      "Επιλέξτε φάκελο με αρκετό ελεύθερο χώρο και ξεκινήστε τη λήψη.",
+      "Μπορείτε να διακόψετε προσωρινά τη λήψη και να τη συνεχίσετε αργότερα. Η ακύρωση διαγράφει τα ημιτελή δεδομένα."
+    ]
+  },
+  "en": {
+    "label": "English",
+    "title": "Download a file",
+    "steps": [
+      "Paste one direct link per line. Only download files you have permission to save.",
+      "Choose a folder with enough free space and start the download.",
+      "Pause to continue later. Cancelling deletes the partial download."
+    ]
+  },
+  "es": {
+    "label": "Español",
+    "title": "Descargar un archivo",
+    "steps": [
+      "Pega un enlace directo por línea. Descarga solo archivos que tengas permiso para guardar.",
+      "Elige una carpeta con suficiente espacio libre e inicia la descarga.",
+      "Puedes pausar la descarga y reanudarla más tarde. Si la cancelas, se eliminan los datos parciales."
+    ]
+  },
+  "fa": {
+    "label": "فارسی",
+    "title": "دریافت فایل",
+    "steps": [
+      "در هر خط یک پیوند مستقیم وارد کنید. فقط فایل‌هایی را دریافت کنید که اجازهٔ ذخیره کردنشان را دارید.",
+      "پوشه‌ای با فضای خالی کافی انتخاب کنید و دریافت را شروع کنید.",
+      "برای ادامه در زمانی دیگر، دریافت را موقتاً متوقف کنید. لغو دریافت باعث حذف داده‌های ناقص می‌شود."
+    ]
+  },
+  "fi": {
+    "label": "Suomi",
+    "title": "Tiedoston lataaminen",
+    "steps": [
+      "Liitä yksi suora linkki kullekin riville. Lataa vain tiedostoja, jotka saat tallentaa.",
+      "Valitse kansio, jossa on riittävästi vapaata tilaa, ja aloita lataus.",
+      "Voit keskeyttää latauksen ja jatkaa myöhemmin. Peruuttaminen poistaa keskeneräisen latauksen tiedot."
+    ]
+  },
+  "fr": {
+    "label": "Français",
+    "title": "Télécharger un fichier",
+    "steps": [
+      "Collez un lien direct par ligne. Téléchargez uniquement les fichiers que vous avez le droit d’enregistrer.",
+      "Choisissez un dossier avec assez d’espace libre et lancez le téléchargement.",
+      "Vous pouvez suspendre le téléchargement et le reprendre plus tard. L’annulation supprime les données partielles."
+    ]
+  },
+  "he": {
+    "label": "עברית",
+    "title": "הורדת קובץ",
+    "steps": [
+      "מדביקים קישור ישיר אחד בכל שורה. יש להוריד רק קבצים שיש לכם הרשאה לשמור.",
+      "בוחרים תיקייה עם מספיק מקום פנוי ומתחילים את ההורדה.",
+      "אפשר להשהות את ההורדה ולהמשיך מאוחר יותר. ביטול ההורדה מוחק את הנתונים החלקיים."
+    ]
+  },
+  "hi": {
+    "label": "हिन्दी",
+    "title": "फ़ाइल डाउनलोड करें",
+    "steps": [
+      "हर पंक्ति में एक सीधा लिंक चिपकाएँ। सिर्फ़ वही फ़ाइलें डाउनलोड करें जिन्हें सहेजने की आपको अनुमति है।",
+      "पर्याप्त खाली जगह वाला फ़ोल्डर चुनें और डाउनलोड शुरू करें।",
+      "आप डाउनलोड रोककर बाद में जारी रख सकते हैं। रद्द करने पर अधूरा डेटा मिट जाता है।"
+    ]
+  },
+  "hu": {
+    "label": "Magyar",
+    "title": "Fájl letöltése",
+    "steps": [
+      "Soronként egy közvetlen hivatkozást illesszen be. Csak olyan fájlt töltsön le, amelyet jogosult menteni.",
+      "Válasszon elegendő szabad hellyel rendelkező mappát, és indítsa el a letöltést.",
+      "A letöltést szüneteltetheti, majd később folytathatja. Megszakításkor az addig letöltött rész törlődik."
+    ]
+  },
+  "id": {
+    "label": "Bahasa Indonesia",
+    "title": "Mengunduh berkas",
+    "steps": [
+      "Tempel satu tautan langsung per baris. Unduh hanya berkas yang boleh Anda simpan.",
+      "Pilih folder dengan ruang kosong yang cukup, lalu mulai unduhan.",
+      "Jeda unduhan untuk melanjutkannya nanti. Jika dibatalkan, data yang belum selesai diunduh akan dihapus."
+    ]
+  },
+  "it": {
+    "label": "Italiano",
+    "title": "Scaricare un file",
+    "steps": [
+      "Incolla un collegamento diretto per riga. Scarica solo i file che hai il permesso di salvare.",
+      "Scegli una cartella con spazio libero sufficiente e avvia il download.",
+      "Puoi sospendere il download e riprenderlo più tardi. Se lo annulli, i dati parziali vengono eliminati."
+    ]
+  },
+  "ja": {
+    "label": "日本語",
+    "title": "ファイルをダウンロードする",
+    "steps": [
+      "直接リンクを 1 行に 1 件ずつ貼り付けます。保存する許可があるファイルだけをダウンロードしてください。",
+      "空き容量が十分なフォルダーを選び、ダウンロードを開始します。",
+      "一時停止すると、後で再開できます。キャンセルすると、ダウンロード途中のデータが削除されます。"
+    ]
+  },
+  "ko": {
+    "label": "한국어",
+    "title": "파일 다운로드하기",
+    "steps": [
+      "한 줄에 직접 링크를 하나씩 붙여넣으세요. 저장 권한이 있는 파일만 다운로드하세요.",
+      "여유 공간이 충분한 폴더를 선택하고 다운로드를 시작하세요.",
+      "일시 중지하면 나중에 이어서 받을 수 있습니다. 취소하면 다운로드 중인 파일의 일부 데이터가 삭제됩니다."
+    ]
+  },
+  "ms": {
+    "label": "Bahasa Melayu",
+    "title": "Muat turun fail",
+    "steps": [
+      "Tampal satu pautan terus pada setiap baris. Muat turun fail yang anda dibenarkan simpan sahaja.",
+      "Pilih folder yang mempunyai ruang kosong yang mencukupi dan mulakan muat turun.",
+      "Jeda muat turun untuk menyambungnya kemudian. Pembatalan akan memadamkan data muat turun yang belum lengkap."
+    ]
+  },
+  "nl": {
+    "label": "Nederlands",
+    "title": "Een bestand downloaden",
+    "steps": [
+      "Plak één directe link per regel. Download alleen bestanden die je mag opslaan.",
+      "Kies een map met voldoende vrije ruimte en start de download.",
+      "Je kunt de download pauzeren en later hervatten. Bij annuleren worden de gedeeltelijk gedownloade gegevens verwijderd."
+    ]
+  },
+  "pl": {
+    "label": "Polski",
+    "title": "Pobieranie pliku",
+    "steps": [
+      "Wklej po jednym bezpośrednim odnośniku w każdym wierszu. Pobieraj tylko pliki, które wolno Ci zapisać.",
+      "Wybierz folder z wystarczającą ilością wolnego miejsca i rozpocznij pobieranie.",
+      "Możesz wstrzymać pobieranie i wznowić je później. Anulowanie usuwa częściowo pobrane dane."
+    ]
+  },
+  "pt-BR": {
+    "label": "Português do Brasil",
+    "title": "Baixar um arquivo",
+    "steps": [
+      "Cole um link direto por linha. Baixe apenas arquivos que você tem permissão para salvar.",
+      "Escolha uma pasta com espaço livre suficiente e inicie o download.",
+      "Você pode pausar o download e retomá-lo mais tarde. Se cancelar, os dados parciais serão apagados."
+    ]
+  },
+  "ro": {
+    "label": "Română",
+    "title": "Descărcarea unui fișier",
+    "steps": [
+      "Lipiți câte un link direct pe fiecare rând. Descărcați numai fișiere pe care aveți permisiunea să le salvați.",
+      "Alegeți un dosar cu suficient spațiu liber și începeți descărcarea.",
+      "Puteți întrerupe temporar descărcarea și o puteți relua mai târziu. Anularea șterge datele descărcate parțial."
+    ]
+  },
+  "ru": {
+    "label": "Русский",
+    "title": "Загрузка файла",
+    "steps": [
+      "Вставьте по одной прямой ссылке в каждую строку. Загружайте только те файлы, которые вам разрешено сохранять.",
+      "Выберите папку, где достаточно свободного места, и начните загрузку.",
+      "Загрузку можно приостановить и продолжить позже. При отмене частично загруженные данные удаляются."
+    ]
+  },
+  "sv": {
+    "label": "Svenska",
+    "title": "Hämta en fil",
+    "steps": [
+      "Klistra in en direktlänk per rad. Hämta bara filer som du har tillåtelse att spara.",
+      "Välj en mapp med tillräckligt mycket ledigt utrymme och starta hämtningen.",
+      "Du kan pausa hämtningen och fortsätta senare. Om du avbryter tas ofullständiga data bort."
+    ]
+  },
+  "tr": {
+    "label": "Türkçe",
+    "title": "Dosya indirme",
+    "steps": [
+      "Her satıra bir doğrudan bağlantı yapıştırın. Yalnızca kaydetme izniniz olan dosyaları indirin.",
+      "Yeterli boş alanı olan bir klasör seçip indirmeyi başlatın.",
+      "İndirmeyi duraklatıp daha sonra sürdürebilirsiniz. İptal ederseniz kısmen indirilen veriler silinir."
+    ]
+  },
+  "uk": {
+    "label": "Українська",
+    "title": "Завантаження файлу",
+    "steps": [
+      "Вставте по одному прямому посиланню в кожен рядок. Завантажуйте лише ті файли, які вам дозволено зберігати.",
+      "Виберіть папку з достатнім обсягом вільного місця й почніть завантаження.",
+      "Завантаження можна призупинити й продовжити пізніше. Скасування видаляє частково завантажені дані."
+    ]
+  },
+  "ur": {
+    "label": "اردو",
+    "title": "فائل ڈاؤن لوڈ کریں",
+    "steps": [
+      "ہر سطر میں ایک براہِ راست لنک چسپاں کریں۔ صرف وہ فائلیں ڈاؤن لوڈ کریں جنہیں محفوظ کرنے کی آپ کو اجازت ہے۔",
+      "ایسا فولڈر منتخب کریں جس میں کافی جگہ خالی ہو اور ڈاؤن لوڈ شروع کریں۔",
+      "بعد میں جاری رکھنے کے لیے ڈاؤن لوڈ عارضی طور پر روک دیں۔ منسوخ کرنے سے اب تک ڈاؤن لوڈ کیا گیا نامکمل ڈیٹا حذف ہو جائے گا۔"
+    ]
+  },
+  "vi": {
+    "label": "Tiếng Việt",
+    "title": "Tải tệp xuống",
+    "steps": [
+      "Dán mỗi liên kết trực tiếp vào một dòng. Chỉ tải những tệp mà bạn được phép lưu.",
+      "Chọn thư mục có đủ dung lượng trống rồi bắt đầu tải xuống.",
+      "Bạn có thể tạm dừng và tiếp tục tải sau. Nếu hủy, dữ liệu đã tải một phần sẽ bị xóa."
+    ]
+  },
+  "zh-CN": {
+    "label": "简体中文",
+    "title": "下载文件",
+    "steps": [
+      "每行粘贴一个直接链接。请只下载您有权保存的文件。",
+      "选择有足够可用空间的文件夹，然后开始下载。",
+      "暂停后可以稍后继续。取消下载会删除尚未下载完的文件数据。"
+    ]
+  },
+  "zh-TW": {
+    "label": "繁體中文",
+    "title": "下載檔案",
+    "steps": [
+      "每行貼上一個直接連結。請只下載您有權儲存的檔案。",
+      "選擇有足夠可用空間的資料夾，然後開始下載。",
+      "暫停後可以稍後繼續。取消下載會刪除尚未下載完成的檔案資料。"
+    ]
+  }
+}

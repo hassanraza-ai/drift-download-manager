@@ -83,3 +83,13 @@ footer a:hover {text-decoration:underline}
 .align-right { text-align: right; }
 .align-left { text-align: left; }
 .align-center { text-align: center; }
+
+.languages {display:grid; grid-template-columns:repeat(auto-fit,minmax(142px,1fr)); gap:6px}
+.languages a {padding:7px 12px; border-radius:6px; background:var(--wash); font-weight:550}
+.guide {padding-bottom:28px; border-bottom:1px solid var(--rule)}
+.guide ol {padding:0; padding-inline-start:1.55em}
+.guide li {padding:0; padding-inline-start:.35em; margin-block:1.25em}
+.guide h2 {letter-spacing:normal; line-height:1.4}
+.guide h2:target {color:var(--accent)}
+.guide[dir="rtl"] {line-height:2}
+.guide[lang="ur"] {line-height:2.35}

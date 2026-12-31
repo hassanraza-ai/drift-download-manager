@@ -1,6 +1,7 @@
 """Render the offline manual from reviewed Markdown pages. No network access required."""
 
 import argparse
+import json
 from html import escape, unescape
 from html.parser import HTMLParser
 from pathlib import Path
@@ -15,6 +16,7 @@ REPO = "https://github.com/hassanraza-ai/drift-download-manager"
 GROUPS = {
     "Use Drift": {
         "start": "First download",
+        "quickstart": "Quick start by language",
         "languages": "Language preview",
         "browser": "Browser capture",
         "automation": "Queues and schedules",
@@ -88,8 +90,55 @@ def convert(slug):
     )
 
 
+def quickstart():
+    """Pair native-language guidance with the actual localized desktop buttons."""
+    guides = json.loads((DOCS / "site/quickstart.json").read_text(encoding="utf-8"))
+    locales = ROOT / "crates/drift-ui/locales"
+    if set(guides) != {p.stem for p in locales.glob("*.ftl")}:
+        raise ValueError("Quick start guides and desktop catalogs must match")
+    index = []
+    sections = []
+    for code, guide in guides.items():
+        if not re.fullmatch("[a-z]{2}(-[A-Z]{2})?", code):
+            raise ValueError("Invalid language code")
+        labels = dict(
+            re.findall(
+                r"^([a-z-]+) = (.+)$",
+                (locales / (code + ".ftl")).read_text(encoding="utf-8"),
+                re.M,
+            )
+        )
+        direction = "rtl" if code in {"ar", "fa", "he", "ur"} else "ltr"
+        attrs = f'lang="{code}" dir="{direction}"'
+        index.append(f'<a {attrs} href="#guide-{code}">{escape(guide["label"])}</a>')
+        steps = ""
+        for text, keys in zip(
+            guide["steps"],
+            [
+                ["add-download", "paste-from-clipboard"],
+                ["save-to", "start-downloads"],
+                ["pause", "resume-retry", "cancel"],
+            ],
+            strict=True,
+        ):
+            if not text.strip():
+                raise ValueError("Empty instruction for " + code)
+            buttons = " · ".join(f"<bdi>{escape(labels[k])}</bdi>" for k in keys)
+            steps += f"<li><strong>{buttons}</strong><br>{escape(text)}</li>"
+        sections.append(
+            f'<section class="guide" {attrs} aria-labelledby="guide-{code}">'
+            f'<h2 id="guide-{code}">{escape(guide["title"])}</h2><ol>{steps}</ol>'
+            f'<a href="#guides" lang="en" dir="ltr">↑ Languages</a></section>'
+        )
+    return (
+        '<h1 id="guides">Quick start by language</h1>'
+        "<p>Choose a language for your first download. These draft guides use the labels in the desktop preview.</p>"
+        '<div class="languages">' + "".join(index) + "</div>" + "".join(sections)
+    )
+
+
 def render(slug, title):
-    body = convert(slug)
+    body = quickstart() if slug == "quickstart" else convert(slug)
     nav = ""
     for group, items in GROUPS.items():
         nav += f'<div class="group"><strong>{escape(group)}</strong>'
@@ -100,7 +149,9 @@ def render(slug, title):
     toc = ""
     for anchor, heading in re.findall(r'<h2 id="([^"]+)">(.*?)</h2>', body):
         toc += f'<a href="#{anchor}">{heading}</a>'
-    if toc:
+    if slug == "quickstart":
+        toc = '<a href="#guides">↑ Languages</a>'
+    elif toc:
         toc = "<strong>On this page</strong>" + toc
     keys = list(PAGES)
     i = keys.index(slug)
@@ -144,7 +195,11 @@ class Links(HTMLParser):
 
     def handle_starttag(self, tag, attrs):
         attrs = dict(attrs)
-        if "style" in attrs or tag == "script" or any(k.startswith("on") for k in attrs):
+        if (
+            "style" in attrs
+            or tag == "script"
+            or any(k.startswith("on") for k in attrs)
+        ):
             raise ValueError("Unexpected inline style or script on " + tag)
         if tag == "h1":
             self.titles += 1

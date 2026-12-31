@@ -353,3 +353,9 @@ Run the accessibility probe with `--storage-restart` for a synthetic saved stora
 ## Failed queue commit after publication
 
 After a debug build run `xvfb-run -a python3 tools/profile_probe.py`. A disposable SQLite trigger rejected the completed status after publication of the first file. The desktop kept the staging link and the second job remained queued. After removing the trigger, the desktop saved the first job, cleared its staging data and ran the second job. The loopback origin counted one request per file. Both matched their payloads and both completed statuses survived reopening. CI also tests the same scenario with the profile on a private 32 MiB volume.
+
+## Hosted verification at `6daf1fe`
+
+All six standard jobs in [run 52950605417](https://github.com/hassanraza-ai/drift-download-manager/actions/runs/52950605417) passed. The network benchmark and public manual crawl are separate, on-demand jobs. The [Ubuntu integration job](https://github.com/hassanraza-ai/drift-download-manager/actions/runs/52950605417/job/163939040993) confirmed the live low-space warning and recovery on a private 32 MiB download volume. A separate trial filled the profile drive after a job started. The first published file stayed intact across the failed database commit, the waiting job started after space was freed and the reopened profile showed both files completed.
+
+The same job verified Firefox 161 cancellation after waiting for a terminal download error, the old Linux host and partial-queue upgrade, SSH key review and desktop checksum recovery. The [Linux release build](https://github.com/hassanraza-ai/drift-download-manager/actions/runs/52950605417/job/163939040468) measured 38,617,048 bytes for Drift, 6,154,760 bytes for the native host and 12,378,298 bytes for the DEB. The installer meets the size budget. The executable still exceeds it.

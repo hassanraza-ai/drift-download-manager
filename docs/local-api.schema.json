@@ -1,11 +1,12 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "Drift local API v1 job operations",
+  "title": "Drift local API v1 jobs and media",
   "oneOf": [
     {"$ref": "#/$defs/create"},
     {"$ref": "#/$defs/ids"},
     {"$ref": "#/$defs/list"},
     {"$ref": "#/$defs/detail"},
+    {"$ref": "#/$defs/choices"},
     {"$ref": "#/$defs/stats"}
   ],
   "$defs": {
@@ -58,6 +59,15 @@
     "detail": {
       "type": "object", "required": ["schema","job"], "additionalProperties": false,
       "properties": {"schema":{"const":1},"job":{"$ref":"#/$defs/job"}}
+    },
+    "choices": {
+      "type": "object", "required": ["schema","format","live_playlist","heights"], "additionalProperties": false,
+      "properties": {
+        "schema": {"const":1},
+        "format": {"enum":["HLS","DASH"]},
+        "live_playlist": {"type":"boolean"},
+        "heights": {"type":"array","uniqueItems":true,"items":{"type":"integer","minimum":1,"maximum":16384}}
+      }
     },
     "stats": {
       "type":"object","required":["schema","jobs","completed","active"],"additionalProperties":false,

@@ -25,6 +25,13 @@ class Source(http.server.BaseHTTPRequestHandler):
     limited = threading.Event()
 
     def do_GET(self):
+        if self.path.startswith("/master.m3u8?"):
+            body = b"#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=420000,RESOLUTION=640x360\nprivate.m3u8?secret-query=test\n"
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
         if not self.limited.is_set():
             self.limited.set()
             self.send_response(429)
@@ -116,6 +123,20 @@ with tempfile.TemporaryDirectory() as tmp, http.server.ThreadingHTTPServer(
         request("jobs", "POST", 415, {}, headers={"Content-Type": "text/plain"})
         for name in ["health", "stats", "schedules", "queues", "settings", "jobs"]:
             assert request(name)["schema"] == 1
+        manifest = {
+            "url": f"http://127.0.0.1:{origin.server_port}/master.m3u8?secret-query=test"
+        }
+        request("media/probe", "POST", 400, dict(manifest, login="private"))
+        request("media/probe", "POST", 400, {"url": "file:///tmp/foo"})
+        choices = request("media/probe", "POST", 200, manifest)
+        validator.validate(choices)
+        assert choices == {
+            "schema": 1,
+            "format": "HLS",
+            "live_playlist": False,
+            "heights": [360],
+        }
+        assert not Source.limited.is_set()
         events = connect()
         events.request("GET", "/v1/events", headers=auth)
         stream = events.getresponse()

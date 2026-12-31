@@ -55,6 +55,7 @@ Use the paths below after the endpoint prefix. The JSON envelope uses schema ver
 | POST | `/jobs` | Add one HTTP(S) link with optional `queue`, `later` and `checksum`. The configured routing rules choose the destination. |
 | POST | `/jobs/{id}/pause`, `/resume`, `/retry`, `/cancel`, `/finish-recording` | Append the action to the job path. Send an empty body. Cancel discards partial data. Finish recording saves complete segments of a running live HLS job. |
 | DELETE | `/jobs/{id}` | Remove an inactive job and partial data. Published files remain. |
+| POST | `/media/probe` | Send only `{"url":"https://example.org/master.m3u8"}` to inspect one anonymous HLS or DASH root manifest. Returns `format`, `heights` and `live_playlist`. The live flag applies to an HLS media playlist. Drift skips child playlists, keys and media. Two simultaneous probes are allowed. Protected or unreadable roots return 422. |
 | GET | `/queues`, `/schedules` | Queue names and scheduled operations |
 | GET | `/settings` | Concurrency and configured shared limits |
 | GET | `/stats` | Job count, completed count and active transfer summaries |
@@ -68,4 +69,4 @@ The service caps bodies at 1 MiB, processes at most 100 requests in a rolling se
 
 Press Ctrl+C in the foreground terminal. The server stops accepting requests, removes its token file on graceful shutdown and pauses transfers before releasing the queue. A forced exit can leave a token file behind. A fresh session uses a different token. Check that an old process has exited before removing any stale file.
 
-The API has no remote access mode. Media probing and site-project management still use their existing desktop or CLI interfaces.
+The API has no remote access mode. Authenticated media probing and site-project management use the desktop or CLI.

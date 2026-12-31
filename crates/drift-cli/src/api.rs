@@ -67,6 +67,7 @@ struct State {
     queue: Queue,
     events: queue::Events,
     requests: Mutex<VecDeque<Instant>>,
+    probes: Arc<Semaphore>,
 }
 impl State {
     fn allowed(&self) -> bool {
@@ -126,6 +127,7 @@ pub(super) fn serve(args: &[String]) -> super::Result<()> {
         queue: queue.clone(),
         events: queue.subscribe(|| {}),
         requests: Default::default(),
+        probes: Arc::new(Semaphore::new(2)),
     });
     queue.start();
     println!(
@@ -275,6 +277,17 @@ async fn handle(state: Arc<State>, request: Request<Incoming>) -> Reply {
     if !bytes.is_empty() && !json {
         return error(415);
     }
+    if method == "POST" && path == "/v1/media/probe" {
+        let Ok(slot) = state.probes.clone().try_acquire_owned() else {
+            return error(429);
+        };
+        return tokio::task::spawn_blocking(move || {
+            let _slot = slot;
+            probe(&bytes)
+        })
+        .await
+        .unwrap_or_else(|_| error(500));
+    }
     if !bytes.is_empty() && !(method == "POST" && path == "/v1/jobs") {
         return error(400);
     }
@@ -284,6 +297,31 @@ async fn handle(state: Arc<State>, request: Request<Incoming>) -> Reply {
     tokio::task::spawn_blocking(move || route(&state.queue, &method, &path, &bytes))
         .await
         .unwrap_or_else(|_| error(500))
+}
+
+fn probe(bytes: &[u8]) -> Reply {
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Probe {
+        url: String,
+    }
+    let Ok(input) = serde_json::from_slice::<Probe>(bytes) else {
+        return error(400);
+    };
+    if input.url.len() > 8192 || queue::validate_url(&input.url).is_err() {
+        return error(400);
+    }
+    match drift_engine::video::stream::inspect(
+        &input.url,
+        &Default::default(),
+        &std::sync::atomic::AtomicBool::new(false),
+    ) {
+        Ok(choices) => reply(
+            200,
+            json!({"schema":1,"format":choices.format,"live_playlist":choices.live,"heights":choices.heights}),
+        ),
+        Err(_) => error(422),
+    }
 }
 
 #[derive(Deserialize)]
@@ -408,6 +446,7 @@ mod tests {
             events: queue.subscribe(|| {}),
             queue,
             requests: Default::default(),
+            probes: Arc::new(Semaphore::new(2)),
         };
         assert!((0..100).all(|_| state.allowed()));
         assert!(!state.allowed());

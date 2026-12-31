@@ -288,7 +288,7 @@ pub fn safe_name(value: &str) -> String {
     let name: String = value
         .chars()
         .filter(
-            |character| !matches!(*character, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}'),
+            |character| !matches!(*character, '\u{061c}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}'),
         )
         .map(|character| {
             if character.is_control() || "<>:\"/\\|?*".contains(character) {
@@ -298,7 +298,8 @@ pub fn safe_name(value: &str) -> String {
             }
         })
         .collect();
-    let name = name.trim_matches(['.', ' ']);
+    let normalized = icu_normalizer::ComposingNormalizer::new_nfc().normalize(&name);
+    let name = normalized.trim_matches(['.', ' ']);
     if name.is_empty() {
         return "download".into();
     }
@@ -308,11 +309,13 @@ pub fn safe_name(value: &str) -> String {
         .unwrap_or_default()
         .trim_end()
         .to_ascii_uppercase();
-    let prefix = if matches!(reserved.as_str(), "CON" | "PRN" | "AUX" | "NUL")
-        || reserved
-            .strip_prefix("COM")
-            .or_else(|| reserved.strip_prefix("LPT"))
-            .is_some_and(|suffix| suffix.chars().count() == 1 && "0123456789¹²³".contains(suffix))
+    let prefix = if matches!(
+        reserved.as_str(),
+        "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$"
+    ) || reserved
+        .strip_prefix("COM")
+        .or_else(|| reserved.strip_prefix("LPT"))
+        .is_some_and(|suffix| suffix.chars().count() == 1 && "0123456789¹²³".contains(suffix))
     {
         "_"
     } else {
@@ -457,4 +460,17 @@ impl Job {
     pub fn queue(&self) -> &str {
         self.options.queue.as_deref().unwrap_or("Main")
     }
+}
+
+#[test]
+fn normalized_download_names_are_single_safe_components() {
+    assert_eq!(safe_name("Cafe\u{301}.pdf"), "Café.pdf");
+    assert_eq!(safe_name("C\u{061c}ON\u{200e}IN$.txt"), "_CONIN$.txt");
+    assert_eq!(safe_name("conout$"), "_conout$");
+    assert_eq!(safe_name("abc\u{200f}\u{202e}txt.exe"), "abctxt.exe");
+    let url = Url::parse("https://example.org/%2E%2E%2Fsecret%5Cname%3Astream").unwrap();
+    assert_eq!(filename(&url, None), "_secret_name_stream");
+    let long = safe_name(&format!("{}.mp4", "🎵".repeat(200)));
+    assert!(long.len() <= 180 && long.ends_with(".mp4"));
+    assert_eq!(safe_name(&long), long);
 }

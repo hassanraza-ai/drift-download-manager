@@ -1,9 +1,9 @@
 //! Completion bits only become durable after their payload. Offsets and ends
 //! are half-open. A partial block is always fetched again after a restart.
-use super::sync_directory;
+use super::files;
 use drift_core::Error;
 use std::{
-    fs::{self, File, OpenOptions},
+    fs::File,
     io::{self, Read, Seek, SeekFrom, Write},
     ops::Range,
     path::{Path, PathBuf},
@@ -37,12 +37,14 @@ impl SegmentSink {
             )
         };
         let map = if map_path.try_exists()? {
-            if map_path.metadata()?.len() != bytes + 4
-                || path.metadata().map(|m| m.len()).ok() != Some(size)
+            let mut checkpoint = files::read(&map_path)?;
+            if checkpoint.metadata()?.len() != bytes + 4
+                || path.symlink_metadata().map(|m| m.len()).ok() != Some(size)
             {
                 return Err(repair());
             }
-            let mut buf = fs::read(&map_path)?;
+            let mut buf = vec![0; bytes as usize + 4];
+            checkpoint.read_exact(&mut buf)?;
             let checksum = buf.split_off(bytes as usize);
             if checksum != crc32fast::hash(&buf).to_le_bytes() {
                 return Err(repair());
@@ -51,11 +53,7 @@ impl SegmentSink {
         } else {
             vec![0; bytes as usize]
         };
-        let file = OpenOptions::new()
-            .write(true)
-            .create(true)
-            .truncate(false)
-            .open(&path)?;
+        let file = super::open_payload(&path)?;
         if file.metadata()?.len() != size {
             file.set_len(size)?;
         }
@@ -95,7 +93,7 @@ impl SegmentSink {
         if !part.try_exists()? {
             return Ok(());
         }
-        let mut old = File::open(part)?;
+        let mut old = files::read(part)?;
         let len = old.metadata()?.len();
         if len > span.end - span.start {
             return Ok(());
@@ -153,14 +151,10 @@ impl SegmentSink {
         }
         self.file.sync_all()?;
         let dir = self.path.parent().unwrap();
-        let tmp = dir.join("ranges.tmp");
-        let mut f = File::create(&tmp)?;
-        f.write_all(&self.map)?;
-        f.write_all(&crc32fast::hash(&self.map).to_le_bytes())?;
-        f.sync_all()?;
-        drop(f);
-        fs::rename(tmp, dir.join("ranges.bin"))?;
-        sync_directory(dir)?;
+        files::atomic_write(&dir.join("ranges.bin"), |f| {
+            f.write_all(&self.map)?;
+            f.write_all(&crc32fast::hash(&self.map).to_le_bytes())
+        })?;
         self.last = Instant::now();
         self.dirty = false;
         Ok(())

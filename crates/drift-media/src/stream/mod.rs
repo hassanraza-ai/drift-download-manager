@@ -175,9 +175,15 @@ async fn save_track(
 fn mux(stage: &Path, count: usize, stop: &AtomicBool) -> Result<PathBuf> {
     let ffmpeg = ffmpeg()
         .ok_or_else(|| Error::Message("Install FFmpeg to mux the staged media tracks.".into()))?;
+    let output = stage.join("stream.mp4");
+    match std::fs::remove_file(&output) {
+        Ok(()) => (),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
+        Err(e) => return Err(e.into()),
+    }
     let mut cmd = Command::new(ffmpeg);
     cmd.current_dir(stage)
-        .args(["-hide_banner", "-nostdin", "-y", "-loglevel", "error"]);
+        .args(["-hide_banner", "-nostdin", "-n", "-loglevel", "error"]);
     for i in 0..count {
         cmd.args([
             "-protocol_whitelist",
@@ -209,13 +215,12 @@ fn mux(stage: &Path, count: usize, stop: &AtomicBool) -> Result<PathBuf> {
             return Err(Error::Message("Muxing timed out.".into()));
         }
         if let Some(status) = child.try_wait()? {
-            let output = stage.join("stream.mp4");
             if !status.success() || output.metadata()?.len() == 0 {
                 return Err(Error::Message(
                     "FFmpeg failed. Source tracks retained.".into(),
                 ));
             }
-            File::options().write(true).open(&output)?.sync_all()?;
+            drift_store::open_payload(&output)?.sync_all()?;
             return Ok(output);
         }
         std::thread::sleep(Duration::from_millis(100))
@@ -306,7 +311,7 @@ pub fn capture(
                 save_track(
                     &profile,
                     track,
-                    &mut File::create(stage.join(format!("track{index}.bin")))?,
+                    &mut drift_store::create_payload(&stage.join(format!("track{index}.bin")))?,
                     None,
                     &advance,
                 )

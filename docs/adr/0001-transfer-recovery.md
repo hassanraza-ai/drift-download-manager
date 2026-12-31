@@ -11,3 +11,11 @@ Resume requires the same final URL, size and strong validator. An identity chang
 The HTTP pool shares connection limits. Proxy and timeout overrides create a job-specific client. The user agent and referrer are restricted to the initial origin. Embedded proxy credentials are rejected. No credential vault is implemented yet. The native browser host retains its anonymous HEAD check.
 
 The existing GUI queue lock and job worker threads remain during migration. Each network worker drives asynchronous requests on the same Tokio runtime. The CLI exchanges typed commands with the owner over a private Unix socket. Windows still needs the named-pipe transport. Large-scale scheduling, signed updates and release qualification remain separate work.
+
+## File safety
+
+Normalize incoming names to NFC after removing directional controls and replacing unsafe characters. Require a single sanitized destination component and a staging directory directly inside the resolved destination. Recovery checks both regular files before comparing their identities. A valid published pair shares an inode, while a mutable partial must have exactly one link.
+
+On Unix, open a directory descriptor and then open the leaf relative to that descriptor, with link following disabled for both. On Windows, reject reparse points, open the leaf with FILE_FLAG_OPEN_REPARSE_POINT, and check the handle's link count. Resize only after those checks. SQLite migration backups and checkpoint metadata use private, randomly named temporary files in the target directory. The backup uses no-clobber publication.
+
+Use a trusted download folder. These checks do not isolate external media tools or protect every ancestor from concurrent replacement by another process. Directory moves during publication and Windows junction races need independent testing.

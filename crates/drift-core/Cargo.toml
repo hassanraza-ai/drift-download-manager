@@ -13,3 +13,4 @@ percent-encoding.workspace = true
 http.workspace = true
 jiff.workspace = true
 jiff-cron = "0.3"
+icu_normalizer = { version = "2", default-features = false, features = ["compiled_data"] }

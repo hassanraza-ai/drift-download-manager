@@ -1,9 +1,9 @@
 //! The settings row doubles as the import marker. No partially imported state
 //! becomes visible, even when killed between backup and transaction commit.
-use super::{read_json, sync_directory};
+use super::{files, read_json, sync_directory};
 use drift_core::{Job, Settings, State, clipboard_default, home};
 use rusqlite::{Connection, OptionalExtension, params};
-use std::{collections::HashSet, fs, io, path::Path};
+use std::{collections::HashSet, io, path::Path};
 
 pub struct Database(Connection);
 
@@ -37,12 +37,10 @@ impl Database {
                     validate(&s)?;
                     let backup = dir.join("queue.json.bak");
                     if !backup.try_exists()? {
-                        let tmp = dir.join("queue.json.bak.tmp");
-                        let mut copy = fs::File::create(&tmp)?;
-                        io::copy(&mut fs::File::open(&legacy)?, &mut copy)?;
-                        copy.sync_all()?;
-                        drop(copy);
-                        fs::rename(tmp, backup)?;
+                        let mut copy = tempfile::NamedTempFile::new_in(dir)?;
+                        io::copy(&mut files::read(&legacy)?, &mut copy)?;
+                        copy.as_file().sync_all()?;
+                        copy.persist_noclobber(backup).map_err(|e| e.error)?;
                         sync_directory(dir)?;
                     }
                     s

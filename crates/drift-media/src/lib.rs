@@ -136,7 +136,7 @@ fn run_provider(
         Err(error) if error.kind() == io::ErrorKind::NotFound => (),
         Err(error) => return Err(error.into()),
     }
-    let log = fs::File::create(stage.join("video.log"))?;
+    let log = drift_store::create_payload(&stage.join("video.log"))?;
     let mut command = Command::new(provider);
     command.arg("--no-js-runtimes");
     for runtime in ["deno", "node"] {

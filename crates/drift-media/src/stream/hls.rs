@@ -181,7 +181,7 @@ pub(super) async fn record(
     let mut cursor = None;
     let mut recorded = 0.;
     let deadline = Instant::now() + Duration::from_secs(duration);
-    let mut file = File::create(path)?;
+    let mut file = drift_store::create_payload(path)?;
     let boundary = &recording.boundary;
     let windows = async {
         loop {

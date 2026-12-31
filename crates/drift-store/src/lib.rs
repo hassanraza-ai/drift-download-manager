@@ -1,8 +1,7 @@
 use drift_core::{Collision, Error};
 use serde::{Deserialize, Serialize};
 use std::{
-    fs::{self, File},
-    io,
+    fs, io,
     path::{Path, PathBuf},
 };
 type Result<T> = std::result::Result<T, Error>;
@@ -13,16 +12,24 @@ struct Published {
 }
 
 pub fn read_json<T: for<'de> Deserialize<'de>>(path: &Path) -> io::Result<T> {
-    serde_json::from_reader(io::BufReader::new(File::open(path)?)).map_err(io::Error::other)
+    serde_json::from_reader(io::BufReader::new(files::read(path)?)).map_err(io::Error::other)
 }
 
 pub fn write_json<T: Serialize>(path: &Path, value: &T) -> io::Result<()> {
-    let temporary = path.with_extension("tmp");
-    let mut file = File::create(&temporary)?;
-    serde_json::to_writer(&mut file, value).map_err(io::Error::other)?;
-    file.sync_all()?;
-    fs::rename(temporary, path)?;
-    sync_directory(path.parent().unwrap_or(Path::new(".")))
+    files::atomic_write(path, |file| {
+        serde_json::to_writer(file, value).map_err(io::Error::other)
+    })
+}
+
+fn verified_stage(stage: &Path, folder: &Path) -> io::Result<()> {
+    files::directory(stage)?;
+    if stage.canonicalize()?.parent() != Some(folder.canonicalize()?.as_path()) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "Partial directory outside destination",
+        ));
+    }
+    Ok(())
 }
 
 pub fn prepare_stage(stage: &Path) -> Result<()> {
@@ -33,6 +40,7 @@ pub fn prepare_stage(stage: &Path) -> Result<()> {
         directory.mode(0o700);
     }
     directory.recursive(true).create(stage)?;
+    files::directory(stage)?;
     Ok(())
 }
 
@@ -48,9 +56,14 @@ pub fn publish_with(
     name: &str,
     policy: Collision,
 ) -> Result<Option<PathBuf>> {
-    if Path::new(name).file_name().is_none_or(|leaf| leaf != name) {
+    verified_stage(stage, folder)?;
+    if file.parent() != Some(stage)
+        || drift_core::safe_name(name) != name
+        || Path::new(name).file_name().is_none_or(|leaf| leaf != name)
+    {
         return Err(Error::Message("Invalid destination filename.".into()));
     }
+    let _payload = files::read(file)?;
     let (stem, extension) = name.rsplit_once('.').unwrap_or((name, ""));
     let extension = if extension.is_empty() {
         String::new()
@@ -86,7 +99,7 @@ pub fn publish_with(
                 Err(e) => return Err(e.into()),
             }
             if let Ok(entry) = destination.symlink_metadata()
-                && !entry.is_file()
+                && !files::regular(&entry)
             {
                 return Err(Error::Message("Only regular files can be replaced.".into()));
             }
@@ -124,6 +137,7 @@ pub fn publish_with(
 }
 
 pub fn recover_published(stage: &Path, folder: &Path) -> Option<PathBuf> {
+    verified_stage(stage, folder).ok()?;
     let marker: Published = read_json(&stage.join("publish.json")).ok()?;
     let leaf = |value: &str| {
         Path::new(value)
@@ -135,11 +149,14 @@ pub fn recover_published(stage: &Path, folder: &Path) -> Option<PathBuf> {
     }
     let destination = folder.join(marker.name);
     let staged = stage.join(marker.staged);
+    let left = destination.symlink_metadata().ok()?;
+    let right = staged.symlink_metadata().ok()?;
+    if !files::regular(&left) || !files::regular(&right) {
+        return None;
+    }
     #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt;
-        let left = destination.metadata().ok()?;
-        let right = staged.metadata().ok()?;
         if left.dev() == right.dev() && left.ino() == right.ino() {
             return Some(destination);
         }
@@ -151,15 +168,91 @@ pub fn recover_published(stage: &Path, folder: &Path) -> Option<PathBuf> {
     None
 }
 
+mod files;
+pub use files::{create_payload, open_payload};
 mod database;
 pub use database::Database;
 
 pub fn sync_directory(path: &Path) -> io::Result<()> {
     #[cfg(unix)]
-    File::open(path)?.sync_all()?;
+    fs::File::open(path)?.sync_all()?;
     #[cfg(not(unix))]
     let _ = path;
     Ok(())
 }
 mod sink;
 pub use sink::{BLOCK, SegmentSink};
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn partial_hard_links_cannot_be_written_or_published() {
+        let root = tempfile::tempdir().unwrap();
+        let stage = root.path().join("partial");
+        prepare_stage(&stage).unwrap();
+        let original = root.path().join("private");
+        fs::write(&original, b"preserve").unwrap();
+        let part = stage.join("file.part");
+        fs::hard_link(&original, &part).unwrap();
+        assert!(create_payload(&part).is_err());
+        assert!(SegmentSink::open(&stage, 128).is_err());
+        assert!(publish(&stage, &part, root.path(), "copy").is_err());
+        assert_eq!(fs::read(original).unwrap(), b"preserve");
+        assert!(!root.path().join("copy").exists());
+    }
+
+    #[test]
+    fn checkpoints_do_not_truncate_preexisting_temporary_files() {
+        let root = tempfile::tempdir().unwrap();
+        let stage = root.path().join("partial");
+        prepare_stage(&stage).unwrap();
+        let original = root.path().join("private");
+        fs::write(&original, b"preserve").unwrap();
+        for name in ["ranges.tmp", "manifest.tmp"] {
+            fs::hard_link(&original, stage.join(name)).unwrap();
+        }
+        write_json(&stage.join("manifest.json"), &1).unwrap();
+        let mut sink = SegmentSink::open(&stage, 4).unwrap();
+        sink.write(0, b"test").unwrap();
+        sink.flush().unwrap();
+        drop(sink);
+        assert!(SegmentSink::open(&stage, 4).unwrap().missing().is_empty());
+        assert_eq!(fs::read(original).unwrap(), b"preserve");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn refuse_linked_directory_payload_and_recovery_target() {
+        use std::os::unix::fs::symlink;
+        let root = tempfile::tempdir().unwrap();
+        let stage = root.path().join("partial");
+        let other = tempfile::tempdir().unwrap();
+        symlink(other.path(), &stage).unwrap();
+        assert!(prepare_stage(&stage).is_err());
+        assert!(SegmentSink::open(&stage, 4).is_err());
+        assert!(write_json(&stage.join("manifest.json"), &1).is_err());
+        assert_eq!(other.path().read_dir().unwrap().count(), 0);
+        fs::remove_file(&stage).unwrap();
+        prepare_stage(&stage).unwrap();
+        let secret = other.path().join("private");
+        fs::write(&secret, b"preserve").unwrap();
+        let part = stage.join("file.part");
+        symlink(&secret, &part).unwrap();
+        assert!(create_payload(&part).is_err());
+        assert!(publish(&stage, &part, root.path(), "copy").is_err());
+        assert_eq!(fs::read(&secret).unwrap(), b"preserve");
+        fs::remove_file(&part).unwrap();
+        fs::write(&part, b"test").unwrap();
+        assert!(publish(&stage, &part, other.path(), "copy").is_err());
+        let saved = publish(&stage, &part, root.path(), "copy").unwrap();
+        assert_eq!(
+            recover_published(&stage, root.path()).as_ref(),
+            Some(&saved)
+        );
+        fs::remove_file(&saved).unwrap();
+        symlink(&part, &saved).unwrap();
+        assert!(recover_published(&stage, root.path()).is_none());
+    }
+}

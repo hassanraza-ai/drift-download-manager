@@ -3,7 +3,7 @@ use futures_util::{StreamExt, stream::FuturesUnordered};
 use serde::{Deserialize, Serialize};
 use std::{
     cell::{Cell, RefCell},
-    fs::{self, File},
+    fs,
     io::Write,
     ops::Range,
     path::{Path, PathBuf},
@@ -272,7 +272,7 @@ async fn full(
     (advance.segments)(vec![]);
     report(&source, 0);
     let path = stage.join("full");
-    let mut file = File::create(&path)?;
+    let mut file = create_payload(&path)?;
     let mut received = 0;
     while let Some(chunk) = response
         .chunk()

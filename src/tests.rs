@@ -661,7 +661,7 @@ fn engine_events_coalesce_and_async_replies_follow_commit() {
 #[test]
 fn collision_policy_never_uses_server_names_for_replacement() {
     use crate::queue::{Collision, JobOptions};
-    let (tmp, queue, folder) = setup();
+    let (_tmp, queue, folder) = setup();
     let target = folder.join("local.txt");
     fs::write(&target, b"original").unwrap();
     let replace = JobOptions {
@@ -678,7 +678,7 @@ fn collision_policy_never_uses_server_names_for_replacement() {
             )
             .is_err()
     );
-    let stage = tmp.0.join("partial");
+    let stage = folder.join("partial");
     fs::create_dir(&stage).unwrap();
     let source = stage.join("full");
     fs::write(&source, b"new").unwrap();

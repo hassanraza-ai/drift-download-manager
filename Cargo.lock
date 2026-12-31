@@ -1284,6 +1284,7 @@ name = "drift-core"
 version = "0.4.0"
 dependencies = [
  "http",
+ "icu_normalizer",
  "jiff 0.2.46",
  "jiff-cron",
  "percent-encoding",
@@ -1425,9 +1426,12 @@ dependencies = [
  "crc32fast",
  "drift-core",
  "rusqlite",
+ "rustix 1.1.6",
  "same-file",
  "serde",
  "serde_json",
+ "tempfile",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

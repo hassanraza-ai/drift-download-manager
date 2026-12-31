@@ -41,7 +41,9 @@ The queue allows up to ten attempts per source for transient network errors, fiv
 
 ## Find a job
 
-Filter by status in the sidebar. Use Ctrl+F or Command+F to search names and addresses. Click a column heading to sort, reverse the order, then restore the original order. F1 displays keyboard shortcuts. Change the shortcuts, interface scale and theme in Settings.
+Filter by queue or status in the sidebar. Use Ctrl+F or Command+F to search filenames, site addresses, queues and categories. The search leaves out URL queries and fragments.
+
+Under **Settings → History columns and grouping**, choose whether to group downloads by status, queue or category. Click a column heading to sort within each group, reverse the order, then restore the original order. The six default columns can be expanded with queue, category, priority, bytes received, job speed limit and folder. The grouping column stays visible. Scroll sideways in a narrow window to see the additional columns. F1 displays keyboard shortcuts. Change the shortcuts, interface scale and theme in Settings.
 
 Right-click the filename to view properties, change its speed limit, rename a pending file or [refresh an expired address](troubleshooting.md#a-signed-link-expired). Pause a transfer before moving it to another queue. The destination and staged data stay in their original folder. **Copy URL** includes the full query, which may contain private data.
 

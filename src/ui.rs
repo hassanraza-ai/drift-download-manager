@@ -731,10 +731,18 @@ impl Drift {
                     tr("Size"),
                     tr("Speed"),
                     tr("Time left"),
+                    "Queue",
+                    "Category",
+                    tr("Priority"),
+                    "Received",
+                    "Speed limit",
+                    "Folder",
                 ];
-                let mut widths = [130.0_f32, 91., 113., 69., 92., 68.];
+                let mut widths = history::widths(settings.desktop.history);
                 for (width, label) in widths.iter_mut().zip(headers) {
-                    *width = width.max(measure(ui, label, 14.) + 34.);
+                    if *width > 0. {
+                        *width = width.max(measure(ui, label, 14.) + 34.);
+                    }
                 }
                 for label in [
                     "Downloading",
@@ -750,7 +758,12 @@ impl Drift {
                 ] {
                     widths[1] = widths[1].max(measure(ui, tr(label), 14.) + 10.);
                 }
-                let fixed = widths[1..].iter().sum::<f32>() + 49.;
+                if self.sort.is_some_and(|(column, _)| widths[column] == 0.) {
+                    self.sort = None;
+                }
+                let fixed = widths[1..].iter().sum::<f32>()
+                    + 49.
+                    + 4. * widths[6..].iter().filter(|w| **w > 0.).count() as f32;
                 let min_width = (fixed + widths[0]).max(
                     measure(ui, self.filter.label(), 29.)
                         + measure(ui, tr("Add download"), 15.)
@@ -918,8 +931,24 @@ impl Drift {
                                                     .get(rows.start)
                                                     .map(|&i| jobs[i].name.clone());
                                             }
-                                            for &index in &visible[rows] {
-                                                let job = &jobs[index];
+                                            for row_index in rows {
+                                                let job = &jobs[visible[row_index]];
+                                                let group = self.history.group;
+                                                let boundary = row_index > 0
+                                                    && group != queue::desktop::HistoryGroup::None
+                                                    && history::group_key(job, group)
+                                                        != history::group_key(
+                                                            &jobs[visible[row_index - 1]],
+                                                            group,
+                                                        );
+                                                if boundary {
+                                                    let rect = ui.available_rect_before_wrap();
+                                                    ui.painter().hline(
+                                                        rect.x_range(),
+                                                        rect.top() - 1.,
+                                                        egui::Stroke::new(1., colors.accent),
+                                                    );
+                                                }
                                                 let selected = self.selection.contains(&job.id);
                                                 let fill = if selected {
                                                     colors.hover
@@ -1034,17 +1063,63 @@ impl Drift {
                                                                     colors.text,
                                                                 ),
                                                                 5 => (eta(job), colors.muted),
+                                                                6 => (
+                                                                    job.queue().to_owned(),
+                                                                    colors.text,
+                                                                ),
+                                                                7 => (
+                                                                    job.options
+                                                                        .category
+                                                                        .clone()
+                                                                        .unwrap_or_else(|| {
+                                                                            "—".into()
+                                                                        }),
+                                                                    colors.text,
+                                                                ),
+                                                                8 => (
+                                                                    job.options
+                                                                        .priority
+                                                                        .to_string(),
+                                                                    colors.muted,
+                                                                ),
+                                                                9 => (
+                                                                    bytes(job.received as f64),
+                                                                    colors.muted,
+                                                                ),
+                                                                10 if job.options.network.limit
+                                                                    > 0 =>
+                                                                {
+                                                                    (
+                                                                        format!(
+                                                                            "{}/s",
+                                                                            bytes(
+                                                                                job.options
+                                                                                    .network
+                                                                                    .limit
+                                                                                    as f64
+                                                                            )
+                                                                        ),
+                                                                        colors.muted,
+                                                                    )
+                                                                }
+                                                                11 => (
+                                                                    job.folder
+                                                                        .display()
+                                                                        .to_string(),
+                                                                    colors.muted,
+                                                                ),
                                                                 _ => ("—".into(), colors.muted),
                                                             };
                                                             ui.add_sized(
                                                                 size,
                                                                 egui::Label::new(
-                                                                    RichText::new(value)
+                                                                    RichText::new(&value)
                                                                         .size(12.0)
                                                                         .color(color),
                                                                 )
                                                                 .truncate(),
-                                                            );
+                                                            )
+                                                            .on_hover_text(value);
                                                         });
                                                     });
                                             }
@@ -1612,6 +1687,7 @@ impl Drift {
                 } => {
                     ui.heading(tr("Settings"));
                     locale::editor(ui,desktop);
+                    ui.collapsing("History columns and grouping",|ui| history::editor(ui,&mut desktop.history));
                     ui.collapsing("About and updates", |ui| self.updates.show(ui));
                     ui.collapsing("Desktop integration",|ui|{
                         drift_ui::integration(ui,desktop);
@@ -1980,14 +2056,13 @@ fn measure(ui: &egui::Ui, text: &str, size: f32) -> f32 {
         .x
         .ceil()
 }
-fn row(
-    ui: &mut egui::Ui,
-    columns: &[f32; 6],
-    mut cell: impl FnMut(&mut egui::Ui, usize, egui::Vec2),
-) {
+fn row(ui: &mut egui::Ui, columns: &[f32], mut cell: impl FnMut(&mut egui::Ui, usize, egui::Vec2)) {
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 4.0;
         for (index, width) in columns.iter().enumerate() {
+            if *width == 0. {
+                continue;
+            }
             ui.allocate_ui_with_layout(
                 egui::vec2(*width, 27.0),
                 egui::Layout::left_to_right(egui::Align::Center),

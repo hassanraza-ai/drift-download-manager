@@ -215,3 +215,7 @@ The headless editor test renders all four tabs. It checks timestamp validation, 
 The Linux workspace passed 114 tests with three ignored after moving queue backoff into SQLite. A one-slot queue served another file during a three-second server delay. Reopening preserved the deadline and the five-attempt budget. Pausing a delayed job survived restart and cancellation removed its retry. A separate test killed the foreground CLI during a 429 response delay from a mirror after five primary errors. `resume-all` honored the wait and the final 1 MiB matched the expected digest. The primary still had exactly five requests. The API probe checked the retry object during a 429 delay and its removal on completion.
 
 These checks cover pending HTTP retries. An interrupted active transfer still opens paused. The queue uses fixed retry budgets. Per-host circuit breaking and configurable policies remain open.
+
+## Desktop and packaging cross-check
+
+[Hosted run on 08b4e95](https://github.com/hassanraza-ai/drift-download-manager/actions/runs/52901701096) passed dependencies, Windows, Ubuntu, macOS and Linux packaging. It includes the path alias regression for resumed jobs. This run predates the desktop rule editor and durable retry changes.

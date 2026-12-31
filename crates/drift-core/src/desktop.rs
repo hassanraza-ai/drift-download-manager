@@ -24,6 +24,7 @@ pub enum Accent {
 #[serde(default)]
 pub struct Desktop {
     pub clipboard: ClipboardRules,
+    pub history: HistoryOptions,
     pub setup_pending: bool,
     pub language: String,
     pub panic_reports: bool,
@@ -44,6 +45,7 @@ impl Default for Desktop {
     fn default() -> Self {
         Self {
             clipboard: Default::default(),
+            history: Default::default(),
             setup_pending: false,
             language: "en".into(),
             close: Default::default(),
@@ -160,4 +162,26 @@ fn domain(item: &str) -> &str {
     item.strip_prefix("*.")
         .unwrap_or(item)
         .trim_end_matches('.')
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct HistoryOptions {
+    pub group: HistoryGroup,
+    pub queue: bool,
+    pub category: bool,
+    pub priority: bool,
+    pub received: bool,
+    pub limit: bool,
+    pub folder: bool,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HistoryGroup {
+    #[default]
+    None,
+    Queue,
+    Category,
+    Status,
 }

@@ -1,5 +1,9 @@
 //! Reuse counts and row order while scrolling the same immutable queue event.
 use super::{Filter, Job, Status, queue::EngineEvent};
+use super::{
+    egui,
+    queue::desktop::{HistoryGroup, HistoryOptions},
+};
 use std::{
     rc::Rc,
     sync::{Arc, Weak},
@@ -10,6 +14,7 @@ type Sort = Option<(usize, bool)>;
 pub(super) struct History {
     event: Weak<EngineEvent>,
     queue: Option<String>,
+    pub group: HistoryGroup,
     pub counts: [usize; 6],
     pub completed: usize,
     pub active: usize,
@@ -30,6 +35,7 @@ impl History {
         *self = Self {
             event: Arc::downgrade(event),
             queue: queue.clone(),
+            group: event.settings.desktop.history.group,
             ..Default::default()
         };
         for (i, job) in event.jobs.iter().enumerate() {
@@ -76,6 +82,12 @@ impl History {
                 let job = &jobs[index];
                 query.is_empty()
                     || job.name.to_lowercase().contains(&query)
+                    || job.queue().to_lowercase().contains(&query)
+                    || job
+                        .options
+                        .category
+                        .as_ref()
+                        .is_some_and(|v| v.to_lowercase().contains(&query))
                     || job
                         .url
                         .split(['?', '#'])
@@ -102,14 +114,79 @@ impl History {
                     2 => progress(a).total_cmp(&progress(b)),
                     3 => a.total.cmp(&b.total),
                     4 => a.rate.total_cmp(&b.rate),
-                    _ => time_left(a).total_cmp(&time_left(b)),
+                    5 => time_left(a).total_cmp(&time_left(b)),
+                    6 => a.queue().cmp(b.queue()),
+                    7 => a.options.category.cmp(&b.options.category),
+                    8 => a.options.priority.cmp(&b.options.priority),
+                    9 => a.received.cmp(&b.received),
+                    10 => a.options.network.limit.cmp(&b.options.network.limit),
+                    _ => a.folder.cmp(&b.folder),
                 };
                 if reverse { order.reverse() } else { order }
             });
         }
 
+        if self.group != HistoryGroup::None {
+            // Stable grouping preserves the selected sort order inside each group.
+            visible.sort_by_key(|&index| group_key(&jobs[index], self.group));
+        }
         let rows = Rc::new(visible);
         self.order = Some((filter, search.to_owned(), sort, rows.clone()));
         rows
     }
+}
+
+pub(super) fn group_key(job: &Job, group: HistoryGroup) -> &str {
+    match group {
+        HistoryGroup::None => "",
+        HistoryGroup::Status => job.status.label(),
+        HistoryGroup::Queue => job.queue(),
+        HistoryGroup::Category => job.options.category.as_deref().unwrap_or_default(),
+    }
+}
+
+pub(super) fn editor(ui: &mut egui::Ui, settings: &mut HistoryOptions) {
+    ui.label("Group rows by");
+    ui.horizontal_wrapped(|ui| {
+        for (value, label) in [
+            (HistoryGroup::None, "None"),
+            (HistoryGroup::Status, "Status"),
+            (HistoryGroup::Queue, "Queue"),
+            (HistoryGroup::Category, "Category"),
+        ] {
+            ui.selectable_value(&mut settings.group, value, label);
+        }
+    });
+    ui.label("Extra columns. The grouping column is always visible.");
+    ui.horizontal_wrapped(|ui| {
+        ui.checkbox(&mut settings.queue, "Queue");
+        ui.checkbox(&mut settings.category, "Category");
+        ui.checkbox(&mut settings.priority, "Priority");
+        ui.checkbox(&mut settings.received, "Received");
+        ui.checkbox(&mut settings.limit, "Speed limit");
+        ui.checkbox(&mut settings.folder, "Folder");
+    });
+}
+
+pub(super) fn widths(settings: HistoryOptions) -> [f32; 12] {
+    let mut widths = [130., 91., 113., 69., 92., 68., 0., 0., 0., 0., 0., 0.];
+    for (column, (show, width)) in widths[6..].iter_mut().zip([
+        (
+            settings.queue || settings.group == HistoryGroup::Queue,
+            116.,
+        ),
+        (
+            settings.category || settings.group == HistoryGroup::Category,
+            110.,
+        ),
+        (settings.priority, 78.),
+        (settings.received, 90.),
+        (settings.limit, 112.),
+        (settings.folder, 210.),
+    ]) {
+        if show {
+            *column = width;
+        }
+    }
+    widths
 }

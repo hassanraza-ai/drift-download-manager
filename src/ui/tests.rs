@@ -344,3 +344,73 @@ fn edit_http_settings_keeps_live_rate_and_rejects_invalid_or_running_changes() {
         assert!(edit(1, None, network).is_err());
     });
 }
+
+#[test]
+fn detailed_history_keeps_sort_within_groups_and_omits_signed_queries() {
+    use queue::desktop::{HistoryGroup, HistoryOptions};
+    with_desktop(|app, ctx, dir| {
+        let queue = app.queue.as_ref().unwrap().clone();
+        let config = serde_json::from_value(serde_json::json!({
+            "queues":{"Books":{"active":1,"fifo":false}},
+            "categories":[{"name":"Reading","extensions":["pdf"],"queue":"Books"}]
+        }))
+        .unwrap();
+        queue.automation(config).unwrap();
+        for (name, priority) in [("z.zip", 2), ("a.pdf", 1), ("b.pdf", 5), ("c.zip", 7)] {
+            queue
+                .enqueue(
+                    &format!("https://example.org/{name}?private=secret"),
+                    dir,
+                    true,
+                    queue::JobOptions {
+                        priority,
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+        }
+        let (jobs, mut settings, _) = queue.snapshot();
+        settings.desktop.history = HistoryOptions {
+            group: HistoryGroup::Queue,
+            queue: false,
+            category: true,
+            priority: true,
+            received: true,
+            limit: true,
+            folder: true,
+        };
+        queue
+            .request_settings(
+                dir.into(),
+                settings.active,
+                settings.connections,
+                false,
+                settings.automation.limits,
+                settings.desktop.clone(),
+            )
+            .recv()
+            .unwrap()
+            .unwrap();
+        assert!(
+            history::widths(settings.desktop.history)
+                .iter()
+                .all(|&w| w > 0.)
+        );
+        assert_eq!(
+            history::widths(Default::default())
+                .iter()
+                .filter(|&&w| w > 0.)
+                .count(),
+            6
+        );
+        app.sort = Some((8, true));
+        frame(app, ctx, vec![], [1800., 768.]);
+        let sort = app.sort;
+        let mut rows = |query: &str| app.history.rows(&jobs, Filter::All, query, sort);
+        assert_eq!(rows("").as_slice(), [2, 1, 3, 0]);
+        assert_eq!(rows("READING").as_slice(), [2, 1]);
+        assert_eq!(rows("books").as_slice(), [2, 1]);
+        assert!(rows("secret").is_empty());
+        frame(app, ctx, vec![], [925., 560.]);
+    });
+}

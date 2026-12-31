@@ -11,7 +11,7 @@ fn with_desktop(run: impl FnOnce(&mut Drift, &Context, &Path)) {
     let mut desktop = Drift::with_services(
         Ok(queue),
         Some(events),
-        crate::clipboard::Clipboard::start(false, || {}),
+        crate::clipboard::Clipboard::start(None, || {}),
         None,
         None,
     );

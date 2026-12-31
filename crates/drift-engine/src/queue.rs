@@ -846,6 +846,7 @@ impl Inner {
             if !(100..=200).contains(&prefs.zoom) {
                 return Err(io::Error::other("Use a scale of 100–200%."));
             }
+            prefs.clipboard.validate().map_err(io::Error::other)?;
             desktop = prefs;
             limits.validate().map_err(io::Error::other)?;
             if (automation::Limits {

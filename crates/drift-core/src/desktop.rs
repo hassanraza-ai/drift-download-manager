@@ -23,6 +23,7 @@ pub enum Accent {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Desktop {
+    pub clipboard: ClipboardRules,
     pub setup_pending: bool,
     pub language: String,
     pub panic_reports: bool,
@@ -42,6 +43,7 @@ pub struct Desktop {
 impl Default for Desktop {
     fn default() -> Self {
         Self {
+            clipboard: Default::default(),
             setup_pending: false,
             language: "en".into(),
             close: Default::default(),
@@ -68,4 +70,94 @@ pub enum CloseBehavior {
     Exit,
     Minimize,
     Tray,
+}
+
+/// Applies to automatic suggestions only. Explicit paste always opens review.
+#[derive(Clone, Default, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ClipboardRules {
+    pub extensions: String,
+    pub excluded_sites: String,
+    pub https_only: bool,
+    pub skip_query: bool,
+}
+
+fn tokens(text: &str) -> impl Iterator<Item = &str> {
+    text.split(|c: char| c == ',' || c.is_ascii_whitespace())
+        .filter(|s| !s.is_empty())
+}
+
+impl ClipboardRules {
+    pub fn validate(&self) -> Result<(), &'static str> {
+        if self.extensions.len() > 2048 || self.excluded_sites.len() > 4096 {
+            return Err("Shorten the clipboard filters.");
+        }
+        for item in tokens(&self.extensions) {
+            let ext = item.strip_prefix('.').unwrap_or(item);
+            if ext.is_empty()
+                || ext.len() > 64
+                || ext.split('.').any(|part| part.is_empty())
+                || !ext
+                    .bytes()
+                    .all(|c| c.is_ascii_alphanumeric() || b"._-+".contains(&c))
+            {
+                return Err("Enter file extensions such as pdf, zip or tar.gz.");
+            }
+        }
+        for item in tokens(&self.excluded_sites) {
+            let host = domain(item);
+            if host.len() > 253
+                || host.split('.').any(|label| {
+                    label.is_empty()
+                        || label.len() > 63
+                        || label.starts_with('-')
+                        || label.ends_with('-')
+                        || !label
+                            .bytes()
+                            .all(|c| c.is_ascii_alphanumeric() || c == b'-')
+                })
+            {
+                return Err("Enter site names such as example.org, without a URL, path or port.");
+            }
+        }
+        Ok(())
+    }
+
+    pub fn allows(&self, url: &url::Url) -> bool {
+        if (self.https_only && url.scheme() != "https")
+            || (self.skip_query && (url.query().is_some() || url.fragment().is_some()))
+        {
+            return false;
+        }
+        let Some(host) = url.host_str() else {
+            return false;
+        };
+        let host = host.trim_end_matches('.');
+        if tokens(&self.excluded_sites).any(|item| {
+            let site = domain(item).to_ascii_lowercase();
+            host == site
+                || host
+                    .strip_suffix(&site)
+                    .is_some_and(|prefix| prefix.ends_with('.'))
+        }) {
+            return false;
+        }
+        let mut types = tokens(&self.extensions).peekable();
+        if types.peek().is_none() {
+            return true;
+        }
+        let path = url.path().to_ascii_lowercase();
+        types.any(|ext| {
+            path.ends_with(&format!(
+                ".{}",
+                ext.trim_start_matches('.').to_ascii_lowercase()
+            ))
+        })
+    }
+}
+
+fn domain(item: &str) -> &str {
+    item.strip_prefix("*.")
+        .unwrap_or(item)
+        .trim_end_matches('.')
 }

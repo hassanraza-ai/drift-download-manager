@@ -387,9 +387,12 @@ impl Drift {
             let ctx = ctx.clone();
             queue.subscribe(move || ctx.request_repaint())
         });
-        let watch_clipboard = queue
-            .as_ref()
-            .is_ok_and(|queue| queue.snapshot().1.watch_clipboard);
+        let watch_clipboard = queue.as_ref().ok().and_then(|queue| {
+            let settings = queue.snapshot().1;
+            settings
+                .watch_clipboard
+                .then_some(settings.desktop.clipboard)
+        });
         let clipboard_ctx = ctx.clone();
         let clipboard = crate::clipboard::Clipboard::start(watch_clipboard, move || {
             clipboard_ctx.request_repaint()
@@ -1287,7 +1290,11 @@ impl Drift {
             Ok(Ok(())) => match self.dialog.take() {
                 Some(Dialog::Welcome(setup)) => {
                     let settings = self.events.as_ref().unwrap().borrow().settings.clone();
-                    self.clipboard.set_enabled(settings.watch_clipboard);
+                    self.clipboard.configure(
+                        settings
+                            .watch_clipboard
+                            .then(|| settings.desktop.clipboard.clone()),
+                    );
                     if let Some(links) = setup.links {
                         self.add_dialog(&settings, links);
                         if let Some(Dialog::Add { later, .. }) = &mut self.dialog {
@@ -1303,8 +1310,12 @@ impl Drift {
                     self.selection.clear();
                 }
                 Some(Dialog::Settings {
-                    watch_clipboard, ..
-                }) => self.clipboard.set_enabled(watch_clipboard),
+                    watch_clipboard,
+                    desktop,
+                    ..
+                }) => self
+                    .clipboard
+                    .configure(watch_clipboard.then_some(desktop.clipboard)),
                 _ => (),
             },
         }
@@ -1640,6 +1651,19 @@ impl Drift {
                         ui.add(egui::DragValue::new(connections).range(1..=32));
                     });
                     ui.checkbox(watch_clipboard, "Detect links on the clipboard");
+                    if *watch_clipboard {
+                        ui.collapsing("Clipboard filters", |ui|{
+                            let rules=&mut desktop.clipboard;
+                            ui.label("Only affects automatic suggestions. Paste still accepts other links.");
+                            ui.checkbox(&mut rules.https_only,"Only suggest HTTPS links");
+                            ui.checkbox(&mut rules.skip_query,"Skip links with a query or fragment");
+                            ui.label("Only suggest these file extensions");
+                            ui.add(egui::TextEdit::singleline(&mut rules.extensions).desired_width(430.).hint_text("pdf, zip, tar.gz or blank for all"));
+                            ui.label("Ignore these sites and their subdomains");
+                            ui.add(egui::TextEdit::singleline(&mut rules.excluded_sites).desired_width(430.).hint_text("example.org, example.net"));
+                            if let Err(error)=rules.validate(){error_text(ui,error);}
+                        });
+                    }
                     ui.separator();
                     ui.strong("Shared limits");
                     ui.label("Pause active jobs before changing these limits. A speed of 0 is unlimited.");

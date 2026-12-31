@@ -10,6 +10,12 @@ The [browser guide](browser.md) covers extension installation and recent browser
 
 To import links, drop a list into the setup window or paste its full path. Choose **Read list** and **Save and review links**. Review the URLs in the add dialog. **Save paused for later** starts checked. Nothing is added until you confirm. Drift accepts text, a JSON array of URLs, CSV, HTML and best-effort IDM or EF2 lists. Use the CLI for lists over 1 MiB of extracted links.
 
+## Filter automatic clipboard suggestions
+
+Open **Settings** and enable **Detect links on the clipboard**. Under **Clipboard filters**, choose whether to suggest only HTTPS links or skip URLs with a query or fragment. Enter comma-separated extensions such as `pdf, tar.gz` to limit suggestions. An empty list accepts all extensions. An ignored host such as `example.org` also excludes its subdomains.
+
+Drift reads clipboard text locally to apply these filters. It only suggests links when the copied text contains one supported URL per nonblank line. Changing the rules or turning monitoring off clears the current suggestion. Manual paste bypasses the filters and still opens review.
+
 ## Save a file
 
 1. Open Drift and choose **Add download**. Paste one URL per line. On the main window you can also press Ctrl+V, or Command+V on macOS.

@@ -66,7 +66,53 @@ enum Credential {
     Cookie {
         value: String,
     },
+    Headers {
+        fields: Vec<Field>,
+    },
 }
+#[derive(Serialize, Deserialize, ZeroizeOnDrop)]
+#[serde(deny_unknown_fields)]
+struct Field {
+    name: String,
+    value: String,
+}
+
+// Do not allow a profile to change routing, request framing, validators,
+// proxy authentication, HTTP methods or the range and encoding contracts.
+fn fields_for_request(fields: &[Field]) -> Result<header::HeaderMap, Error> {
+    if !(1..=12).contains(&fields.len()) {
+        return Err(invalid());
+    }
+    let mut headers = header::HeaderMap::new();
+    for field in fields {
+        let name = header::HeaderName::from_bytes(field.name.as_bytes()).map_err(|_| invalid())?;
+        let key = name.as_str();
+        let permitted = matches!(
+            key,
+            "accept"
+                | "accept-language"
+                | "x-api-key"
+                | "x-auth-token"
+                | "x-access-token"
+                | "x-requested-with"
+        ) || key.starts_with("x-download-") && key.len() > 11;
+        if !permitted
+            || key.len() > 80
+            || headers.contains_key(&name)
+            || field.value.trim().is_empty()
+            || field.value.len() > 4096
+            || !field.value.is_ascii()
+            || field.value.chars().any(char::is_control)
+        {
+            return Err(invalid());
+        }
+        let mut value = header::HeaderValue::from_str(&field.value).map_err(|_| invalid())?;
+        value.set_sensitive(true);
+        headers.insert(name, value);
+    }
+    Ok(headers)
+}
+
 #[derive(Serialize, Deserialize)]
 struct Saved {
     origin: String,
@@ -95,6 +141,7 @@ fn store(entry: &Entry, origin: &Url, reader: impl Read) -> Result<(), Error> {
     }
     let credential: Credential = serde_json::from_slice(&bytes).map_err(|_| invalid())?;
     let valid = match &credential {
+        Credential::Headers { fields } => fields_for_request(fields).is_ok(),
         Credential::ProxyBasic { username, password }
         | Credential::Basic { username, password }
         | Credential::Digest { username, password } => {
@@ -169,6 +216,9 @@ impl Login {
         method: &str,
     ) -> Result<RequestBuilder, Error> {
         let (name, value) = match &self.credential {
+            Credential::Headers { fields } => {
+                return Ok(request.headers(fields_for_request(fields)?));
+            }
             Credential::ProxyBasic { .. } => {
                 return Err(error("Proxy credentials cannot be used for site login."));
             }
@@ -324,6 +374,10 @@ mod tests {
     fn redirects_strip_authorization_and_cookies() {
         for (input, header) in [
             (
+                r#"{"method":"headers","fields":[{"name":"X-Api-Key","value":"demo"}]}"#,
+                "x-api-key: demo",
+            ),
+            (
                 r#"{"method":"basic","username":"alice","password":"demo"}"#,
                 "authorization: basic ",
             ),
@@ -355,8 +409,51 @@ mod tests {
                 .unwrap();
             assert!(first.join().unwrap().contains(header));
             let redirected = second.join().unwrap();
+            assert!(!redirected.contains("x-api-key:"));
             assert!(!redirected.contains("authorization:") && !redirected.contains("cookie:"));
         }
+    }
+
+    #[test]
+    fn header_profiles_are_sensitive_bounded_and_cannot_override_transport() {
+        let field = |key: &str, value: &str| Field {
+            name: key.into(),
+            value: value.into(),
+        };
+        let headers = fields_for_request(&[
+            field("Accept-Language", "en"),
+            field("X-Download-Key", "fixture-value"),
+        ])
+        .unwrap();
+        assert!(headers["x-download-key"].is_sensitive());
+        assert!(!format!("{headers:?}").contains("fixture-value"));
+        for key in [
+            "Host",
+            "Range",
+            "Accept-Encoding",
+            "Authorization",
+            "Cookie",
+            "Content-Length",
+            "Proxy-Authorization",
+            "X-Forwarded-For",
+            "X-HTTP-Method-Override",
+            "X-Download-",
+        ] {
+            assert!(fields_for_request(&[field(key, "no")]).is_err());
+        }
+        assert!(
+            fields_for_request(&[field("accept", "text/plain"), field("ACCEPT", "*/*")]).is_err()
+        );
+        assert!(fields_for_request(&[field("X-Api-Key", "bad\r\nvalue")]).is_err());
+        assert!(fields_for_request(&[]).is_err());
+        assert!(
+            fields_for_request(
+                &(0..13)
+                    .map(|i| field(&format!("X-Download-{i}"), "no"))
+                    .collect::<Vec<_>>()
+            )
+            .is_err()
+        );
     }
 
     #[test]

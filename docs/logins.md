@@ -26,6 +26,16 @@ The following are dummy examples of the accepted JSON formats.
 
 Avoid placing actual passwords or cookies in command arguments, the clipboard or URLs. A cookie profile sends its supplied Cookie header to the entire origin, including other paths on that origin. It does not import browser state, parse Set-Cookie or refresh expired sessions. The input limit is 16 KiB. Operating systems may impose smaller limits.
 
+## Send a saved header profile
+
+Use the same `login set` command to store a header profile in the system keyring. Select its name with `--login` or the desktop **HTTPS login** field. All fields belong to the same HTTPS origin. Drift drops them on a redirect away from that origin.
+
+```json
+{"method":"headers","fields":[{"name":"X-Api-Key","value":"example-only"},{"name":"Accept-Language","value":"en"}]}
+```
+
+Supply 1–12 distinct fields. Supported names are `Accept`, `Accept-Language`, `X-Api-Key`, `X-Auth-Token`, `X-Access-Token`, `X-Requested-With` and custom names beginning with `X-Download-`. Names are case-insensitive and limited to 80 bytes. Each value can contain up to 4,096 printable ASCII characters. The 16 KiB profile limit still applies. Use a dedicated cookie, bearer, Basic or Digest profile when the site requires that authentication scheme.
+
 ## Authenticate to an HTTPS proxy
 
 Set a separate profile using `drift login set office https://proxy.example:8443 --stdin`. Supply a JSON record like the following through standard input.

@@ -71,6 +71,7 @@ def probe(root):
     )
     key = secrets.token_hex()
     proxy_key = secrets.token_hex()
+    header_key = secrets.token_hex()
     encoded = base64.b64encode(("demo:" + proxy_key).encode()).decode()
     events = []
     payload = b"authenticated test download"
@@ -80,7 +81,7 @@ def probe(root):
             pass
 
         def proxy_allowed(self):
-            if "Authorization" in self.headers:
+            if "Authorization" in self.headers or "X-Api-Key" in self.headers:
                 events.append("site secret sent outside tunnel")
                 return False
             if self.headers.get("Proxy-Authorization") != "Basic " + encoded:
@@ -128,7 +129,17 @@ def probe(root):
                 if "Proxy-Authorization" in self.headers:
                     events.append("proxy secret sent to site")
                     return self.send_error(403)
-                if self.headers.get("Authorization") != "Bearer " + key:
+                if self.path == "/headers":
+                    if (
+                        self.headers.get("X-Api-Key") != header_key
+                        or self.headers.get("Accept-Language") != "en"
+                        or "Authorization" in self.headers
+                    ):
+                        return self.send_error(401)
+                elif (
+                    self.headers.get("Authorization") != "Bearer " + key
+                    or "X-Api-Key" in self.headers
+                ):
                     return self.send_error(401)
                 events.append(self.path)
             self.send_response(200)
@@ -147,6 +158,8 @@ def probe(root):
         printf '%s' 'disposable test keyring' | gnome-keyring-daemon --unlock --components=secrets >/dev/null
         IFS= read -r site
         IFS= read -r proxy
+        IFS= read -r fields
+        printf '%s' "$fields" | "$1" login set headers "$2" --stdin
         printf '%s' "$site" | "$1" login set fixture "$2" --stdin
         printf '%s' "$proxy" | "$1" login set tunnel "$2" --stdin
         "$1" add "$2/blob" --login fixture --folder "$HOME"
@@ -154,7 +167,9 @@ def probe(root):
         "$1" add http://origin.invalid/forward --proxy "$2" --proxy-login tunnel --folder "$HOME"
         "$1" add "$2/tunnel" --proxy "$2" --proxy-login tunnel --login fixture --folder "$HOME"
         "$1" add "$2/direct" --proxy "$2" --proxy-login tunnel --no-proxy 127.0.0.1 --login fixture --folder "$HOME"
+        "$1" add "$2/headers" --proxy "$2" --proxy-login tunnel --login headers --folder "$HOME"
         "$1" list --json
+        "$1" login forget headers
         "$1" login forget tunnel
         "$1" login forget fixture
         if "$1" add "$2/removed" --login fixture --folder "$HOME"; then exit 1; fi
@@ -199,9 +214,19 @@ def probe(root):
                     {"method": "proxy_basic", "username": "demo", "password": proxy_key}
                 )
                 + "\n"
+                + json.dumps(
+                    {
+                        "method": "headers",
+                        "fields": [
+                            {"name": "X-Api-Key", "value": header_key},
+                            {"name": "Accept-Language", "value": "en"},
+                        ],
+                    }
+                )
+                + "\n"
             ).encode(),
         )
-        secrets_to_check = [s.encode() for s in (key, proxy_key, encoded)]
+        secrets_to_check = [s.encode() for s in (key, proxy_key, encoded, header_key)]
         for secret in secrets_to_check:
             assert secret not in result.stdout + result.stderr
         if result.returncode:
@@ -209,7 +234,7 @@ def probe(root):
         assert (root / "blob").read_bytes() == payload and not (
             root / "removed"
         ).exists()
-        for target in ["forward", "tunnel", "direct"]:
+        for target in ["forward", "tunnel", "direct", "headers"]:
             assert (root / target).read_bytes() == payload
         assert events == [
             "/blob",
@@ -218,6 +243,8 @@ def probe(root):
             "connect",
             "/tunnel",
             "/direct",
+            "connect",
+            "/headers",
         ], events
         assert b"HTTP 407" in result.stderr
         files = list((root / "share" / "Drift").rglob("*"))
@@ -228,7 +255,7 @@ def probe(root):
                 assert all(secret not in contents for secret in secrets_to_check)
         server.shutdown()
         print(
-            "Verified isolated keyring, HTTP 407, TLS proxy forwarding, CONNECT, exceptions, removal and queue redaction"
+            "Verified isolated keyring, header profiles, HTTP 407, TLS proxy forwarding, CONNECT, exceptions, removal and queue redaction"
         )
 
 

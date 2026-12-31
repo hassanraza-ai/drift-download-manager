@@ -107,7 +107,7 @@ fn failure(code: Option<i32>) -> Error {
 }
 
 impl Remote<'_> {
-    fn spawn(&self, offset: Option<u64>) -> Result<Child> {
+    fn command(&self) -> Result<Command> {
         let mut cmd = Command::new(curl_path()?);
         cmd.kill_on_drop(true)
             .stdin(Stdio::null())
@@ -139,6 +139,12 @@ impl Remote<'_> {
             "ftp" => (),
             _ => return Err(message("Unsupported file transfer protocol.")),
         }
+        cmd.arg("--url").arg(address);
+        Ok(cmd)
+    }
+
+    fn spawn(&self, offset: Option<u64>) -> Result<Child> {
+        let mut cmd = self.command()?;
         match offset {
             None => {
                 cmd.args(["--head", "--max-time", "60"]);
@@ -148,7 +154,7 @@ impl Remote<'_> {
             }
             _ => (),
         }
-        Ok(cmd.arg("--url").arg(address).spawn()?)
+        Ok(cmd.spawn()?)
     }
 }
 
@@ -347,6 +353,7 @@ impl Destination<'_> {
 }
 
 pub mod dav;
+pub mod listing;
 mod sftp;
 
 #[cfg(test)]

@@ -158,6 +158,23 @@ def ftp(root, env, scheme):
     )
     thread.start()
     try:
+        address = f"{scheme}://{HOST}:{port}/"
+
+        def listing(base):
+            return json.loads(
+                subprocess.check_output(
+                    [BINARY, "ftp-list", base, "--json"], env=env, timeout=15
+                )
+            )
+
+        rows = {r["url"]: r for r in listing(address)}
+        assert rows[address + "file.bin"]["size"] == len(DATA)
+        assert rows[address + "nested/"]["collection"]
+        assert (
+            listing(address + "nested/")[0]["url"]
+            == address + "nested/report%20%231.txt"
+        )
+        print(scheme, "MLSD sizes and escaped nested file verified", flush=True)
         transfer(root, env, scheme, port, offsets)
     finally:
         server.close_all()
@@ -239,6 +256,8 @@ if __name__ == "__main__":
         root = Path(tmp)
         (root / "public").mkdir()
         (root / "public/file.bin").write_bytes(DATA)
+        (root / "public/nested").mkdir()
+        (root / "public/nested/report #1.txt").write_bytes(b"example")
         subprocess.run(
             [
                 "openssl",

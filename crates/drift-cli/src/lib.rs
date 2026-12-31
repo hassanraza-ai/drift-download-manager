@@ -27,6 +27,7 @@ pub const HELP: &str = r#"Usage: drift [--portable] [COMMAND] [--json]
   batch PATTERN [--from N --to N] [--dry-run]
   login set NAME HTTPS_ORIGIN --stdin | login forget NAME
   dav COLLECTION_URL [--login NAME] [--json]
+  ftp-list DIRECTORY_URL [--json]
   grab PROJECT.json [--json]
   automation list | automation apply FILE
   schedule list | schedule add NAME FILE | schedule remove NAME
@@ -357,14 +358,24 @@ pub fn run(args: Vec<String>) -> Result<()> {
         }
         return Ok(());
     }
-    if args.first().is_some_and(|s| s == "dav") {
+    if args
+        .first()
+        .is_some_and(|s| matches!(s.as_str(), "dav" | "ftp-list"))
+    {
+        let ftp = args[0] == "ftp-list";
         let json = args.last().is_some_and(|s| s == "--json");
         let (url, login) = match &args[1..args.len() - usize::from(json)] {
             [url] => (url, None),
-            [url, flag, name] if flag == "--login" => (url, Some(name.clone())),
+            [url, flag, name] if !ftp && flag == "--login" => (url, Some(name.clone())),
+            _ if ftp => return Err(usage("Use ftp-list DIRECTORY_URL [--json]")),
             _ => return Err(usage("Use dav COLLECTION_URL [--login NAME] [--json]")),
         };
-        let entries = drift_engine::dav::list(url, login).map_err(unavailable)?;
+        let entries = if ftp {
+            drift_engine::listing::list(url)
+        } else {
+            drift_engine::dav::list(url, login)
+        }
+        .map_err(unavailable)?;
         if json {
             println!("{}", serde_json::to_string(&entries).map_err(unavailable)?);
         } else {

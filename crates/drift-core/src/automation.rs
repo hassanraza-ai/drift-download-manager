@@ -193,6 +193,37 @@ impl Automation {
     pub fn has_queue(&self, name: &str) -> bool {
         name == "Main" || self.queues.contains_key(name)
     }
+    /// Match routes before touching the filesystem, for both previews and enqueue.
+    pub fn route(
+        &self,
+        filename: &str,
+        options: &crate::JobOptions,
+    ) -> Result<(String, Option<&Category>, Option<&PathBuf>), crate::Error> {
+        let extension = filename.rsplit_once('.').map(|(_, ext)| ext);
+        let category = self.categories.iter().find(|c| {
+            if let Some(name) = &options.category {
+                return &c.name == name;
+            }
+            extension.is_some_and(|ext| c.extensions.iter().any(|e| e.eq_ignore_ascii_case(ext)))
+        });
+        if options.category.is_some() && category.is_none() {
+            return Err(crate::Error::Message("Unknown category.".into()));
+        }
+        let queue = options
+            .queue
+            .clone()
+            .or_else(|| category.map(|c| c.queue.clone()))
+            .unwrap_or_else(|| "Main".into());
+        let target = if options.explicit_folder {
+            None
+        } else {
+            category
+                .filter(|c| c.queue == queue)
+                .and_then(|c| c.folder.as_ref())
+                .or_else(|| self.queues.get(&queue).and_then(|q| q.folder.as_ref()))
+        };
+        Ok((queue, category, target))
+    }
     pub fn queue_limit(&self, name: &str) -> u64 {
         self.queues.get(name).map_or(0, |rule| rule.limit_kib)
     }

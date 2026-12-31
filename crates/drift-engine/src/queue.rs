@@ -1031,30 +1031,7 @@ impl Inner {
                 .name
                 .clone()
                 .unwrap_or_else(|| transfer::filename(&url, None));
-            let extension = filename.rsplit_once('.').map(|(_, ext)| ext);
-            let category = config.categories.iter().find(|c| {
-                if let Some(name) = &options.category {
-                    return &c.name == name;
-                }
-                extension
-                    .is_some_and(|ext| c.extensions.iter().any(|e| e.eq_ignore_ascii_case(ext)))
-            });
-            if options.category.is_some() && category.is_none() {
-                return Err(Error::Message("Unknown category.".into()));
-            }
-            let queue = options
-                .queue
-                .clone()
-                .or_else(|| category.map(|c| c.queue.clone()))
-                .unwrap_or_else(|| "Main".into());
-            let target = if options.explicit_folder {
-                None
-            } else {
-                category
-                    .filter(|c| c.queue == queue)
-                    .and_then(|c| c.folder.as_ref())
-                    .or_else(|| config.queues.get(&queue).and_then(|q| q.folder.as_ref()))
-            };
+            let (queue, category, target) = config.route(&filename, &options)?;
             let folder = if let Some(target) = target {
                 if !folders.contains_key(target) {
                     folders.insert(target.clone(), create_folder(target)?);

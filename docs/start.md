@@ -55,6 +55,8 @@ Switch between **Site** and **File type** to group the saved history, including 
 
 ## Try the command line
 
+In **Add**, paste multiple direct HTTP or HTTPS links or choose **Expand batch** to expand ranges. Select **Check links** to request just the response headers with the current connection settings. This contacts the sites before adding downloads. Skip this step for single-use URLs or if you prefer to stay offline. Each row corresponds to a line in the list. Check the HTTP status, advertised size and any existing filename in the destination folder. A server may reject HEAD or supply different metadata when you download. Drift checks up to eight links at once, gives each HTTP check five seconds and stops on a 429 or 503. **Stop checks** leaves the input list intact.
+
 Preview a batch before adding it. These example addresses illustrate the syntax. Substitute a working URL before resuming a job.
 
 ```sh

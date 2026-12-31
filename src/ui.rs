@@ -1,4 +1,5 @@
 mod automation;
+mod batch;
 mod completion;
 mod drop_zone;
 mod grabber;
@@ -76,6 +77,7 @@ impl Filter {
 
 #[derive(Default)]
 struct Access {
+    checks: Option<batch::Checks>,
     preview: Option<quality::Preview>,
     connections: usize,
     mirrors: String,
@@ -1669,6 +1671,11 @@ impl Drift {
                     }
                     ui.checkbox(later, "Save paused for later");
                     folder.render(ui);
+                    if direct && name.trim().is_empty(){
+                        access.check_links(ui,links,folder.path.trim(),queue_name,&self.events.as_ref().unwrap().borrow().settings);
+                    } else {
+                        access.checks=None;
+                    }
                     error_text(ui, &self.form_error);
                     ui.horizontal(|ui| {
                         if ui

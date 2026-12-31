@@ -411,10 +411,27 @@ impl Profile {
     }
     pub async fn request(
         &self,
+        url: Url,
+        head: bool,
+        range: Option<(u64, u64)>,
+        validator: Option<&str>,
+    ) -> Result<Exchange, Error> {
+        self.exchange(url, head, range, validator, false).await
+    }
+
+    /// Return the final HEAD status without turning HTTP failures into retries.
+    pub async fn inspect(&self) -> Result<Exchange, Error> {
+        self.exchange(self.origin.clone(), true, None, None, true)
+            .await
+    }
+
+    async fn exchange(
+        &self,
         mut url: Url,
         head: bool,
         range: Option<(u64, u64)>,
         validator: Option<&str>,
+        inspect: bool,
     ) -> Result<Exchange, Error> {
         let client = &self.client;
         let mut same_origin = url.origin() == self.origin.origin();
@@ -460,6 +477,14 @@ impl Profile {
                             Error::Message("The server redirected to an unsupported URL.".into())
                         })?;
                     same_origin &= url.origin() == self.origin.origin();
+                }
+                _ if inspect => {
+                    return Ok(Exchange {
+                        response,
+                        _group: self.group.clone(),
+                        _host: host,
+                        _global: global,
+                    });
                 }
                 408 | 429 | 500 | 502..=504 => {
                     let delay = header_text(response.headers(), "retry-after")

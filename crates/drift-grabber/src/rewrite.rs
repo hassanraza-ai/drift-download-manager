@@ -37,6 +37,7 @@ pub fn filename(url: &str, mime: &str, first: bool) -> String {
 
 struct Links<'a> {
     base: Url,
+    warnings: Option<&'a mut Warnings>,
     paths: &'a HashMap<String, String>,
     discovered: Vec<Url>,
 }
@@ -221,11 +222,23 @@ impl Links<'_> {
                     if tag == "head" {
                         el.attrs.clear();
                     }
+                    let navigation = matches!(tag.as_str(), "a" | "area");
+                    let mut warned = false;
                     for (key, value) in &mut el.attrs {
                         let attr = key.local.as_ref();
                         let next = match attr {
-                            "href" if matches!(tag.as_str(), "a" | "link" | "area") => {
-                                self.link(value)
+                            "href" if navigation || tag == "link" => {
+                                let target = self.link(value);
+                                if navigation
+                                    && let Some(warnings) = &mut self.warnings
+                                    && (target.starts_with("https://")
+                                        || target.starts_with("http://"))
+                                {
+                                    warned = true;
+                                    warnings.add(target)
+                                } else {
+                                    target
+                                }
                             }
                             "src"
                                 if matches!(
@@ -248,6 +261,10 @@ impl Links<'_> {
                         };
                         *value = next.into();
                     }
+                    if warned {
+                        el.attrs
+                            .retain(|(key, _)| !matches!(key.local.as_ref(), "ping" | "download"));
+                    }
                 }
                 Node::Text(t) if style => t.text = self.css(&t.text).into(),
                 _ => (),
@@ -264,8 +281,19 @@ pub fn rewrite(
     body: &[u8],
     paths: &HashMap<String, String>,
 ) -> (Vec<u8>, Vec<Url>) {
+    rewrite_with_warnings(base, mime, body, paths, None)
+}
+
+pub fn rewrite_with_warnings(
+    base: Url,
+    mime: &str,
+    body: &[u8],
+    paths: &HashMap<String, String>,
+    warnings: Option<&mut Warnings>,
+) -> (Vec<u8>, Vec<Url>) {
     let mut links = Links {
         base,
+        warnings,
         paths,
         discovered: Vec::new(),
     };
@@ -275,4 +303,55 @@ pub fn rewrite(
         _ => return (body.to_owned(), Vec::new()),
     };
     (result.into_bytes(), links.discovered)
+}
+
+// One local confirmation page per HTML document. Fragments select the
+// destination with CSS alone, with no scripts or automatic navigation.
+pub struct Warnings {
+    pub filename: String,
+    links: std::collections::BTreeMap<String, usize>,
+}
+
+impl Warnings {
+    pub fn for_page(path: &str) -> Self {
+        Self {
+            filename: format!("external-{path}"),
+            links: Default::default(),
+        }
+    }
+
+    fn add(&mut self, target: String) -> String {
+        let next = self.links.len();
+        if next >= 10000 && !self.links.contains_key(&target) {
+            return format!("{}#limit", self.filename);
+        }
+        let number = self.links.entry(target).or_insert(next);
+        format!("{}#link-{number}", self.filename)
+    }
+
+    pub fn render(&self) -> Option<String> {
+        if self.links.is_empty() {
+            return None;
+        }
+        let mut html = String::from(
+            r#"<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>Leaving the offline copy</title>
+<style>body{font:1.1rem/1.6 system-ui,sans-serif;max-width:36rem;margin:12vh auto;padding:1.5rem;color:#18392f}section{display:none}section:target{display:block}a{color:#00644e;overflow-wrap:anywhere}h1{line-height:1.2}</style></head><body>
+<h1>Leaving the offline copy</h1><p>This page was not saved. Opening the link will contact the live site. Use your browser’s Back button to stay offline.</p>
+<section id="limit">This page has too many outgoing links to list this address.</section>"#,
+        );
+        for (url, number) in &self.links {
+            let safe = url
+                .replace('&', "&amp;")
+                .replace('"', "&quot;")
+                .replace('<', "&lt;")
+                .replace('>', "&gt;");
+            html.push_str(&format!(r#"<section id="link-{number}"><h2>Open the live page</h2><a href="{safe}" rel="noreferrer noopener">{safe}</a></section>"#));
+        }
+        html.push_str("</body></html>");
+        Some(html)
+    }
 }

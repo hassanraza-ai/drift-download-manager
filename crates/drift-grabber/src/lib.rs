@@ -40,6 +40,8 @@ pub struct Project {
     #[serde(skip_serializing_if = "sequential")]
     pub concurrency: usize,
     pub rewrite_links: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub warn_external: bool,
     pub respect_robots: bool,
     pub same_host: bool,
     pub zip: bool,
@@ -67,6 +69,7 @@ impl Default for Project {
             delay_ms: 500,
             concurrency: 1,
             rewrite_links: true,
+            warn_external: false,
             respect_robots: true,
             same_host: true,
             zip: false,
@@ -119,6 +122,10 @@ impl Rules {
         ensure!(
             (1..=8).contains(&p.concurrency),
             "Choose 1–8 concurrent requests"
+        );
+        ensure!(
+            !p.warn_external || p.rewrite_links,
+            "External link warnings require offline link rewriting"
         );
         let root = drift_core::validate_url(p.start_urls.first().context("Missing start URL")?)?;
         if let Some(name) = &p.auth_profile {

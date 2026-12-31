@@ -269,6 +269,11 @@ impl Grabber {
                         ui.checkbox(&mut self.project.warc, "WARC");
                         ui.checkbox(&mut self.project.rewrite_links, "Offline links");
                     });
+                    if self.project.rewrite_links {
+                        ui.checkbox(&mut self.project.warn_external, "Warn before opening links outside the offline copy");
+                    } else {
+                        self.project.warn_external = false;
+                    }
                 });
                 ui.separator();
                 let p = &self.progress;

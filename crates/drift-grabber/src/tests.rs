@@ -751,3 +751,65 @@ fn explicit_start_and_resume_guard_existing_project_under_lock() -> Result<()> {
     fs::remove_dir_all(&dir)?;
     Ok(())
 }
+
+#[test]
+fn departure_warning_is_local_and_archived_without_changing_the_crawl() -> Result<()> {
+    use std::io::Read;
+    let dir = tempfile::tempdir()?;
+    let mut p = project(dir.path());
+    let fetch = Fixture::default();
+    assert!(!serde_json::to_string(&p)?.contains("warn_external"));
+    p.warn_external = true;
+    let result = crawl(&p, &fetch, false)?;
+    assert_eq!(result.done, 6);
+    assert_eq!(fetch.0.borrow().len(), 8);
+    let site = dir.path().join("site");
+    let index = fs::read_to_string(site.join("index.html"))?;
+    assert!(index.contains("external-index.html#link-"));
+    assert!(!index.contains("https://other.test/"));
+    let local = rewrite::filename("https://example.test/docs/guide?q=1", "text/html", false);
+    assert!(index.contains(&format!("{local}#info")));
+    let warning = fs::read_to_string(site.join("external-index.html"))?;
+    assert!(warning.contains(r#"href="https://other.test/""#));
+    assert!(warning.contains("no-referrer"));
+    assert!(!warning.contains("<script"));
+    assert!(!warning.contains("refresh"));
+    let mut archive = zip::ZipArchive::new(File::open(dir.path().join("site.zip"))?)?;
+    let mut archived = String::new();
+    archive
+        .by_name("external-index.html")?
+        .read_to_string(&mut archived)?;
+    assert_eq!(archived, warning);
+    let warc = fs::read_to_string(dir.path().join("site.warc"))?;
+    assert!(warc.contains(PAGE));
+    assert!(!warc.contains("external-index.html"));
+    Ok(())
+}
+
+#[test]
+fn departure_warning_escapes_query_strings_without_redirecting_assets() {
+    let mut warn = rewrite::Warnings::for_page("index.html");
+    let (body, _) = rewrite::rewrite_with_warnings(
+        Url::parse("https://example.test/").unwrap(),
+        "text/html",
+        br##"<a ping="/hidden" download href="https://docs.test/?a=1&amp;b=2#x">Read</a>
+        <area href="https://docs.test/?a=1&amp;b=2#x">
+        <a href="#top">Home</a><img src="https://docs.test/logo.png">"##,
+        &HashMap::new(),
+        Some(&mut warn),
+    );
+    let page = String::from_utf8(body).unwrap();
+    assert_eq!(page.matches("external-index.html#link-0").count(), 2);
+    assert!(!page.contains("/hidden"));
+    assert!(!page.contains("download"));
+    assert!(page.contains(r##"href="#top""##));
+    assert!(page.contains(r#"src="https://docs.test/logo.png""#));
+    let warning = warn.render().unwrap();
+    assert_eq!(
+        warning
+            .matches(r#"href="https://docs.test/?a=1&amp;b=2#x""#)
+            .count(),
+        1
+    );
+    assert!(!warning.contains("logo.png"));
+}

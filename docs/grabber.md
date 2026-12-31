@@ -8,6 +8,12 @@ Use **Add start URL** to include multiple starting pages on the same origin. Und
 
 Choose the maximum depth, resource count, byte budget and time between requests. Start the project. Close the project window to keep working in Drift. Reopen it from the sidebar to see progress or pause. Pause takes effect between requests. A request may take up to 60 seconds, and DNS lookup or an export can take longer. To restart, select the original directory and choose **Load saved project from folder**, then **Start or resume**. Review the loaded URLs before starting.
 
+## Warn before leaving the offline copy
+
+With **Offline links** selected, enable **Warn before opening links outside the offline copy** or set `warn_external` to true in a new project. Unsaved HTTP and HTTPS links in anchors and image maps lead to a local confirmation page. Review the address and click it to visit the live site, or go back to stay offline. Each page can list up to 10,000 distinct destinations. Further destinations show a limit message.
+
+The option starts off. Saved links and assets keep their local paths. The ZIP includes confirmation pages, while the WARC keeps original responses. Unsaved links can contain private query parameters. Keep the offline directory and archives private.
+
 ## Use a saved site login
 
 For content you have permission to archive, enter the name of a [saved login](logins.md) in **HTTPS login** or add `"auth_profile": "private-docs"` to the project JSON. A profile matches the exact main HTTPS origin including the port. Drift fetches robots rules and resources from the optional stylesheet host anonymously. It never imports a browser session or stores cookies sent back by the server. An empty login field uses anonymous requests throughout.

@@ -100,20 +100,30 @@ pub(super) fn write(p: &Project, db: &Connection, state: &Progress) -> Result<()
         if let Some(file) = &mut warc {
             record(file, &base, &row.get::<_, String>(5)?, &mime, &body)?;
         }
+        let path = &paths[&url];
+        let mut warnings = p.warn_external.then(|| rewrite::Warnings::for_page(path));
         let local = if p.rewrite_links {
-            rewrite::rewrite(base, &mime, &body, &paths).0
+            rewrite::rewrite_with_warnings(base, &mime, &body, &paths, warnings.as_mut()).0
         } else {
             body
         };
-        let path = &paths[&url];
-        write_file(&site, path, &local)?;
-        if let Some(zip) = &mut archive {
-            zip.start_file(
-                path,
-                SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored),
-            )?;
-            zip.write_all(&local)?;
+        let mut save_page = |path: &str, data: &[u8]| -> Result<()> {
+            write_file(&site, path, data)?;
+            if let Some(zip) = &mut archive {
+                zip.start_file(
+                    path,
+                    SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored),
+                )?;
+                zip.write_all(data)?;
+            }
+            Ok(())
+        };
+        if let Some(warnings) = warnings
+            && let Some(html) = warnings.render()
+        {
+            save_page(&warnings.filename, html.as_bytes())?;
         }
+        save_page(path, &local)?;
     }
     if let Some(zip) = archive {
         save(zip.finish()?, &root.join("site.zip"))?;

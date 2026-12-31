@@ -13,17 +13,20 @@ impl Sandbox {
         fs::create_dir(&root).unwrap();
         Self(root)
     }
-    fn invoke(&self, args: &[&str]) -> Output {
-        Command::new(env!("CARGO_BIN_EXE_drift"))
+    fn command(&self, args: &[&str]) -> Command {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_drift"));
+        command
             .args(args)
             .current_dir(&self.0)
             .env("XDG_DATA_HOME", &self.0)
             .env("XDG_CONFIG_HOME", self.0.join("configuration"))
             .env("LOCALAPPDATA", &self.0)
             .env("HOME", &self.0)
-            .env("USERPROFILE", &self.0)
-            .output()
-            .unwrap()
+            .env("USERPROFILE", &self.0);
+        command
+    }
+    fn invoke(&self, args: &[&str]) -> Output {
+        self.command(args).output().unwrap()
     }
     fn ok(&self, args: &[&str]) -> String {
         let output = self.invoke(args);
@@ -470,4 +473,57 @@ fn rate_changes_reach_a_running_job_over_ipc() {
     let (jobs, settings, _) = queue.snapshot();
     assert_eq!(jobs[0].options.network.limit, 0);
     assert_eq!(settings.automation.limits.global_kib, 0);
+}
+
+#[test]
+fn killed_cli_resumes_the_waiting_mirror_with_original_deadline() {
+    use std::{sync::Arc, thread, time::Instant};
+    let tmp = Sandbox::new();
+    let primary = Server::new(Mode::ServerError, Duration::ZERO);
+    let mirror = Server::new(Mode::LimitedOnce, Duration::from_secs(5));
+    let body = Arc::new(vec![b'D'; 1 << 20]);
+    mirror.state.lock().unwrap().data = body.clone();
+    let start = Instant::now();
+    let mut child = tmp
+        .command(&[
+            "add",
+            &primary.url,
+            "--mirror",
+            &mirror.url,
+            "--name",
+            "retry.bin",
+            "--folder",
+            ".",
+            "--checksum",
+            "sha256:c1f20ec39340dba5ffe00453a443fcfc0cc7c913a9a2a187acc2aaadd7bb8f74",
+        ])
+        .spawn()
+        .unwrap();
+    let checkpoint = loop {
+        thread::sleep(Duration::from_millis(50));
+        if start.elapsed() > Duration::from_secs(15) || child.try_wait().unwrap().is_some() {
+            let _ = child.kill();
+            let _ = child.wait();
+            panic!("Timed out waiting for the first mirror retry");
+        }
+        if mirror.requests.lock().unwrap().is_empty() {
+            continue;
+        }
+        let status = tmp.invoke(&["list", "--json"]);
+        if let Ok(jobs) = serde_json::from_slice::<serde_json::Value>(&status.stdout)
+            && jobs["jobs"][0]["retry"]["source"] == 1
+        {
+            break jobs["jobs"][0]["retry"].clone();
+        }
+    };
+    child.kill().unwrap();
+    child.wait().unwrap();
+    assert_eq!(checkpoint["attempt"], 1);
+    let reopened = serde_json::from_str::<serde_json::Value>(&tmp.ok(&["list", "--json"])).unwrap();
+    assert_eq!(reopened["jobs"][0]["retry"], checkpoint);
+    mirror.state.lock().unwrap().delay = Duration::ZERO;
+    tmp.ok(&["resume-all"]);
+    assert!(start.elapsed() >= Duration::from_secs(5));
+    assert_eq!(primary.requests.lock().unwrap().len(), 5);
+    assert_eq!(fs::read(tmp.0.join("retry.bin")).unwrap(), *body);
 }

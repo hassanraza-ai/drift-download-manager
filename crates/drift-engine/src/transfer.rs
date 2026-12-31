@@ -126,6 +126,7 @@ impl Refresh {
         current.identity.0 = self.replacement.clone();
         let mut updated = job.clone();
         updated.url = self.replacement;
+        updated.retry = None;
         updated.status = Status::Paused;
         updated.error.clear();
         // A crash between these writes can force a clean restart. Source::sink
@@ -568,27 +569,54 @@ pub fn download_with(
     advance: impl Fn(u64),
     network: &Network,
 ) -> Result<PathBuf> {
-    download_observed(
-        url,
-        stage,
-        connections,
-        stop,
-        report,
-        Observer {
-            bytes: &advance,
-            segments: &|_| {},
-        },
-        network,
-    )
+    let observer = Observer {
+        bytes: &advance,
+        segments: &|_| {},
+    };
+    let mut retry = 0;
+    loop {
+        let result = download_once(url, stage, connections, stop, &report, &observer, network);
+        let Some(wait) = result.as_ref().err().and_then(|e| retry_delay(e, retry)) else {
+            return result;
+        };
+        retry += 1;
+        RUNTIME.block_on(async {
+            interruptible(stop, async {
+                sleep(wait).await;
+                Ok(())
+            })
+            .await
+        })?;
+    }
 }
 
-pub(crate) fn download_observed(
+/// Only the standalone helper sleeps. The queue stores this deadline and
+/// releases the worker so other jobs can use the slot during backoff.
+pub(crate) fn retry_delay(error: &Error, retry: u8) -> Option<Duration> {
+    let Error::Transient(reason, delay) = error else {
+        return None;
+    };
+    let server = reason.starts_with("HTTP 5");
+    if retry >= 9 || (server && retry >= 4) || (reason == "Interrupted body" && retry >= 2) {
+        return None;
+    }
+    let wait = delay.unwrap_or_else(|| {
+        if server {
+            return Duration::from_secs(5);
+        }
+        let jitter = uuid::Uuid::new_v4().as_u128() as u64 % 401 + 800;
+        Duration::from_millis((1u64 << retry).min(60) * jitter)
+    });
+    Some(wait.min(Duration::from_secs(86400)))
+}
+
+pub(crate) fn download_once(
     url: &str,
     stage: &Path,
     connections: usize,
     stop: &AtomicBool,
     report: impl Fn(&Source, u64),
-    advance: Observer<'_>,
+    advance: &Observer<'_>,
     network: &Network,
 ) -> Result<PathBuf> {
     check(stop)?;
@@ -596,37 +624,18 @@ pub(crate) fn download_observed(
     let original = validate_url(url)?;
     RUNTIME.block_on(async {
         let profile = Profile::new(original.clone(), network)?;
-        for retry in 0..=9 {
-            check(stop)?;
-            let task = attempt(
-                &profile,
-                original.clone(),
-                stage,
-                connections.clamp(1, 32),
-                stop,
-                &report,
-                &advance,
-            );
-            let result = task.await;
-            (advance.segments)(vec![]);
-            match result {
-                Err(Error::Transient(reason, delay))
-                    if retry < 9
-                        && (!reason.starts_with("HTTP 5") || retry < 4)
-                        && !(reason == "Interrupted body" && retry >= 2) =>
-                {
-                    let jitter = uuid::Uuid::new_v4().as_u128() as u64 % 401 + 800;
-                    let wait =
-                        delay.unwrap_or(Duration::from_millis((1u64 << retry).min(60) * jitter));
-                    tokio::select! {
-                        _=sleep(wait.min(Duration::from_secs(86400)))=>(),
-                        _=cancelled(stop)=>return Err(Error::Paused)
-                    }
-                }
-                other => return other,
-            }
-        }
-        unreachable!()
+        let result = attempt(
+            &profile,
+            original,
+            stage,
+            connections.clamp(1, 32),
+            stop,
+            &report,
+            advance,
+        )
+        .await;
+        (advance.segments)(vec![]);
+        result
     })
 }
 

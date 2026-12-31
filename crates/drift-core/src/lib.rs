@@ -71,8 +71,18 @@ pub enum Handoff {
     Accepted,
 }
 
+/// A durable HTTP backoff. Source zero is the primary, then the ordered mirrors.
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+pub struct Retry {
+    pub at: jiff::Timestamp,
+    pub source: usize,
+    pub attempt: u8,
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct Job {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub retry: Option<Retry>,
     /// The last HTTP transfer had no safe range support. A pause requires
     /// a new full request. Older profiles have no recorded fallback.
     #[serde(default)]
@@ -99,6 +109,23 @@ pub struct Job {
 }
 
 impl Job {
+    pub fn retry_notice(&self) -> Option<String> {
+        let retry = self.retry?;
+        let source = if retry.source == 0 {
+            "Primary".to_string()
+        } else {
+            format!("Mirror {}", retry.source)
+        };
+        let attempt = u16::from(retry.attempt) + 1;
+        match self.status {
+            Status::Queued | Status::Paused => Some(format!(
+                "{source} attempt {attempt} eligible at {}",
+                retry.at
+            )),
+            Status::Downloading => Some(format!("{source} attempt {attempt}")),
+            _ => None,
+        }
+    }
     pub fn range_notice(&self) -> Option<&'static str> {
         self.single_stream
             .then_some("Single stream. Safe byte ranges unavailable. Resume restarts from zero.")

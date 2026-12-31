@@ -156,6 +156,9 @@ pub(super) fn properties(ui: &mut egui::Ui, job: &Job) {
     if let Some(checksum) = job.options.checksum.as_deref() {
         ui.monospace(checksum);
     }
+    if let Some(notice) = job.retry_notice() {
+        ui.label(notice);
+    }
     if let Some(notice) = job.range_notice() {
         ui.label(notice);
     }

@@ -22,7 +22,16 @@ payload = b"drift" * 20480
 
 
 class Source(http.server.BaseHTTPRequestHandler):
+    limited = threading.Event()
+
     def do_GET(self):
+        if not self.limited.is_set():
+            self.limited.set()
+            self.send_response(429)
+            self.send_header("Retry-After", "1")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
         self.send_response(200)
         self.send_header("Content-Length", str(len(payload)))
         self.end_headers()
@@ -137,11 +146,19 @@ with tempfile.TemporaryDirectory() as tmp, http.server.ThreadingHTTPServer(
         stream.close()
         events.close()
         request(item + "/resume", "POST")
-        for _ in range(35):
-            if request(item)["job"]["status"] == "Completed":
+        observed = False
+        for _ in range(65):
+            current = request(item)["job"]
+            if current["status"] == "Queued" and current["retry"]:
+                assert current["retry"]["source"] == 0
+                assert current["retry"]["attempt"] == 1
+                observed = True
+            if current["status"] == "Completed":
+                assert current["retry"] is None
                 break
             time.sleep(0.1)
         assert (root / "data/Downloads/probe.bin").read_bytes() == payload
+        assert observed and current["status"] == "Completed"
         assert request("stats")["completed"] == 1
         request(item, "DELETE")
         request(item, status=404)

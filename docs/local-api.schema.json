@@ -29,6 +29,16 @@
         "name": {"type": "string"},
         "status": {"type": "string"},
         "queue": {"type": "string"},
+        "retry": {
+          "type": ["object", "null"],
+          "required": ["at", "source", "attempt"],
+          "additionalProperties": false,
+          "properties": {
+            "at": {"type": "string", "format": "date-time"},
+            "source": {"type": "integer", "minimum": 0},
+            "attempt": {"type": "integer", "minimum": 0, "maximum": 9}
+          }
+        },
         "single_stream": {"type": "boolean"},
         "received": {"type": "integer", "minimum": 0},
         "total": {"type": ["integer","null"], "minimum": 0},

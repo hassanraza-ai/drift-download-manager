@@ -209,3 +209,9 @@ A subprocess test interrupts a fixture crawl during the second resource, reopens
 ## Desktop queue editor
 
 The headless editor test renders all four tabs. It checks timestamp validation, extension normalization, preservation of unrelated schedules after clock advancement, rejection of conflicting drafts and persistence after reopening the database. Actual sleep and wake tests remain open.
+
+## Durable HTTP retry verification
+
+The Linux workspace passed 114 tests with three ignored after moving queue backoff into SQLite. A one-slot queue served another file during a three-second server delay. Reopening preserved the deadline and the five-attempt budget. Pausing a delayed job survived restart and cancellation removed its retry. A separate test killed the foreground CLI during a 429 response delay from a mirror after five primary errors. `resume-all` honored the wait and the final 1 MiB matched the expected digest. The primary still had exactly five requests. The API probe checked the retry object during a 429 delay and its removal on completion.
+
+These checks cover pending HTTP retries. An interrupted active transfer still opens paused. The queue uses fixed retry budgets. Per-host circuit breaking and configurable policies remain open.

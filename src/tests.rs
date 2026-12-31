@@ -917,3 +917,47 @@ fn refreshed_query_and_queue_move_preserve_verified_staging() {
             .all(|(range, _)| range.is_some_and(|(start, _)| start > 0))
     );
 }
+
+#[test]
+fn retry_deadline_and_budget_survive_restart_without_occupying_a_slot() {
+    let (tmp, queue, folder) = setup();
+    let busy = Server::new(Mode::ServerError, Duration::from_secs(3));
+    let ready = Server::new(Mode::Ranges, Duration::ZERO);
+    let body = Arc::new(vec![42; 32768]);
+    ready.state.lock().unwrap().data = body.clone();
+    let start = Instant::now();
+    queue.add(&busy.url, &folder).unwrap();
+    let retry = eventually(|| queue.snapshot().0[0].retry);
+    assert_eq!((retry.source, retry.attempt), (0, 1));
+    busy.state.lock().unwrap().delay = Duration::ZERO;
+    drop(queue);
+    let queue = Queue::open(&tmp.0.join("state")).unwrap();
+    assert_eq!(queue.snapshot().0[0].retry, Some(retry));
+    queue.add(&ready.url, &folder).unwrap();
+    verify(&wait(&queue, 1, Status::Completed), &body);
+    assert_eq!(busy.requests.lock().unwrap().len(), 1);
+    assert!(wait(&queue, 0, Status::Failed).retry.is_none());
+    assert!(start.elapsed() >= Duration::from_secs(3));
+    assert_eq!(busy.requests.lock().unwrap().len(), 5);
+}
+
+#[test]
+fn manual_pause_keeps_a_delayed_retry_stopped_and_cancel_clears_it() {
+    let (tmp, queue, folder) = setup();
+    let busy = Server::new(Mode::LimitedOnce, Duration::from_secs(1));
+    queue.add(&busy.url, &folder).unwrap();
+    let retry = eventually(|| queue.snapshot().0[0].retry);
+    let id = queue.snapshot().0[0].id.clone();
+    queue
+        .action(std::slice::from_ref(&id), Action::Pause)
+        .unwrap();
+    drop(queue);
+    let queue = Queue::open(&tmp.0.join("state")).unwrap();
+    thread::sleep(Duration::from_millis(1200));
+    let job = queue.snapshot().0[0].clone();
+    assert_eq!(job.status, Status::Paused);
+    assert_eq!(job.retry, Some(retry));
+    queue.action(&[id], Action::Cancel).unwrap();
+    assert!(queue.snapshot().0[0].retry.is_none());
+    assert_eq!(busy.requests.lock().unwrap().len(), 1);
+}

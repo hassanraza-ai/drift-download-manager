@@ -1167,7 +1167,9 @@ impl Drift {
                     } else if self.closing {
                         "Pausing transfers before closing…".into()
                     } else if let [job] = selected.as_slice() {
-                        if job.error.is_empty() {
+                        if let Some(notice) = job.retry_notice() {
+                            notice
+                        } else if job.error.is_empty() {
                             let host = Url::parse(&job.url)
                                 .ok()
                                 .and_then(|url| url.host_str().map(str::to_owned))

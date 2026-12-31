@@ -42,6 +42,7 @@ struct Inner {
     save_error: String,
     closing: bool,
     idle: bool,
+    next_retry_ms: Option<i64>,
     last_queue: String,
     ages: std::collections::HashMap<String, u32>,
 }
@@ -100,9 +101,18 @@ impl Inner {
                 *active.entry(job.queue()).or_insert(0usize) += 1;
             }
         }
+        let now = automation::now();
         let mut eligible = std::collections::BTreeMap::new();
         for (i, j) in self.state.jobs.iter().enumerate() {
             if j.status != Status::Queued {
+                continue;
+            }
+            if let Some(retry) = j.retry
+                && retry.at > now
+            {
+                let at = retry.at.as_millisecond();
+                self.next_retry_ms =
+                    Some(self.next_retry_ms.map_or(at, |previous| previous.min(at)));
                 continue;
             }
             let name = j.queue();
@@ -533,6 +543,7 @@ impl EngineHandle {
                     changed = true;
                 } else if job.status == Status::Cancelling {
                     job.status = Status::Cancelled;
+                    job.retry = None;
                     job.received = 0;
                     job.error.clear();
                     changed = true;
@@ -545,6 +556,7 @@ impl EngineHandle {
                 job.status,
                 Status::Skipped | Status::Completed | Status::Cancelled
             ) {
+                changed |= job.retry.take().is_some();
                 cleanup.push(job.stage());
             }
         }
@@ -565,6 +577,7 @@ impl EngineHandle {
             save_error: String::new(),
             closing: false,
             idle: true,
+            next_retry_ms: None,
             last_queue: String::new(),
             ages: Default::default(),
             quit: false,
@@ -594,6 +607,12 @@ impl Inner {
                 if self.sample() || self.progress_changed {
                     self.progress_changed = false;
                     self.dirty = true;
+                }
+                if self
+                    .next_retry_ms
+                    .is_some_and(|due| automation::now().as_millisecond() >= due)
+                {
+                    self.dispatch();
                 }
                 if now >= space_check && !self.idle {
                     space_check = now + Duration::from_secs(30);
@@ -974,6 +993,7 @@ impl Inner {
             options.queue = Some(queue);
             options.category = category.map(|c| c.name.clone());
             new_jobs.push(Job {
+                retry: None,
                 single_stream: false,
                 handoff: browser.then(|| Handoff::Waiting(automation::now().as_second() + 120)),
                 storage_paused: false,
@@ -1154,6 +1174,7 @@ impl Inner {
                     ) =>
                 {
                     job.status = Status::Cancelled;
+                    job.retry = None;
                     job.received = 0;
                     job.error.clear();
                     cleanup.push(job.stage());
@@ -1228,6 +1249,7 @@ impl Inner {
     }
 
     fn dispatch(&mut self) {
+        self.next_retry_ms = None;
         self.dirty = true;
         if self.idle || self.closing || !self.save_error.is_empty() {
             return;
@@ -1380,7 +1402,7 @@ impl Inner {
             } else if let Some(url) = crate::video::youtube_url(&url) {
                 crate::video::download(&url, &stage, &stop, report, advance)?
             } else {
-                transfer::download_observed(
+                transfer::download_once(
                     address,
                     &stage,
                     job.options.connections.unwrap_or(connections),
@@ -1388,7 +1410,7 @@ impl Inner {
                     |source: &Source, bytes| {
                         progress(&source.name, source.size, bytes, source.single_stream())
                     },
-                    transfer::Observer {
+                    &transfer::Observer {
                         bytes: &advance,
                         segments: &|current| {
                             if let Ok(mut snapshot) = ranges.lock() {
@@ -1404,20 +1426,41 @@ impl Inner {
             }
             Ok(path)
         };
-        let mut result = transfer_one(&job.url);
-        for mirror in &job.options.mirrors {
-            if stop.load(Relaxed)
-                || finish_recording.load(Relaxed)
-                || !matches!(result, Err(Error::Transient(..)))
-            {
-                break;
-            }
-            result = transfer_one(mirror);
-        }
+        let source = job.retry.map_or(0, |retry| retry.source);
+        let result = std::iter::once(&job.url)
+            .chain(&job.options.mirrors)
+            .nth(source)
+            .ok_or_else(|| Error::Message("The saved retry source is unavailable.".into()))
+            .and_then(|address| transfer_one(address));
         let _ = tx.send(Box::new(move |inner| {
             inner.finish(job, stage, stop, result);
             inner.publish();
         }));
+    }
+
+    fn retry_for(job: &Job, error: &Error) -> Option<Retry> {
+        if !matches!(error, Error::Transient(..)) || job.options.stream {
+            return None;
+        }
+        let (source, attempt) = job.retry.map_or((0, 0), |r| (r.source, r.attempt));
+        let address = std::iter::once(&job.url)
+            .chain(&job.options.mirrors)
+            .nth(source)?;
+        let now = automation::now();
+        if validate_url(address).is_ok()
+            && let Some(wait) = transfer::retry_delay(error, attempt)
+        {
+            return Some(Retry {
+                at: now.checked_add(wait).ok()?,
+                source,
+                attempt: attempt + 1,
+            });
+        }
+        (source < job.options.mirrors.len()).then(|| Retry {
+            at: now,
+            source: source + 1,
+            attempt: 0,
+        })
     }
 
     fn finish(
@@ -1430,6 +1473,10 @@ impl Inner {
         self.sample();
         let mut clean = false;
         let mut full = false;
+        let retry = result
+            .as_ref()
+            .err()
+            .and_then(|error| Self::retry_for(&job, error));
         if let Some(current) = self
             .state
             .jobs
@@ -1438,11 +1485,13 @@ impl Inner {
         {
             if current.status == Status::Cancelling {
                 current.status = Status::Cancelled;
+                current.retry = None;
                 current.received = 0;
                 clean = true;
             } else if stop.load(Relaxed) || matches!(result, Err(Error::Paused)) {
                 current.status = Status::Paused;
             } else {
+                current.retry = retry;
                 match result.and_then(|file| {
                     transfer::publish_with(
                         &stage,
@@ -1467,6 +1516,9 @@ impl Inner {
                             .into_owned();
                         current.path = path.to_string_lossy().into_owned();
                         clean = true;
+                    }
+                    Err(Error::Transient(..)) if retry.is_some() => {
+                        current.status = Status::Queued;
                     }
                     Err(Error::NoSpace) => {
                         current.status = Status::Paused;

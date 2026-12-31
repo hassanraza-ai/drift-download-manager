@@ -177,9 +177,10 @@ fn respond(
         _ => None,
     };
     if let Some(code) = status {
+        let seconds = source.delay.as_secs();
         return write!(
             stream,
-            "HTTP/1.1 {code} Test\r\nRetry-After: 0\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+            "HTTP/1.1 {code} Test\r\nRetry-After: {seconds}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
         );
     }
     let allowed = (matches!(

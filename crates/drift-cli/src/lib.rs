@@ -145,7 +145,9 @@ fn execute(queue: &Queue, cmd: Command) -> Result<Reply> {
                         if verb == "pause-all" {
                             matches!(j.status, Status::Queued | Status::Downloading)
                         } else {
-                            j.status == Status::Paused && !j.awaiting_browser()
+                            (j.status == Status::Paused
+                                || (j.status == Status::Queued && j.retry.is_some()))
+                                && !j.awaiting_browser()
                         }
                     })
                     .map(|j| j.id.clone())
@@ -173,6 +175,7 @@ fn execute(queue: &Queue, cmd: Command) -> Result<Reply> {
                             || j.options.record_seconds.is_none()
                     }
                     Action::Remove => j.status.busy(),
+                    Action::Resume if j.status == Status::Queued && j.retry.is_some() => false,
                     Action::Resume => !matches!(
                         j.status,
                         Status::Paused | Status::Failed | Status::Cancelled
@@ -602,6 +605,9 @@ pub fn run(args: Vec<String>) -> Result<()> {
     } else {
         for j in reply.jobs {
             println!("{}\t{}\t{}\t{}", j.id, j.status.label(), j.received, j.name);
+            if let Some(message) = j.retry_notice() {
+                eprintln!("{}  {message}", j.id);
+            }
             if let Some(message) = j.range_notice() {
                 eprintln!("{}  {message}", j.id);
             }

@@ -16,7 +16,7 @@ This checklist follows [section 20 of the plan](idm-parity-plan.md#20-acceptance
 | 8. Connection caps | The rate probe observed 32 simultaneous requests. A test shares host and global permits across ten jobs. | Sustained 1 Gbps trial with contention. |
 | 9. Bandwidth | Job, host and global repeats met the tolerance. Earlier trials missed it. | Repeat on controlled hardware, including scheduled rates. |
 | 10. Full disk | A constrained Linux volume paused both jobs and recovered after space was freed. A manually paused job stayed paused. | Verify the desktop warning and the full profile volume case. |
-| 11. Mirror | A 1 MiB source returned five 500 responses before successful SHA-256 verified failover. | Repeat over TLS and across a restart. |
+| 11. Mirror | After five primary failures, a killed CLI resumed the waiting mirror without contacting the primary again and verified the 1 MiB SHA-256. | Repeat over TLS and on the full OS matrix. |
 | 12. Checksum | Tests check publication, reported digests and retention after reopening. | Exercise recovery through the desktop. |
 | 13. Reboot and upgrade | Forced process termination, legacy import and a Linux portable upgrade were tested separately. | Real OS reboot, in-flight upgrades and older packaged releases. |
 | 14. Remote protocols | Linux resumed five local [file protocol fixtures](remote-files.md) at checkpoint offsets and verified SHA-256. | Native Windows and macOS protocol trials. |

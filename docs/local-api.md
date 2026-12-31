@@ -51,7 +51,7 @@ Use the paths below after the endpoint prefix. The JSON envelope uses schema ver
 | Method | Path | Result |
 |---|---|---|
 | GET | `/health` | Listener status |
-| GET | `/jobs`, `/jobs/{id}` | Job list or one job, excluding source URLs, headers and filesystem paths |
+| GET | `/jobs`, `/jobs/{id}` | Job list or one job, excluding source URLs, headers and filesystem paths. The optional `retry` object includes the UTC deadline `at`, zero-based `attempt` and `source` (0 for primary, 1 for first mirror). |
 | POST | `/jobs` | Add one HTTP(S) link with optional `queue`, `later` and `checksum`. The configured routing rules choose the destination. |
 | POST | `/jobs/{id}/pause`, `/resume`, `/retry`, `/cancel`, `/finish-recording` | Append the action to the job path. Send an empty body. Cancel discards partial data. Finish recording saves complete segments of a running live HLS job. |
 | DELETE | `/jobs/{id}` | Remove an inactive job and partial data. Published files remain. |

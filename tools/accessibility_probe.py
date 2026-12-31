@@ -8,6 +8,7 @@ import uuid
 import os
 from pathlib import Path
 import subprocess
+import sqlite3
 import tempfile
 import threading
 import time
@@ -118,7 +119,7 @@ def press(root, name, role=Atspi.Role.PUSH_BUTTON):
     time.sleep(0.3)
 
 
-def trial(root, url):
+def trial(root, folder, url):
     wait(root, Atspi.Role.ENTRY, "Optional list file")
     subprocess.run(
         [
@@ -144,6 +145,60 @@ def trial(root, url):
     # Discard this draft preference without starting any provider.
     press(root, "Later")
     wait(root, Atspi.Role.ENTRY, "Search files and sites")
+    press(root, "Site grabber")
+    seed = wait(root, Atspi.Role.ENTRY, "start URL 1")
+    assert seed.grab_focus()
+    time.sleep(0.3)
+    subprocess.run(
+        ["xdotool", "type", "--delay", "10", "https://example.invalid/docs/"],
+        check=True,
+        timeout=10,
+    )
+    press(root, "Next to limits and filters")
+    press(
+        root, "Warn before opening links outside the offline copy", Atspi.Role.CHECK_BOX
+    )
+    press(root, "Review project")
+    wait(root, Atspi.Role.LABEL, "External link warnings")
+    press(root, "Save paused project")
+    wait(
+        root, Atspi.Role.LABEL, "Saved a paused project. No network requests were made."
+    )
+    # Populate the paused fixture from SQLite without visiting any site.
+    (database,) = Path(folder).rglob("project.sqlite")
+    conn = sqlite3.connect(database)
+    try:
+        with conn:
+            assert conn.execute(
+                "SELECT count(*) FROM pages WHERE state='pending'"
+            ).fetchone() == (1,)
+            conn.executemany(
+                "INSERT INTO pages(url,depth,state,reason) VALUES(?,1,'failed','HTTP 404')",
+                [
+                    (
+                        f"https://example.invalid/page{i}?token=private-query#private-fragment",
+                    )
+                    for i in range(21)
+                ],
+            )
+        press(root, "Back to limits and filters")
+        press(root, "Back to sources")
+        press(root, "Load saved project from folder")
+        wait(root, Atspi.Role.LABEL, "Failed pages 1–20 of 21")
+        press(root, "Next failures")
+        wait(root, Atspi.Role.LABEL, "https://example.invalid/page20")
+        assert not any(
+            "private-query" in (node.get_name() or "") for node in nodes(root)
+        )
+        assert conn.execute(
+            "SELECT count(*) FROM pages WHERE state='failed'"
+        ).fetchone() == (21,)
+    finally:
+        conn.close()
+    press(root, "Close project window")
+    print(
+        "AT-SPI offline wizard, paused save and paginated failures verified", flush=True
+    )
     press(root, "Add download")
     entry = wait(root, Atspi.Role.ENTRY, "Download links")
     for name in [
@@ -399,7 +454,7 @@ def main():
             if expected is not None:
                 storage_trial(root, expected, args.storage_volume)
                 return
-            trial(root, f"http://127.0.0.1:{server.server_port}/")
+            trial(root, folder, f"http://127.0.0.1:{server.server_port}/")
             checksum_trial(root, folder, f"http://127.0.0.1:{server.server_port}/")
             if args.ssh_python:
                 review_ssh(root, folder, args.ssh_python)

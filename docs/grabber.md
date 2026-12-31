@@ -1,12 +1,20 @@
 # Save documentation for offline use
 
-Choose **Site grabber** in the desktop sidebar. Enter an HTTP or HTTPS start address and choose an empty folder dedicated to this project. The path prefix restricts which pages and assets Drift can request. For example, `/manual/` includes its subdirectories but excludes stylesheets at `/assets/`. Choose `/` if the site needs assets from other directories. Only copy content you have permission to save.
+Choose **Site grabber** in the desktop sidebar. In **1. Sources and scope**, enter an HTTP or HTTPS start address and choose an empty folder dedicated to this project. The path prefix restricts which pages and assets Drift can request. For example, `/manual/` includes its subdirectories but excludes stylesheets at `/assets/`. Choose `/` if the site needs assets from other directories. Only copy content you have permission to save.
 
 If the site serves stylesheets from another host, enter its exact HTTPS origin in **Optional CSS origin**, such as `https://static.example.org`. The CLI project field is `stylesheet_origin`. Leave it empty to keep every request on the main origin. This option permits stylesheet URLs ending in `.css` on one additional public HTTPS origin. Drift accepts only `text/css` responses there. It checks that origin's robots rules separately. Page links and redirects cannot switch between the two origins.
 
-Use **Add start URL** to include multiple starting pages on the same origin. Under **Filters and file size**, set the maximum size of one response and optionally add one rule per row. For example, the include rule `[.](html|css)$` follows links ending in those extensions. An exclusion like `/private/` takes precedence. To keep only HTML and CSS, add two MIME rows with `text/html` and `text/css`. MIME filters discard unmatched responses after fetching them. Empty filter lists allow all types and URLs within the scope. Use **Remove** to delete a row.
+Use **Add start URL** to include multiple starting pages on the same origin. In **2. Limits and filters**, open **Filters and file size**. Then set the maximum size of one response and optionally add one rule per row. For example, the include rule `[.](html|css)$` follows links ending in those extensions. An exclusion like `/private/` takes precedence. To keep only HTML and CSS, add two MIME rows with `text/html` and `text/css`. MIME filters discard unmatched responses after fetching them. Empty filter lists allow all types and URLs within the scope. Use **Remove** to delete a row.
 
-Choose the maximum depth, resource count, byte budget and time between requests. Start the project. Close the project window to keep working in Drift. Reopen it from the sidebar to see progress or pause. Pause takes effect between requests. A request may take up to 60 seconds, and DNS lookup or an export can take longer. To restart, select the original directory and choose **Load saved project from folder**, then **Start or resume**. Review the loaded URLs before starting.
+Set the maximum depth, resource count, byte budget and time between requests. Choose **Review project** to check the addresses, output, filters and request limits. In **3. Review and save**, choose **Save paused project** to initialize a new project without making network requests, or **Start or resume** to begin. Saving a paused project requires a new or empty folder.
+
+You can close the project window and keep working in Drift. Reopen it from the sidebar to see progress or pause. Pause takes effect between requests. A request may take up to 60 seconds, and DNS lookup or an export can take longer.
+
+### Review failures and resume
+
+Choose the original directory in **1. Sources and scope**, then **Load saved project from folder**. Review the saved counts and any failed pages. The list shows 20 failures at a time. Use **Next failures** and **Previous failures** to page through them. The displayed addresses omit queries and fragments. The project database and report may contain complete private addresses.
+
+Loading a project leaves failures unchanged. Review the loaded addresses and login profile before starting. Choose **3. Review and save** and **Start or resume** to retry failed pages and continue pending requests.
 
 ## Warn before leaving the offline copy
 

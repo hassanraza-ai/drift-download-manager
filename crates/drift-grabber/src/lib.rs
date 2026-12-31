@@ -2,6 +2,7 @@
 mod export;
 mod network;
 mod parallel;
+pub mod review;
 mod rewrite;
 mod robots;
 use anyhow::{Context, Result, bail, ensure};
@@ -200,6 +201,7 @@ pub enum OpenMode {
     Resume,
 }
 
+#[cfg(test)]
 fn project_db(p: &Project) -> Result<(File, Connection)> {
     open_project(p, OpenMode::StartOrResume)
 }
@@ -587,7 +589,7 @@ impl Session<'_> {
 /// Initialize a paused project without DNS, HTTP or keyring access.
 pub fn prepare(p: &Project) -> Result<()> {
     Rules::new(p)?;
-    drop(project_db(p)?);
+    drop(open_project(p, OpenMode::Start)?);
     Ok(())
 }
 

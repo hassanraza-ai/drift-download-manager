@@ -1,3 +1,4 @@
+mod failures;
 use super::tr;
 use super::{FolderField, egui, primary};
 use drift_grabber::{Progress, Project};
@@ -13,12 +14,23 @@ use std::{
 };
 
 struct Task {
+    preparing: bool,
     stop: Arc<AtomicBool>,
     worker: thread::JoinHandle<Result<Progress, String>>,
     updates: mpsc::Receiver<Progress>,
 }
 
+#[derive(Default, Clone, Copy, PartialEq, Eq)]
+enum Step {
+    #[default]
+    Sources,
+    Rules,
+    Review,
+}
+
 pub struct Grabber {
+    step: Step,
+    failures: failures::FailureList,
     pub open: bool,
     pending: Option<String>,
     project: Project,
@@ -49,7 +61,8 @@ fn list_editor(
                 egui::TextEdit::singleline(value)
                     .desired_width(385.)
                     .hint_text(hint),
-            );
+            )
+            .accessible_name(format!("{title} {}", index + 1));
             if ui
                 .add_enabled(can_remove, egui::Button::new(tr("Remove")))
                 .clicked()
@@ -70,6 +83,8 @@ impl Grabber {
             ..Default::default()
         };
         Self {
+            step: Step::Sources,
+            failures: Default::default(),
             open: false,
             pending: None,
             project,
@@ -86,6 +101,7 @@ impl Grabber {
         if self.running() || self.project.start_urls.iter().any(|s| !s.is_empty()) {
             self.pending = Some(url);
         } else {
+            self.step = Step::Sources;
             self.project.start_urls = vec![url];
         }
     }
@@ -97,9 +113,7 @@ impl Grabber {
             task.stop.store(true, Ordering::Relaxed);
         }
     }
-    fn start(&mut self) {
-        self.error.clear();
-        self.message.clear();
+    fn draft(&mut self) {
         self.project.output_dir = PathBuf::from(self.folder.path.trim());
         for list in [
             &mut self.project.include,
@@ -108,18 +122,31 @@ impl Grabber {
         ] {
             list.retain(|v| !v.trim().is_empty());
         }
+    }
+
+    fn start(&mut self, preparing: bool) {
+        self.error.clear();
+        self.message.clear();
+        self.draft();
+        self.failures = Default::default();
         self.progress = Progress::default();
         let p = self.project.clone();
         let stop = Arc::new(AtomicBool::new(false));
         let cancel = stop.clone();
         let (tx, updates) = mpsc::sync_channel(1);
         let worker = thread::spawn(move || {
+            if preparing {
+                return drift_grabber::prepare(&p)
+                    .and_then(|()| drift_grabber::read_progress(&p.output_dir))
+                    .map_err(|e| e.to_string());
+            }
             drift_grabber::run(&p, &cancel, |state| {
                 let _ = tx.try_send(state.clone());
             })
             .map_err(|e| e.to_string())
         });
         self.task = Some(Task {
+            preparing,
             stop,
             worker,
             updates,
@@ -127,6 +154,7 @@ impl Grabber {
     }
     fn poll(&mut self, ctx: &egui::Context) {
         let Some(task) = self.task.take() else {
+            self.failures.poll(ctx, &mut self.progress);
             return;
         };
         if let Ok(p) = task.updates.try_recv() {
@@ -139,7 +167,9 @@ impl Grabber {
         }
         match task.worker.join() {
             Ok(Ok(p)) => {
-                self.message = if task.stop.load(Ordering::Relaxed) {
+                self.message = if task.preparing {
+                    "Saved a paused project. No network requests were made.".into()
+                } else if task.stop.load(Ordering::Relaxed) {
                     "Paused. Start again to resume.".into()
                 } else if p.failed > 0 {
                     "Finished with failures. See report.json or retry.".into()
@@ -147,20 +177,214 @@ impl Grabber {
                     "Finished. Open the site folder to view saved pages.".into()
                 };
                 self.progress = p;
+                if self.progress.failed > 0 {
+                    self.failures.load(&self.project.output_dir, 0);
+                }
             }
-            Ok(Err(error)) => self.error = error,
+            Ok(Err(error)) => {
+                self.error = error;
+                if self.project.output_dir.join("project.sqlite").is_file() {
+                    self.failures.load(&self.project.output_dir, 0);
+                }
+            }
             Err(_) => self.error = "Project stopped unexpectedly.".into(),
         }
     }
 
+    fn sources(&mut self, ui: &mut egui::Ui) {
+        let old = self.folder.path.clone();
+        self.folder.render(ui);
+        if old != self.folder.path {
+            self.failures = Default::default();
+            self.progress = Progress::default();
+            self.message.clear();
+            self.error.clear();
+        }
+        if ui.button("Load saved project from folder").clicked() {
+            match drift_grabber::load(Path::new(&self.folder.path)) {
+                Ok(p) => {
+                    self.failures.load(&p.output_dir, 0);
+                    self.project = p;
+                    self.progress = Progress::default();
+                    self.message = "Project loaded. Review the address before starting.".into();
+                    self.error.clear();
+                }
+                Err(e) => self.error = e.to_string(),
+            }
+        }
+        ui.separator();
+        ui.horizontal(|ui| {
+            ui.label("Project name");
+            ui.text_edit_singleline(&mut self.project.name)
+                .accessible_name("Project name");
+        });
+        list_editor(
+            ui,
+            "start URL",
+            "https://example.org/docs/",
+            &mut self.project.start_urls,
+            1,
+        );
+        ui.horizontal(|ui| {
+            ui.label("HTTPS login");
+            let mut profile = self.project.auth_profile.clone().unwrap_or_default();
+            if ui
+                .add(
+                    egui::TextEdit::singleline(&mut profile)
+                        .hint_text("Optional saved profile name"),
+                )
+                .accessible_name("HTTPS login")
+                .changed()
+            {
+                self.project.auth_profile = (!profile.is_empty()).then_some(profile);
+            }
+        });
+        if self.project.auth_profile.is_some() {
+            ui.label("Use a profile name only. Private pages will be saved to disk and included in exports.");
+        }
+        ui.horizontal(|ui| {
+            ui.label("Optional CSS origin");
+            ui.add(
+                egui::TextEdit::singleline(&mut self.project.stylesheet_origin)
+                    .hint_text("https://static.example.org"),
+            )
+            .accessible_name("Optional CSS origin");
+        });
+        ui.horizontal(|ui| {
+            ui.label("Path prefix");
+            ui.text_edit_singleline(&mut self.project.path_prefix)
+                .accessible_name("Path prefix");
+            ui.label("Depth");
+            ui.add(egui::DragValue::new(&mut self.project.levels).range(0..=64))
+                .accessible_name("Depth");
+        });
+        if ui.button("Next to limits and filters").clicked() {
+            self.step = Step::Rules;
+        }
+    }
+    fn rules(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal(|ui| {
+            ui.label("Pages and assets");
+            ui.add(egui::DragValue::new(&mut self.project.max_pages).range(1..=50000))
+                .accessible_name("Pages and assets");
+            ui.label("Byte limit");
+            ui.add(egui::DragValue::new(&mut self.project.max_bytes).range(1..=21474836480u64))
+                .accessible_name("Byte limit");
+        });
+        ui.collapsing("Filters and file size", |ui| {
+            ui.horizontal(|ui| {
+                ui.label("Maximum bytes per file");
+                ui.add(egui::DragValue::new(&mut self.project.max_file_bytes).range(1..=64*1024*1024)).accessible_name("Maximum bytes per file");
+            });
+            ui.label("Use regular expressions on full URLs. Include rules apply to discovered links. Exclusions also apply to start URLs and redirects.");
+            list_editor(ui, "include rule", r"\.(html?|css|png)$", &mut self.project.include, 0);
+            list_editor(ui, "exclude rule", "/private/", &mut self.project.exclude, 0);
+            ui.label("Keep only responses matching an allowed type. Empty lists allow all. Blank filter rows are ignored.");
+            list_editor(ui, "MIME type", "text/html or image/*", &mut self.project.mime_allow, 0);
+        });
+        ui.horizontal(|ui| {
+            ui.label("Request interval");
+            ui.add(
+                egui::DragValue::new(&mut self.project.delay_ms)
+                    .range(200..=60000)
+                    .suffix(" ms"),
+            )
+            .accessible_name("Request interval in milliseconds");
+            ui.label("Concurrent requests");
+            ui.add(egui::DragValue::new(&mut self.project.concurrency).range(1..=8))
+                .accessible_name("Concurrent requests");
+        });
+        ui.horizontal(|ui| {
+            ui.checkbox(&mut self.project.zip, "ZIP");
+            ui.checkbox(&mut self.project.warc, "WARC");
+            ui.checkbox(&mut self.project.rewrite_links, "Offline links");
+        });
+        if self.project.rewrite_links {
+            ui.checkbox(
+                &mut self.project.warn_external,
+                "Warn before opening links outside the offline copy",
+            );
+        } else {
+            self.project.warn_external = false;
+        }
+        ui.horizontal(|ui| {
+            if ui.button("Back to sources").clicked() {
+                self.step = Step::Sources;
+            }
+            if ui.button("Review project").clicked() {
+                self.draft();
+                self.step = Step::Review;
+            }
+        });
+    }
+    fn summary(&mut self, ui: &mut egui::Ui) {
+        ui.heading(&self.project.name);
+        ui.label(format!("Save to {}", self.folder.path.trim()));
+        for address in &self.project.start_urls {
+            ui.label(address);
+        }
+        ui.label(format!(
+            "Path prefix {} · Depth {}",
+            self.project.path_prefix, self.project.levels
+        ));
+        ui.label(format!(
+            "Up to {} pages and assets · {} bytes total",
+            self.project.max_pages, self.project.max_bytes
+        ));
+        ui.label(format!(
+            "{} ms between requests · {} at once",
+            self.project.delay_ms, self.project.concurrency
+        ));
+        ui.label(format!(
+            "Up to {} bytes per file",
+            self.project.max_file_bytes
+        ));
+        for (title, list) in [
+            ("Include", &self.project.include),
+            ("Exclude", &self.project.exclude),
+            ("MIME types", &self.project.mime_allow),
+        ] {
+            if !list.is_empty() {
+                ui.label(format!("{title} · {}", list.join(", ")));
+            }
+        }
+        if let Some(name) = &self.project.auth_profile {
+            ui.label(format!(
+                "Saved login {name}. Files and exports may contain private data."
+            ));
+        }
+        if !self.project.stylesheet_origin.is_empty() {
+            ui.label(format!(
+                "Stylesheets from {}",
+                self.project.stylesheet_origin
+            ));
+        }
+        ui.horizontal_wrapped(|ui| {
+            ui.strong("Output");
+            ui.label("Folder");
+            if self.project.zip {
+                ui.label("ZIP");
+            }
+            if self.project.warc {
+                ui.label("WARC");
+            }
+            if self.project.warn_external {
+                ui.label("External link warnings");
+            }
+        });
+        if ui.button("Back to limits and filters").clicked() {
+            self.step = Step::Rules;
+        }
+    }
     pub fn render(&mut self, ctx: &egui::Context) -> Option<PathBuf> {
         self.poll(ctx);
         let colors = drift_ui::palette(ctx);
         let mut open = self.open;
         let mut show = None;
+        let mut dismiss = false;
         egui::Window::new("Site grabber")
             .open(&mut open)
-            .default_width(500.)
+            .default_width(550.)
             .vscroll(true)
             .show(ctx, |ui| {
                 ui.label("Save public documentation you have permission to copy.");
@@ -182,6 +406,7 @@ impl Grabber {
                             )
                             .clicked()
                         {
+                            self.step = Step::Sources;
                             self.project.start_urls = vec![url];
                             self.pending = None;
                         }
@@ -192,87 +417,21 @@ impl Grabber {
                     ui.separator();
                 }
                 ui.add_enabled_ui(!self.running(), |ui| {
-                    self.folder.render(ui);
-                    if ui.button("Load saved project from folder").clicked() {
-                        match drift_grabber::load(Path::new(&self.folder.path)) {
-                            Ok(p) => {
-                                self.project = p;
-                                self.progress = Progress::default();
-                                self.message =
-                                    "Project loaded. Review the address before starting.".into();
-                                self.error.clear();
-                            }
-                            Err(e) => self.error = e.to_string(),
+                    ui.horizontal_wrapped(|ui| {
+                        ui.selectable_value(&mut self.step, Step::Sources, "1. Sources and scope");
+                        ui.selectable_value(&mut self.step, Step::Rules, "2. Limits and filters");
+                        if ui
+                            .selectable_value(&mut self.step, Step::Review, "3. Review and save")
+                            .clicked()
+                        {
+                            self.draft();
                         }
-                    }
+                    });
                     ui.separator();
-                    ui.horizontal(|ui| {
-                        ui.label("Project name");
-                        ui.text_edit_singleline(&mut self.project.name);
-                    });
-                    list_editor(ui, "start URL", "https://example.org/docs/", &mut self.project.start_urls, 1);
-                    ui.horizontal(|ui| {
-                        ui.label("HTTPS login");
-                        let mut profile=self.project.auth_profile.clone().unwrap_or_default();
-                        if ui.add(egui::TextEdit::singleline(&mut profile).hint_text("Optional saved profile name")).changed(){
-                            self.project.auth_profile=(!profile.is_empty()).then_some(profile);
-                        }
-                    });
-                    if self.project.auth_profile.is_some() {
-                        ui.label("Use a profile name only. Private pages will be saved to disk and included in exports.");
-                    }
-                    ui.horizontal(|ui|{
-                        ui.label("Optional CSS origin");
-                        ui.add(
-                            egui::TextEdit::singleline(&mut self.project.stylesheet_origin)
-                                .hint_text("https://static.example.org"),
-                        );
-                    });
-                    ui.horizontal(|ui| {
-                        ui.label("Path prefix");
-                        ui.text_edit_singleline(&mut self.project.path_prefix);
-                        ui.label("Depth");
-                        ui.add(egui::DragValue::new(&mut self.project.levels).range(0..=64));
-                    });
-                    ui.horizontal(|ui| {
-                        ui.label("Pages and assets");
-                        ui.add(egui::DragValue::new(&mut self.project.max_pages).range(1..=50000));
-                        ui.label("Byte limit");
-                        ui.add(
-                            egui::DragValue::new(&mut self.project.max_bytes)
-                                .range(1..=21474836480u64),
-                        );
-                    });
-                    ui.collapsing("Filters and file size", |ui| {
-                        ui.horizontal(|ui| {
-                            ui.label("Maximum bytes per file");
-                            ui.add(egui::DragValue::new(&mut self.project.max_file_bytes).range(1..=64*1024*1024));
-                        });
-                        ui.label("Use regular expressions on full URLs. Include rules apply to discovered links. Exclusions also apply to start URLs and redirects.");
-                        list_editor(ui, "include rule", r"\.(html?|css|png)$", &mut self.project.include, 0);
-                        list_editor(ui, "exclude rule", "/private/", &mut self.project.exclude, 0);
-                        ui.label("Keep only responses matching an allowed type. Empty lists allow all. Blank filter rows are ignored.");
-                        list_editor(ui, "MIME type", "text/html or image/*", &mut self.project.mime_allow, 0);
-                    });
-                    ui.horizontal(|ui| {
-                        ui.label("Request interval");
-                        ui.add(
-                            egui::DragValue::new(&mut self.project.delay_ms)
-                                .range(200..=60000)
-                                .suffix(" ms"),
-                        );
-                        ui.label("Concurrent requests");
-                        ui.add(egui::DragValue::new(&mut self.project.concurrency).range(1..=8));
-                    });
-                    ui.horizontal(|ui| {
-                        ui.checkbox(&mut self.project.zip, "ZIP");
-                        ui.checkbox(&mut self.project.warc, "WARC");
-                        ui.checkbox(&mut self.project.rewrite_links, "Offline links");
-                    });
-                    if self.project.rewrite_links {
-                        ui.checkbox(&mut self.project.warn_external, "Warn before opening links outside the offline copy");
-                    } else {
-                        self.project.warn_external = false;
+                    match self.step {
+                        Step::Sources => self.sources(ui),
+                        Step::Rules => self.rules(ui),
+                        Step::Review => self.summary(ui),
                     }
                 });
                 ui.separator();
@@ -282,35 +441,57 @@ impl Grabber {
                     p.done, p.pending, p.skipped, p.failed
                 ));
                 ui.label(format!("{:.2} MiB stored", p.bytes as f64 / 1048576.));
-                if let Some(error) = &p.last_error {
+                if self.running()
+                    && let Some(error) = &p.last_error
+                {
                     ui.colored_label(colors.red, error);
                 }
+                self.failures.render(ui, p.failed as usize);
                 if !self.error.is_empty() {
                     ui.colored_label(colors.red, &self.error);
                 }
                 if !self.message.is_empty() {
                     ui.label(&self.message);
                 }
-                ui.horizontal(|ui| {
+                ui.horizontal_wrapped(|ui| {
                     if self.running() {
                         ui.spinner();
-                        if ui.button("Pause project").clicked() {
+                        if self.task.as_ref().is_some_and(|task| !task.preparing)
+                            && ui.button("Pause project").clicked()
+                        {
                             self.pause();
                             self.message = "Waiting for the current request to stop…".into();
                         }
                     } else {
-                        if ui
-                            .add_enabled(self.pending.is_none(), primary(ui, "Start or resume"))
-                            .clicked()
+                        if self.step == Step::Review
+                            && ui
+                                .add_enabled(self.pending.is_none(), primary(ui, "Start or resume"))
+                                .clicked()
                         {
-                            self.start();
+                            self.start(false);
+                        }
+                        if self.step == Step::Review
+                            && ui
+                                .add_enabled(
+                                    self.pending.is_none() && !self.running(),
+                                    egui::Button::new("Save paused project"),
+                                )
+                                .clicked()
+                        {
+                            self.start(true);
                         }
                         if ui.button("Open output folder").clicked() {
                             show = Some(PathBuf::from(self.folder.path.trim()));
                         }
                     }
+                    if ui.button("Close project window").clicked() {
+                        dismiss = true;
+                    }
                 });
             });
+        if dismiss {
+            open = false;
+        }
         if !open {
             self.pending = None;
         }

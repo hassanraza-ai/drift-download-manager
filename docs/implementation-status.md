@@ -387,3 +387,7 @@ With FFmpeg and yt-dlp on PATH, `python3 tools/provider_probe.py` serves a gener
 ## Hosted playback matrix
 
 The [macOS](https://github.com/hassanraza-ai/drift-download-manager/actions/runs/53010198156/job/164137823586), [Windows](https://github.com/hassanraza-ai/drift-download-manager/actions/runs/53010198156/job/164137823879) and [Ubuntu](https://github.com/hassanraza-ai/drift-download-manager/actions/runs/53010198156/job/164137823832) media steps passed at 99e51b7. These jobs ran the generated static and live media, forced restarts, decoder checks and protection refusals. This run predates runtime output-duration validation and the external helper improvements.
+
+## Site project controls and recovery
+
+The TOML and JSON CLI fixtures produced identical versioned progress output for an existing project. Explicit start and resume checks run under the project lock. Most recent Linux AT-SPI checks used the three-step project window to save a paused seed, then opened a local test database with 21 simulated failures. The second page displayed the last address without the query or fragment, preserving all 21 failed rows. Folder and ZIP tests verified local departure warnings, escaped URLs and unchanged source WARC records. These tests use generated data. Larger public mirrors remain a separate release trial.

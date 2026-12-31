@@ -257,6 +257,16 @@ jobs:
         run: |
           export GSETTINGS_BACKEND=memory DRIFT_ISOLATED_BUS=1
           timeout 150 xvfb-run -a dbus-run-session -- /usr/bin/python3 -P tools/accessibility_probe.py --ssh-python "$RUNNER_TEMP/drift-playwright/bin/python"
+      - name: Verify the desktop disk warning and automatic recovery on a private volume
+        if: matrix.os == 'ubuntu-24.04'
+        run: |
+          volume=$(mktemp -d)
+          trap 'rmdir "$volume"' EXIT
+          sudo unshare --mount --propagation private bash -euc '
+            mount -t tmpfs -o size=32M,nodev,nosuid,noexec,uid="$1",mode=0700 tmpfs "$2"
+            runuser -u "$3" -- env GSETTINGS_BACKEND=memory DRIFT_ISOLATED_BUS=1 \
+              timeout 100 xvfb-run -a dbus-run-session -- /usr/bin/python3 -P tools/accessibility_probe.py --storage-volume "$2"
+          ' drift-warning "$(id -u)" "$volume" "$USER"
       - name: Check the offline manual at two widths in light and dark mode
         if: matrix.os == 'ubuntu-24.04'
         run: |

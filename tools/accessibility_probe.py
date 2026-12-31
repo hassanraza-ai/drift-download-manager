@@ -3,6 +3,8 @@
 import argparse
 import hashlib
 import http.server
+import json
+import uuid
 import os
 from pathlib import Path
 import subprocess
@@ -43,6 +45,17 @@ class Source(http.server.BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def do_GET(self):
+        if self.path == "/space.bin":
+            self.send_response(200)
+            self.send_header("Content-Length", str(6 << 20))
+            self.send_header("Content-Type", "application/octet-stream")
+            self.end_headers()
+            try:
+                for _ in range(6):
+                    self.wfile.write(b"s" * (1 << 20))
+            except OSError:
+                pass
+            return
         if self.path == "/check.bin":
             body = self.valid if self.repaired.is_set() else self.invalid
             self.send_response(200)
@@ -83,8 +96,8 @@ def matching(root, role, name):
     ]
 
 
-def wait(root, role, name):
-    deadline = time.monotonic() + 12
+def wait(root, role, name, timeout=12):
+    deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         try:
             found = matching(root, role, name)
@@ -240,10 +253,81 @@ def review_ssh(root, folder, python):
     print("AT-SPI SSH host review, dismissal, save and reuse verified")
 
 
+WARNING = "Downloads paused. Free disk space or increase your storage quota to resume."
+NOTICE = "Drift checks for space every 30 seconds."
+
+
+def storage_setup(folder, volume, port):
+    profile = Path(folder) / "Drift"
+    profile.mkdir()
+    output = Path(folder) / "Downloads"
+    if volume:
+        if (
+            not volume.is_mount()
+            or any(volume.iterdir())
+            or volume.stat().st_uid != os.getuid()
+        ):
+            raise RuntimeError("Expected a fresh user-owned test mount")
+        if (
+            subprocess.check_output(
+                ["findmnt", "-n", "-o", "FSTYPE", "--target", volume], text=True
+            ).strip()
+            != "tmpfs"
+        ):
+            raise RuntimeError("Expected a private tmpfs")
+        stats = os.statvfs(volume)
+        if stats.f_blocks * stats.f_frsize != 32 << 20:
+            raise RuntimeError("Expected the disposable 32 MiB test volume")
+        output = volume
+        with (volume / "reserved-space").open("xb") as f:
+            f.write(b"r" * (29 << 20))
+    else:
+        output.mkdir()
+    job = dict(
+        id=uuid.uuid4().hex,
+        url=f"http://127.0.0.1:{port}/space.bin",
+        name="space.bin",
+        folder=str(output),
+        received=0,
+        total=None,
+        status="Queued" if volume else "Paused",
+        storage_paused=not volume,
+        error="" if volume else WARNING,
+    )
+    settings = dict(folder=str(output), active=1, connections=2, watch_clipboard=False)
+    (profile / "queue.json").write_text(json.dumps(dict(settings=settings, jobs=[job])))
+    return output / "space.bin"
+
+
+def storage_trial(root, expected, volume):
+    wait(root, Atspi.Role.LABEL, WARNING)
+    wait(root, Atspi.Role.LABEL, NOTICE)
+    wait(root, Atspi.Role.TOGGLE_BUTTON, "space.bin, Paused")
+    assert not expected.exists()
+    if volume:
+        (volume / "reserved-space").unlink()
+    wait(root, Atspi.Role.TOGGLE_BUTTON, "space.bin, Completed", timeout=60)
+    assert expected.read_bytes() == b"s" * (6 << 20)
+    assert not matching(root, Atspi.Role.LABEL, NOTICE)
+    print(
+        "AT-SPI disk warning and automatic recovery verified",
+        "on constrained tmpfs" if volume else "from saved state",
+    )
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument(
         "--ssh-python", help="Python interpreter with asyncssh for the SSH fixture"
+    )
+    storage = parser.add_mutually_exclusive_group()
+    storage.add_argument(
+        "--storage-restart",
+        action="store_true",
+        help="Recover a disk pause from a saved queue",
+    )
+    storage.add_argument(
+        "--storage-volume", type=Path, help="Exercise a private 32 MiB tmpfs mount"
     )
     args = parser.parse_args()
     if (
@@ -285,10 +369,16 @@ def main():
         )
         Atspi.init()
         root = Atspi.get_desktop(0)
+        expected = None
+        if args.storage_restart or args.storage_volume:
+            expected = storage_setup(folder, args.storage_volume, server.server_port)
         app = subprocess.Popen(
             [Path(__file__).resolve().parents[1] / "target/debug/drift"], env=env
         )
         try:
+            if expected is not None:
+                storage_trial(root, expected, args.storage_volume)
+                return
             trial(root, f"http://127.0.0.1:{server.server_port}/")
             checksum_trial(root, folder, f"http://127.0.0.1:{server.server_port}/")
             if args.ssh_python:

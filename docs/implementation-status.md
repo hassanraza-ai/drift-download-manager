@@ -345,3 +345,7 @@ A Linux debug run with `python3 tools/crash_probe.py --mib 256 --kills 5 --mbps 
 The Linux accessibility probe entered a trusted SHA-256 in Add download. On a deliberately wrong response, the client read both digests from the selected row’s status details. The fixture confirmed the wrong bytes remained staged and no file appeared under the final name. Choosing Keep downloads retained the bytes. After explicit cancellation removed them, a corrected source passed verification on Resume / Retry. The trial then checked the final file contents.
 
 The HTTP modification date trial checked the final published file in a range download, a plain single stream and fallback from a malformed range. All three retained a valid server timestamp on Linux. A separate test ignored invalid and conflicting dates.
+
+## Disk warning on the Linux desktop
+
+Run the accessibility probe with `--storage-restart` for a synthetic saved storage pause. In an isolated Xvfb session the accessibility client read the warning and the 30-second retry interval, verified that the job was paused without a published file and waited for automatic recovery. The notice disappeared and the 6 MiB payload matched. A separate CI step uses `--storage-volume` on a disposable, empty, privately mounted 32 MiB tmpfs to exercise a real write failure. The queue database remains on a separate volume.

@@ -19,7 +19,7 @@ use std::{
 pub const HELP: &str = r#"Usage: drift [--portable] [COMMAND] [--json]
   add URL... [--queue NAME] [--category NAME] [--priority 0-10] [--folder DIR] [--later] [--name NAME] [--connections N]
       [--collision number|skip|replace] [--checksum sha256:HEX] [--mirror URL]... [--limit-kib N]
-      [--stream] [--max-height N] [--record-seconds N]
+      [--stream] [--max-height N] [--record-seconds N [--record-kib N]]
       [--proxy URL] [--proxy-login NAME] [--no-proxy LIST] [--referer URL] [--user-agent UA]
       [--login NAME]
       [--ssh-user USER --ssh-host-key SHA256:BASE64]
@@ -447,6 +447,7 @@ pub fn run(args: Vec<String>) -> Result<()> {
             "--category" => options.category = Some(next()?),
             "--priority" => options.priority = next()?.parse().map_err(usage)?,
             "--stream" => options.stream = true,
+            "--record-kib" => options.record_kib = Some(next()?.parse().map_err(usage)?),
             "--record-seconds" => {
                 options.stream = true;
                 options.record_seconds = Some(next()?.parse().map_err(usage)?);

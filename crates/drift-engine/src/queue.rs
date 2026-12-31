@@ -953,6 +953,14 @@ impl Inner {
                 "Choose a live recording duration of 1–7200 seconds.".into(),
             ));
         }
+        if options
+            .record_kib
+            .is_some_and(|v| options.record_seconds.is_none() || !(1..=4_194_304).contains(&v))
+        {
+            return Err(Error::Message(
+                "Use a recording size of 1–4194304 KiB with a live recording duration.".into(),
+            ));
+        }
         if let Some(checksum) = &options.checksum {
             crate::checksum::validate(checksum)?;
         }

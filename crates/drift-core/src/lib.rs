@@ -408,6 +408,7 @@ pub struct JobOptions {
     pub collision: Collision,
     pub stream: bool,
     pub record_seconds: Option<u64>,
+    pub record_kib: Option<u64>,
     pub max_height: Option<u64>,
     pub queue: Option<String>,
     pub category: Option<String>,

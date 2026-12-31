@@ -70,6 +70,27 @@ with TemporaryDirectory() as d:
     (work / "playready.mpd").write_text(
         '<MPD><Period><ContentProtection schemeIdUri="urn:uuid:9a04f079-9840-4286-ab92-e65be0885f95"/><BaseURL>never.mp4</BaseURL></Period></MPD>'
     )
+    long_video = base.copy()
+    long_video[long_video.index("-t") + 1] = "12"
+    subprocess.run(
+        long_video
+        + ["-f", "hls", "-hls_time", "1", "-hls_list_size", "0", "window.m3u8"],
+        cwd=d,
+        check=True,
+    )
+    window = (work / "window.m3u8").read_text()
+    header, *chunks = window.split("#EXTINF:")
+    assert len(chunks) == 12
+
+    def sliding(offset):
+        return re.sub(
+            r"#EXT-X-MEDIA-SEQUENCE:\d+", f"#EXT-X-MEDIA-SEQUENCE:{offset}", header
+        ) + "".join("#EXTINF:" + c for c in chunks[offset : offset + 4])
+
+    (work / "capped.m3u8").write_text(sliding(0))
+    limit_kib = (
+        sum((work / f"window{i}.ts").stat().st_size for i in range(2)) + 1023
+    ) // 1024
     full = (work / "encrypted.m3u8").read_text()
     # Repack the original encrypted segments into one addressable resource.
     # Keep every key and IV directive. The third segment marks a new period.
@@ -143,6 +164,10 @@ with TemporaryDirectory() as d:
                 self.send_header("Location", "/encrypted.m3u8")
                 self.end_headers()
                 return
+            if self.path == "/moving.m3u8":
+                (work / "moving.m3u8").write_text(
+                    sliding(min(requests.count(self.path) * 2, 8))
+                )
             if self.path == "/live.m3u8" and self.path in requests:
                 (work / "live.m3u8").write_text(full.replace("#EXT-X-ENDLIST", ""))
             super().do_GET()
@@ -195,11 +220,14 @@ with TemporaryDirectory() as d:
             "ranges.m3u8",
             "redirect/playlist.m3u8",
             "live.m3u8",
+            "capped.m3u8",
+            "moving.m3u8",
             "early.m3u8",
             "separate.mpd",
             "protected.mpd",
             "playready.mpd",
         ]:
+            before = len(requests)
             url = f"http://127.0.0.1:{server.server_port}/{name}"
             if name == "early.m3u8":
                 process = subprocess.Popen(
@@ -237,6 +265,12 @@ with TemporaryDirectory() as d:
                 result = subprocess.run(
                     [binary, "add", url, "--stream", "--folder", d]
                     + (["--record-seconds", "4"] if name == "live.m3u8" else [])
+                    + (
+                        ["--record-seconds", "60", "--record-kib", str(limit_kib)]
+                        if name == "capped.m3u8"
+                        else []
+                    )
+                    + (["--record-seconds", "12"] if name == "moving.m3u8" else [])
                     + (["--max-height", "90"] if name == "quality.m3u8" else []),
                     env=env,
                     capture_output=True,
@@ -271,7 +305,18 @@ with TemporaryDirectory() as d:
                 )
             )
             assert {s["codec_type"] for s in info["streams"]} == {"video", "audio"}
-            expected = 3 if name == "early.m3u8" else 4
+            expected = {"early.m3u8": 3, "capped.m3u8": 2, "moving.m3u8": 12}.get(
+                name, 4
+            )
+            if name == "moving.m3u8":
+                entries = requests[before:]
+                assert entries.count("/moving.m3u8") == 5, entries
+                assert [p for p in entries if p.endswith(".ts")] == [
+                    f"/window{i}.ts" for i in range(12)
+                ], entries
+            if name == "capped.m3u8":
+                assert "/window3.ts" not in requests[before:]
+                print(f"Stopped before exceeding {limit_kib} KiB of staged media")
             assert (
                 expected - 0.1 <= float(info["format"]["duration"]) <= expected + 0.3
             ), info["format"]

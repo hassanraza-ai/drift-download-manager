@@ -228,6 +228,7 @@ enum Dialog {
         collision: queue::Collision,
         stream: bool,
         record_seconds: u64,
+        record_kib: u64,
         height: u64,
         queue_name: Option<String>,
         queue_names: Vec<String>,
@@ -529,6 +530,7 @@ impl Drift {
             collision: Default::default(),
             stream: false,
             record_seconds: 0,
+            record_kib: 4_194_304,
             height: 0,
             queue_names: std::iter::once("Main".to_string())
                 .chain(settings.automation.queues.keys().cloned())
@@ -1523,6 +1525,7 @@ impl Drift {
                     collision,
                     stream,
                     record_seconds,
+                    record_kib,
                     height,
                     queue_name,
                     queue_names,
@@ -1663,6 +1666,13 @@ impl Drift {
                             ui.label("0 for on-demand video. Live requires a direct media playlist.");
                         });
                     }
+                    if *stream && *record_seconds>0 {
+                        ui.horizontal_wrapped(|ui|{
+                            ui.label("Maximum recorded payload");
+                            ui.add(egui::DragValue::new(record_kib).range(1..=4_194_304).suffix(" KiB"));
+                            ui.label("Complete segments before muxing");
+                        });
+                    }
                     let sftp=links.lines().any(|url|url.trim_start().get(..7).is_some_and(|s|s.eq_ignore_ascii_case("sftp://")));
                     let direct=!*stream && links.lines().filter(|line| !line.trim().is_empty()).all(|line|
                         queue::validate_url(line.trim()).is_ok_and(|url|!crate::video::youtube_host(&url)));
@@ -1697,6 +1707,7 @@ impl Drift {
                                 name: (!name.is_empty()).then(|| name.clone()),
                                 stream: *stream,
                                 max_height: (*stream && *record_seconds==0 && *height>0).then_some(*height),
+                                record_kib:(*stream && *record_seconds>0).then_some(*record_kib),
                                 record_seconds:(*stream && *record_seconds>0).then_some(*record_seconds),
                                 queue: queue_name.clone(),
                                 priority: *priority,

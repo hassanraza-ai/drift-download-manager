@@ -170,18 +170,19 @@ pub(super) async fn record(
     profile: &Profile,
     url: &Url,
     root: &[u8],
-    duration: u64,
+    recording: Recording,
     path: &Path,
     finish: &AtomicBool,
     advance: &impl Fn(u64),
 ) -> Result<()> {
+    let duration = recording.duration;
     let mut data = root.to_vec();
     let mut base = url.clone();
     let mut cursor = None;
     let mut recorded = 0.;
     let deadline = Instant::now() + Duration::from_secs(duration);
     let mut file = File::create(path)?;
-    let boundary = std::cell::Cell::new(0);
+    let boundary = &recording.boundary;
     let windows = async {
         loop {
             let Playlist::MediaPlaylist(mut list) = parse(&data)? else {
@@ -221,7 +222,7 @@ pub(super) async fn record(
             let mut track = media(&base, list)?;
             track.parts.drain(..skip);
             if !track.parts.is_empty() {
-                if !save_track(profile, track, &mut file, Some(&boundary), advance).await? {
+                if !save_track(profile, track, &mut file, Some(&recording), advance).await? {
                     break;
                 }
                 cursor = Some(start.checked_add(keep as u64).ok_or_else(invalid)?);

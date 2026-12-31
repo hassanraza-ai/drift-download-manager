@@ -111,11 +111,17 @@ async fn fetch(profile: &Profile, part: &Part, cap: usize) -> Result<(Url, Vec<u
     Ok((res.url().clone(), data))
 }
 
+struct Recording {
+    duration: u64,
+    max_bytes: u64,
+    boundary: std::cell::Cell<u64>,
+}
+
 async fn save_track(
     profile: &Profile,
     track: Track,
     file: &mut File,
-    recording: Option<&std::cell::Cell<u64>>,
+    recording: Option<&Recording>,
     advance: &impl Fn(u64),
 ) -> Result<bool> {
     use aes::cipher::{BlockDecryptMut, KeyIvInit, block_padding::Pkcs7};
@@ -149,16 +155,16 @@ async fn save_track(
         } else {
             bytes.as_slice()
         };
-        if recording.is_some()
-            && file.metadata()?.len().saturating_add(plain.len() as u64) > 4 * 1024 * 1024 * 1024
+        if let Some(cap) = recording
+            && file.metadata()?.len().saturating_add(plain.len() as u64) > cap.max_bytes
         {
             return Ok(false);
         }
         file.write_all(plain)?;
         if !part.initialization
-            && let Some(boundary) = recording
+            && let Some(cap) = recording
         {
-            boundary.set(file.metadata()?.len());
+            cap.boundary.set(file.metadata()?.len());
         }
         advance(plain.len() as u64);
     }
@@ -275,7 +281,11 @@ pub fn capture(
                     &profile,
                     &url,
                     &root,
-                    duration,
+                    Recording {
+                        duration,
+                        max_bytes: options.record_kib.unwrap_or(4_194_304).min(4_194_304) * 1024,
+                        boundary: Default::default(),
+                    },
                     &stage.join("track0.bin"),
                     finish_recording,
                     &advance,

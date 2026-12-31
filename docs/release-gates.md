@@ -32,7 +32,7 @@ This checklist follows [section 20 of the plan](idm-parity-plan.md#20-acceptance
 | 19. Protected streams | Both Widevine and PlayReady markers aborted before a media request. | Expand manifest variations without requesting protected media. |
 | 20. Live capture | Duration, early finish, a 26 KiB payload cap and five overlapping windows produced playable files. All 12 sliding-window segments arrived in order without duplicates. | Longer recordings, discontinuities across window changes and recovery after process loss. |
 | 21. Link filtering | Tests exercise domains, extensions, URL parameters, credentials, fragments and duplicate links. | Repeat with real pages in each browser. |
-| 22. Upgrade | Simulated legacy 0.4 ping, current capability negotiation and unknown versions exercise safe fallback. | Pair the shipped 0.4 binary with an updated extension on each OS. |
+| 22. Upgrade | The current extension scripts handed off a simulated download to the published Linux 0.4.0 host. The new build imported and reopened its queue. | Repeat in actual browser installations and on other supported platforms. |
 
 ## Offline sites
 

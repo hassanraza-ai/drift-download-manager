@@ -361,7 +361,7 @@ impl Grabber {
         }
         ui.horizontal_wrapped(|ui| {
             ui.strong("Output");
-            ui.label("Folder");
+            ui.label(tr("Folder"));
             if self.project.zip {
                 ui.label("ZIP");
             }

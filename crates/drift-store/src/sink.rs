@@ -20,7 +20,7 @@ pub struct SegmentSink {
     map: Vec<u8>,
     // Next expected byte in each partially written block. Never persisted.
     prefixes: BTreeMap<u64, u64>,
-    last: Instant,
+    due: Instant,
     dirty: bool,
 }
 
@@ -66,7 +66,8 @@ impl SegmentSink {
             size,
             map,
             prefixes: BTreeMap::new(),
-            last: Instant::now(),
+            // Establish an early restore point for new and resumed jobs.
+            due: Instant::now() + Duration::from_millis(500),
             dirty: false,
         })
     }
@@ -163,7 +164,17 @@ impl SegmentSink {
             self.map[(i / 8) as usize] |= 1 << (i % 8);
             self.dirty = true;
         }
-        if self.last.elapsed() >= Duration::from_secs(2) {
+        self.flush_due()
+    }
+
+    /// Rate sampling must not force a disk sync. Use the same deadline for
+    /// incoming writes and the timer that covers stalled connections.
+    pub fn checkpoint_due(&self) -> Option<Instant> {
+        self.dirty.then_some(self.due)
+    }
+
+    pub fn flush_due(&mut self) -> io::Result<()> {
+        if self.dirty && Instant::now() >= self.due {
             self.flush()?;
         }
         Ok(())
@@ -179,7 +190,7 @@ impl SegmentSink {
             f.write_all(&self.map)?;
             f.write_all(&crc32fast::hash(&self.map).to_le_bytes())
         })?;
-        self.last = Instant::now();
+        self.due = Instant::now() + Duration::from_secs(2);
         self.dirty = false;
         Ok(())
     }
@@ -188,6 +199,31 @@ impl SegmentSink {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn checkpoints_wait_for_the_deadline_but_explicit_flushes_do_not() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut sink = SegmentSink::open(tmp.path(), BLOCK * 3).unwrap();
+        assert_eq!(sink.checkpoint_due(), None);
+        sink.due = Instant::now() + Duration::from_secs(60);
+        sink.write(0, &vec![1; BLOCK as usize]).unwrap();
+        sink.flush_due().unwrap();
+        assert!(!tmp.path().join("ranges.bin").exists());
+        sink.due = Instant::now();
+        sink.flush_due().unwrap();
+        assert_eq!(sink.checkpoint_due(), None);
+        assert_eq!(
+            SegmentSink::open(tmp.path(), BLOCK * 3).unwrap().missing(),
+            vec![BLOCK..BLOCK * 3]
+        );
+        sink.write(BLOCK, &vec![2; BLOCK as usize]).unwrap();
+        assert!(sink.checkpoint_due().is_some());
+        sink.flush().unwrap();
+        assert_eq!(
+            SegmentSink::open(tmp.path(), BLOCK * 3).unwrap().missing(),
+            vec![BLOCK * 2..BLOCK * 3]
+        );
+    }
 
     #[test]
     fn gaps_and_overlaps_cannot_mark_a_block_complete() {

@@ -451,21 +451,22 @@ async fn schedule(
             break;
         }
         let due = sampled + adaptive::WINDOW;
+        let wake = sink.borrow().checkpoint_due().map_or(due, |t| t.min(due));
         tokio::select! {
             result=tasks.next()=>{
                 let done=result.unwrap()?;
                 completed+=done.offset.get()-done.start;
                 active.retain(|s|!Rc::ptr_eq(s,&done));
             }
-            _=tokio::time::sleep_until(due.into())=>{}
+            _=tokio::time::sleep_until(wake.into())=>{}
         }
+        sink.borrow_mut().flush_due()?;
         let now = Instant::now();
         if now < due {
             continue;
         }
         let elapsed = now - sampled;
         sampled = now;
-        sink.borrow_mut().flush()?;
         let mut total = completed;
         for seg in &active {
             let bytes = seg.offset.get() - seg.start;

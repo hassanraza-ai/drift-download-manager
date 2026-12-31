@@ -62,34 +62,51 @@ impl<'a> Sftp<'a> {
             .ssh_user
             .as_deref()
             .ok_or_else(|| message("Missing SSH user."))?;
-        #[cfg(unix)]
-        let agent = AgentClient::connect_env().await;
-        #[cfg(windows)]
-        let agent = AgentClient::connect_named_pipe(r"\\.\pipe\openssh-ssh-agent").await;
-        let mut agent = agent.map_err(|_| message("Start the SSH agent and load your key."))?;
-        let keys = agent
-            .request_identities()
-            .await
-            .map_err(|_| message("Could not access SSH agent identities."))?;
-        let mut authenticated = false;
-        for identity in keys {
-            let key = identity.public_key().into_owned();
-            if key.algorithm() != russh::keys::Algorithm::Ed25519 {
-                continue;
-            }
-            if session
-                .authenticate_publickey_with(user, key, None, &mut agent)
+        if let Some(name) = network.ssh_login.clone() {
+            // The SSH handshake has verified the pinned key before this point.
+            let scope = drift_http::auth::ssh::Scope::new(remote.url, network)?;
+            let password = tokio::task::spawn_blocking(move || scope.load(&name))
                 .await
-                .is_ok_and(|result| result.success())
+                .map_err(|_| message("Could not load the SFTP login."))??;
+            if !session
+                .authenticate_password(user, password.as_str())
+                .await
+                .is_ok_and(|r| r.success())
             {
-                authenticated = true;
-                break;
+                return Err(message(
+                    "SFTP login failed. Check the saved login and username.",
+                ));
             }
-        }
-        if !authenticated {
-            return Err(message(
-                "SFTP login failed. Check the user and Ed25519 key in your SSH agent.",
-            ));
+        } else {
+            #[cfg(unix)]
+            let agent = AgentClient::connect_env().await;
+            #[cfg(windows)]
+            let agent = AgentClient::connect_named_pipe(r"\\.\pipe\openssh-ssh-agent").await;
+            let mut agent = agent.map_err(|_| message("Start the SSH agent and load your key."))?;
+            let keys = agent
+                .request_identities()
+                .await
+                .map_err(|_| message("Could not access SSH agent identities."))?;
+            let mut authenticated = false;
+            for identity in keys {
+                let key = identity.public_key().into_owned();
+                if key.algorithm() != russh::keys::Algorithm::Ed25519 {
+                    continue;
+                }
+                if session
+                    .authenticate_publickey_with(user, key, None, &mut agent)
+                    .await
+                    .is_ok_and(|result| result.success())
+                {
+                    authenticated = true;
+                    break;
+                }
+            }
+            if !authenticated {
+                return Err(message(
+                    "SFTP login failed. Check the user and Ed25519 key in your SSH agent.",
+                ));
+            }
         }
         let failed = || message("Could not open an SFTP session.");
         let channel = session.channel_open_session().await.map_err(|_| failed())?;

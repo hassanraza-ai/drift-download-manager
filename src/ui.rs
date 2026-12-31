@@ -90,6 +90,7 @@ struct Access {
     referer: String,
     login: String,
     ssh_user: String,
+    ssh_login: String,
     ssh_host_key: String,
 }
 
@@ -117,7 +118,13 @@ impl Access {
             ui.horizontal(|ui| {
                 ui.label("SSH user");
                 ui.add(egui::TextEdit::singleline(&mut self.ssh_user).desired_width(150.0));
-                ui.label("Use an Ed25519 agent key");
+            });
+            ui.horizontal(|ui| {
+                ui.label("SFTP login");
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.ssh_login)
+                        .hint_text("Profile name or blank for SSH agent"),
+                );
             });
             ui.add(
                 egui::TextEdit::singleline(&mut self.ssh_host_key)
@@ -208,6 +215,8 @@ impl Access {
             referer: (!sftp && !self.referer.trim().is_empty())
                 .then(|| self.referer.trim().to_owned()),
             login: (!sftp && !self.login.trim().is_empty()).then(|| self.login.trim().to_owned()),
+            ssh_login: (sftp && !self.ssh_login.trim().is_empty())
+                .then(|| self.ssh_login.trim().to_owned()),
             ssh_user: sftp.then(|| self.ssh_user.trim().to_owned()),
             ssh_host_key: sftp.then(|| self.ssh_host_key.trim().to_owned()),
             ..Default::default()

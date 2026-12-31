@@ -19,7 +19,7 @@ This checklist follows [section 20 of the plan](idm-parity-plan.md#20-acceptance
 | 11. Mirror | After five primary failures, a killed CLI resumed the waiting mirror without contacting the primary again and verified the 1 MiB SHA-256. | Repeat over TLS and on the full OS matrix. |
 | 12. Checksum | Tests check publication, reported digests and retention after reopening. | Exercise recovery through the desktop. |
 | 13. Reboot and upgrade | Forced process termination, legacy import and a Linux portable upgrade were tested separately. | Real OS reboot, in-flight upgrades and older packaged releases. |
-| 14. Remote protocols | Linux resumed five local [file protocol fixtures](remote-files.md) at checkpoint offsets and verified SHA-256. | Native Windows and macOS protocol trials. |
+| 14. Remote protocols | Linux resumed five local [file protocol fixtures](remote-files.md) at checkpoint offsets and verified SHA-256. Separate Linux tests covered FTP directory listings and pinned SFTP password authentication. | Native Windows and macOS protocol trials. |
 
 ## Browser and media
 

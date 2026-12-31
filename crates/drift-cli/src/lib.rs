@@ -22,10 +22,11 @@ pub const HELP: &str = r#"Usage: drift [--portable] [COMMAND] [--json]
       [--stream] [--max-height N] [--record-seconds N [--record-kib N]]
       [--proxy URL] [--proxy-login NAME] [--no-proxy LIST] [--referer URL] [--user-agent UA]
       [--login NAME]
-      [--ssh-user USER --ssh-host-key SHA256:BASE64]
+      [--ssh-user USER --ssh-host-key SHA256:BASE64 [--ssh-login NAME]]
       [--connect-timeout SECONDS] [--stall-timeout SECONDS]
   batch PATTERN [--from N --to N] [--dry-run]
   login set NAME HTTPS_ORIGIN --stdin | login forget NAME
+  login set-sftp NAME SFTP_ORIGIN USER SHA256:BASE64 --stdin | login forget-sftp NAME
   dav COLLECTION_URL [--login NAME] [--json]
   ftp-list DIRECTORY_URL [--json]
   grab PROJECT.json [--json]
@@ -349,6 +350,14 @@ pub fn run(args: Vec<String>) -> Result<()> {
                 }
                 auth::save(name, &url, std::io::stdin().lock()).map_err(unavailable)?;
             }
+            [op, name, origin, user, pin, flag] if op == "set-sftp" && flag == "--stdin" => {
+                if std::io::stdin().is_terminal() {
+                    return Err(usage("Pipe an SFTP password from a secret manager."));
+                }
+                auth::ssh::save(name, origin, user, pin, std::io::stdin().lock())
+                    .map_err(unavailable)?;
+            }
+            [op, name] if op == "forget-sftp" => auth::ssh::forget(name).map_err(unavailable)?,
             [op, name] if op == "forget" => auth::forget(name).map_err(unavailable)?,
             _ => {
                 return Err(usage(
@@ -468,6 +477,7 @@ pub fn run(args: Vec<String>) -> Result<()> {
                 options.max_height = Some(next()?.parse().map_err(usage)?);
             }
             "--login" => options.network.login = Some(next()?),
+            "--ssh-login" => options.network.ssh_login = Some(next()?),
             "--ssh-user" => options.network.ssh_user = Some(next()?),
             "--ssh-host-key" => options.network.ssh_host_key = Some(next()?),
             "--proxy-login" => options.network.proxy_login = Some(next()?),

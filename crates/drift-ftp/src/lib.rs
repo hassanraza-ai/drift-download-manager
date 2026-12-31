@@ -25,25 +25,19 @@ fn message(s: &str) -> Error {
 pub fn validate(url: &Url, job: &JobOptions) -> Result<()> {
     let network = &job.network;
     if url.scheme() == "sftp" {
-        let user = network.ssh_user.as_deref().unwrap_or_default();
-        let pin = network.ssh_host_key.as_deref().unwrap_or_default();
-        let key = pin.strip_prefix("SHA256:").unwrap_or(pin);
-        let key = key.strip_suffix('=').unwrap_or(key);
-        if user.is_empty()
-            || user.len() > 128
-            || !user
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b"_.-".contains(&b))
-            || key.len() != 43
-            || !key
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b"+/".contains(&b))
-        {
-            return Err(message(
-                "SFTP requires --ssh-user and a verified SHA256 host fingerprint via --ssh-host-key.",
-            ));
+        drift_http::auth::ssh::Scope::new(url, network)?;
+        if let Some(name) = &network.ssh_login {
+            drift_http::auth::validate_name(name)?;
+            if drift_core::portable::root().is_some() {
+                return Err(message(
+                    "Saved SFTP logins are unavailable in portable mode.",
+                ));
+            }
         }
-    } else if network.ssh_user.is_some() || network.ssh_host_key.is_some() {
+    } else if network.ssh_user.is_some()
+        || network.ssh_host_key.is_some()
+        || network.ssh_login.is_some()
+    {
         return Err(message("SSH options require an SFTP URL."));
     }
     if !matches!(url.scheme(), "http" | "https")

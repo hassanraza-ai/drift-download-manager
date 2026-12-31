@@ -439,6 +439,7 @@ pub struct Network {
     pub rate_profiles: Vec<automation::RateProfile>,
     pub login: Option<String>,
     pub ssh_user: Option<String>,
+    pub ssh_login: Option<String>,
     pub ssh_host_key: Option<String>,
     pub proxy: Option<String>,
     pub proxy_login: Option<String>,

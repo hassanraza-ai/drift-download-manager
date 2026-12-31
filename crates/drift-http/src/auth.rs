@@ -1,4 +1,5 @@
 //! Only the opaque profile name is part of the queue. Secrets never implement Debug.
+pub mod ssh;
 use super::{Error, Url, header};
 use digest_auth::{AuthContext, HttpMethod, WwwAuthenticateHeader};
 use keyring::Entry;
@@ -32,6 +33,9 @@ pub fn validate_name(name: &str) -> Result<(), Error> {
     Ok(())
 }
 fn entry(name: &str) -> Result<Entry, Error> {
+    service_entry(SERVICE, name)
+}
+fn service_entry(service: &str, name: &str) -> Result<Entry, Error> {
     if drift_core::portable::root().is_some() {
         return Err(error(
             "System site logins are unavailable in portable mode.",
@@ -41,7 +45,7 @@ fn entry(name: &str) -> Result<Entry, Error> {
     if !cfg!(any(target_os = "linux", target_os = "macos", windows)) {
         return Err(error("No supported keyring for this platform."));
     }
-    Entry::new(SERVICE, name).map_err(|_| missing())
+    Entry::new(service, name).map_err(|_| missing())
 }
 
 #[derive(Serialize, Deserialize, ZeroizeOnDrop)]

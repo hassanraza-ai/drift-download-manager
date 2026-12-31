@@ -21,7 +21,19 @@ Use `ftp-list` with a directory URL ending in a slash. The server must support M
 drift add sftp://files.example/home/dev/report.csv --ssh-user dev --ssh-host-key "$VERIFIED_FINGERPRINT"
 ```
 
-Obtain the server's OpenSSH SHA-256 host fingerprint through a trusted channel before connecting. A mismatched key stops the connection. Load an Ed25519 client key into your SSH agent first. Drift uses `SSH_AUTH_SOCK` on Unix and the OpenSSH agent pipe on Windows. The queue retains the username and public host fingerprint. Private keys stay with the agent. Password login and interactive host-key enrollment are unavailable.
+Obtain the server's OpenSSH SHA-256 host fingerprint through a trusted channel before connecting. A mismatched key stops the connection. Load an Ed25519 client key into your SSH agent first. Drift uses `SSH_AUTH_SOCK` on Unix and the OpenSSH agent pipe on Windows. The queue retains the username and public host fingerprint. Private keys stay with the agent. Leave **SFTP login** blank to use the agent.
+
+### Optional saved SFTP password
+
+If the server uses password authentication, supply a password from a secret manager through standard input. The first command expects a single UTF-8 password, followed by an optional newline. Replace the sample server and username. Use the same verified fingerprint when adding the download.
+
+```sh
+drift login set-sftp reports sftp://files.example/ dev "$VERIFIED_FINGERPRINT" --stdin
+drift add sftp://files.example/home/dev/report.csv --ssh-user dev --ssh-host-key "$VERIFIED_FINGERPRINT" --ssh-login reports
+drift login forget-sftp reports
+```
+
+The first command creates or replaces a system keyring entry. The final command removes it. In the desktop, enter the profile name in **SFTP login**. Drift verifies the server key before requesting the saved password. A different username, server, port or key stops the login. There is no automatic fallback to the SSH agent. SFTP and HTTPS profiles are separate. Portable mode does not use system keyring logins. Interactive host-key enrollment remains unavailable.
 
 ## WebDAV
 
@@ -37,3 +49,6 @@ Use a direct collection URL ending in a slash. Drift requests one directory leve
 FTP, FTPS and SFTP use one data stream. Drift saves completed 64 KiB blocks and rereads the unfinished block after a restart. A changed size or modification time causes a fresh transfer. Without a modification time, restarting fetches the full file. A server may return the same metadata for different content. Supply a trusted `--checksum sha256:HEX` to verify the result before publication. For WebDAV, the HTTP engine checks range support and validators.
 
 For the Linux loopback test, build the workspace and use a Python virtual environment with `pyftpdlib==2.2.0`, `pyopenssl==26.5.1` and `asyncssh==2.25.0`. Run `python tools/file_probe.py` with curl, OpenSSL and the OpenSSH client tools installed. The script uses temporary profiles, keys and servers. It checks the resumed offset against Drift's bitmap, verifies the result bytes and rejects a wrong SFTP host key.
+
+
+Run `python tools/sftp_login_probe.py` in the same environment with GNOME Keyring and D-Bus to check password authentication. It uses a temporary keyring and verifies the server receives no password for an account mismatch or an incorrect host key.

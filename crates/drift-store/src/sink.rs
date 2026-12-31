@@ -180,6 +180,11 @@ impl SegmentSink {
         Ok(())
     }
 
+    /// Use the validated open handle, never reopen the path for metadata.
+    pub fn set_modified(&self, time: std::time::SystemTime) -> io::Result<()> {
+        self.file.set_modified(time)
+    }
+
     pub fn flush(&mut self) -> io::Result<()> {
         if !self.dirty {
             return Ok(());

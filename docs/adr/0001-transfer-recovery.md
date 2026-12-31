@@ -8,9 +8,13 @@ A single coordinator polls range futures. Each starts at a block boundary. The c
 
 Resume requires the same final URL, size and strong validator. An identity change moves the previous files aside within staging before restarting. A missing identity or inconsistent bitmap requires repair. CRC32 detects accidental bitmap corruption. It does not authenticate the downloaded content. Users can provide a trusted SHA-256 for that. Only complete 64 KiB blocks and a complete final tail are checkpointed. Payload sync precedes bitmap sync, rename and directory sync on Unix. Windows flushes writable handles. An abrupt termination can discard progress since the last checkpoint.
 
-The HTTP pool shares connection limits. Proxy and timeout overrides create a job-specific client. The user agent and referrer are restricted to the initial origin. Embedded proxy credentials are rejected. No credential vault is implemented yet. The native browser host retains its anonymous HEAD check.
+The HTTP pool shares connection limits. Proxy and timeout overrides create a job-specific client. The user agent and referrer are restricted to the initial origin. Embedded proxy credentials are rejected. Optional [site credentials](../logins.md) are scoped to a specific origin and supplied through the system keyring. The native browser host retains its anonymous HEAD check.
 
-The existing GUI queue lock and job worker threads remain during migration. Each network worker drives asynchronous requests on the same Tokio runtime. The CLI exchanges typed commands with the owner over a private Unix socket. Windows still needs the named-pipe transport. Large-scale scheduling, signed updates and release qualification remain separate work.
+The [engine](0002-engine-commands.md) owns the queue lock. Each network worker drives asynchronous requests on the shared Tokio runtime. The CLI exchanges typed commands with the owner over a private Unix socket or a per-user named pipe on Windows.
+
+The range scheduler samples throughput every 500 ms. The first dirty checkpoint is due after 500 ms and subsequent dirty checkpoints are due two seconds after the last flush. A timer also wakes the scheduler when a connection stalls. Explicit flushes at pause and completion bypass these deadlines.
+
+On HTTP completion, apply a single valid Last-Modified date to the open staging file before publication. This is best effort on filesystems without timestamp support. A modification date alone never authorizes range reuse. The validator rules still require the server date to establish sufficient age when no strong ETag is available.
 
 ## File safety
 

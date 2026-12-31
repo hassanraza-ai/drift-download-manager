@@ -49,6 +49,7 @@ pub struct Source {
     pub data: Arc<Vec<u8>>,
     pub mode: Mode,
     pub etag: &'static str,
+    pub modified: Option<&'static str>,
     pub delay: Duration,
 }
 
@@ -72,6 +73,7 @@ impl Server {
         listener.set_nonblocking(true).unwrap();
         let state = Arc::new(Mutex::new(Source {
             data: payload(),
+            modified: None,
             mode,
             etag: "\"a\"",
             delay,
@@ -219,6 +221,9 @@ fn respond(
         body = &body[start..=end];
     } else {
         write!(stream, "HTTP/1.1 200 OK\r\n")?;
+    }
+    if let Some(modified) = source.modified {
+        write!(stream, "Last-Modified: {modified}\r\n")?;
     }
     if source.mode == Mode::GzipRange && validator.is_some() {
         write!(stream, "Content-Encoding: gzip\r\n")?;

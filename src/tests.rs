@@ -69,6 +69,23 @@ fn verify(job: &Job, bytes: &[u8]) {
 }
 
 #[test]
+fn preserve_server_modification_times_after_publication() {
+    for mode in [Mode::Ranges, Mode::Ignore, Mode::Broken] {
+        let server = Server::new(mode, Duration::ZERO);
+        server.state.lock().unwrap().modified = Some("Sat, 01 Jan 2000 00:00:00 GMT");
+        let (_tmp, queue, folder) = setup();
+        queue.add(&server.url, &folder).unwrap();
+        let job = wait(&queue, 0, Status::Completed);
+        verify(&job, &payload());
+        let modified = fs::metadata(&job.path).unwrap().modified().unwrap();
+        assert_eq!(
+            modified,
+            std::time::UNIX_EPOCH + Duration::from_secs(946684800)
+        );
+    }
+}
+
+#[test]
 fn ipv6_only_parallel_download() {
     let listener = std::net::TcpListener::bind("[::1]:0").unwrap();
     let server = Server::listen(listener, Mode::Ranges, Duration::ZERO);
@@ -167,6 +184,7 @@ fn changed_etag_discards_partial_data() {
     let replacement: Arc<Vec<u8>> = Arc::new(payload().iter().map(|byte| byte ^ 0xff).collect());
     *server.state.lock().unwrap() = Source {
         data: replacement.clone(),
+        modified: None,
         mode: Mode::Ranges,
         etag: "\"b\"",
         delay: Duration::ZERO,

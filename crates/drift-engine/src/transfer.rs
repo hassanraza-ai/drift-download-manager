@@ -144,6 +144,17 @@ impl Refresh {
     }
 }
 
+// A timestamp is optional metadata. Its presence alone is not proof that
+// two responses have identical bytes.
+fn modified_time(headers: &HeaderMap) -> Option<std::time::SystemTime> {
+    let mut values = headers.get_all("last-modified").iter();
+    let first = values.next()?.to_str().ok()?.trim();
+    if values.next().is_some() {
+        return None;
+    }
+    httpdate::parse_http_date(first).ok()
+}
+
 fn strong_validator(headers: &HeaderMap) -> Option<Validator> {
     if let Some(etag) = header_text(headers, "etag")
         && let Some(inner) = etag
@@ -157,7 +168,7 @@ fn strong_validator(headers: &HeaderMap) -> Option<Validator> {
     }
     let modified = header_text(headers, "last-modified")?;
     let date = httpdate::parse_http_date(header_text(headers, "date")?).ok()?;
-    let modified_at = httpdate::parse_http_date(modified).ok()?;
+    let modified_at = modified_time(headers)?;
     if date.duration_since(modified_at).ok()? >= Duration::from_secs(60) {
         Some(Validator("Last-Modified".into(), modified.into()))
     } else {
@@ -289,6 +300,10 @@ async fn full(
     }
     if source.size.is_some_and(|n| n != received) {
         return Err(Error::Transient("Incomplete file".into(), None));
+    }
+    if let Some(time) = modified_time(response.headers()) {
+        // Filesystems without timestamp support can still publish valid data.
+        let _ = file.set_modified(time);
     }
     file.sync_all()?;
     Ok(path)
@@ -539,6 +554,7 @@ async fn attempt(
             size: Some(size),
             validator: Some(validator),
         };
+        let modified = modified_time(headers);
         drop(probe);
         let sink = RefCell::new(source.sink(stage)?);
         let result = tokio::select! {
@@ -546,6 +562,11 @@ async fn attempt(
             _=cancelled(stop)=>Err(Error::Paused)
         };
         let mut sink = sink.into_inner();
+        if result.is_ok()
+            && let Some(time) = modified
+        {
+            let _ = sink.set_modified(time);
+        }
         sink.flush()?;
         match result {
             Err(Error::RangeMismatch) => (),
@@ -695,4 +716,27 @@ fn segments_balance_without_gaps_or_overwriting_recovered_blocks() {
         ranges.iter().map(|r| r.end - r.start).sum::<u64>(),
         2048 * MIB + 1 - BLOCK
     );
+}
+
+#[cfg(test)]
+mod timestamp_tests {
+    use super::*;
+    #[test]
+    fn malformed_and_ambiguous_dates_are_ignored() {
+        let mut headers = HeaderMap::new();
+        headers.insert("last-modified", "not a date".parse().unwrap());
+        assert!(modified_time(&headers).is_none());
+        headers.insert("date", "Sun, 06 Nov 1994 09:49:37 GMT".parse().unwrap());
+        headers.insert(
+            "last-modified",
+            "Sun, 06 Nov 1994 08:49:37 GMT".parse().unwrap(),
+        );
+        assert!(strong_validator(&headers).is_some());
+        headers.append(
+            "last-modified",
+            "Sun, 06 Nov 1994 08:39:37 GMT".parse().unwrap(),
+        );
+        assert!(modified_time(&headers).is_none());
+        assert!(strong_validator(&headers).is_none());
+    }
 }

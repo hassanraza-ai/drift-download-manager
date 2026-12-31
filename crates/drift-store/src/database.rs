@@ -34,8 +34,18 @@ impl Database {
         } else {
             let legacy = dir.join("queue.json");
             let s = match read_json::<State>(&legacy) {
-                Ok(s) => {
+                Ok(mut s) => {
                     validate(&s)?;
+                    // 0.4 could persist Queued and then begin downloading
+                    // without another queue save. Treat its interrupted parts
+                    // like interrupted Downloading jobs, leaving new jobs ready.
+                    for job in &mut s.jobs {
+                        if job.status == drift_core::Status::Queued
+                            && job.stage().join("parts.json").is_file()
+                        {
+                            job.status = drift_core::Status::Paused;
+                        }
+                    }
                     let backup = dir.join("queue.json.bak");
                     if !backup.try_exists()? {
                         let mut copy = tempfile::NamedTempFile::new_in(dir)?;

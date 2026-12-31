@@ -279,6 +279,46 @@ fn recover_published_file_and_preserve_legacy_backup() {
 }
 
 #[test]
+fn only_interrupted_legacy_parts_are_reclassified_at_import() {
+    let tmp = Scratch::new();
+    let folder = tmp.0.join("files");
+    let first = Uuid::new_v4().simple().to_string();
+    let second = Uuid::new_v4().simple().to_string();
+    let stage = folder.join(format!(".drift-{first}.partial"));
+    fs::create_dir_all(&stage).unwrap();
+    let path = tmp.0.join("queue.json");
+    let job = |id: &str| {
+        json!({
+            "id":id,"url":"https://files.example/a","folder":folder,
+            "name":"a","status":"Queued","received":0,"total":null
+        })
+    };
+    write_json(
+        &path,
+        &json!({
+            "settings":{"folder":folder,"active":1,"connections":4},
+            "jobs":[job(&first),job(&second)]
+        }),
+    )
+    .unwrap();
+    fs::write(stage.join("parts.json"), b"{}").unwrap();
+    let (mut db, mut state) = transfer::Database::open(&tmp.0).unwrap();
+    assert_eq!(state.jobs[0].status, Status::Paused);
+    assert_eq!(state.jobs[1].status, Status::Queued);
+    assert_eq!(
+        fs::read(&path).unwrap(),
+        fs::read(tmp.0.join("queue.json.bak")).unwrap()
+    );
+    state.jobs[0].status = Status::Queued;
+    db.save(&state).unwrap();
+    drop(db);
+    assert_eq!(
+        transfer::Database::open(&tmp.0).unwrap().1.jobs[0].status,
+        Status::Queued
+    );
+}
+
+#[test]
 fn resumes_data_written_by_the_python_release() {
     let tmp = Scratch::new();
     let folder = tmp.0.join("files");

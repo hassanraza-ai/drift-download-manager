@@ -120,7 +120,7 @@ Keep downloads, partial files, automation destinations, grabber output and expor
 
 After a release workspace build, run `python3 packaging/portable.py` to create a ZIP and test its extracted queue before and after a move. Extract the entire archive to use it. On Linux preserve the executable permissions. Optional external helpers require separate installation.
 
-To verify a single file before publishing it, enter an expected checksum in the Add dialog or pass `--checksum sha256:HEX` with the full digest. SHA-1, MD5 and CRC32 are available for legacy lists. A mismatch retains the staged file and marks the job for repair. For failover, add `--mirror URL` with a trusted SHA-256 digest. Drift tries mirrors after transient retries are exhausted.
+To verify a single file before publishing it, enter an expected checksum in the Add dialog or pass `--checksum sha256:HEX` with the full digest. SHA-1, MD5 and CRC32 are available for legacy lists. A mismatch retains the staged file and marks the job for repair. For failover, add `--mirror URL` with a trusted SHA-256 digest. Drift normally tries mirrors after transient retries are exhausted. Add `--fastest-mirror` to [compare source speeds](docs/start.md#set-connections-and-mirrors) before downloading.
 
 ## Build from source
 

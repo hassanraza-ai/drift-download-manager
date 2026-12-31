@@ -59,6 +59,8 @@ pub struct Server {
     pub url: String,
     pub state: Arc<Mutex<Source>>,
     pub requests: Requests,
+    /// Synthetic marker only. Never store actual header values.
+    pub saw_private_header: Arc<AtomicBool>,
     stop: Arc<AtomicBool>,
     listener: Option<thread::JoinHandle<()>>,
 }
@@ -79,6 +81,8 @@ impl Server {
             delay,
         }));
         let requests = Requests::default();
+        let saw_private_header = Arc::new(AtomicBool::new(false));
+        let marker = saw_private_header.clone();
         let stop = Arc::new(AtomicBool::new(false));
         let (state_clone, requests_clone, stop_clone) =
             (state.clone(), requests.clone(), stop.clone());
@@ -88,8 +92,9 @@ impl Server {
                     Ok((stream, _)) => {
                         let state = state_clone.clone();
                         let requests = requests_clone.clone();
+                        let marker = marker.clone();
                         thread::spawn(move || {
-                            let _ = respond(stream, &state, &requests);
+                            let _ = respond(stream, &state, &requests, &marker);
                         });
                     }
                     Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
@@ -105,6 +110,7 @@ impl Server {
             stop,
             requests,
             listener: Some(listener),
+            saw_private_header,
         }
     }
 }
@@ -120,6 +126,7 @@ fn respond(
     mut stream: TcpStream,
     state: &Mutex<Source>,
     requests: &Requests,
+    marker: &AtomicBool,
 ) -> std::io::Result<()> {
     stream.set_nonblocking(false)?;
     stream.set_read_timeout(Some(Duration::from_secs(3)))?;
@@ -138,6 +145,11 @@ fn respond(
             break;
         }
         if let Some((key, value)) = line.split_once(':') {
+            if (key.eq_ignore_ascii_case("referer") || key.eq_ignore_ascii_case("user-agent"))
+                && value.contains("private-fixture")
+            {
+                marker.store(true, Relaxed);
+            }
             if key.eq_ignore_ascii_case("if-range") {
                 validator = Some(value.trim().to_owned());
             } else if key.eq_ignore_ascii_case("range") {

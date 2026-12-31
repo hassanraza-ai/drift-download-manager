@@ -697,6 +697,7 @@ impl EngineHandle {
                     changed = true;
                 } else if job.status == Status::Cancelling {
                     job.status = Status::Cancelled;
+                    job.options.mirror_order.clear();
                     job.retry = None;
                     job.received = 0;
                     job.error.clear();
@@ -1080,6 +1081,8 @@ impl Inner {
         if let Some(name) = &mut options.name {
             *name = safe_name(name);
         }
+        // Only the worker can set the saved order after measuring a job.
+        options.mirror_order.clear();
         if !options.mirrors.is_empty() {
             if !options
                 .checksum
@@ -1113,6 +1116,21 @@ impl Inner {
         if urls.len() > 1 && (options.name.is_some() || options.checksum.is_some()) {
             return Err(Error::Message(
                 "Use a single URL for a custom filename or checksum.".into(),
+            ));
+        }
+        if options.fastest_mirror
+            && (urls.len() != 1
+                || options.stream
+                || !(1..=7).contains(&options.mirrors.len())
+                || !matches!(urls[0].scheme(), "https" | "http")
+                || crate::video::youtube_host(&urls[0])
+                || options
+                    .mirrors
+                    .iter()
+                    .any(|s| validate_url(s).is_ok_and(|u| crate::video::youtube_host(&u))))
+        {
+            return Err(Error::Message(
+                "Speed comparison requires one direct HTTP(S) file and 1–7 mirrors.".into(),
             ));
         }
         self.add_jobs(
@@ -1388,6 +1406,7 @@ impl Inner {
                     ) =>
                 {
                     job.status = Status::Cancelled;
+                    job.options.mirror_order.clear();
                     job.retry = None;
                     job.received = 0;
                     job.error.clear();
@@ -1577,6 +1596,32 @@ impl Inner {
         ranges: ActiveRanges,
         finish_recording: Arc<AtomicBool>,
     ) {
+        let mut job = job;
+        let ranking = if job.options.fastest_mirror
+            && job.options.mirror_order.is_empty()
+            && job.retry.is_none()
+        {
+            crate::mirrors::rank(&job, connections, &stop).and_then(|order| {
+                job.options.mirror_order.clone_from(&order);
+                let id = job.id.clone();
+                call(&tx, move |inner| {
+                    let current = inner
+                        .state
+                        .jobs
+                        .iter_mut()
+                        .find(|j| j.id == id && j.status == Status::Downloading)
+                        .ok_or(Error::Paused)?;
+                    current.options.mirror_order = order;
+                    if let Err(error) = inner.database.update(current) {
+                        current.options.mirror_order.clear();
+                        return Err(error.into());
+                    }
+                    Ok(())
+                })
+            })
+        } else {
+            Ok(())
+        };
         let progress = |name: &str, size, received, single_stream| {
             let name = job.options.name.clone().unwrap_or_else(|| name.to_owned());
             let id = job.id.clone();
@@ -1630,6 +1675,12 @@ impl Inner {
                 call(&tx, |inner| inner.require_video_helper())?;
                 crate::video::download(&url, &stage, &stop, report, advance)?
             } else {
+                let mut network = job.options.network.clone();
+                if address != job.url && validate_url(&job.url)?.origin() != url.origin() {
+                    network.login = None;
+                    network.referer = None;
+                    network.user_agent = None;
+                }
                 transfer::download_once(
                     address,
                     &stage,
@@ -1666,7 +1717,7 @@ impl Inner {
                             }
                         },
                     },
-                    &job.options.network,
+                    &network,
                 )?
             };
             if let Some(checksum) = &job.options.checksum {
@@ -1674,9 +1725,11 @@ impl Inner {
             }
             Ok(path)
         };
-        let result = job
-            .transfer_address()
-            .ok_or_else(|| Error::Message("The saved retry source is unavailable.".into()))
+        let result = ranking
+            .and_then(|()| {
+                job.transfer_address()
+                    .ok_or_else(|| Error::Message("The saved retry source is unavailable.".into()))
+            })
             .and_then(transfer_one);
         let _ = tx.send(Box::new(move |inner| {
             inner.finish(job, stage, stop, result);
@@ -1734,6 +1787,7 @@ impl Inner {
         {
             if current.status == Status::Cancelling {
                 current.status = Status::Cancelled;
+                current.options.mirror_order.clear();
                 current.retry = None;
                 current.received = 0;
                 clean = true;

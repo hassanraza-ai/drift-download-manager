@@ -1,3 +1,4 @@
+mod mirrors;
 pub use drift_media as video;
 pub mod checksum;
 pub mod preview;

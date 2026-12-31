@@ -1130,3 +1130,85 @@ fn five_rate_limited_jobs_hold_only_their_source_origin_across_restart() {
     }
     assert_eq!(limited.requests.lock().unwrap().len(), 11);
 }
+
+#[test]
+fn compare_mirror_samples_before_fetch_and_preserve_selection() {
+    let (tmp, queue, folder) = setup();
+    let primary = Server::new(Mode::Ranges, Duration::from_millis(400));
+    let malformed = Server::new(Mode::Broken, Duration::ZERO);
+    let fast = Server::new(Mode::Ranges, Duration::ZERO);
+    let body = Arc::new(vec![b'D'; 1 << 20]);
+    for server in [&primary, &malformed, &fast] {
+        server.state.lock().unwrap().data = body.clone();
+    }
+    let mut options = crate::queue::JobOptions {
+        fastest_mirror: true,
+        network: crate::queue::Network {
+            referer: Some("https://private-fixture.test/source".into()),
+            user_agent: Some("private-fixture-agent".into()),
+            ..Default::default()
+        },
+        mirrors: vec![malformed.url.clone(), fast.url.clone()],
+        name: Some("chosen.bin".into()),
+        ..Default::default()
+    };
+    assert!(
+        queue
+            .enqueue(&primary.url, &folder, false, options.clone())
+            .is_err()
+    );
+    assert!(primary.requests.lock().unwrap().is_empty());
+    options.checksum =
+        Some("sha256:c1f20ec39340dba5ffe00453a443fcfc0cc7c913a9a2a187acc2aaadd7bb8f74".into());
+    queue
+        .enqueue(&primary.url, &folder, false, options)
+        .unwrap();
+    let complete = wait(&queue, 0, Status::Completed);
+    verify(&complete, &body);
+    assert_eq!(complete.url, validate_url(&primary.url).unwrap().as_str());
+    use std::sync::atomic::Ordering::Relaxed;
+    assert!(primary.saw_private_header.load(Relaxed));
+    assert!(!fast.saw_private_header.load(Relaxed));
+    assert!(!malformed.saw_private_header.load(Relaxed));
+    assert_eq!(complete.options.mirror_order, [2, 0, 1]);
+    for server in [&primary, &malformed] {
+        let requests = server.requests.lock().unwrap();
+        assert_eq!(requests.len(), 1);
+        assert_eq!(requests[0].0, Some((0, 131071)));
+    }
+    assert!(fast.requests.lock().unwrap().len() > 1);
+    drop(queue);
+    let reopened = Queue::open(&tmp.0.join("state")).unwrap();
+    let saved = reopened.snapshot().0.remove(0);
+    assert_eq!(saved.transfer_address(), Some(fast.url.as_str()));
+}
+
+#[test]
+fn pause_during_mirror_comparison_discards_samples_and_untrusted_order() {
+    let (_tmp, queue, folder) = setup();
+    let slow = Server::new(Mode::Stall, Duration::from_secs(4));
+    let fast = Server::new(Mode::Ranges, Duration::ZERO);
+    let mut options = crate::queue::JobOptions {
+        fastest_mirror: true,
+        mirror_order: vec![1, 0],
+        mirrors: vec![fast.url.clone(); 8],
+        checksum: Some(
+            "sha256:c1f20ec39340dba5ffe00453a443fcfc0cc7c913a9a2a187acc2aaadd7bb8f74".into(),
+        ),
+        ..Default::default()
+    };
+    assert!(
+        queue
+            .enqueue(&slow.url, &folder, false, options.clone())
+            .is_err()
+    );
+    options.mirrors.truncate(1);
+    queue.enqueue(&slow.url, &folder, false, options).unwrap();
+    eventually(|| (!slow.requests.lock().unwrap().is_empty()).then_some(()));
+    let job = queue.snapshot().0.remove(0);
+    queue.action(&[job.id], Action::Pause).unwrap();
+    let paused = wait(&queue, 0, Status::Paused);
+    assert!(paused.options.mirror_order.is_empty());
+    assert_eq!(paused.received, 0);
+    assert!(!paused.stage().exists());
+}

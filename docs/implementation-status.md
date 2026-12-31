@@ -391,3 +391,7 @@ The [macOS](https://github.com/hassanraza-ai/drift-download-manager/actions/runs
 ## Site project controls and recovery
 
 The TOML and JSON CLI fixtures produced identical versioned progress output for an existing project. Explicit start and resume checks run under the project lock. Most recent Linux AT-SPI checks used the three-step project window to save a paused seed, then opened a local test database with 21 simulated failures. The second page displayed the last address without the query or fragment, preserving all 21 failed rows. Folder and ZIP tests verified local departure warnings, escaped URLs and unchanged source WARC records. These tests use generated data. Larger public mirrors remain a separate release trial.
+
+## Bounded mirror selection
+
+A Linux test delayed the primary, served a malformed range from mirror 1 and a valid fast response from mirror 2. Drift saved the order 2, primary, 1, published the expected one MiB and preserved the order across a queue reopen. A pause during comparison retained no sample bytes. With disposable HTTPS certificates, `tools/login_probe.py` verified one primary request for a speed-selected mirror and five primary attempts before ordinary failover. Both jobs recovered the original one MiB with the custom header markers confined to the primary. These short loopback measurements do not predict Internet throughput.

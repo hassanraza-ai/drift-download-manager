@@ -87,6 +87,7 @@ struct Access {
     preview: Option<quality::Preview>,
     connections: usize,
     mirrors: String,
+    fastest_mirror: bool,
     proxy: String,
     proxy_login: String,
     no_proxy: String,
@@ -1731,6 +1732,7 @@ impl Drift {
                         ui.collapsing("Alternate download links",|ui|{
                             ui.label("For one file only. Enter a trusted SHA-256 checksum above and one mirror per line. Site logins cannot be used with mirrors.");
                             ui.add(egui::TextEdit::multiline(&mut access.mirrors).desired_rows(2).desired_width(460.)).accessible_name("Alternate download links");
+                            ui.checkbox(&mut access.fastest_mirror,"Compare source speeds before downloading").on_hover_text("Requests up to 128 KiB from the primary link and each of up to seven mirrors. All sources must offer the same file.");
                         });
                     }
                     ui.checkbox(later, "Save paused for later");
@@ -1753,6 +1755,7 @@ impl Drift {
                             let options = queue::JobOptions {
                                 collision: *collision,
                                 connections: if direct {access.connections()} else {None},
+                                fastest_mirror: direct && access.fastest_mirror,
                                 mirrors: if direct {access.mirrors.lines().map(str::trim).filter(|s|!s.is_empty()).map(str::to_owned).collect()} else {Vec::new()},
                                 name: (!name.is_empty()).then(|| name.clone()),
                                 stream: *stream,

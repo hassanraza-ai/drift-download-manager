@@ -2,6 +2,8 @@
 
 from pathlib import Path
 import base64
+import hashlib
+import time
 import http.server
 import socket
 import select
@@ -14,6 +16,110 @@ import tempfile
 import threading
 
 BINARY = Path("target/debug/drift").resolve()
+
+
+def verify_mirrors(root, tls, env):
+    """Two independent loopback origins sharing a disposable certificate."""
+    payload = bytes(range(256)) * 4096
+    digest = "sha256:" + hashlib.sha256(payload).hexdigest()
+    visits = []
+
+    class Mirror(http.server.BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def do_HEAD(self):
+            self.do_GET()
+
+        def do_GET(self):
+            requested = self.headers.get("Range")
+            private = (
+                bool(self.headers.get("Referer"))
+                or self.headers.get("User-Agent") == "private-fixture"
+            )
+            visits.append((self.path, requested, private))
+            if self.path == "/offline":
+                self.send_response(503)
+                self.send_header("Retry-After", "0")
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
+            if self.path == "/slow":
+                time.sleep(0.5)
+            body = payload
+            if requested:
+                first, last = map(int, requested.removeprefix("bytes=").split("-"))
+                body = payload[first : last + 1]
+                self.send_response(206)
+                self.send_header(
+                    "Content-Range", f"bytes {first}-{last}/{len(payload)}"
+                )
+            else:
+                self.send_response(200)
+            self.send_header("ETag", '"fixture"')
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            if self.command != "HEAD":
+                self.wfile.write(body)
+
+    with http.server.ThreadingHTTPServer(
+        ("127.0.0.1", 0), Mirror
+    ) as primary, http.server.ThreadingHTTPServer(("127.0.0.1", 0), Mirror) as fast:
+        for listener in (primary, fast):
+            listener.socket = tls.wrap_socket(listener.socket, server_side=True)
+            threading.Thread(target=listener.serve_forever, daemon=True).start()
+        origin = f"https://127.0.0.1:{primary.server_port}"
+        backup = f"https://127.0.0.1:{fast.server_port}/file?private-query"
+        try:
+            for path in ["slow", "offline"]:
+                visits.clear()
+                target = root / (path + ".bin")
+                result = subprocess.run(
+                    [
+                        BINARY,
+                        "add",
+                        origin + "/" + path,
+                        "--mirror",
+                        backup,
+                        "--checksum",
+                        digest,
+                        "--referer",
+                        origin + "/private-fixture",
+                        "--user-agent",
+                        "private-fixture",
+                        "--folder",
+                        str(root),
+                        "--name",
+                        target.name,
+                        "--json",
+                        *(["--fastest-mirror"] if path == "slow" else []),
+                    ],
+                    env=env,
+                    timeout=45,
+                    capture_output=True,
+                    text=True,
+                )
+                assert result.returncode == 0, result
+                assert "private-query" not in result.stdout + result.stderr
+                assert target.read_bytes() == payload
+                original = [r for r in visits if r[0] == "/" + path]
+                alternate = [r for r in visits if r[0].startswith("/file")]
+                assert alternate and not any(r[2] for r in alternate), visits
+                if path == "slow":
+                    assert original == [("/slow", "bytes=0-131071", True)], visits
+                    assert alternate[0][1] == "bytes=0-131071"
+                else:
+                    assert len(original) == 5, visits
+                print(
+                    "Verified 1 MiB TLS mirror",
+                    path,
+                    "primary attempts",
+                    len(original),
+                    "with private headers confined to primary",
+                )
+        finally:
+            primary.shutdown()
+            fast.shutdown()
 
 
 def probe(root):
@@ -254,6 +360,7 @@ def probe(root):
                 contents = p.read_bytes()
                 assert all(secret not in contents for secret in secrets_to_check)
         server.shutdown()
+        verify_mirrors(root, tls, env)
         print(
             "Verified isolated keyring, header profiles, HTTP 407, TLS proxy forwarding, CONNECT, exceptions, removal and queue redaction"
         )

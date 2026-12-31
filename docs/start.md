@@ -43,7 +43,13 @@ The check runs in the background. Choose **Stop checking** or close the dialog t
 
 For direct HTTP and HTTPS files, expand **Connection and proxy** to choose 1–32 connections. A zero uses the app default. The global and per-origin ceilings still apply. If the server lacks safe byte ranges, Drift uses one stream.
 
-To add fallback sources, enter one original link, its trusted `sha256:` checksum and one mirror URL per line under **Alternate download links**. Mirrors cannot use a saved site login. Checksum verification applies to every source.
+To add fallback sources, enter one original link, its trusted `sha256:` checksum and one mirror URL per line under **Alternate download links**. Mirrors cannot use a saved site login. Checksum verification applies to every source. Drift keeps the original site’s referrer and custom user agent off mirrors at other origins.
+
+By default Drift tries the primary link first, then uses mirrors if transient retries run out. To compare the primary with up to seven mirrors, select **Compare source speeds before downloading** or pass `--fastest-mirror` with `--mirror` and `--checksum`. Only enable this for trusted mirrors of the same HTTP or HTTPS file. Each mirror receives a request even when the primary works.
+
+Drift asks for the first 128 KiB of each source with up to four simultaneous requests and a five-second timeout per source. The samples consume network data and are discarded. A server that ignores ranges can send extra data before Drift closes the response. The first valid range response in input order establishes the comparison length. Matching samples are ranked by bytes per second, including connection time. Other sources stay at the end in input order. Short samples cannot guarantee sustained speed.
+
+Open **Properties** to see the saved order. Pausing during comparison discards incomplete results. Once the comparison finishes, the order survives a pause or restart. Cancel the job and retry to measure again.
 
 To change the priority, connection count, timeout, proxy or login for an existing direct download, pause it and right-click **Transfer settings**. Save and resume. Use **Limit speed** to change the speed while running.
 

@@ -16,7 +16,7 @@ use std::{
 
 pub const HELP: &str = r#"Usage: drift [--portable] [COMMAND] [--json]
   add URL... [--queue NAME] [--category NAME] [--priority 0-10] [--folder DIR] [--later] [--name NAME] [--connections N]
-      [--collision number|skip|replace] [--checksum sha256:HEX] [--mirror URL]... [--limit-kib N]
+      [--collision number|skip|replace] [--checksum sha256:HEX] [--mirror URL]... [--fastest-mirror] [--limit-kib N]
       [--stream] [--max-height N] [--record-seconds N [--record-kib N]]
       [--proxy URL] [--proxy-login NAME] [--no-proxy LIST] [--referer URL] [--user-agent UA]
       [--login NAME]
@@ -552,6 +552,7 @@ pub fn run(args: Vec<String>) -> Result<()> {
                 options.network.stall_seconds = Some(next()?.parse().map_err(usage)?)
             }
             "--mirror" => options.mirrors.push(next()?),
+            "--fastest-mirror" => options.fastest_mirror = true,
             "/n" if verb == "/d" => (),
             s if s.starts_with('-') => return Err(usage(format!("Unknown option {s}"))),
             _ => items.push(arg),

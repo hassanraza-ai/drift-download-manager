@@ -111,18 +111,28 @@ pub struct Job {
 }
 
 impl Job {
+    fn source_index(&self) -> Option<usize> {
+        let position = self.retry.map_or(0, |r| r.source);
+        if self.options.mirror_order.is_empty() {
+            Some(position)
+        } else {
+            self.options.mirror_order.get(position).copied()
+        }
+    }
+
     pub fn transfer_address(&self) -> Option<&str> {
-        match self.retry.map_or(0, |r| r.source) {
+        match self.source_index()? {
             0 => Some(&self.url),
             index => self.options.mirrors.get(index - 1).map(String::as_str),
         }
     }
     pub fn retry_notice(&self) -> Option<String> {
         let retry = self.retry?;
-        let source = if retry.source == 0 {
+        let index = self.source_index()?;
+        let source = if index == 0 {
             "Primary".to_string()
         } else {
-            format!("Mirror {}", retry.source)
+            format!("Mirror {index}")
         };
         let attempt = u16::from(retry.attempt) + 1;
         match self.status {
@@ -433,6 +443,9 @@ pub struct JobOptions {
     pub name: Option<String>,
     pub connections: Option<usize>,
     pub mirrors: Vec<String>,
+    pub fastest_mirror: bool,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub mirror_order: Vec<usize>,
     pub network: Network,
 }
 

@@ -176,7 +176,7 @@ fn strong_validator(headers: &HeaderMap) -> Option<Validator> {
     }
 }
 
-fn bounds(headers: &HeaderMap) -> Option<(u64, u64, u64)> {
+pub(crate) fn bounds(headers: &HeaderMap) -> Option<(u64, u64, u64)> {
     let (unit, value) = header_text(headers, "content-range")?.split_once(' ')?;
     if !unit.eq_ignore_ascii_case("bytes") {
         return None;

@@ -178,6 +178,25 @@ pub(super) fn properties(ui: &mut egui::Ui, job: &Job) {
             "Connections   {connections}   ·   Mirrors {}",
             job.options.mirrors.len()
         ));
+        if job.options.fastest_mirror {
+            if job.options.mirror_order.is_empty() {
+                ui.label("Compare speeds before starting");
+            } else {
+                let names = job
+                    .options
+                    .mirror_order
+                    .iter()
+                    .map(|i| {
+                        if *i == 0 {
+                            "Primary".to_owned()
+                        } else {
+                            format!("Mirror {i}")
+                        }
+                    })
+                    .collect::<Vec<_>>();
+                ui.label(format!("Source order   {}", names.join(" → ")));
+            }
+        }
     }
     ui.label(format!("Folder   {}", job.folder.display()));
     ui.label(format!(

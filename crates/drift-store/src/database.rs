@@ -25,6 +25,7 @@ impl Database {
                 name TEXT GENERATED ALWAYS AS (json_extract(body,'$.name')) VIRTUAL);
             CREATE INDEX IF NOT EXISTS jobs_status ON jobs(status);
             CREATE INDEX IF NOT EXISTS jobs_position ON jobs(position);
+            CREATE TABLE IF NOT EXISTS host_hints(origin TEXT PRIMARY KEY, failed_ms INTEGER NOT NULL);
             PRAGMA user_version=1;
             COMMIT;").map_err(io::Error::other)?;
         let mut db = Self(conn);
@@ -96,6 +97,45 @@ impl Database {
             settings: serde_json::from_str(&settings)?,
             jobs,
         }))
+    }
+
+    /// Advisory split history. A queue can outlive its network conditions.
+    /// Ignore stale or future timestamps, including after a wall-clock rollback.
+    pub fn split_failure_age(
+        &self,
+        origin: &str,
+        now_ms: i64,
+    ) -> io::Result<Option<std::time::Duration>> {
+        let last: Option<i64> = self
+            .0
+            .query_row(
+                "SELECT failed_ms FROM host_hints WHERE origin=?1",
+                [origin],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(io::Error::other)?;
+        Ok(last
+            .and_then(|last| now_ms.checked_sub(last))
+            .filter(|age| (0..86_400_000).contains(age))
+            .map(|ms| std::time::Duration::from_millis(ms as u64)))
+    }
+
+    pub fn note_split_failure(&mut self, origin: &str, now_ms: i64) -> io::Result<()> {
+        let tx = self.0.transaction().map_err(io::Error::other)?;
+        tx.execute(
+            "INSERT INTO host_hints(origin,failed_ms) VALUES(?1,?2)
+                    ON CONFLICT(origin) DO UPDATE SET failed_ms=excluded.failed_ms",
+            params![origin, now_ms],
+        )
+        .map_err(io::Error::other)?;
+        tx.execute(
+            "DELETE FROM host_hints WHERE failed_ms <= ?1 OR failed_ms > ?2 OR origin IN
+            (SELECT origin FROM host_hints ORDER BY failed_ms DESC,origin LIMIT -1 OFFSET 1024)",
+            params![now_ms.saturating_sub(86_400_000), now_ms],
+        )
+        .map_err(io::Error::other)?;
+        tx.commit().map_err(io::Error::other)
     }
 
     pub fn save(&mut self, state: &State) -> io::Result<()> {
@@ -170,4 +210,32 @@ fn validate(s: &State) -> io::Result<()> {
         ));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod hint_tests {
+    use super::*;
+    #[test]
+    fn cooldown_survives_reopen_and_expires() {
+        let dir = tempfile::tempdir().unwrap();
+        let host = "https://files.example";
+        let (mut db, _) = Database::open(dir.path()).unwrap();
+        db.note_split_failure(host, 1000).unwrap();
+        drop(db);
+        let (mut db, _) = Database::open(dir.path()).unwrap();
+        assert_eq!(
+            db.split_failure_age(host, 6000).unwrap().unwrap().as_secs(),
+            5
+        );
+        assert_eq!(
+            db.split_failure_age("https://files.example:8443", 6000)
+                .unwrap(),
+            None
+        );
+        assert_eq!(db.split_failure_age(host, 999).unwrap(), None);
+        assert_eq!(db.split_failure_age(host, 86_401_000).unwrap(), None);
+        db.note_split_failure("https://other.example", 86_401_000)
+            .unwrap();
+        assert_eq!(db.split_failure_age(host, 6000).unwrap(), None);
+    }
 }

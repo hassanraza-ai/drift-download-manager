@@ -1570,6 +1570,26 @@ impl Inner {
                     },
                     &transfer::Observer {
                         bytes: &advance,
+                        last_failure: &|url| {
+                            let origin = url.origin().ascii_serialization();
+                            call(&tx, move |inner| {
+                                inner
+                                    .database
+                                    .split_failure_age(&origin, automation::now().as_millisecond())
+                                    .unwrap_or_default()
+                            })
+                        },
+                        split_failed: &|url| {
+                            let origin = url.origin().ascii_serialization();
+                            // Hints affect speculative connections only. A failed
+                            // cache write must never invalidate downloaded bytes.
+                            let _ = tx.send(Box::new(move |inner| {
+                                let _ = inner.database.note_split_failure(
+                                    &origin,
+                                    automation::now().as_millisecond(),
+                                );
+                            }));
+                        },
                         segments: &|current| {
                             if let Ok(mut snapshot) = ranges.lock() {
                                 *snapshot = current;

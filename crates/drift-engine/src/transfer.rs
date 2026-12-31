@@ -1,3 +1,4 @@
+mod adaptive;
 use drift_http::{Exchange, Profile, RUNTIME, Url, header, header::HeaderMap};
 use futures_util::{StreamExt, stream::FuturesUnordered};
 use serde::{Deserialize, Serialize};
@@ -29,6 +30,8 @@ pub struct RangeProgress {
 
 pub(crate) struct Observer<'a> {
     pub bytes: &'a dyn Fn(u64),
+    pub last_failure: &'a dyn Fn(&Url) -> Option<Duration>,
+    pub split_failed: &'a dyn Fn(&Url),
     pub segments: &'a dyn Fn(Vec<RangeProgress>),
 }
 
@@ -296,7 +299,7 @@ async fn full(
 struct Segment {
     offset: Cell<u64>,
     end: Cell<u64>,
-    started: Instant,
+    rate: RefCell<adaptive::Rate>,
     start: u64,
 }
 impl Segment {
@@ -304,7 +307,7 @@ impl Segment {
         self.end.get() - self.offset.get()
     }
     fn rate(&self) -> f64 {
-        (self.offset.get() - self.start) as f64 / self.started.elapsed().as_secs_f64().max(0.001)
+        self.rate.borrow().value()
     }
 }
 
@@ -417,7 +420,10 @@ async fn schedule(
     let mut pending = plan_ranges(pending, initial);
     let mut active = Vec::new();
     let mut tasks = FuturesUnordered::new();
-    let mut next_split = Instant::now() + Duration::from_secs(2);
+    let mut sampled = Instant::now();
+    let mut policy = adaptive::Policy::new(sampled);
+    let mut rate = adaptive::Rate::default();
+    let mut completed = 0u64;
     loop {
         while tasks.len() < connections && !pending.is_empty() {
             let span = pending.pop().unwrap();
@@ -425,7 +431,7 @@ async fn schedule(
                 start: span.start,
                 offset: Cell::new(span.start),
                 end: Cell::new(span.end),
-                started: Instant::now(),
+                rate: RefCell::default(),
             });
             tasks.push(fetch(profile, seg.clone(), source, sink, advance));
             active.push(seg);
@@ -444,14 +450,34 @@ async fn schedule(
         if tasks.is_empty() {
             break;
         }
+        let due = sampled + adaptive::WINDOW;
         tokio::select! {
             result=tasks.next()=>{
                 let done=result.unwrap()?;
+                completed+=done.offset.get()-done.start;
                 active.retain(|s|!Rc::ptr_eq(s,&done));
             }
-            _=sleep(Duration::from_millis(500))=>{sink.borrow_mut().flush()?;}
+            _=tokio::time::sleep_until(due.into())=>{}
         }
-        if tasks.len() < connections && pending.is_empty() && Instant::now() >= next_split {
+        let now = Instant::now();
+        if now < due {
+            continue;
+        }
+        let elapsed = now - sampled;
+        sampled = now;
+        sink.borrow_mut().flush()?;
+        let mut total = completed;
+        for seg in &active {
+            let bytes = seg.offset.get() - seg.start;
+            seg.rate.borrow_mut().sample(bytes, elapsed);
+            total += bytes;
+        }
+        rate.sample(total, elapsed);
+        if policy.sample(now, rate.value()) {
+            (advance.split_failed)(&source.url);
+        }
+        if tasks.len() < connections && pending.is_empty() && policy.ready(now) && rate.value() > 0.
+        {
             let mut rates = active.iter().map(|s| s.rate()).collect::<Vec<_>>();
             rates.sort_by(f64::total_cmp);
             if let Some(s) = active
@@ -461,11 +487,11 @@ async fn schedule(
                         && (active.len() == 1 || s.rate() < rates[rates.len() / 2] * 0.6)
                 })
                 .max_by_key(|s| s.left())
+                && policy.start(now, rate.value(), (advance.last_failure)(&source.url))
             {
                 let (a, b) = split(s.offset.get()..s.end.get());
                 s.end.set(a.end);
                 pending.push(b);
-                next_split = Instant::now() + Duration::from_secs(2);
             }
         }
     }
@@ -571,6 +597,8 @@ pub fn download_with(
 ) -> Result<PathBuf> {
     let observer = Observer {
         bytes: &advance,
+        last_failure: &|_| None,
+        split_failed: &|_| {},
         segments: &|_| {},
     };
     let mut retry = 0;

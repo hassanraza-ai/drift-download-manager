@@ -275,6 +275,7 @@ jobs:
         run: |
           source "$RUNNER_TEMP/drift-playwright/bin/activate"
           python -m pip install pyftpdlib==2.2.0 pyopenssl==26.5.1
+          timeout 90 python tools/split_probe.py
           python tools/file_probe.py
           python tools/login_probe.py
           python tools/sftp_login_probe.py

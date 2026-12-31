@@ -303,7 +303,18 @@ pub fn safe_name(value: &str) -> String {
     if name.is_empty() {
         return "download".into();
     }
-    let reserved = name
+    // Truncation can expose a trailing space or a reserved stem that was
+    // originally followed by spaces and more text. Check the resulting name.
+    let (stem, original) = name.rsplit_once('.').unwrap_or((name, ""));
+    let suffix = truncate(original, 39).trim_end_matches(' ');
+    let suffix = if suffix.is_empty() && !original.is_empty() {
+        "_"
+    } else {
+        suffix
+    };
+    let limit = 179 - suffix.len();
+    let stem = truncate(stem, limit).trim_end_matches(['.', ' ']);
+    let reserved = stem
         .split('.')
         .next()
         .unwrap_or_default()
@@ -321,9 +332,7 @@ pub fn safe_name(value: &str) -> String {
     } else {
         ""
     };
-    let (stem, suffix) = name.rsplit_once('.').unwrap_or((name, ""));
-    let suffix = truncate(suffix, 39);
-    let stem = truncate(stem, 180 - suffix.len() - prefix.len() - 1).trim_end_matches(['.', ' ']);
+    let stem = truncate(stem, limit - prefix.len()).trim_end_matches(['.', ' ']);
     if suffix.is_empty() {
         format!("{prefix}{stem}")
     } else {
@@ -473,4 +482,27 @@ fn normalized_download_names_are_single_safe_components() {
     let long = safe_name(&format!("{}.mp4", "🎵".repeat(200)));
     assert!(long.len() <= 180 && long.ends_with(".mp4"));
     assert_eq!(safe_name(&long), long);
+}
+
+#[test]
+fn truncation_rechecks_suffix_whitespace_and_reserved_names() {
+    let bytes: &[u8] = &[
+        67, 97, 102, 195, 169, 32, 230, 240, 159, 229, 240, 159, 152, 128, 46, 116, 101, 67, 97,
+        102, 195, 169, 32, 230, 240, 159, 229, 173, 151, 32, 34, 229, 173, 151, 101, 240, 159, 229,
+        173, 151, 32, 34, 229, 173, 151, 101, 108, 34, 32, 240, 112,
+    ];
+    let raw = String::from_utf8_lossy(bytes);
+    for value in [
+        raw.into_owned(),
+        format!("data.{} tail", "x".repeat(38)),
+        format!("data.{}z", " ".repeat(45)),
+    ] {
+        let name = safe_name(&value);
+        assert!(!name.ends_with([' ', '.']));
+        assert_eq!(safe_name(&name), name);
+    }
+    assert_eq!(
+        safe_name(&format!("NUL{}x.pdf", " ".repeat(200))),
+        "_NUL.pdf"
+    );
 }

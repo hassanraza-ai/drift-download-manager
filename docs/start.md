@@ -73,3 +73,9 @@ With the desktop open, the CLI sends commands to that instance. Otherwise a fore
 Extract the full portable archive into a writable folder. Leave `drift.portable` beside the executable. Downloads default to `data/Downloads`. Keep custom folders, partials and exports under `data`. Close the desktop and any foreground transfers before moving the entire directory. In a normal build, `drift --portable` selects the current folder's `data` directory instead.
 
 See [queues and schedules](automation.md) for automatic starts and bandwidth caps. If a transfer stops unexpectedly, start with [troubleshooting](troubleshooting.md).
+
+## Keep the computer awake
+
+In **Settings → Desktop integration**, turn on **Keep the computer awake during downloads** and save. This option starts off. The desktop app requests an idle sleep delay while a download is running, including while minimized. Pausing all active transfers or closing Drift releases the request. The screen can still turn off.
+
+Windows uses a thread power request, macOS uses `caffeinate` and Linux uses `systemd-inhibit` for idle handling. Your desktop environment or administrator can override these requests. Check the main window for a warning if the helper is unavailable. Standalone CLI sessions use your usual system settings.

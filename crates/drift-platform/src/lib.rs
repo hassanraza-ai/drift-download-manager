@@ -179,3 +179,6 @@ mod startup;
 pub use startup::startup;
 
 pub mod completion;
+
+mod power;
+pub use power::IdleGuard;

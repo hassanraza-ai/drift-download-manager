@@ -1752,6 +1752,8 @@ impl Drift {
                     ui.collapsing("About and updates", |ui| self.updates.show(ui));
                     ui.collapsing("Desktop integration",|ui|{
                         drift_ui::integration(ui,desktop);
+                        ui.checkbox(&mut desktop.prevent_sleep, "Keep the computer awake during downloads")
+                            .on_hover_text("Ask the system to delay idle sleep while the desktop app is downloading. The screen may turn off.");
                         ui.separator();
                         ui.label("Start at login for this user. Changes here take effect immediately.");
                         let state=startup.get_or_insert_with(||drift_platform::startup(None).map_err(|e|e.to_string()));

@@ -14,6 +14,8 @@ enum Event {
 pub(super) struct Shell {
     tx: mpsc::SyncSender<Event>,
     rx: mpsc::Receiver<Event>,
+    idle: drift_platform::IdleGuard,
+    inhibit_idle: bool,
     tray: Option<Tray>,
     enabled: bool,
     previous: Weak<queue::EngineEvent>,
@@ -30,6 +32,8 @@ impl Default for Shell {
         Self {
             tx,
             rx,
+            idle: Default::default(),
+            inhibit_idle: false,
             tray: None,
             enabled: false,
             previous: Weak::new(),
@@ -89,13 +93,25 @@ impl Shell {
         true
     }
     pub(super) fn message(&self) -> Option<&str> {
-        self.problem.as_deref()
+        self.problem.as_deref().or_else(|| {
+            self.idle
+                .unavailable()
+                .then_some("Could not prevent idle sleep. Check your computer’s power settings.")
+        })
     }
     pub(super) fn limit(&self) -> u64 {
         self.cap
     }
     fn sync(&mut self, ctx: &egui::Context, event: &Arc<queue::EngineEvent>) {
         let desktop = &event.settings.desktop;
+        if self.previous.as_ptr() != Arc::as_ptr(event) {
+            self.inhibit_idle = desktop.prevent_sleep
+                && event
+                    .jobs
+                    .iter()
+                    .any(|job| job.status == Status::Downloading);
+        }
+        self.idle.update(self.inhibit_idle);
         if self.enabled != desktop.tray {
             self.enabled = desktop.tray;
             self.problem = None;

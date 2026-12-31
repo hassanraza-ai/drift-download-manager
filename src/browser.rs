@@ -32,7 +32,7 @@ impl Bridge {
     pub fn start(
         directory: &Path,
         queue: Queue,
-        repaint: impl Fn() + Send + 'static,
+        repaint: impl Fn(bool) + Send + 'static,
     ) -> io::Result<Self> {
         let socket = drift_ipc::local::socket_path(directory, "browser.sock")?;
         let mut listener = Listener::bind(&socket)?;
@@ -45,8 +45,10 @@ impl Bridge {
                 while !stopped.load(Relaxed) {
                     match listener.accept() {
                         Ok(stream) => {
-                            if handle_request(stream, &queue, &mut reservations).unwrap_or(false) {
-                                repaint();
+                            if let Ok(Some(focus)) =
+                                handle_request(stream, &queue, &mut reservations)
+                            {
+                                repaint(focus);
                             }
                         }
                         Err(error)
@@ -79,11 +81,41 @@ fn handle_request(
     mut stream: Stream,
     queue: &Queue,
     reservations: &mut VecDeque<Instant>,
-) -> io::Result<bool> {
+) -> io::Result<Option<bool>> {
     drift_ipc::local::check_peer(&stream)?;
     stream.set_read_timeout(Some(IPC_TIMEOUT))?;
     stream.set_write_timeout(Some(IPC_TIMEOUT))?;
+    let mut focus = false;
     let reply = match read_frame(&mut stream) {
+        Ok(Request::Open) => {
+            focus = true;
+            Reply {
+                ok: true,
+                ..Default::default()
+            }
+        }
+        Ok(Request::Progress) => {
+            let active = queue
+                .active_transfers()
+                .into_iter()
+                .map(
+                    |(received, total, bytes_per_second)| drift_browser_host::Active {
+                        received,
+                        total,
+                        bytes_per_second,
+                    },
+                )
+                .collect();
+            write_frame(
+                &mut stream,
+                &Reply {
+                    ok: true,
+                    active: Some(active),
+                    ..Default::default()
+                },
+            )?;
+            return Ok(None);
+        }
         Ok(Request::Stream {
             url,
             later,
@@ -174,7 +206,7 @@ fn handle_request(
         }
         return Err(error);
     }
-    Ok(reply.ok)
+    Ok(reply.ok.then_some(focus))
 }
 
 #[cfg(test)]
@@ -194,7 +226,15 @@ mod tests {
         let queue = Queue::open(&root).unwrap();
         let download_folder = root.join("files");
         queue.configure(&download_folder, 1, 1, true).unwrap();
-        let bridge = Bridge::start(&root, queue.clone(), || {}).unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let bridge = Bridge::start(&root, queue.clone(), move |focus| {
+            let _ = tx.send(focus);
+        })
+        .unwrap();
+        let status = send_to_desktop(&root, &Request::Progress).unwrap();
+        assert!(status.ok && status.active.unwrap().is_empty());
+        assert!(send_to_desktop(&root, &Request::Open).unwrap().ok);
+        assert!(rx.recv_timeout(IPC_TIMEOUT).unwrap());
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let url = Url::parse(&format!(
             "http://{}/file.zip",

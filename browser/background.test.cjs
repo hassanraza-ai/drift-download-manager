@@ -278,3 +278,12 @@ test("captions and posters stay separate from media and ordinary page links", ()
   assert.deepEqual(list("media"), [url+"video.webm",url+"master.m3u8"]);
   assert.deepEqual(list("links"), [url+"manual.pdf"]);
 });
+
+test("transfer summaries contain anonymous counters only", () => {
+  const ctx = vm.createContext({ URL });
+  vm.runInContext(fs.readFileSync(path.join(sources, "common.js"), "utf8"), ctx);
+  const row = {name: "private", url: "https://example.test/file?token=secret",
+    total: 4 * 1048576, received: 1048576, bytes_per_second: 32768};
+  assert.equal(ctx.transferSummary(row), "25% received · 32 KiB/s");
+  assert.equal(ctx.transferSummary({...row, total: null}), "1.0 MiB received · 32 KiB/s");
+});

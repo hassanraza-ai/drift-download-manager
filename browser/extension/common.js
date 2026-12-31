@@ -115,3 +115,9 @@ function inspectPage(mode) {
   }
   return [...links];
 }
+
+function transferSummary({received, total, bytes_per_second}) {
+  const amount = total > 0 ? Math.min(100, Math.floor(received * 100 / total)) + "%" :
+    (received / 1048576).toFixed(1) + " MiB";
+  return amount + " received · " + Math.round(bytes_per_second / 1024) + " KiB/s";
+}

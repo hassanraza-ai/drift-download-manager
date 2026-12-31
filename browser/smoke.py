@@ -69,8 +69,15 @@ def main():
             expect(status).to_contain_text("is available")
             result = page.evaluate("sendToDrift({action:'hello'})")
             assert result["proto"] == 2 and "batch" in result["caps"]
+            assert {"progress", "open"}.issubset(result["caps"])
             if captures:
+                page.locator("#progress").click()
+                expect(page.locator("#activity")).to_contain_text("No connection")
                 capture_probe.exercise(page, root, captures)
+                page.locator("#progress").click()
+                expect(page.locator("#activity")).to_contain_text("No transfers")
+                page.locator("#open").click()
+                expect(status).to_contain_text("Opened Drift")
             # Render safe synthetic review data without requesting host permissions.
             page.evaluate("""() => {
                 candidates = ["https://docs.example.org/file.PDF?token=secret",

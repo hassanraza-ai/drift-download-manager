@@ -17,6 +17,7 @@ async function initialize() {
   });
   try {
     const reply = await requireActions("check", "reserve", "finish");
+    byId("desktop").hidden = !["open", "progress"].every(action => reply.caps.includes(action));
     feedback.textContent = `Drift ${reply.version || "host"} is available.` +
       (reply.proto === 1 ? " Update the native host to send batches and streams." : "");
   } catch (error) {
@@ -124,4 +125,39 @@ byId("send").onclick = async () => {
     feedback.textContent = error.message;
   }
   renderLinks();
+};
+
+byId("open").onclick = async () => {
+  const button = byId("open");
+  button.disabled = true;
+  try {
+    const reply = await sendToDrift({action:"open"});
+    if (!reply?.ok) throw Error();
+    feedback.textContent = "Opened Drift.";
+  } catch {
+    feedback.textContent = "Could not open Drift. Check the desktop installation.";
+  } finally {
+    button.disabled = false;
+  }
+};
+
+byId("progress").onclick = async () => {
+  const button = byId("progress");
+  const output = byId("activity");
+  button.disabled = true;
+  try {
+    const reply = await sendToDrift({action:"progress"});
+    if (!reply?.ok || !Array.isArray(reply.active)) throw Error();
+    output.replaceChildren();
+    if (!reply.active.length) output.textContent = "No transfers running.";
+    for (const item of reply.active) {
+      const row = document.createElement("div");
+      row.textContent = transferSummary(item);
+      output.append(row);
+    }
+  } catch {
+    output.textContent = "No connection. Open Drift to see progress.";
+  } finally {
+    button.disabled = false;
+  }
 };

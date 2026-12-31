@@ -248,6 +248,21 @@ impl EngineHandle {
         })
     }
 
+    pub fn active_transfers(&self) -> Vec<(u64, Option<u64>, u64)> {
+        self.call(|inner| {
+            if inner.sample() {
+                inner.progress_changed = true;
+            }
+            inner
+                .state
+                .jobs
+                .iter()
+                .filter(|job| job.status == Status::Downloading)
+                .map(|job| (job.received, job.total, job.rate as u64))
+                .collect()
+        })
+    }
+
     pub fn snapshot(&self) -> (Vec<Job>, Settings, String) {
         self.call(|inner| {
             if inner.sample() {

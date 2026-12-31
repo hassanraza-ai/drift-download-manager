@@ -403,8 +403,12 @@ impl Drift {
         });
         let browser = queue.as_ref().ok().and_then(|queue| {
             let ctx = ctx.clone();
-            match crate::browser::Bridge::start(&directory, queue.clone(), move || {
-                ctx.request_repaint()
+            match crate::browser::Bridge::start(&directory, queue.clone(), move |focus| {
+                if focus {
+                    shell::show(&ctx);
+                } else {
+                    ctx.request_repaint();
+                }
             }) {
                 Ok(bridge) => Some(bridge),
                 Err(error) => {

@@ -22,7 +22,7 @@ def main():
         host = cap.install(root, binary)
         env = dict(os.environ, HOME=tmp, XDG_DATA_HOME=tmp)
 
-        def invoke(what):
+        def invoke(what, expected=True):
             body = json.dumps(what).encode()
             result = subprocess.run(
                 [host],
@@ -36,10 +36,13 @@ def main():
                 and struct.unpack("<I", result.stdout[:4])[0] == len(result.stdout) - 4
             )
             response = json.loads(result.stdout[4:])
-            assert response.get("ok"), (what["action"], response)
+            assert response.get("ok") == expected, (what["action"], response)
             return response
 
         try:
+            assert {"progress", "open"}.issubset(invoke({"action": "hello"})["caps"])
+            invoke({"action": "progress"}, False)
+            assert not (root / "desktop.pid").exists()
             start = time.monotonic()
             cold = None
             for index in range(100):
@@ -65,6 +68,8 @@ def main():
                 )
                 assert (root / "Downloads" / name).read_bytes() == cap.BODY
             assert len(list((root / "Downloads").iterdir())) == 100
+            assert invoke({"action": "progress"})["active"] == []
+            invoke({"action": "open"})
             print(
                 "100/100 check, reserve, finish, saved bytes, zero pending; cold %.3fs total %.3fs"
                 % (cold, time.monotonic() - start)

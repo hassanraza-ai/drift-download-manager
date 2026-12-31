@@ -21,6 +21,8 @@ const POLL_INTERVAL: Duration = Duration::from_millis(50);
 pub enum Request {
     Ping,
     Hello,
+    Open,
+    Progress,
     Stream {
         url: String,
         later: bool,
@@ -46,9 +48,19 @@ pub enum Request {
     },
 }
 
+/// Only anonymous counters leave the desktop. Never expose names or addresses.
+#[derive(Debug, Deserialize, Serialize)]
+pub struct Active {
+    pub received: u64,
+    pub total: Option<u64>,
+    pub bytes_per_second: u64,
+}
+
 #[derive(Debug, Default, Deserialize, Serialize)]
 pub struct Reply {
     pub ok: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub active: Option<Vec<Active>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub proto: Option<u8>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -67,9 +79,11 @@ pub fn run_host() -> io::Result<()> {
             ok: true,
             proto: Some(2),
             version: Some(env!("CARGO_PKG_VERSION").into()),
-            caps: ["check", "reserve", "finish", "batch", "video", "stream"]
-                .map(String::from)
-                .to_vec(),
+            caps: [
+                "check", "reserve", "finish", "batch", "video", "stream", "progress", "open",
+            ]
+            .map(String::from)
+            .to_vec(),
             ..Default::default()
         },
         Ok(Request::Ping) => Reply {
@@ -134,7 +148,8 @@ pub fn send_to_desktop(directory: &Path, request: &Request) -> io::Result<Reply>
         Err(error)
             if !matches!(
                 request,
-                Request::Reserve { .. }
+                Request::Open
+                    | Request::Reserve { .. }
                     | Request::Video { .. }
                     | Request::Batch { .. }
                     | Request::Stream { .. }

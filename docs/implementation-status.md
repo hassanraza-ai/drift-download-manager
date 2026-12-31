@@ -375,3 +375,7 @@ On Linux, `python3 tools/media_probe.py` terminated the recording process while 
 ## Dynamic DASH recording
 
 The Linux loopback test in `tools/media_probe.py` converts FFmpeg's generated static MPD into two overlapping dynamic timelines and a final static timeline. The video and audio have different timescales. Both the ordinary refresh and the forced shutdown with an uncommitted tail on each track produced 4.010 seconds of decodable video and audio. The server saw three manifest requests per run and each initialization and media file exactly once. This covers one period with finite SegmentTimeline entries. Clock-based availability, dynamic SegmentList, multi-period transitions and provider-specific live playback remain unverified or unsupported.
+
+## Packaging recovery and duration verification
+
+The Linux media probe used a test ffprobe executable to report 999 seconds for a four-second clip. Drift withheld the MP4 and retained both tracks. The initial retry failed because the queue blocks jobs that need repair. Missing tools and duration failures now enter Failed, while changed source files still require repair. After removing the manifest and restoring the real tool, a CLI retry made zero HTTP requests and the MP4 decoded. The local checksum record contains a digest of the capture settings and source link, without the raw URL. If FFmpeg is missing, the queue still shows Failed with an installation message. Standalone named tracks and a separate unmerged completion status are outstanding.

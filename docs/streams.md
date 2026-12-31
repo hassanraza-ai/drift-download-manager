@@ -1,6 +1,6 @@
 # Capture an authorized video stream
 
-Use this feature only for media you are authorized to save. Install FFmpeg separately and put the executable on your PATH. Drift refuses protected streams. It does not acquire licenses or bypass access controls.
+Use this feature only for media you are authorized to save. Install FFmpeg with ffprobe and put both executables on your PATH. Open **Setup and import** to check that Drift can find them. Drift refuses protected streams. It does not acquire licenses or bypass access controls.
 
 ## Check available resolutions
 
@@ -32,6 +32,12 @@ Select the active job and choose **Finish recording** to save the completed segm
 
 If the playlist moved past the saved segment, the source changed, or validation failed, Drift keeps the staged files. Old recordings without a checkpoint cannot be resumed safely. Copy any partial recording you need before choosing **Cancel**, which discards the staged files.
 
+## Retry packaging
+
+When all tracks finish, Drift saves their SHA-256 checksums and uses FFmpeg to put them into one MP4. Before publishing, it uses ffprobe to read the output duration. When a duration is available from the manifest or recorded segments, the allowed difference is 0.5%, with a minimum allowance of 0.25 seconds and a maximum of 2 seconds. A missing or nonpositive output duration always fails.
+
+If a tool is missing or packaging fails, the job stays in **Failed** and keeps its source tracks. Install or fix the tools, restart Drift if you changed PATH, then select **Resume / Retry**. As long as the source, options and saved tracks still match, Drift retries locally. It does not need another request for the manifest or segments. If the saved bytes changed, the job needs repair. Choosing **Cancel** removes staged files.
+
 ## Compatibility
 
 - HLS supports VOD master and media playlists, separate audio renditions, byte ranges, initialization maps, unencrypted segments and standard AES-128 playlists. SAMPLE-AES and nonidentity key formats are refused.
@@ -41,7 +47,7 @@ If the playlist moved past the saved segment, the source changed, or validation 
 
 ## Local verification
 
-Use `cargo build --locked` and `python3 tools/media_probe.py` with FFmpeg, ffprobe and a build of FFmpeg that includes libx264. The script generates four seconds of test video and silent audio, serves it on loopback and verifies the output duration and both tracks. The range fixture serves four encrypted segments from a single resource and inserts a discontinuity boundary. The test checks each requested offset and decodes the muxed file. Separate Widevine and PlayReady indicators must prevent any protected media request.
+Use `cargo build --locked` and `python3 tools/media_probe.py` with FFmpeg, ffprobe and a build of FFmpeg that includes libx264. The script generates four seconds of test video and silent audio, serves it on loopback and verifies the output duration and both tracks. The range fixture serves four encrypted segments from a single resource and inserts a discontinuity boundary. The test checks each requested offset and decodes the muxed file. Six HLS and DASH protection markers are tested in preview and capture. No key, child manifest or media request may follow a refusal.
 
 The early finish trial holds the fourth segment open with an incomplete body, sends the finish command through IPC, and verifies the three-second MP4 before releasing the test server.
 

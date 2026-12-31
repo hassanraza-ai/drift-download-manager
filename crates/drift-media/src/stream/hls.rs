@@ -183,7 +183,7 @@ pub(super) async fn record(
     path: &Path,
     finish: &AtomicBool,
     advance: &impl Fn(u64),
-) -> Result<()> {
+) -> Result<f64> {
     let duration = recording.duration;
     let mut data = root.to_vec();
     let mut base = url.clone();
@@ -275,7 +275,7 @@ pub(super) async fn record(
             "Recording ended before a complete media segment was saved.".into(),
         ));
     }
-    Ok(())
+    Ok(state.elapsed())
 }
 
 #[cfg(test)]

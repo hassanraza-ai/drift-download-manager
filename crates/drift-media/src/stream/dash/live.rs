@@ -116,7 +116,7 @@ pub(in crate::stream) async fn record(
     stage: &Path,
     finish: &AtomicBool,
     advance: &impl Fn(u64),
-) -> Result<usize> {
+) -> Result<Tracks> {
     if window.delay.is_none() && !stage.join("track0.dash.json").try_exists()? {
         return Err(Error::Message(
             "Use on-demand capture for a static DASH manifest.".into(),
@@ -216,7 +216,10 @@ pub(in crate::stream) async fn record(
         output.file.set_len(boundary)?;
         output.file.sync_all()?;
     }
-    Ok(outputs.len())
+    Ok(Tracks {
+        count: outputs.len(),
+        duration: outputs.iter().map(|o| o.state.elapsed()).fold(0., f64::max),
+    })
 }
 
 #[cfg(test)]

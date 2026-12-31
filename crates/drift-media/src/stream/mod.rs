@@ -2,10 +2,12 @@
 //! receives only local track files and a restricted set of demuxers.
 mod dash;
 mod hls;
+mod mux;
 mod recovery;
 use super::{ffmpeg, stop_child};
 use drift_core::{Error, check, filename, safe_name, validate_url};
 use drift_http::{Profile, RUNTIME};
+use mux::Tracks;
 use std::{
     fs::File,
     io::Write,
@@ -181,61 +183,6 @@ async fn save_track(
     Ok(true)
 }
 
-fn mux(stage: &Path, count: usize, stop: &AtomicBool) -> Result<PathBuf> {
-    let ffmpeg = ffmpeg()
-        .ok_or_else(|| Error::Message("Install FFmpeg to mux the staged media tracks.".into()))?;
-    let output = stage.join("stream.mp4");
-    match std::fs::remove_file(&output) {
-        Ok(()) => (),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
-        Err(e) => return Err(e.into()),
-    }
-    let mut cmd = Command::new(ffmpeg);
-    cmd.current_dir(stage)
-        .args(["-hide_banner", "-nostdin", "-n", "-loglevel", "error"]);
-    for i in 0..count {
-        cmd.args([
-            "-protocol_whitelist",
-            "file",
-            "-format_whitelist",
-            "mpegts,mov,aac,mp3,matroska,webm",
-            "-i",
-        ])
-        .arg(format!("track{i}.bin"));
-    }
-    if count == 2 {
-        cmd.args(["-map", "0:v:0", "-map", "1:a:0"]);
-    }
-    cmd.args(["-c", "copy", "-movflags", "+faststart", "stream.mp4"])
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null());
-    #[cfg(unix)]
-    {
-        use std::os::unix::process::CommandExt;
-        cmd.process_group(0);
-    }
-    let mut child = cmd.spawn()?;
-    let start = Instant::now();
-    loop {
-        if check(stop).is_err() || start.elapsed() > Duration::from_secs(1800) {
-            stop_child(&mut child);
-            check(stop)?;
-            return Err(Error::Message("Muxing timed out.".into()));
-        }
-        if let Some(status) = child.try_wait()? {
-            if !status.success() || output.metadata()?.len() == 0 {
-                return Err(Error::Message(
-                    "FFmpeg failed. Source tracks retained.".into(),
-                ));
-            }
-            drift_store::open_payload(&output)?.sync_all()?;
-            return Ok(output);
-        }
-        std::thread::sleep(Duration::from_millis(100))
-    }
-}
-
 /// Public metadata only. A preview never exposes a variant URL or fetches
 /// a child playlist, media segment, encryption key or license.
 #[derive(Debug)]
@@ -286,67 +233,76 @@ pub fn capture(
             .map_or(name.as_str(), |(stem, _)| stem)
     ));
     report(&name, None, 0);
-    let count = RUNTIME.block_on(async {
-        let profile = Profile::new(url.clone(), &options.network)?.same_origin_only();
-        let work = async {
-            let (url, root) = fetch(&profile, &Part::new(&url, url.as_str())?, MANIFEST).await?;
-            if let Some(duration) = options.record_seconds {
-                let limits = Recording {
-                    duration,
-                    max_bytes: options.record_kib.unwrap_or(4_194_304).min(4_194_304) * 1024,
-                };
-                if !root.starts_with(b"#EXTM3U") {
-                    return dash::record(
+    let source = mux::source_id(&url, options);
+    let tracks = if let Some(ready) = mux::resume(stage, source, stop)? {
+        ready
+    } else {
+        let ready = RUNTIME.block_on(async {
+            let profile = Profile::new(url.clone(), &options.network)?.same_origin_only();
+            let work = async {
+                let (url, root) =
+                    fetch(&profile, &Part::new(&url, url.as_str())?, MANIFEST).await?;
+                if let Some(duration) = options.record_seconds {
+                    let limits = Recording {
+                        duration,
+                        max_bytes: options.record_kib.unwrap_or(4_194_304).min(4_194_304) * 1024,
+                    };
+                    if !root.starts_with(b"#EXTM3U") {
+                        return dash::record(
+                            &profile,
+                            dash::Window::parse(&url, &root, options.max_height)?,
+                            limits,
+                            stage,
+                            finish_recording,
+                            &advance,
+                        )
+                        .await;
+                    }
+                    let duration = hls::record(
                         &profile,
-                        dash::Window::parse(&url, &root, options.max_height)?,
+                        &url,
+                        &root,
                         limits,
-                        stage,
+                        &stage.join("track0.bin"),
                         finish_recording,
                         &advance,
                     )
-                    .await;
+                    .await?;
+                    return Ok(Tracks { count: 1, duration });
                 }
-                hls::record(
-                    &profile,
-                    &url,
-                    &root,
-                    limits,
-                    &stage.join("track0.bin"),
-                    finish_recording,
-                    &advance,
-                )
-                .await?;
-                return Ok(1);
-            }
-            let tracks = if root.starts_with(b"#EXTM3U") {
-                hls::tracks(&profile, &url, &root, options.max_height).await?
-            } else {
-                dash::tracks(&url, &root, options.max_height)?
+                let tracks = if root.starts_with(b"#EXTM3U") {
+                    hls::tracks(&profile, &url, &root, options.max_height).await?
+                } else {
+                    dash::tracks(&url, &root, options.max_height)?
+                };
+                let count = tracks.len();
+                if !(1..=2).contains(&count) {
+                    return Err(invalid());
+                }
+                let duration = tracks.iter().map(|t| t.duration).fold(0., f64::max);
+                for (index, track) in tracks.into_iter().enumerate() {
+                    save_track(
+                        &profile,
+                        track,
+                        &mut drift_store::create_payload(&stage.join(format!("track{index}.bin")))?,
+                        None,
+                        &advance,
+                    )
+                    .await?;
+                }
+                Ok(Tracks { count, duration })
             };
-            let count = tracks.len();
-            if !(1..=2).contains(&count) {
-                return Err(invalid());
-            }
-            for (index, track) in tracks.into_iter().enumerate() {
-                save_track(
-                    &profile,
-                    track,
-                    &mut drift_store::create_payload(&stage.join(format!("track{index}.bin")))?,
-                    None,
-                    &advance,
-                )
-                .await?;
-            }
-            Ok(count)
-        };
-        let cancelled = async {
-            while check(stop).is_ok() {
-                tokio::time::sleep(Duration::from_millis(80)).await;
-            }
-        };
-        tokio::select! {r=work=>r,_=cancelled=>Err(Error::Paused)}
-    })?;
-    let output = mux(stage, count, stop)?;
+            let cancelled = async {
+                while check(stop).is_ok() {
+                    tokio::time::sleep(Duration::from_millis(80)).await;
+                }
+            };
+            tokio::select! {r=work=>r,_=cancelled=>Err(Error::Paused)}
+        })?;
+        mux::save(stage, source, &ready, stop)?;
+        ready
+    };
+    let output = mux::finish(stage, tracks, stop)?;
     let len = output.metadata()?.len();
     report(&name, Some(len), len);
     Ok(output)

@@ -6,7 +6,7 @@ Start with a direct link to a file you have permission to save. The development 
 
 The first desktop launch with an empty new profile offers setup. Choose your download folder and whether Drift should offer to review links copied to your clipboard. **Later** leaves your preferences unchanged. Open **Setup and import** in the sidebar to return at any time.
 
-The [browser guide](browser.md) covers extension installation and recent browser downloads. Drift checks local paths for FFmpeg and yt-dlp without running them. Both tools are optional.
+The [browser guide](browser.md) covers extension installation and recent browser downloads. Drift checks local paths for FFmpeg, ffprobe and yt-dlp without running them. Direct file downloads work without these tools. [Stream capture](streams.md) uses FFmpeg and ffprobe.
 
 To import links, drop a list into the setup window or paste its full path. Choose **Read list** and **Save and review links**. Review the URLs in the add dialog. **Save paused for later** starts checked. Nothing is added until you confirm. Drift accepts text, a JSON array of URLs, CSV, HTML and best-effort IDM or EF2 lists. Use the CLI for lists over 1 MiB of extracted links.
 

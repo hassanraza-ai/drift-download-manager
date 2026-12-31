@@ -215,6 +215,14 @@ fn track(url: &Url, rep: Node<'_, '_>, duration: Option<f64>) -> Result<Track> {
             time = time.checked_add(d).ok_or_else(invalid)?;
         }
     }
+    if track.duration == 0. {
+        track.duration = track
+            .parts
+            .iter()
+            .filter_map(|p| p.timing)
+            .map(Timing::seconds)
+            .sum();
+    }
     Ok(track)
 }
 

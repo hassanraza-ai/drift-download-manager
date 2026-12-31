@@ -9,8 +9,8 @@ pub(super) struct Setup {
     pending: Option<Receiver<Result<String, String>>>,
     pub links: Option<String>,
     message: String,
-    detection: Receiver<(bool, bool)>,
-    tools: Option<(bool, bool)>,
+    detection: Receiver<(bool, bool, bool)>,
+    tools: Option<(bool, bool, bool)>,
 }
 
 fn read(path: &Path) -> Result<String, String> {
@@ -43,6 +43,7 @@ impl Setup {
             .spawn(move || {
                 let _ = send.send((
                     crate::video::ffmpeg().is_some(),
+                    crate::video::ffprobe().is_some(),
                     crate::video::tool().is_ok(),
                 ));
             });
@@ -125,14 +126,18 @@ impl Setup {
                 }
             }
         }
-        if let Some((ffmpeg, provider)) = self.tools {
+        if let Some((ffmpeg, ffprobe, provider)) = self.tools {
             let state = |available| if available { "Found" } else { "Not found" };
             ui.label(format!(
-                "FFmpeg   {}      ·      yt-dlp   {}",
+                "FFmpeg {}   ·   ffprobe {}   ·   yt-dlp {}",
                 state(ffmpeg),
+                state(ffprobe),
                 state(provider)
             ));
             ui.label("Drift checks local paths without running these programs.");
+            if !ffmpeg || !ffprobe {
+                ui.label("For stream capture, install FFmpeg with ffprobe and add both tools to PATH. You can retry packaging after installation.");
+            }
         }
         ui.separator();
         ui.strong("Import links");

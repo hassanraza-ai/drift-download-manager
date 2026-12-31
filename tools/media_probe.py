@@ -444,4 +444,59 @@ with TemporaryDirectory() as d:
                 check=True,
             )
             print(name, info["format"]["duration"], "seconds, video and audio verified")
+        if os.name != "nt":
+            # Report a bogus duration once. Real media tools must be able to
+            # finish the same job after the origin becomes unavailable.
+            (work / "retry.mpd").write_bytes((work / "separate.mpd").read_bytes())
+            stub = work / "test-tools" / "ffprobe"
+            stub.parent.mkdir()
+            stub.write_text("#!/bin/sh\necho 999\n")
+            stub.chmod(0o700)
+            url = f"http://127.0.0.1:{server.server_port}/retry.mpd"
+            failed = subprocess.run(
+                [binary, "add", url, "--stream", "--folder", d],
+                env=dict(env, PATH=str(stub.parent) + os.pathsep + env["PATH"]),
+                timeout=30,
+                text=True,
+                capture_output=True,
+            )
+            assert (
+                failed.returncode and "duration check failed" in failed.stderr
+            ), failed
+            assert not (work / "retry.mp4").exists()
+            (marker,) = work.rglob("mux.json")
+            assert len(list(marker.parent.glob("track*.bin"))) == 2
+            assert url not in marker.read_text()
+            jobs = json.loads(
+                subprocess.check_output([binary, "list", "--json"], env=env, timeout=5)
+            )["jobs"]
+            job = next(job for job in jobs if job["url"] == url)
+            before = len(requests)
+            (work / "retry.mpd").unlink()
+            subprocess.run(
+                [binary, "resume", job["id"]],
+                env=env,
+                timeout=15,
+                check=True,
+                capture_output=True,
+            )
+            assert len(requests) == before and not marker.exists()
+            subprocess.run(
+                [
+                    "ffmpeg",
+                    "-nostdin",
+                    "-loglevel",
+                    "error",
+                    "-xerror",
+                    "-i",
+                    work / "retry.mp4",
+                    "-f",
+                    "null",
+                    "-",
+                ],
+                check=True,
+            )
+            print(
+                "Refused incorrect duration and verified offline retry from both saved tracks"
+            )
         server.shutdown()

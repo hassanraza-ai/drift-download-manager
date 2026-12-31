@@ -71,6 +71,14 @@ pub fn ffmpeg() -> Option<PathBuf> {
     })
 }
 
+pub fn ffprobe() -> Option<PathBuf> {
+    find_executable(if cfg!(windows) {
+        "ffprobe.exe"
+    } else {
+        "ffprobe"
+    })
+}
+
 fn find_executable(program: &str) -> Option<PathBuf> {
     let home = drift_core::home();
     let candidates = [

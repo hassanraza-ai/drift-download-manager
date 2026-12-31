@@ -303,3 +303,7 @@ The [five-job debug trial](evidence/desktop-5-debug-1ce06e2.csv) verified all fi
 The Linux loopback fixture now checks passive transfers first, then requires an EPRT or PORT command for an opt-in active listing and each side of a restart. Anonymous FTP, explicit TLS and implicit TLS all passed both modes and recovered the expected SHA-256. A separate CSV trial observed TYPE A and confirmed both lines for each protocol. Binary remains the default.
 
 A [hosted generated case](https://github.com/hassanraza-ai/drift-download-manager/actions/runs/52945067144/job/163920488456) found that limiting an extension to 39 bytes could leave a trailing space. A regression test includes the original byte sequence and also checks truncation to a Windows device name. All three local generated targets then completed 5,000 more runs each. Two readable examples are included in the filename seed collection.
+
+## Release size on Linux
+
+For revision `828c3b2` on Debian amd64, the release executable measured 51,657,928 bytes and the native host 8,625,424 bytes. Running GNU strip with `-s` on copies reduced these to 38,053,192 and 6,155,800 bytes. The DEB shrank from 13,821,372 to 11,320,256 bytes, below the 25 MB installer target. The stripped portable ZIP passed relocation at 18,125,313 bytes. The desktop executable still exceeds the 15 MB target. Subsequent Cargo release builds strip symbols directly and the Linux package job reports the three sizes in its summary.

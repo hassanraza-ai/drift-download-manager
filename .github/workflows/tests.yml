@@ -149,6 +149,7 @@ jobs:
         run: |
           set -euo pipefail
           package=$(find dist -name '*.deb' -print -quit)
+          stat --format='%n %s bytes' target/release/{drift,drift-browser-host} "$package" | tee -a "$GITHUB_STEP_SUMMARY"
           dpkg-deb --info "$package"
           dpkg-deb -x "$package" extracted
           desktop-file-validate extracted/usr/share/applications/*.desktop
@@ -269,12 +270,6 @@ jobs:
           timeout 60 python tools/api_probe.py
           python tools/media_probe.py
           timeout 300 xvfb-run -a python browser/smoke.py --captures 100
-      - name: Test Firefox attachment handoff with a fresh desktop
-        if: matrix.os == 'ubuntu-24.04'
-        run: |
-          source "$RUNNER_TEMP/drift-playwright/bin/activate"
-          python -m pip install selenium==4.36.0
-          timeout 120 xvfb-run -a python browser/firefox_probe.py
       - name: Test remote files and the desktop keyring
         if: matrix.os == 'ubuntu-24.04'
         run: |
@@ -292,6 +287,12 @@ jobs:
       - name: Exercise signed Linux portable update and rollback with a disposable key
         if: matrix.os == 'ubuntu-24.04'
         run: python3 tools/update_probe.py
+      - name: Test Firefox attachment handoff with a fresh desktop
+        if: matrix.os == 'ubuntu-24.04'
+        run: |
+          source "$RUNNER_TEMP/drift-playwright/bin/activate"
+          python -m pip install selenium==4.36.0
+          timeout 120 xvfb-run -a python browser/firefox_probe.py
       - name: Exercise per-user MSI, native host and uninstall
         if: runner.os == 'Windows'
         run: |

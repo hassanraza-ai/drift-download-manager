@@ -28,7 +28,7 @@ drift-testkit = { path = "crates/drift-testkit" }
 http.workspace = true
 
 [profile.release]
-strip = "debuginfo"
+strip = "symbols"
 
 [profile.dev]
 debug = 0

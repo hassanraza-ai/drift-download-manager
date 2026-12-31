@@ -58,7 +58,9 @@ def install(root, host):
         + shlex.quote(str(root / "desktop.pid"))
         + "\nexec "
         + shlex.quote(str(binary))
-        + ' "$@"\n'
+        + ' "$@" 2>'
+        + shlex.quote(str(root / "desktop.log"))
+        + "\n"
     )
     desktop.chmod(0o700)
     return copy
@@ -87,6 +89,31 @@ def jobs(root):
         ]
     finally:
         db.close()
+
+
+def diagnostics(root):
+    # Only emit fixture state and known startup failure classes, never IPC bodies.
+    log = root / "desktop.log"
+    stderr = log.read_text(errors="replace") if log.exists() else ""
+    return dict(
+        launched=(root / "desktop.pid").exists(),
+        listening=(root / "Drift/browser.sock").exists(),
+        states=[r["status"] for r in jobs(root)],
+        startup=[
+            k
+            for k in [
+                "DISPLAY",
+                "X11",
+                "Wayland",
+                "EGL",
+                "GLX",
+                "panicked",
+                "Error",
+                "authorization",
+            ]
+            if k.lower() in stderr.lower()
+        ],
+    )
 
 
 def exercise(page, root, count):
@@ -120,7 +147,7 @@ def exercise(page, root, count):
                     item["state"],
                     item.get("error"),
                     item.get("danger"),
-                    (root / "desktop.pid").exists(),
+                    diagnostics(root),
                 )
                 while True:
                     records = jobs(root)

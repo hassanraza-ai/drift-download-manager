@@ -44,7 +44,9 @@ def main():
         context = playwright.chromium.launch_persistent_context(
             str(profile),
             channel="chromium",
-            headless=True,
+            # Exercise cold launch with a desktop session available to both
+            # Chromium and the application it starts through native messaging.
+            headless=not captures,
             ignore_default_args=["--disable-extensions"],
             env=dict(os.environ, HOME=tmp, XDG_DATA_HOME=tmp),
             args=[

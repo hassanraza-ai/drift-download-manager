@@ -24,7 +24,9 @@ impl Fetch for Fixture {
                 res.location = self.1.clone();
                 ""
             }
-            "/robots.txt" | "/static/robots" => "User-agent: Drift\nDisallow: /docs/secret\n",
+            "/robots.txt" | "/static/robots" => {
+                "User-agent: Drift\nDisallow: /docs/secret\nDisallow: /*/_static/\n"
+            }
             "/docs/" => PAGE,
             "/docs/theme.css" => {
                 res.mime = "text/css".into();
@@ -448,4 +450,19 @@ fn project_logins_require_https_and_do_not_migrate_legacy_settings() {
     p.start_urls = vec!["https://example.test/docs/".into()];
     p.auth_profile = Some("invalid profile".into());
     assert!(Rules::new(&p).is_err());
+}
+
+#[test]
+fn wildcard_robots_exclusion_prevents_static_stylesheet_request() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let mut p = project(dir.path());
+    p.start_urls = vec!["https://example.test/docs/2.16/_static/theme.css?v=2".into()];
+    let fixture = Fixture::default();
+    let result = crawl(&p, &fixture, false)?;
+    assert_eq!((result.done, result.skipped, result.failed), (0, 1, 0));
+    assert_eq!(
+        fixture.0.borrow().as_slice(),
+        ["https://example.test/robots.txt"]
+    );
+    Ok(())
 }

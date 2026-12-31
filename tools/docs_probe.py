@@ -40,8 +40,8 @@ PAGES = [
         r"/doc/stable/user/[\w.-]+\.html",
     ),
     (
-        "https://docs.pytorch.org/docs/stable/index.html",
-        r"/docs/(?:stable|[0-9.]+)/[\w.-]+\.html",
+        "https://docs.pytest.org/en/stable/getting-started.html",
+        r"/en/stable/(?:how-to/)?[\w.-]+\.html",
     ),
 ]
 ORIGIN = "https://offline.invalid/"
@@ -234,7 +234,30 @@ def trial(browser, url, pages, interrupt):
             saved = checkpoint(command, output / "project.sqlite")
             time.sleep(1)
         result = subprocess.run(command, capture_output=True, text=True, timeout=240)
-        require(result.returncode == 0, "Crawler stopped")
+        if result.returncode:
+            # Log only counts and coarse failure classes. Avoid printing page
+            # addresses, query strings or remote response bodies.
+            report = output / "report.json"
+            if report.is_file():
+                records = json.loads(report.read_text())["pages"]
+                failures = [
+                    row["reason"] for row in records if row["state"] == "failed"
+                ]
+                classes = [
+                    (
+                        reason
+                        if re.fullmatch(
+                            r"HTTP [0-9]{3}|File exceeds budget|Encoded content is not supported",
+                            reason or "",
+                        )
+                        else "other"
+                    )
+                    for reason in failures
+                ]
+                raise ValueError(
+                    f"Crawl stopped. {len(failures)} failures {classes[:5]}, {sum(row['state']=='skipped' for row in records)} skipped"
+                )
+            raise ValueError("Crawl stopped before report")
         counts = json.loads(result.stdout)
         files = verify_files(output, counts, saved)
         sheets = navigate(browser, files)

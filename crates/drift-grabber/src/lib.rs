@@ -2,6 +2,7 @@
 mod export;
 mod network;
 mod rewrite;
+mod robots;
 use anyhow::{Context, Result, bail, ensure};
 use network::{Fetch, Public, Response};
 use regex::RegexSet;
@@ -364,11 +365,7 @@ impl Session<'_> {
                 return Ok(None);
             }
             self.load_robots(db, &url)?;
-            if !robotstxt::DefaultMatcher::default().one_agent_allowed_by_robots(
-                &self.robots[&origin],
-                "Drift",
-                url.as_str(),
-            ) {
+            if !robots::allows(&self.robots[&origin], &url) {
                 return Ok(None);
             }
             let response = self.request(db, &url, limit, false)?;

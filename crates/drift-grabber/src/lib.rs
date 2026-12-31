@@ -29,6 +29,8 @@ pub struct Project {
     pub path_prefix: String,
     #[serde(skip_serializing_if = "String::is_empty")]
     pub stylesheet_origin: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub auth_profile: Option<String>,
     pub include: Vec<String>,
     pub exclude: Vec<String>,
     pub mime_allow: Vec<String>,
@@ -51,6 +53,7 @@ impl Default for Project {
             max_file_bytes: 32 * 1024 * 1024,
             path_prefix: "/".into(),
             stylesheet_origin: String::new(),
+            auth_profile: None,
             include: vec![],
             exclude: vec![],
             mime_allow: vec![],
@@ -106,6 +109,10 @@ impl Rules {
             "Choose a 200–60000 ms delay and an absolute prefix"
         );
         let root = drift_core::validate_url(p.start_urls.first().context("Missing start URL")?)?;
+        if let Some(name) = &p.auth_profile {
+            ensure!(root.scheme() == "https", "A saved login requires HTTPS.");
+            drift_http::auth::validate_name(name)?;
+        }
         let styles = if p.stylesheet_origin.is_empty() {
             None
         } else {
@@ -259,7 +266,13 @@ struct Session<'a> {
     delay: Duration,
 }
 impl Session<'_> {
-    fn request(&mut self, db: &Connection, url: &Url, limit: usize) -> Result<Response> {
+    fn request(
+        &mut self,
+        db: &Connection,
+        url: &Url,
+        limit: usize,
+        robots: bool,
+    ) -> Result<Response> {
         while Instant::now() < self.next && !self.stop.load(Ordering::Relaxed) {
             std::thread::sleep(
                 (self.next.saturating_duration_since(Instant::now()))
@@ -268,7 +281,11 @@ impl Session<'_> {
         }
         ensure!(!self.stop.load(Ordering::Relaxed), "Paused");
         self.next = Instant::now() + self.delay;
-        let response = self.transport.get(url, limit)?;
+        let response = if robots {
+            self.transport.robots(url, limit)?
+        } else {
+            self.transport.get(url, limit)?
+        };
         if matches!(response.code, 429 | 503) {
             let retry =
                 now().saturating_add(response.retry.unwrap_or(60).clamp(1, i64::MAX as u64) as i64);
@@ -302,7 +319,7 @@ impl Session<'_> {
                 visited.len() <= 5 && visited.insert(url.clone()),
                 "Too many robots.txt redirects"
             );
-            let response = self.request(db, &url, 512 * 1024)?;
+            let response = self.request(db, &url, 512 * 1024, true)?;
             if !matches!(response.code, 301 | 302 | 303 | 307 | 308) {
                 break response;
             }
@@ -354,7 +371,7 @@ impl Session<'_> {
             ) {
                 return Ok(None);
             }
-            let response = self.request(db, &url, limit)?;
+            let response = self.request(db, &url, limit, false)?;
             match response.code {
                 301 | 302 | 303 | 307 | 308 if hop < 10 => {
                     url = url.join(
@@ -477,9 +494,9 @@ pub fn run(p: &Project, stop: &AtomicBool, notify: impl Fn(&Progress)) -> Result
         export::write(p, &db, &result)?;
         return Ok(result);
     }
-    let mut client = Public::new(&rules.root)?;
+    let mut client = Public::new(&rules.root, p.auth_profile.as_deref())?;
     if let Some(styles) = &rules.styles {
-        client.add_origin(styles)?;
+        client.add_origin(styles, None)?;
     }
     Session {
         p,

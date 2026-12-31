@@ -434,3 +434,18 @@ fn optional_stylesheets_require_their_own_policy_and_never_expand_page_scope() -
     assert!(Rules::new(&p).is_err());
     Ok(())
 }
+
+#[test]
+fn project_logins_require_https_and_do_not_migrate_legacy_settings() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut p = project(dir.path());
+    let saved = serde_json::to_string(&p).unwrap();
+    assert!(!saved.contains("auth_profile") && !saved.contains("stylesheet_origin"));
+    p.auth_profile = Some("private-docs".into());
+    assert!(Rules::new(&p).is_ok());
+    p.start_urls = vec!["http://example.test/docs/".into()];
+    assert!(Rules::new(&p).is_err());
+    p.start_urls = vec!["https://example.test/docs/".into()];
+    p.auth_profile = Some("invalid profile".into());
+    assert!(Rules::new(&p).is_err());
+}

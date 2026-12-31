@@ -1338,6 +1338,7 @@ dependencies = [
  "anyhow",
  "cssparser",
  "drift-core",
+ "drift-http",
  "httpdate",
  "jiff 0.2.46",
  "regex",

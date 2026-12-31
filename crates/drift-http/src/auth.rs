@@ -252,6 +252,46 @@ impl Login {
     }
 }
 
+/// One exact origin for an offline project. Redirect and robots decisions
+/// belong to the caller. The client never follows redirects on its own.
+pub struct SiteClient {
+    client: reqwest::Client,
+    origin: url::Origin,
+    login: Option<Login>,
+}
+
+impl SiteClient {
+    pub fn new(
+        origin: &Url,
+        builder: reqwest::ClientBuilder,
+        profile: Option<&str>,
+    ) -> Result<Self, Error> {
+        let client = builder
+            .no_proxy()
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+            .map_err(|_| error("Could not initialize the site client."))?;
+        let login = profile.map(|name| Login::load(name, origin)).transpose()?;
+        Ok(Self {
+            client,
+            origin: origin.origin(),
+            login,
+        })
+    }
+
+    pub async fn get(&self, url: &Url, anonymous: bool) -> Result<Response, Error> {
+        if url.origin() != self.origin || !url.username().is_empty() || url.password().is_some() {
+            return Err(error("Outside the configured site origin."));
+        }
+        let request = self
+            .client
+            .get(url.clone())
+            .header(header::ACCEPT_ENCODING, "identity");
+        let login = if anonymous { None } else { self.login.as_ref() };
+        send(request, url, "GET", login).await
+    }
+}
+
 pub(super) fn proxy_login(
     name: &str,
     url: &str,
@@ -368,6 +408,28 @@ mod tests {
         let url = Url::parse("https://files.test/").unwrap();
         let request = reqwest::Client::new().get(url.clone());
         assert!(proxy.authorize(request, &url, "GET").is_err());
+    }
+
+    #[test]
+    fn site_client_keeps_robots_anonymous_and_returns_redirects_without_following() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = Url::parse(&format!("http://{}/docs", listener.local_addr().unwrap())).unwrap();
+        let mut client = SiteClient::new(&url, reqwest::Client::builder(), None).unwrap();
+        // Install a synthetic credential in the mock client only.
+        client.login = Some(fixture(r#"{"method":"cookie","value":"session=demo"}"#));
+        let robots = mock(listener.try_clone().unwrap(), "200 OK".into());
+        let policy = url.join("/robots.txt").unwrap();
+        RUNTIME.block_on(client.get(&policy, true)).unwrap();
+        assert!(!robots.join().unwrap().contains("session=demo"));
+        let page = mock(
+            listener,
+            "302 Found\r\nLocation: https://outside.invalid/".into(),
+        );
+        let response = RUNTIME.block_on(client.get(&url, false)).unwrap();
+        assert_eq!(response.status(), 302);
+        assert!(page.join().unwrap().contains("cookie: session=demo"));
+        let other = Url::parse("https://outside.invalid/file.css").unwrap();
+        assert!(RUNTIME.block_on(client.get(&other, false)).is_err());
     }
 
     #[test]

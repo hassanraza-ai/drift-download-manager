@@ -171,6 +171,16 @@ impl Grabber {
                         );
                     }
                     ui.horizontal(|ui| {
+                        ui.label("HTTPS login");
+                        let mut profile=self.project.auth_profile.clone().unwrap_or_default();
+                        if ui.add(egui::TextEdit::singleline(&mut profile).hint_text("Optional saved profile name")).changed(){
+                            self.project.auth_profile=(!profile.is_empty()).then_some(profile);
+                        }
+                    });
+                    if self.project.auth_profile.is_some() {
+                        ui.label("Use a profile name only. Private pages will be saved to disk and included in exports.");
+                    }
+                    ui.horizontal(|ui|{
                         ui.label("Optional CSS origin");
                         ui.add(
                             egui::TextEdit::singleline(&mut self.project.stylesheet_origin)

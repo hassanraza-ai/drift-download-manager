@@ -1,9 +1,9 @@
 //! Isolated client for each explicitly configured public origin. DNS is resolved once and pinned, with no
 //! implicit system proxies, redirects, cookies, or credential forwarding.
 use anyhow::{Context, Result, ensure};
-use reqwest::{blocking::Client, redirect::Policy};
+use drift_http::{RUNTIME, auth::SiteClient};
+use reqwest::Client;
 use std::{
-    io::Read,
     net::{IpAddr, ToSocketAddrs},
     time::Duration,
 };
@@ -18,9 +18,12 @@ pub struct Response {
 }
 pub trait Fetch {
     fn get(&self, url: &Url, limit: usize) -> Result<Response>;
+    fn robots(&self, url: &Url, limit: usize) -> Result<Response> {
+        self.get(url, limit)
+    }
 }
 pub struct Public {
-    clients: std::collections::HashMap<url::Origin, Client>,
+    clients: std::collections::HashMap<url::Origin, SiteClient>,
 }
 
 fn allowed(ip: IpAddr) -> bool {
@@ -50,15 +53,15 @@ fn allowed(ip: IpAddr) -> bool {
 }
 
 impl Public {
-    pub fn new(seed: &Url) -> Result<Self> {
+    pub fn new(seed: &Url, profile: Option<&str>) -> Result<Self> {
         let mut public = Self {
             clients: Default::default(),
         };
-        public.add_origin(seed)?;
+        public.add_origin(seed, profile)?;
         Ok(public)
     }
 
-    pub fn add_origin(&mut self, seed: &Url) -> Result<()> {
+    pub fn add_origin(&mut self, seed: &Url, profile: Option<&str>) -> Result<()> {
         let host = seed
             .host_str()
             .context("Missing host")?
@@ -76,31 +79,35 @@ impl Public {
             "Refusing a non-public destination"
         );
         let client = Client::builder()
-            .no_proxy()
-            .redirect(Policy::none())
             .resolve_to_addrs(host, &addresses)
             .user_agent("Drift/0.4 (+https://github.com/hassanraza-ai/drift-download-manager)")
             .connect_timeout(Duration::from_secs(10))
-            .timeout(Duration::from_secs(60))
-            .build()?;
-        self.clients.insert(seed.origin(), client);
+            .timeout(Duration::from_secs(60));
+        self.clients
+            .insert(seed.origin(), SiteClient::new(seed, client, profile)?);
         Ok(())
     }
 }
 impl Fetch for Public {
     fn get(&self, url: &Url, limit: usize) -> Result<Response> {
+        RUNTIME.block_on(self.fetch(url, limit, false))
+    }
+    fn robots(&self, url: &Url, limit: usize) -> Result<Response> {
+        RUNTIME.block_on(self.fetch(url, limit, true))
+    }
+}
+impl Public {
+    async fn fetch(&self, url: &Url, limit: usize, anonymous: bool) -> Result<Response> {
         ensure!(
             url.username().is_empty() && url.password().is_none(),
             "Out-of-scope request"
         );
-        let response = self
+        let mut response = self
             .clients
             .get(&url.origin())
             .context("Out-of-scope origin")?
-            .get(url.clone())
-            .header("Accept-Encoding", "identity")
-            .send()
-            .map_err(|e| e.without_url())?;
+            .get(url, anonymous)
+            .await?;
         let header = |key: &str| response.headers().get(key)?.to_str().ok();
         let mime = header("content-type")
             .unwrap_or("application/octet-stream")
@@ -130,8 +137,13 @@ impl Fetch for Public {
                 response.content_length().is_none_or(|n| n <= limit as u64),
                 "File exceeds budget"
             );
-            response.take(limit as u64 + 1).read_to_end(&mut bytes)?;
-            ensure!(bytes.len() <= limit, "File exceeds budget");
+            while let Some(chunk) = response.chunk().await.map_err(|e| e.without_url())? {
+                ensure!(
+                    chunk.len() <= limit.saturating_sub(bytes.len()),
+                    "File exceeds budget"
+                );
+                bytes.extend_from_slice(&chunk);
+            }
         }
         Ok(Response {
             code,
@@ -168,7 +180,7 @@ fn private_and_transition_addresses_are_refused() {
         "http://169.254.169.254/",
         "http://0x7f000001/",
     ] {
-        assert!(Public::new(&Url::parse(url).unwrap()).is_err());
+        assert!(Public::new(&Url::parse(url).unwrap(), None).is_err());
     }
     assert!(allowed("1.1.1.1".parse().unwrap()));
 }

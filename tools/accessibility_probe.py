@@ -66,7 +66,7 @@ def matching(root, role, name):
     return [
         node
         for node in nodes(root)
-        if node.get_role_name() == role and node.get_name() == name
+        if node.get_role() == role and node.get_name() == name
     ]
 
 
@@ -85,7 +85,7 @@ def wait(root, role, name):
     )
 
 
-def press(root, name, role="button"):
+def press(root, name, role=Atspi.Role.PUSH_BUTTON):
     node = wait(root, role, name)
     assert node.get_action_iface() and node.do_action(0), name
     print("Activated", name, flush=True)
@@ -93,7 +93,7 @@ def press(root, name, role="button"):
 
 
 def trial(root, url):
-    wait(root, "entry", "Optional list file")
+    wait(root, Atspi.Role.ENTRY, "Optional list file")
     subprocess.run(
         [
             "xdotool",
@@ -109,9 +109,9 @@ def trial(root, url):
         timeout=5,
     )
     press(root, "Later")
-    wait(root, "entry", "Search files and sites")
+    wait(root, Atspi.Role.ENTRY, "Search files and sites")
     press(root, "Add download")
-    entry = wait(root, "entry", "Download links")
+    entry = wait(root, Atspi.Role.ENTRY, "Download links")
     for name in [
         "Filename for a single download",
         "File checksum",
@@ -119,33 +119,33 @@ def trial(root, url):
         "Referrer",
         "Save to",
     ]:
-        wait(root, "entry", name)
+        wait(root, Atspi.Role.ENTRY, name)
     for name in ["Download queue", "File collision policy"]:
-        wait(root, "combo box", name)
+        wait(root, Atspi.Role.COMBO_BOX, name)
     entry.clear_cache()
     assert entry.get_state_set().contains(Atspi.StateType.FOCUSED)
-    press(root, "Browse FTP or WebDAV", "toggle button")
-    field = wait(root, "entry", "Remote folder URL")
+    press(root, "Browse FTP or WebDAV", Atspi.Role.TOGGLE_BUTTON)
+    field = wait(root, Atspi.Role.ENTRY, "Remote folder URL")
     assert field.grab_focus()
     time.sleep(0.3)
     subprocess.run(["xdotool", "type", "--delay", "12", url], check=True, timeout=10)
     time.sleep(0.4)
     press(root, "List files")
     press(root, "Open folder   folder")
-    press(root, "fixture.bin", "toggle button")
+    press(root, "fixture.bin", Atspi.Role.TOGGLE_BUTTON)
     press(root, "Add 1 to link list")
-    wait(root, "label", "Added 1 new links for review.")
+    wait(root, Atspi.Role.LABEL, "Added 1 new links for review.")
     assert not Source.started.is_set()
-    press(root, "Browse FTP or WebDAV", "toggle button")
+    press(root, "Browse FTP or WebDAV", Atspi.Role.TOGGLE_BUTTON)
     press(root, "Start downloads")
     assert Source.started.wait(8), "No local request"
-    press(root, "fixture.bin, Downloading", "toggle button")
+    press(root, "fixture.bin, Downloading", Atspi.Role.TOGGLE_BUTTON)
     press(root, "Pause")
-    wait(root, "toggle button", "fixture.bin, Paused")
+    wait(root, Atspi.Role.TOGGLE_BUTTON, "fixture.bin, Paused")
     press(root, "Remove")
-    wait(root, "label", "Remove 1 entries?")
+    wait(root, Atspi.Role.LABEL, "Remove 1 entries?")
     press(root, "Remove")
-    wait(root, "label", "No downloads yet")
+    wait(root, Atspi.Role.LABEL, "No downloads yet")
     print("AT-SPI add, select, pause and remove verified")
 
 

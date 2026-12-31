@@ -2,6 +2,14 @@
 
 Use this feature only for media you are authorized to save. Install FFmpeg separately and put the executable on your PATH. Drift refuses protected streams. It does not acquire licenses or bypass access controls.
 
+## Check available resolutions
+
+Paste one manifest link, choose **Capture HLS or DASH** and click **Check qualities**. Select a maximum height from the advertised choices. A direct media playlist may have no alternative resolutions. For live HLS, use a direct media playlist and set a recording duration.
+
+Run `drift inspect-stream URL --json` for the same check from the command line. It reports the format, advertised heights and whether the root is a live media playlist. The preview reads only the root manifest, up to 4 MiB, with the chosen connection settings. It cannot verify the availability or protection status of child playlists until capture. A selected height cap excludes variants with unknown heights. A cap below all advertised video heights stops the download.
+
+## Start a capture
+
 Choose **Capture HLS or DASH** when adding a manifest, or select one manifest in the extension's Media list. A maximum height chooses the highest advertised bitrate at or below that height. Leave the desktop limit at zero for the highest available variant. Ordinary file downloads still save the original bytes.
 
 ```sh

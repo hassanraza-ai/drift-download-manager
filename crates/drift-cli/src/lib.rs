@@ -33,6 +33,7 @@ pub const HELP: &str = r#"Usage: drift [--portable] [COMMAND] [--json]
   speed --global RATE | speed --job ID RATE    RATE is 0, KiB/s or MiB/s
   serve [--port 0] [--token-file PATH]    Start the loopback API
   list [--queue NAME] [--status STATUS] | show ID | status
+  inspect-stream URL [--login PROFILE] [--json]
   pause|resume|cancel|remove|finish-recording ID... | pause-all | resume-all
   import FILE [--format auto|json|csv|text|html|idm] [--dry-run] [--later]
   export FILE [--format json|csv|text|html] [--status STATUS] [--include-private-urls]
@@ -499,6 +500,37 @@ pub fn run(args: Vec<String>) -> Result<()> {
     let mut export = None;
     options.explicit_folder = folder.is_some();
     let cmd = match verb.as_str() {
+        "inspect-stream" => {
+            let choices = drift_engine::video::stream::inspect(
+                &one()?,
+                &options.network,
+                &std::sync::atomic::AtomicBool::new(false),
+            )
+            .map_err(unavailable)?;
+            if json {
+                println!(
+                    "{}",
+                    json!({"schema":1,"format":choices.format,"live_playlist":choices.live,"heights":choices.heights})
+                );
+            } else {
+                println!(
+                    "{}{}",
+                    choices.format,
+                    if choices.live {
+                        " live media playlist"
+                    } else {
+                        ""
+                    }
+                );
+                if choices.heights.is_empty() {
+                    println!("No alternative heights advertised.");
+                }
+                for height in choices.heights {
+                    println!("{height}p");
+                }
+            }
+            return Ok(());
+        }
         "automation" => {
             let config = match items.as_slice() {
                 [op] if op == "list" => None,

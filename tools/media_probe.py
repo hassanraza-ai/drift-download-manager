@@ -105,6 +105,11 @@ with TemporaryDirectory() as d:
         full.replace("#EXT-X-ENDLIST", "").replace("encrypted3.ts", "in-flight.ts")
     )
 
+    (work / "quality.m3u8").write_text(
+        "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=500000,RESOLUTION=1280x720\nnever.m3u8?token=private-preview\n"
+        "#EXT-X-STREAM-INF:BANDWIDTH=120000,RESOLUTION=160x90\nencrypted.m3u8\n"
+    )
+
     class Handler(SimpleHTTPRequestHandler):
         def do_GET(self):
             if self.path == "/in-flight.ts":
@@ -149,7 +154,43 @@ with TemporaryDirectory() as d:
         ("127.0.0.1", 0), functools.partial(Handler, directory=d)
     ) as server:
         threading.Thread(target=server.serve_forever, daemon=True).start()
+        for manifest, heights in [
+            ("quality.m3u8", [720, 90]),
+            ("early.m3u8", []),
+            ("separate.mpd", [90]),
+            ("protected.mpd", None),
+            ("playready.mpd", None),
+        ]:
+            before = len(requests)
+            result = subprocess.run(
+                [
+                    binary,
+                    "inspect-stream",
+                    f"http://127.0.0.1:{server.server_port}/{manifest}",
+                    "--json",
+                ],
+                env=env,
+                text=True,
+                capture_output=True,
+                timeout=10,
+            )
+            assert requests[before:] == [
+                "/" + manifest
+            ], "A preview fetched more than the manifest"
+            assert "private-preview" not in result.stdout + result.stderr
+            if heights is None:
+                assert result.returncode and "DRM" in result.stderr
+            else:
+                assert result.returncode == 0, result
+                assert json.loads(result.stdout)["heights"] == heights, result
+                assert json.loads(result.stdout)["live_playlist"] == (
+                    manifest == "early.m3u8"
+                )
+        print(
+            "Verified manifest-only HLS and DASH previews, advertised heights and protection checks"
+        )
         for name in [
+            "quality.m3u8",
             "encrypted.m3u8",
             "ranges.m3u8",
             "redirect/playlist.m3u8",
@@ -195,7 +236,8 @@ with TemporaryDirectory() as d:
             else:
                 result = subprocess.run(
                     [binary, "add", url, "--stream", "--folder", d]
-                    + (["--record-seconds", "4"] if name == "live.m3u8" else []),
+                    + (["--record-seconds", "4"] if name == "live.m3u8" else [])
+                    + (["--max-height", "90"] if name == "quality.m3u8" else []),
                     env=env,
                     capture_output=True,
                     text=True,

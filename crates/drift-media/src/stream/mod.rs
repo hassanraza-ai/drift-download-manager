@@ -216,6 +216,38 @@ fn mux(stage: &Path, count: usize, stop: &AtomicBool) -> Result<PathBuf> {
     }
 }
 
+/// Public metadata only. A preview never exposes a variant URL or fetches
+/// a child playlist, media segment, encryption key or license.
+#[derive(Debug)]
+pub struct Choices {
+    pub format: &'static str,
+    pub live: bool,
+    pub heights: Vec<u64>,
+}
+
+pub fn inspect(address: &str, network: &drift_core::Network, stop: &AtomicBool) -> Result<Choices> {
+    check(stop)?;
+    let url = validate_url(address)?;
+    let profile = Profile::new(url.clone(), network)?.same_origin_only();
+    let root = Part::new(&url, url.as_str())?;
+    let (base,bytes)=RUNTIME.block_on(async {
+        tokio::select!{
+            result=fetch(&profile,&root,MANIFEST)=>result,
+            _=async{while check(stop).is_ok(){tokio::time::sleep(Duration::from_millis(80)).await;}}=>Err(Error::Paused)
+        }
+    })?;
+    check(stop)?;
+    let mut choices = if bytes.starts_with(b"#EXTM3U") {
+        hls::choices(&base, &bytes)?
+    } else {
+        dash::choices(&bytes)?
+    };
+    choices.heights.retain(|h| (1..=16384).contains(h));
+    choices.heights.sort_unstable_by(|a, b| b.cmp(a));
+    choices.heights.dedup();
+    Ok(choices)
+}
+
 pub fn capture(
     url: Url,
     stage: &Path,

@@ -179,7 +179,7 @@ fn track(url: &Url, rep: Node<'_, '_>, duration: Option<f64>) -> Result<Track> {
     Ok(track)
 }
 
-pub(super) fn tracks(url: &Url, data: &[u8], height: Option<u64>) -> Result<Vec<Track>> {
+fn document(data: &[u8]) -> Result<Document<'_>> {
     let doc = Document::parse(std::str::from_utf8(data).map_err(|_| invalid())?)
         .map_err(|_| invalid())?;
     let root = doc.root_element();
@@ -199,6 +199,36 @@ pub(super) fn tracks(url: &Url, data: &[u8], height: Option<u64>) -> Result<Vec<
     {
         return Err(invalid());
     }
+    Ok(doc)
+}
+
+fn kind_of(n: Node<'_, '_>, kind: &str) -> bool {
+    n.tag_name().name() == "Representation"
+        && (attr(n, "contentType") == Some(kind)
+            || attr(n, "mimeType").is_some_and(|value| value.starts_with(kind)))
+}
+
+fn resolution(n: Node<'_, '_>) -> Option<u64> {
+    attr(n, "height").and_then(|s| s.parse().ok())
+}
+
+pub(super) fn choices(data: &[u8]) -> Result<Choices> {
+    let doc = document(data)?;
+    let heights = doc
+        .descendants()
+        .filter(|n| kind_of(*n, "video"))
+        .filter_map(resolution)
+        .collect();
+    Ok(Choices {
+        format: "DASH",
+        live: false,
+        heights,
+    })
+}
+
+pub(super) fn tracks(url: &Url, data: &[u8], height: Option<u64>) -> Result<Vec<Track>> {
+    let doc = document(data)?;
+    let root = doc.root_element();
     let period = child(root, "Period").ok_or_else(invalid)?;
     let duration = period
         .attribute("duration")
@@ -208,17 +238,9 @@ pub(super) fn tracks(url: &Url, data: &[u8], height: Option<u64>) -> Result<Vec<
     for kind in ["video", "audio"] {
         let best = period
             .descendants()
-            .filter(|n| n.tag_name().name() == "Representation")
+            .filter(|n| kind_of(*n, kind))
             .filter(|n| {
-                attr(*n, "contentType") == Some(kind)
-                    || attr(*n, "mimeType").is_some_and(|v| v.starts_with(kind))
-            })
-            .filter(|n| {
-                height.is_none_or(|max| {
-                    attr(*n, "height")
-                        .and_then(|s| s.parse::<u64>().ok())
-                        .is_none_or(|h| h <= max)
-                })
+                kind != "video" || height.is_none_or(|max| resolution(*n).is_some_and(|h| h <= max))
             })
             .max_by_key(|n| {
                 n.attribute("bandwidth")
@@ -227,6 +249,10 @@ pub(super) fn tracks(url: &Url, data: &[u8], height: Option<u64>) -> Result<Vec<
             });
         if let Some(rep) = best {
             tracks.push(track(url, rep, duration)?)
+        } else if kind == "video" && period.descendants().any(|n| kind_of(n, kind)) {
+            return Err(Error::Message(
+                "No video representation meets the requested height.".into(),
+            ));
         }
     }
     if tracks.is_empty() {
@@ -276,4 +302,17 @@ fn input_smoke_dash_timeline() {
             );
         }
     }
+}
+
+#[test]
+fn height_cap_does_not_silently_switch_to_audio_only() {
+    let url = Url::parse("https://example.test/view.mpd").unwrap();
+    let data=br#"<MPD><Period>
+    <AdaptationSet contentType="audio"><Representation><BaseURL>audio.mp4</BaseURL></Representation></AdaptationSet>
+    <AdaptationSet contentType="video" height="720"><Representation><BaseURL>video.mp4</BaseURL></Representation></AdaptationSet>
+    </Period></MPD>"#;
+    assert_eq!(choices(data).unwrap().heights, [720]);
+    assert!(
+        matches!(tracks(&url,data,Some(480)),Err(Error::Message(text)) if text.contains("requested height"))
+    );
 }

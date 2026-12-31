@@ -96,6 +96,31 @@ fn media(base: &Url, list: MediaPlaylist) -> Result<Track> {
     Ok(track)
 }
 
+pub(super) fn choices(base: &Url, data: &[u8]) -> Result<Choices> {
+    let mut choices = Choices {
+        format: "HLS",
+        live: false,
+        heights: Vec::new(),
+    };
+    match parse(data)? {
+        Playlist::MediaPlaylist(mut list) => {
+            choices.live = !list.end_list;
+            // Validate this window without starting a live recording.
+            list.end_list = true;
+            media(base, list)?;
+        }
+        Playlist::MasterPlaylist(master) => {
+            choices.heights = master
+                .variants
+                .iter()
+                .filter(|v| !v.is_i_frame && Part::new(base, &v.uri).is_ok())
+                .filter_map(|v| v.resolution.as_ref().map(|r| r.height))
+                .collect();
+        }
+    }
+    Ok(choices)
+}
+
 pub(super) async fn tracks(
     profile: &Profile,
     url: &Url,
@@ -111,9 +136,8 @@ pub(super) async fn tracks(
         .iter()
         .filter(|v| {
             !v.is_i_frame
-                && v.resolution
-                    .as_ref()
-                    .is_none_or(|r| height.is_none_or(|max| r.height <= max))
+                && Part::new(url, &v.uri).is_ok()
+                && height.is_none_or(|max| v.resolution.as_ref().is_some_and(|r| r.height <= max))
         })
         .max_by_key(|v| v.bandwidth)
         .ok_or_else(invalid)?;

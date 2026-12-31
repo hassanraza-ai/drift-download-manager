@@ -4,6 +4,7 @@ mod drop_zone;
 mod grabber;
 mod history;
 mod job_menu;
+mod quality;
 mod shell;
 mod statistics;
 #[cfg(test)]
@@ -75,6 +76,7 @@ impl Filter {
 
 #[derive(Default)]
 struct Access {
+    preview: Option<quality::Preview>,
     connections: usize,
     mirrors: String,
     proxy: String,
@@ -1620,6 +1622,11 @@ impl Drift {
                             });
                         }
                     });
+                    if *stream && *record_seconds==0 {
+                        access.quality(ui,links,height);
+                    }else{
+                        access.preview=None;
+                    }
                     if *stream{
                         ui.horizontal_wrapped(|ui|{
                             ui.label("Live HLS recording");

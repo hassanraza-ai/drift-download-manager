@@ -901,7 +901,8 @@ fn refreshed_query_and_queue_move_preserve_verified_staging() {
     assert_eq!(job.url, new);
     assert_eq!(job.queue(), "Archive");
     assert_eq!(job.options.network.limit, 512 * 1024);
-    assert_eq!(job.folder, folder);
+    assert_eq!(job.folder, partial.folder);
+    assert_eq!(job.folder, folder.canonicalize().unwrap());
     assert_eq!(job.status, Status::Paused);
     queue.speed(Some(id.clone()), 0).unwrap();
     server.requests.lock().unwrap().clear();

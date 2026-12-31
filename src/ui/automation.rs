@@ -178,6 +178,7 @@ impl Editor {
                         folder: None,
                         active: 1,
                         fifo: false,
+                        limit_kib: 0,
                     },
                 );
                 self.queue_name.clear();
@@ -191,6 +192,15 @@ impl Editor {
                     ui.label("Simultaneous jobs");
                     ui.add(egui::DragValue::new(&mut rule.active).range(1..=5));
                     ui.checkbox(&mut rule.fifo, "First in, first out");
+                });
+                ui.horizontal_wrapped(|ui| {
+                    ui.label("Combined speed");
+                    ui.add(
+                        egui::DragValue::new(&mut rule.limit_kib)
+                            .range(0..=1_048_576)
+                            .suffix(" KiB/s"),
+                    );
+                    ui.label("0 for unlimited");
                 });
                 folder(ui, &mut rule.folder);
                 !ui.button("Remove queue").clicked()
@@ -458,6 +468,7 @@ fn unchanged_rules_keep_the_current_clock_and_stale_drafts_do_not_overwrite_edit
             folder: None,
             active: 1,
             fifo: true,
+            limit_kib: 512,
         },
     );
     editor.draft.categories.push(Category {

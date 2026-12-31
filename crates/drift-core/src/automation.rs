@@ -21,6 +21,8 @@ pub struct QueueRule {
     pub active: usize,
     #[serde(default)]
     pub fifo: bool,
+    #[serde(default)]
+    pub limit_kib: u64,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -191,6 +193,9 @@ impl Automation {
     pub fn has_queue(&self, name: &str) -> bool {
         name == "Main" || self.queues.contains_key(name)
     }
+    pub fn queue_limit(&self, name: &str) -> u64 {
+        self.queues.get(name).map_or(0, |rule| rule.limit_kib)
+    }
     pub fn initialize(&mut self, now: Timestamp) -> Result<(), String> {
         self.initialize_edit(now, None)
     }
@@ -220,10 +225,11 @@ impl Automation {
             if !valid(name)
                 || name.eq_ignore_ascii_case("Main")
                 || !(1..=5).contains(&q.active)
+                || q.limit_kib > 1_048_576
                 || q.folder.as_ref().is_some_and(|p| !p.is_absolute())
             {
                 return Err(
-                    "Specify a distinct queue name, 1–5 workers and an absolute folder.".into(),
+                    "Specify a distinct queue name, 1–5 workers, 0–1048576 KiB/s and an absolute folder.".into(),
                 );
             }
         }

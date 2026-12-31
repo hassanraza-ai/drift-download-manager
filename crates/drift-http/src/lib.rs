@@ -209,6 +209,9 @@ impl Profile {
                 portion = portion
                     .min((limits.global_kib * 1024 / limits.global_connections as u64).max(1));
             }
+            if let Some((_, rate)) = self.network.live.as_ref().and_then(|r| r.queue.as_ref()) {
+                portion = portion.min((rate * 1024 / limits.global_connections as u64).max(1));
+            }
             if job != 0 {
                 portion = portion.min((job / 32).max(1));
             }
@@ -218,7 +221,8 @@ impl Profile {
     }
 
     async fn pace_chunk(&self, origin: &Url, bytes: u64, limits: Limits, job: u64) {
-        if job == 0 && limits.global_kib == 0 && limits.host_kib == 0 {
+        let queue = self.network.live.as_ref().and_then(|r| r.queue.as_ref());
+        if job == 0 && limits.global_kib == 0 && limits.host_kib == 0 && queue.is_none() {
             return;
         }
         let now = std::time::Instant::now();
@@ -228,7 +232,7 @@ impl Profile {
             deadline = reserve(&mut next, now, bytes, job);
             self.next.set(next);
         }
-        if limits.global_kib != 0 || limits.host_kib != 0 {
+        if limits.global_kib != 0 || limits.host_kib != 0 || queue.is_some() {
             let mut clocks = self.group.clocks.lock().unwrap();
             if limits.global_kib != clocks.global_kib {
                 clocks.global = now;
@@ -241,6 +245,9 @@ impl Profile {
                     bytes,
                     limits.global_kib * 1024,
                 ));
+            }
+            if let Some((name, rate)) = queue {
+                deadline = deadline.max(clocks.reserve_queue(name, now, bytes, *rate));
             }
             if limits.host_kib != 0 {
                 clocks
@@ -273,6 +280,21 @@ struct Clocks {
     global_kib: u64,
     global: std::time::Instant,
     hosts: HashMap<String, std::time::Instant>,
+    queues: HashMap<String, std::time::Instant>,
+}
+impl Clocks {
+    fn reserve_queue(
+        &mut self,
+        name: &str,
+        now: std::time::Instant,
+        bytes: u64,
+        kib: u64,
+    ) -> std::time::Instant {
+        self.queues
+            .retain(|_, t| *t + Duration::from_millis(50) > now);
+        let next = self.queues.entry(name.to_owned()).or_insert(now);
+        reserve(next, now, bytes, kib * 1024)
+    }
 }
 struct Group {
     limits: Limits,
@@ -298,6 +320,7 @@ impl Group {
                 global_kib: limits.global_kib,
                 global: std::time::Instant::now(),
                 hosts: Default::default(),
+                queues: Default::default(),
             }),
         });
         groups.insert(key, Arc::downgrade(&group));
@@ -707,6 +730,24 @@ mod governor_tests {
         drop(permits);
         assert_eq!(jobs[7].host_limit(&same).available_permits(), 32);
         assert_eq!(jobs[8].global.available_permits(), 48);
+    }
+
+    #[test]
+    fn queue_clock_is_shared_by_name_and_independent_of_other_queues() {
+        let first = Group::shared(Limits::default(), 91);
+        let second = Group::shared(Limits::default(), 91);
+        let now = std::time::Instant::now();
+        let schedule = |group: &Group, name| {
+            group
+                .clocks
+                .lock()
+                .unwrap()
+                .reserve_queue(name, now, 512 * 1024, 1024)
+                - now
+        };
+        assert_eq!(schedule(&first, "Work"), Duration::from_millis(500));
+        assert_eq!(schedule(&second, "Media"), Duration::from_millis(500));
+        assert_eq!(schedule(&second, "Work"), Duration::from_secs(1));
     }
 
     #[test]

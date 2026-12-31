@@ -19,7 +19,7 @@ Use `drift automation list` to inspect the current configuration. To replace it,
 {
   "limits": {"global_connections": 16, "host_connections": 8, "global_kib": 0, "host_kib": 0},
   "queues": {
-    "Media": {"active": 1, "fifo": false}
+    "Media": {"active": 1, "fifo": false, "limit_kib": 2048}
   },
   "categories": [
     {"name": "Video", "extensions": ["mp4", "webm"], "queue": "Media"}
@@ -59,7 +59,7 @@ Triggers accept a UTC instant such as `{"once":"2030-03-10T12:00:00Z"}`, an inte
 
 Set `global_connections` to 1–128 and `host_connections` to 1–32. A host here means the scheme, hostname and port of the current response. Redirects acquire the limits for the new origin. To let one origin use 32 connections, set both limits to at least 32 and use `--connections 32`. A job may use fewer connections for small files and sources with limited range support.
 
-The speed fields use KiB/s. Zero disables that level of pacing. All concurrent direct HTTP and native stream transfers share `global_kib`, and each origin shares `host_kib`. The per-job `--limit-kib` still applies across all ranges. The tightest applicable budget controls the pace. Short bursts can occur around timer boundaries. The external video downloader and site projects use separate network paths.
+The speed fields use KiB/s. Zero disables that level of pacing. All concurrent direct HTTP and native stream transfers share `global_kib`, and each origin shares `host_kib`. Each named queue can set **Combined speed** (`limit_kib`) for all its transfers together across origins. The example allows Media 2 MiB/s in total. Older queue definitions default to unlimited. Pause that queue before changing its limit. The per-job `--limit-kib` still applies across all ranges. The tightest applicable budget controls the pace. Short bursts can occur around timer boundaries. The external video downloader and site projects use separate network paths.
 
 Pause active jobs before applying a change to shared limits. The engine rejects a change while a transfer is still using the previous limits. Applying automation replaces the full document, so retain your existing queues and schedules.
 

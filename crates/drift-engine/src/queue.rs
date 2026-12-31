@@ -803,6 +803,17 @@ impl Inner {
         }) {
             return Err(io::Error::other("A queue still has unfinished jobs."));
         }
+        if self.state.jobs.iter().any(|job| {
+            matches!(
+                job.status,
+                Status::Downloading | Status::Pausing | Status::Cancelling
+            ) && self.state.settings.automation.queue_limit(job.queue())
+                != config.queue_limit(job.queue())
+        }) {
+            return Err(io::Error::other(
+                "Pause jobs in the queue before changing its combined speed.",
+            ));
+        }
         if (config.limits != self.state.settings.automation.limits
             || config.rate_profiles != self.state.settings.automation.rate_profiles)
             && !self.workers.is_empty()
@@ -1376,7 +1387,9 @@ impl Inner {
             let stop = Arc::new(AtomicBool::new(false));
             let pending = Arc::new(AtomicU64::new(0));
             let job_bps = Arc::new(AtomicU64::new(job.options.network.limit));
+            let cap = self.state.settings.automation.queue_limit(job.queue());
             job.options.network.live = Some(LiveRates {
+                queue: (cap > 0).then(|| (job.queue().to_owned(), cap)),
                 global_kib: self.global_kib.clone(),
                 job_bps: job_bps.clone(),
             });
@@ -1849,6 +1862,7 @@ fn settings_limits_commit_atomically_and_keep_existing_queue_rules() {
         automation::QueueRule {
             active: 1,
             fifo: true,
+            limit_kib: 1024,
             folder: None,
         },
     );
@@ -1889,7 +1903,7 @@ fn settings_limits_commit_atomically_and_keep_existing_queue_rules() {
     let queue = Queue::open_idle(&dir).unwrap();
     let settings = queue.snapshot().1;
     assert_eq!(settings.desktop.zoom, 125);
-    assert!(settings.automation.has_queue("Demo"));
+    assert_eq!(settings.automation.queue_limit("Demo"), 1024);
     assert_eq!(settings.automation.limits, expected);
     assert_eq!(
         (

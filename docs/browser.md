@@ -19,7 +19,7 @@ The extension checks host capabilities before sending a new URL. A 0.4 host with
 
 ## Choose what to capture
 
-Use the extension popup to pause capture or exclude a site, file type or small file. The extension ignores private downloads, unsafe items and unsupported URLs. For a single link, use the context menu. Open **Page links** or **Media** to inspect the active tab on demand. Choose **Recent** to review up to 100 completed browser downloads. Drift excludes flagged items and private downloads. Selecting a recent URL creates a new download and leaves the browser's copy intact.
+Use the extension popup to pause capture or exclude a site, file type or small file. The extension ignores private downloads, unsafe items and unsupported URLs. For a single link, use the context menu. Open **Page links** or **Media** to inspect the active tab on demand. Select **Captions & posters** to review public HTTP or HTTPS links for video posters, subtitle tracks and captions on the current page. It can also find recently loaded VTT, SRT and TTML resources. Choose the files to save separately. Drift does not embed these in a movie. Choose **Recent** to review up to 100 completed browser downloads. Drift excludes flagged items and private downloads. Selecting a recent URL creates a new download and leaves the browser's copy intact.
 
 Filter by site, filename or a comma-separated extension list such as `pdf, zip`. The site field includes subdomains. Query strings stay hidden and are preserved when you send the link. **Select visible links** affects only the filtered list. Check the hidden selection count before sending or use **Clear all** to start over. **Save paused** lets you inspect jobs in the desktop before starting them.
 

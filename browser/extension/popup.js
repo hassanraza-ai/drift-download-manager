@@ -79,25 +79,6 @@ function renderLinks() {
 for (const field of ["filter", "types", "site"]) byId(field).oninput = renderLinks;
 byId("clear").onclick = () => { selected.clear(); renderLinks(); };
 
-// This function is serialized by scripting.executeScript. Do not close over popup state.
-function inspectPage(media) {
-  const links = new Set();
-  const add = value => {
-    if (links.size < 500 && /^https?:\/\//i.test(value) && value.length <= 8192) links.add(value);
-  };
-  if (media) {
-    for (const node of document.querySelectorAll("video, audio, video source, audio source")) {
-      add(node.currentSrc || node.src);
-    }
-    for (const entry of performance.getEntriesByType("resource")) {
-      if (/\.(m3u8|mpd|mp4|webm|m4a|mp3|mov|ogg|flac)(?:[?#]|$)/i.test(entry.name)) add(entry.name);
-    }
-  } else {
-    for (const node of document.links) add(node.href);
-  }
-  return [...links];
-}
-
 async function discover(mode) {
   const [tab] = await driftBrowser.tabs.query({active: true, currentWindow: true});
   if (!tab || tab.incognito) throw Error("Choose a non-private tab.");
@@ -107,7 +88,7 @@ async function discover(mode) {
     urls = recent.filter(item => !item.incognito && item.danger === "safe").map(item => item.finalUrl || item.url);
   } else {
     const [frame] = await driftBrowser.scripting.executeScript({
-      target: {tabId: tab.id}, func: inspectPage, args: [mode === "media"],
+      target: {tabId: tab.id}, func: inspectPage, args: [mode],
     });
     urls = frame.result;
   }
@@ -118,7 +99,7 @@ async function discover(mode) {
   feedback.textContent = candidates.length ? candidates.length + " direct links found." : "No direct links found.";
   renderLinks();
 }
-for (const mode of ["links","media","recent"]) {
+for (const mode of ["links","media","extras","recent"]) {
   byId(mode).onclick = () => discover(mode).catch(() => {
     byId("review").hidden = true;
     feedback.textContent = "Open a normal HTTP or HTTPS tab to review links.";

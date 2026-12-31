@@ -88,3 +88,30 @@ function matchingLinks(links, query, types, site) {
     return (url.host.toLowerCase() + path).includes(filter);
   });
 }
+
+// This function is serialized by scripting.executeScript. Do not close over popup state.
+function inspectPage(mode) {
+  const links = new Set();
+  const add = value => {
+    if (links.size < 500 && /^https?:\/\//i.test(value) && value.length <= 8192) links.add(value);
+  };
+  if (mode === "extras") {
+    for (const node of document.querySelectorAll("video[poster]")) add(node.poster);
+    for (const track of document.querySelectorAll("video track[src], audio track[src]")) {
+      if (["subtitles", "captions"].includes(track.kind)) add(track.src);
+    }
+    for (const entry of performance.getEntriesByType("resource")) {
+      if (/\.(vtt|srt|ttml)(?:[?#]|$)/i.test(entry.name)) add(entry.name);
+    }
+  } else if (mode === "media") {
+    for (const node of document.querySelectorAll("video, audio, video source, audio source")) {
+      add(node.currentSrc || node.src);
+    }
+    for (const entry of performance.getEntriesByType("resource")) {
+      if (/\.(m3u8|mpd|mp4|webm|m4a|mp3|mov|ogg|flac|flv)(?:[?#]|$)/i.test(entry.name)) add(entry.name);
+    }
+  } else {
+    for (const node of document.links) add(node.href);
+  }
+  return [...links];
+}

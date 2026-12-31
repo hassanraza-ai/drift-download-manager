@@ -253,3 +253,28 @@ test("link review filters exact host suffixes and extensions independently of si
   assert.deepEqual(context.matchingLinks(urls,"private","",""), []);
   assert.deepEqual(context.matchingLinks(urls,"","pdf",""), [urls[1]]);
 });
+
+test("captions and posters stay separate from media and ordinary page links", () => {
+  const url = "https://example.test/";
+  const document = {
+    links: [{href: url + "manual.pdf"}],
+    querySelectorAll(selector) {
+      if (selector === "video[poster]") return [{poster: url + "cover.jpg"}, {poster:"data:image/jpeg,abc"}];
+      if (selector.includes("track")) return [
+        {kind:"subtitles", src:url + "en.vtt"},
+        {kind:"captions", src:url + "fr.vtt?token=abc"},
+        {kind:"chapters", src:url + "chapters.vtt"},
+        {kind:"metadata", src:url + "tracking.json"},
+      ];
+      return [{currentSrc:"blob:abc"}, {src:url + "video.webm"}];
+    },
+  };
+  const performance = {getEntriesByType: () => ["en.vtt","fr.vtt?token=abc","urdu.srt","text.ttml","master.m3u8"]
+    .map(file => ({name:url + file}))};
+  const context = vm.createContext({ URL, document, performance });
+  vm.runInContext(fs.readFileSync(path.join(sources,"common.js"),"utf8"), context);
+  const list = mode => Array.from(context.inspectPage(mode));
+  assert.deepEqual(list("extras"), ["cover.jpg","en.vtt","fr.vtt?token=abc","urdu.srt","text.ttml"].map(v=>url+v));
+  assert.deepEqual(list("media"), [url+"video.webm",url+"master.m3u8"]);
+  assert.deepEqual(list("links"), [url+"manual.pdf"]);
+});

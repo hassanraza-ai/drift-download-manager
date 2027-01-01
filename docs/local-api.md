@@ -8,7 +8,7 @@ drift serve --port 0
 
 The server binds to IPv4 loopback. Port zero selects an available port. The first line on standard output is JSON with `schema`, `endpoint` and `token_file`. The endpoint includes the port and the `/v1` prefix. Read the token from the file, without printing it. The default file lives in the profile. A custom `--token-file PATH` must name a new file in a private location. Use a local filesystem with owner-only permissions. The API is off until this command starts.
 
-A token holder can control jobs, remove partial data, read file names and start requests to addresses accessible from this computer. Do not share the file or forward the port. Every request needs the exact loopback Host and an `Authorization` header containing `Bearer ` followed by the token. Query parameters, cookies, browser origins and cross-origin access are refused. Native clients should disable proxies for this connection.
+A token holder can control jobs, edit routing rules and schedules, change shared limits, remove partial data, read file names and start requests to addresses accessible from this computer. Do not share the file or forward the port. Every request needs the exact loopback Host and an `Authorization` header containing `Bearer ` followed by the token. Query parameters, cookies, browser origins and cross-origin access are refused. Native clients should disable proxies for this connection.
 
 ## Try a paused download
 
@@ -46,7 +46,7 @@ with subprocess.Popen(
 
 ## Routes
 
-Use the paths below after the endpoint prefix. The JSON envelope uses schema version 1. See the [job request and response schema](local-api.schema.json). A successful create returns 201. Asynchronous project actions return 202. Other successful calls return 200.
+Use the paths below after the endpoint prefix. The JSON envelope uses schema version 1. See the [request and response schema](local-api.schema.json). A successful create returns 201. Asynchronous project actions return 202. Other successful calls return 200.
 
 | Method | Path | Result |
 |---|---|---|
@@ -60,7 +60,10 @@ Use the paths below after the endpoint prefix. The JSON envelope uses schema ver
 | POST | `/grabber/projects` | Create an anonymous, paused project and return its ID |
 | GET | `/grabber/projects/{id}` | Counts and execution status without URLs, paths or error text |
 | POST | `/grabber/projects/{id}/resume`, `/pause` | Start or resume a project, or request a pause. Send an empty body. |
-| GET | `/queues`, `/schedules` | Queue names and scheduled operations |
+| GET | `/queues`, `/categories`, `/schedules` | Queue names and rules, categories in routing order and scheduled operations |
+| PUT, DELETE | `/queues/{name}`, `/categories/{name}`, `/schedules/{name}` | Save or delete one rule |
+| POST | `/queues/{name}/start`, `/queues/{name}/pause` | Start or pause existing jobs in one queue and return their IDs. Send an empty body. |
+| PATCH | `/settings` | Change one or more shared limit fields |
 | GET | `/settings` | Concurrency and configured shared limits |
 | GET | `/stats` | Job count, completed count and active transfer summaries |
 | GET | `/events` | Server-sent `progress` events using the stats object |
@@ -68,6 +71,23 @@ Use the paths below after the endpoint prefix. The JSON envelope uses schema ver
 Each event is a current snapshot. Delivery coalesces rapid changes. An idle connection repeats the snapshot about every 15 seconds. Reconnect for fresh state after an interruption. There is no event replay or automatic deduplication for POST requests. Check the job list before retrying a request with an uncertain outcome.
 
 The service caps bodies at 1 MiB, processes at most 100 requests in a rolling second and accepts up to 32 simultaneous connections, including event streams. Expect standard HTTP errors for missing authorization (401), forbidden browser or Host headers (403), missing jobs (404), conflicting actions (409), excess payload (413), unsupported content type (415) and request throttling (429).
+
+## Edit routing and schedules
+
+These endpoints require the native bearer token. They are unavailable to dashboard sessions. Encode each name as one UTF-8 path segment, using `%20` for spaces. The maximum name length is 80 bytes. Keep application data and credentials out of names. Send JSON with `Content-Type: application/json`. A PUT replaces the named rule and returns 201 for a new rule or 200 for an update. Omitted optional properties return to their defaults. The desktop manages folder paths. The API hides them, preserves existing overrides and rejects folder input.
+
+For example, to create a queue that accepts two simultaneous transfers, route new PDF files into it and pause the queue every hour, send these requests in order.
+
+| Method and path | JSON body |
+|---|---|
+| PUT `/queues/Reading%20list` | `{"active":2,"fifo":true,"limit_kib":0}` |
+| PUT `/categories/Documents` | `{"extensions":["pdf"],"queue":"Reading list"}` |
+| PUT `/schedules/Hourly` | `{"action":"pause_queue","queue":"Reading list","trigger":{"every":3600}}` |
+| PATCH `/settings` | `{"host_connections":4}` |
+
+The built-in Main queue cannot be replaced or deleted. New categories go last. Editing a category preserves its position. Resolve duplicate category names in the desktop editor before changing them through the API. The first matching extension rule applies to incoming jobs. See [automation](automation.md) for trigger formats. Omit the computed `next` field when saving a schedule. Unrelated edits preserve its next run.
+
+A settings patch accepts any nonempty subset of `global_connections`, `host_connections`, `global_kib` and `host_kib`. A zero speed means unlimited. Pause active transfers before changing shared limits. Conflicts return 409, including a queue with unfinished jobs or dependent rules. Before deleting a queue, move or finish those jobs and remove or revise its categories and schedules. After any conflict, read the current state again before resubmitting changes.
 
 ## Manage offline projects
 

@@ -1273,6 +1273,7 @@ dependencies = [
  "http-body-util",
  "hyper",
  "hyper-util",
+ "percent-encoding",
  "ring",
  "scraper",
  "serde",

@@ -111,10 +111,10 @@ with tempfile.TemporaryDirectory() as tmp, http.server.ThreadingHTTPServer(
             )
             connection.close()
             value = json.loads(body)
-            if status < 300 and (
-                path.startswith(("jobs", "grabber/", "media/")) or path == "stats"
-            ):
+            if status < 300:
                 validator.validate(value)
+                if method in ("PUT", "PATCH"):
+                    validator.validate(data)
             return value
 
         request("health", status=401, headers={"Authorization": ""})
@@ -125,6 +125,49 @@ with tempfile.TemporaryDirectory() as tmp, http.server.ThreadingHTTPServer(
         request("jobs", "POST", 415, {}, headers={"Content-Type": "text/plain"})
         for name in ["health", "stats", "schedules", "queues", "settings", "jobs"]:
             assert request(name)["schema"] == 1
+        group = "queues/Reading%20list"
+        request("queues/Main", "DELETE", 409)
+        request("queues/%ff", "PUT", 400, {"active": 2})
+        request(group, "PUT", 400, {"active": 2, "folder": tmp})
+        request(group, "PUT", 400, {"active": 6})
+        request(group, "PUT", 201, {"active": 2, "fifo": True})
+        assert request("queues")["rules"]["Reading list"]["fifo"]
+        request("queues/missing/start", "POST", 404)
+        request(group + "/pause", "POST")
+        schedule = {
+            "action": "pause_queue",
+            "queue": "Reading list",
+            "trigger": {"every": 3600},
+        }
+        request(
+            "schedules/Hourly", "PUT", 400, dict(schedule, next="2030-01-01T00:00:00Z")
+        )
+        request("schedules/Hourly", "PUT", 201, schedule)
+        due = request("schedules")["schedules"]["Hourly"]["next"]
+        assert due
+        request(group, "DELETE", 409)
+        request(group, "PUT", 200, {"active": 1, "limit_kib": 0})
+        assert request("queues")["rules"]["Reading list"]["active"] == 1
+        category = {"extensions": ["bin"], "queue": "Reading list"}
+        request("categories/Files", "PUT", 400, dict(category, folder=tmp))
+        request("categories/Files", "PUT", 400, dict(category, queue="unknown"))
+        request("categories/Files", "PUT", 201, category)
+        request(
+            "categories/Files", "PUT", 200, dict(category, extensions=["bin", "pdf"])
+        )
+        assert request("categories")["categories"] == [
+            dict(category, name="Files", extensions=["bin", "pdf"])
+        ]
+        limits = request("settings")["limits"]
+        request("settings", "PATCH", 400, {"global_connections": 0})
+        request("settings", "PATCH", 400, {"folder": tmp})
+        request("settings", "PATCH", 200, {"host_connections": 3})
+        assert request("settings")["limits"] == dict(limits, host_connections=3)
+        assert request("schedules")["schedules"]["Hourly"]["next"] == due
+        request("schedules/Hourly", "PUT", 200, dict(schedule, disabled=True))
+        request("schedules/Hourly", "DELETE")
+        request("schedules/Hourly", "DELETE", 404)
+        request(group, "DELETE", 409)
         manifest = {
             "url": f"http://127.0.0.1:{origin.server_port}/master.m3u8?secret-query=test"
         }
@@ -202,7 +245,10 @@ with tempfile.TemporaryDirectory() as tmp, http.server.ThreadingHTTPServer(
         assert progress()["jobs"] == 1
         stream.close()
         events.close()
-        request(item + "/resume", "POST")
+        assert request(item)["job"]["queue"] == "Reading list"
+        request("categories/Files", "DELETE")
+        request(group, "DELETE", 409)
+        assert request(group + "/start", "POST")["ids"] == [identifier]
         observed = False
         for _ in range(65):
             current = request(item)["job"]
@@ -220,6 +266,11 @@ with tempfile.TemporaryDirectory() as tmp, http.server.ThreadingHTTPServer(
         assert request("stats")["completed"] == 1
         request(item, "DELETE")
         request(item, status=404)
+        request(group, "DELETE")
+        assert request("queues")["queues"] == ["Main"]
+        print(
+            "Verified category routing, queue start, settings patch, schedule preservation and deletion conflicts"
+        )
         assert (root / "data/Downloads/probe.bin").read_bytes() == payload
         print("Verified HTTP controls, SSE, redaction, private token and body limits")
     finally:

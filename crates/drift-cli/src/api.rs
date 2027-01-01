@@ -1,6 +1,7 @@
 //! Explicit foreground API. All routes require a per-process bearer token.
 //! No browser access, arbitrary output paths, shell commands or remote listener.
 mod projects;
+mod rules;
 mod web;
 use super::{Command, Job, Queue, Server, Status, execute, queue, unavailable, usage};
 use futures_util::stream;
@@ -323,7 +324,11 @@ async fn handle(state: Arc<State>, request: Request<Incoming>) -> Reply {
         .await
         .unwrap_or_else(|_| error(500));
     }
-    if !bytes.is_empty() && !(method == "POST" && path == "/v1/jobs") {
+    if !bytes.is_empty()
+        && !(method == "POST" && path == "/v1/jobs"
+            || method == "PUT"
+            || method == "PATCH" && path == "/v1/settings")
+    {
         return error(400);
     }
     if method == "GET" && path == "/v1/events" {
@@ -374,24 +379,26 @@ fn route(engine: &Queue, method: &str, path: &str, bytes: &[u8]) -> Reply {
     let ["", "v1", rest @ ..] = parts.as_slice() else {
         return error(404);
     };
+    if matches!(
+        rest,
+        ["queues" | "categories" | "schedules" | "settings", ..]
+    ) {
+        return rules::route(engine, method, rest, bytes);
+    }
+    if method == "PUT" || method == "PATCH" {
+        return error(404);
+    }
     if method == "GET" {
         if rest == ["health"] {
             return reply(200, json!({"schema":1,"ok":true}));
         }
-        let (jobs, settings, _) = engine.snapshot();
+        let (jobs, _, _) = engine.snapshot();
         let value = match rest {
             ["jobs"] => json!({"schema":1,"jobs":jobs.iter().map(public).collect::<Vec<_>>()}),
             ["jobs", id] => match jobs.iter().find(|j| j.id == *id) {
                 Some(job) => json!({"schema":1,"job":public(job)}),
                 None => return error(404),
             },
-            ["schedules"] => json!({"schema":1,"schedules":settings.automation.schedules}),
-            ["queues"] => {
-                json!({"schema":1,"queues":std::iter::once("Main").chain(settings.automation.queues.keys().map(String::as_str)).collect::<Vec<_>>()})
-            }
-            ["settings"] => {
-                json!({"schema":1,"active":settings.active,"connections":settings.connections,"limits":settings.automation.limits})
-            }
             ["stats"] => stats(&jobs),
             _ => return error(404),
         };

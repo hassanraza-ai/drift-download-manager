@@ -245,6 +245,9 @@ jobs:
           HOMEBREW_NO_AUTO_UPDATE: 1
         run: |
           if ! command -v ffmpeg || ! command -v ffprobe; then brew install ffmpeg; fi
+      - name: Verify native completion program isolation
+        if: runner.os != 'Linux'
+        run: cargo test -p drift-platform --locked --lib completion_sandbox -- --ignored
       - name: Prepare Windows media tools
         if: runner.os == 'Windows'
         run: |

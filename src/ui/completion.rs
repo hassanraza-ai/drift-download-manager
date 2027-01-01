@@ -232,6 +232,10 @@ impl Completion {
         changed |= before != draft.choice;
         if draft.choice == Choice::Run {
             ui.label("Allow one trusted native executable by absolute path. Never use a file from the download queue.");
+            #[cfg(windows)]
+            ui.label("Runs inside Windows AppContainer without added capabilities. Choose an executable accessible to packaged applications.");
+            #[cfg(target_os = "macos")]
+            ui.label("Requires sandbox-exec. The program can read its executable and system libraries. Access to personal files and network services is blocked.");
             #[cfg(target_os = "linux")]
             ui.label("Requires Bubblewrap. The program runs with private temporary storage, without home files, downloads, desktop services or network access.");
             changed |= ui

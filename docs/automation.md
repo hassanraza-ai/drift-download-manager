@@ -94,7 +94,14 @@ Choose a queue in the desktop and open **When finished…**. The action covers t
 
 Use a trusted, self-contained executable. Install Bubblewrap at `/usr/bin/bwrap` with support for `--ro-bind-fd`, `--disable-userns` and unprivileged user namespaces. Drift passes the executable it checked to the sandbox as a read-only file. The program sees system library directories, `/dev/null` and an empty 16 MiB temporary working directory. The temporary files disappear on exit. The program has no access to downloads, home directories, desktop services or the host network. Commands that depend on those resources may fail.
 
-If Bubblewrap is missing or the sandbox cannot start, Drift reports failure and does not retry outside it. On Windows and macOS, approved programs currently run in their own directory with your account's normal permissions.
+If Bubblewrap is missing or the sandbox cannot start, Drift reports failure and does not retry outside it. On other platforms, the restrictions differ.
+
+### Windows and macOS program isolation
+
+- Windows launches the program in a fresh [AppContainer](https://learn.microsoft.com/windows/win32/secauthz/implementing-an-appcontainer) without added capabilities, inherited handles or permission to start child processes. Choose a program that already allows packaged applications to read and execute it. Drift does not change file permissions for you. It requests removal of the temporary profile when the program exits. An interrupted launch can leave a profile behind.
+- macOS uses [sandbox-exec](https://manp.gs/mac/1/sandbox-exec) with a restrictive profile. It allows reading the selected executable and system libraries. It denies access to personal files, network connections and subprocesses. This utility is deprecated. If the OS removes it or the policy fails, the action will fail.
+
+Use only trusted programs. Isolation does not limit CPU or memory consumption. An unavailable sandbox never triggers an unrestricted retry.
 
 ### Repeat after a schedule
 

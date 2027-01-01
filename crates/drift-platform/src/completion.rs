@@ -1,5 +1,7 @@
 //! Session-approved completion actions. No downloaded data is interpreted as a command.
 use sha2::{Digest, Sha256};
+#[cfg(windows)]
+mod appcontainer;
 use std::{
     fs::{self, File},
     io::{self, Read},
@@ -114,7 +116,14 @@ fn checked_executable(path: &Path) -> io::Result<([u8; 32], File)> {
             "Select an absolute path to a regular executable.",
         ));
     }
+    #[cfg(not(windows))]
     let mut file = File::open(path)?;
+    #[cfg(windows)]
+    let mut file = {
+        use std::os::windows::fs::OpenOptionsExt;
+        // Hold a read-only share through process startup.
+        File::options().read(true).share_mode(1).open(path)?
+    };
     let mut magic = [0u8; 4];
     file.read_exact(&mut magic)?;
     let allowed = if cfg!(windows) {
@@ -152,6 +161,7 @@ impl Program {
             args: args.lines().map(str::to_owned).collect(),
         })
     }
+    #[cfg(not(windows))]
     fn command(&self) -> io::Result<Command> {
         let (hash, executable) = checked_executable(&self.path)?;
         if hash != self.hash {
@@ -203,26 +213,50 @@ impl Program {
             ]);
             sandbox
         };
-        #[cfg(not(target_os = "linux"))]
+        #[cfg(target_os = "macos")]
         let mut command = {
             drop(executable);
-            let mut native = Command::new(&self.path);
-            native
-                .current_dir(self.path.parent().unwrap())
-                .stdin(Stdio::null());
-            native
+            // Pass the executable path as data, never interpolate it into policy.
+            const POLICY: &str = r#"
+                (version 1)
+                (deny default)
+                (allow process-exec (literal (param "PROGRAM")))
+                (allow sysctl-read)
+                (allow file-read* file-map-executable
+                    (literal (param "PROGRAM"))
+                    (subpath "/System/Library")
+                    (subpath "/usr/lib")
+                    (subpath "/private/var/db/dyld"))
+                (allow file-read* file-write-data (literal "/dev/null"))
+            "#;
+            let mut parameter = std::ffi::OsString::from("PROGRAM=");
+            parameter.push(&self.path);
+            let mut sandbox = Command::new("/usr/bin/sandbox-exec");
+            sandbox
+                .current_dir("/")
+                .stdin(Stdio::null())
+                .arg("-D")
+                .arg(parameter)
+                .args(["-p", POLICY])
+                .arg(&self.path);
+            sandbox
         };
         command
             .env_clear()
             .args(&self.args)
             .stdout(Stdio::null())
             .stderr(Stdio::null());
-        #[cfg(windows)]
-        if let Some(root) = std::env::var_os("SystemRoot") {
-            command.env("SystemRoot", root);
-        }
         Ok(command)
     }
+    #[cfg(windows)]
+    pub fn run(self) -> io::Result<()> {
+        let (hash, _file) = checked_executable(&self.path)?;
+        if hash != self.hash {
+            return Err(io::Error::other("Program changed since confirmation."));
+        }
+        appcontainer::run(&self.path, &self.args)
+    }
+    #[cfg(not(windows))]
     pub fn run(self) -> io::Result<()> {
         let mut command = self.command()?;
         let status = command.status();
@@ -235,7 +269,7 @@ impl Program {
             Err(io::Error::other(if cfg!(target_os = "linux") {
                 "The program or Bubblewrap sandbox failed. Check user namespace support and Bubblewrap options."
             } else {
-                "The approved program exited unsuccessfully."
+                "The program or macOS sandbox failed. Check that sandbox-exec is available."
             }))
         }
     }
@@ -348,25 +382,55 @@ mod tests {
         );
     }
 
+    #[cfg(target_os = "macos")]
+    #[test]
+    #[ignore = "requires macOS sandbox-exec"]
+    fn macos_completion_sandbox() {
+        let program = Path::new("/bin/test");
+        let marker = std::env::temp_dir().join(format!("drift-test-{}", std::process::id()));
+        File::create_new(&marker).unwrap();
+        let probe = |path: &Path| {
+            Program::allow(program, &format!("-e\n{}", path.display()))
+                .unwrap()
+                .command()
+                .unwrap()
+                .status()
+                .unwrap()
+                .code()
+        };
+        let visible = probe(program);
+        let hidden = probe(&marker);
+        fs::remove_file(marker).unwrap();
+        assert_eq!(visible, Some(0));
+        assert_eq!(hidden, Some(1));
+    }
+
     #[test]
     fn only_absolute_native_paths_and_literal_arguments() {
         assert!(Program::allow(Path::new("drift"), "").is_err());
         let mut program =
             Program::allow(&std::env::current_exe().unwrap(), "two words\n$HOME *").unwrap();
-        let command = program.command().unwrap();
-        let args = command.get_args().collect::<Vec<_>>();
-        #[cfg(target_os = "linux")]
+        assert_eq!(program.args, ["two words", "$HOME *"]);
+        #[cfg(not(windows))]
         {
-            assert_eq!(command.get_program(), "/usr/bin/bwrap");
-            assert_eq!(
-                &args[args.len() - 4..],
-                ["--", "/program", "two words", "$HOME *"]
-            );
+            let command = program.command().unwrap();
+            let args = command.get_args().collect::<Vec<_>>();
+            #[cfg(target_os = "linux")]
+            {
+                assert_eq!(command.get_program(), "/usr/bin/bwrap");
+                assert_eq!(
+                    &args[args.len() - 4..],
+                    ["--", "/program", "two words", "$HOME *"]
+                );
+            }
+            #[cfg(target_os = "macos")]
+            {
+                assert_eq!(command.get_program(), "/usr/bin/sandbox-exec");
+                assert_eq!(&args[args.len() - 2..], ["two words", "$HOME *"]);
+            }
+            assert!(command.get_envs().all(|(name, _)| name == "SystemRoot"));
         }
-        #[cfg(not(target_os = "linux"))]
-        assert_eq!(args, ["two words", "$HOME *"]);
-        assert!(command.get_envs().all(|(name, _)| name == "SystemRoot"));
         program.hash[0] ^= 1;
-        assert!(program.command().is_err());
+        assert!(program.run().is_err());
     }
 }

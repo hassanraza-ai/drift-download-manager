@@ -21,9 +21,14 @@ from gi.repository import Atspi, Gio, GLib
 
 class Source(http.server.BaseHTTPRequestHandler):
     started = threading.Event()
+    requested = threading.Event()
     repaired = threading.Event()
     valid = b"correct file"
     invalid = b"wrong file"
+
+    def parse_request(self):
+        self.requested.set()
+        return super().parse_request()
 
     def log_message(self, *args):
         pass
@@ -390,12 +395,113 @@ def storage_trial(root, expected, volume):
     )
 
 
+def launch_trial(root, folder, env, port):
+    """Run installed desktop entries under a private XDG configuration."""
+    import shutil
+    import signal
+    import urllib.parse
+
+    base = Path(folder)
+    repo = Path(__file__).resolve().parents[1]
+    prefix = base / "Drift test & 100%"
+    prefix.mkdir()
+    binary = prefix / "drift"
+    shutil.copy2(repo / "target/debug/drift", binary)
+    env["PATH"] = str(prefix) + os.pathsep + env["PATH"]
+    os.environ.update(env)
+    app_id = "io.github.hassanraza_ai.Drift"
+    entry = base / "autostart" / (app_id + ".desktop")
+
+    def startup(verb):
+        return subprocess.check_output(
+            [binary, "startup", verb], env=env, text=True, timeout=10
+        ).strip()
+
+    def launch(path, urls):
+        info = Gio.DesktopAppInfo.new_from_filename(str(path))
+        assert info, path
+        pids = []
+        assert info.launch_uris_as_manager(
+            urls,
+            None,
+            GLib.SpawnFlags.SEARCH_PATH | GLib.SpawnFlags.DO_NOT_REAP_CHILD,
+            None,
+            None,
+            lambda app, pid, *_: pids.append(pid),
+            None,
+        )
+        (pid,) = pids
+        return pid
+
+    def reap(pid, terminate=False):
+        if terminate:
+            os.kill(pid, signal.SIGTERM)
+        deadline = time.monotonic() + 9
+        while time.monotonic() < deadline:
+            child, status = os.waitpid(pid, os.WNOHANG)
+            if child:
+                if not terminate:
+                    assert os.waitstatus_to_exitcode(status) == 0, status
+                return
+            time.sleep(0.05)
+        os.kill(pid, signal.SIGKILL)
+        os.waitpid(pid, 0)
+        raise AssertionError("Desktop launcher did not exit")
+
+    assert startup("status") == "not registered" and not entry.exists()
+    assert startup("enable") == "registered"
+    assert startup("status") == "registered"
+    assert entry.stat().st_mode & 0o777 == 0o600
+    current = entry.read_text(encoding="utf-8")
+    legacy = current.replace("Exec=/usr/bin/env -- ", "Exec=")
+    assert legacy != current
+    entry.write_text(legacy, encoding="utf-8")
+    assert startup("status") == "registered"
+    assert startup("disable") == "not registered" and not entry.exists()
+    assert startup("enable") == "registered"
+    assert entry.read_text(encoding="utf-8") == current
+    # Use GLib's actual argument parser, including spaces and percent signs.
+    desktop = launch(entry, [])
+    try:
+        wait(root, Atspi.Role.ENTRY, "Optional list file")
+        press(root, "Later")
+        wait(root, Atspi.Role.ENTRY, "Search files and sites")
+        assert startup("disable") == "not registered" and not entry.exists()
+        assert startup("status") == "not registered"
+        print("GIO login launch, persisted preference and removal verified", flush=True)
+        page = f"http://127.0.0.1:{port}/manual.pdf?part=one&format=pdf"
+        shortcut = prefix / "Sample link.url"
+        shortcut.write_text("[InternetShortcut]\nURL=" + page + "\n", encoding="utf-8")
+        for suffix, arg in [
+            (".Review", shortcut.as_uri()),
+            ("", "drift://add?" + urllib.parse.urlencode({"url": page})),
+        ]:
+            launcher = repo / "packaging" / (app_id + suffix + ".desktop")
+            reap(launch(launcher, [arg]))
+            field = wait(root, Atspi.Role.ENTRY, "Download links")
+            assert Atspi.Text.get_text(field, 0, -1) == page
+            press(root, "Cancel")
+            wait(root, Atspi.Role.ENTRY, "Search files and sites")
+            assert not Source.requested.is_set(), "Review unexpectedly fetched a URL"
+        print(
+            "Both packaged launchers opened exact URLs for review without a request",
+            flush=True,
+        )
+    finally:
+        reap(desktop, terminate=True)
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument(
         "--ssh-python", help="Python interpreter with asyncssh for the SSH fixture"
     )
     storage = parser.add_mutually_exclusive_group()
+    storage.add_argument(
+        "--launchers",
+        action="store_true",
+        help="Exercise XDG startup and both packaged desktop files",
+    )
     storage.add_argument(
         "--storage-restart",
         action="store_true",
@@ -444,6 +550,9 @@ def main():
         )
         Atspi.init()
         root = Atspi.get_desktop(0)
+        if args.launchers:
+            launch_trial(root, folder, env, server.server_port)
+            return
         expected = None
         if args.storage_restart or args.storage_volume:
             expected = storage_setup(folder, args.storage_volume, server.server_port)

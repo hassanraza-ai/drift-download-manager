@@ -8,8 +8,7 @@
 
 | Scope | Owner | Work in progress | Files or checks in use |
 |---|---|---|---|
-| U10 | Codex (parity/engine) | Verify packaged review and deep-link launchers through GIO with isolated desktop and loopback URLs | `tools/accessibility_probe.py`, Linux launch entries, CI |
-| Q10 | Codex (parity/engine) | Exercise per-user login enable, launch and removal in a temporary Linux desktop profile | `tools/accessibility_probe.py`, `crates/drift-platform/src/startup.rs`, CI |
+| U5 | Codex (parity/engine) | Test light, dark, system and high contrast preferences across display scale and direction changes | `src/ui/tests.rs`, `crates/drift-ui/src/lib.rs`, desktop palette and layout |
 | M10 | Codex (parity/engine) | Verify poster and caption discovery with synthetic Chromium and Firefox documents | `browser/smoke.py`, `browser/firefox_probe.py` |
 
 ### Coordinating changes
@@ -203,7 +202,7 @@ the 0.4.0 code as read.
 | Q7 | Batch/wildcards | ✅ `*` + numeric ranges | ❌ | ✅ + preview/probe | Done |
 | Q8 | Import/export | ✅ text/HTML | ❌ | ✅ JSON/CSV/HTML/text | Done |
 | Q9 | Clipboard monitoring | ✅ prompt | ✅ prompt | ✅ patterns + rules | Done |
-| Q10 | "Start on startup" | ✅ | ❌ | ✅ | Claimed |
+| Q10 | "Start on startup" | ✅ | ❌ | ✅ | Done |
 | Q11 | Exit/hibernate/shutdown when done | ✅ | ❌ | ✅ | Partial |
 | Q12 | Run program after download | ✅ | ❌ | ✅ sandboxed | Partial |
 | Q13 | History/search/filter | ✅ | Filter only | ✅ full-text + filters | Done |
@@ -233,12 +232,12 @@ the 0.4.0 code as read.
 | U2 | Segment/progress visualization | ✅ blocks + graph | Progress bar | ✅ per-segment + speed graph | Done |
 | U3 | Tray icon + speed | ✅ | ❌ | ✅ | Done |
 | U4 | Notifications/sounds | ✅ | ❌ | ✅ native toasts | Done |
-| U5 | Themes/DPI/RTL | ✅ | Light only | ✅ dark/light/system, RTL | Partial |
+| U5 | Themes/DPI/RTL | ✅ | Light only | ✅ dark/light/system, RTL | Claimed |
 | U6 | Localization | ~50 languages | English | 30+ at 1.0 | Partial |
 | U7 | Keyboard shortcuts | ✅ | Partial | ✅ full + customizable | Done |
 | U8 | Accessibility | Weak | Weak | ✅ screen reader, contrast | Partial |
 | U9 | Floating drop window | ✅ | ❌ | ✅ optional | Done |
-| U10 | Shell integration | ✅ IE/Explorer menus | ❌ | ✅ Explorer/Finder/Nautilus | Claimed |
+| U10 | Shell integration | ✅ IE/Explorer menus | ❌ | ✅ Explorer/Finder/Nautilus | Done |
 | U11 | Installer/updater | ✅ | DEB only | MSI/DMG/DEB/RPM/Flatpak + signed update | Partial |
 | U12 | Portable mode | Unofficial | ❌ | ✅ first-class | Done |
 | U13 | Command line | ✅ `idman /d ...` | `--version` only | ✅ full + IDM-compatible shim | Done |

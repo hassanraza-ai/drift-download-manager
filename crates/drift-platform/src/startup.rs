@@ -77,12 +77,34 @@ fn apply(path: &str, change: Option<bool>) -> io::Result<bool> {
             quoted.push(c);
         }
         let quoted = quoted.replace('\\', r"\\");
-        (
-            base.join("autostart").join(format!("{NAME}.desktop")),
+        let file = base.join("autostart").join(format!("{NAME}.desktop"));
+        let desktop = |prefix: &str| {
             format!(
-                "[Desktop Entry]\nType=Application\nName=Drift\nExec=\"{quoted}\" --open\nTerminal=false\n"
-            ),
-        )
+                "[Desktop Entry]\nType=Application\nName=Drift\nExec={prefix}\"{quoted}\" --open\nTerminal=false\n"
+            )
+        };
+        // GIO checks argv[0] before converting %% back to %. Pass an
+        // absolute executable as a literal argument instead. No shell.
+        let body = if path.contains('%') {
+            let old = desktop("");
+            if entry(&file, old.as_bytes(), None).is_ok_and(|present| present) {
+                return match change {
+                    None | Some(false) => entry(&file, old.as_bytes(), change),
+                    Some(true) => Err(io::Error::other(
+                        "Disable start at login and re-enable it to refresh the old entry for this path.",
+                    )),
+                };
+            }
+            if change == Some(true) && !std::path::Path::new("/usr/bin/env").is_file() {
+                return Err(io::Error::other(
+                    "Starting this installation at login requires /usr/bin/env.",
+                ));
+            }
+            desktop("/usr/bin/env -- ")
+        } else {
+            desktop("")
+        };
+        (file, body)
     };
     #[cfg(target_os = "macos")]
     let (file, body) = {

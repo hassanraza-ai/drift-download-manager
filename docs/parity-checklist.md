@@ -79,7 +79,7 @@ Run `python3 tools/parity_coverage.py` to verify coverage, ordering and evidence
 | Q7 | Exercised | Wildcard expansion, dry run, review and optional probe. | `crates/drift-core/src/batch.rs` |
 | Q8 | Exercised | JSON, CSV, HTML and text lists. URL redaction and private export options tested. | `crates/drift-cli/src/lists.rs` |
 | Q9 | Exercised | Host allow and ignore lists, minimum qualifying count and suppression of Drift copies passed an isolated X11 test. Windows listener cross-compiled. Native runner checks still pending. | `src/clipboard.rs` |
-| Q10 | Partial | Opt-in startup registration. Check after login and uninstall on each desktop. | `crates/drift-platform/src/startup.rs` |
+| Q10 | Exercised | Linux GIO launched a temporary login entry under a path containing spaces, ampersand and percent. Both legacy and current entry removal passed. Actual sign-in and package removal still need platform checks. | `crates/drift-platform/src/startup.rs` |
 | Q11 | Partial | Session approval and countdown for exit or power actions. Real power tests pending. macOS hibernate is unavailable. | `src/ui/completion.rs` |
 | Q12 | Partial | One-time trusted executable, verified hash, literal arguments and a restricted environment. No OS sandbox for arbitrary processes. | `crates/drift-platform/src/completion.rs` |
 | Q13 | Exercised | Virtualized history search, sorting and filtering. CPU layout measurements cover 10,000 rows. Verify GPU presentation. | `src/ui/history.rs` |
@@ -114,7 +114,7 @@ Run `python3 tools/parity_coverage.py` to verify coverage, ordering and evidence
 | U7 | Exercised | All 18 defaults and remaps dispatched once. Desktop tests exercised 100-row scrolling, range selection, search, rename, paste, pause, resume and removal confirmation. | `crates/drift-ui/src/keys.rs` |
 | U8 | Partial | Linux AT-SPI add, pause, removal, storage warning and verification checks. NVDA, Orca and VoiceOver review pending. | `tools/accessibility_probe.py` |
 | U9 | Exercised | Optional floating drop target, visibility and completion behavior. | `src/ui/drop_zone.rs` |
-| U10 | Partial | File-manager review, startup links and deep links. Verify Explorer, Finder and Linux service menus after clean installs. | `crates/drift-platform/src/shortcut.rs` |
+| U10 | Exercised | Both packaged Linux launchers opened exact URLs for review through GIO and AT-SPI with no request. Verify installed Explorer, Finder and Linux menu associations on clean machines. | `crates/drift-platform/src/shortcut.rs` |
 | U11 | Partial | Development MSI, DMG and Linux formats. Disposable-key Linux portable update and rollback. Publisher signing and platform updaters remain. | `docs/updates.md` |
 | U12 | Exercised | Portable root validation, relocation, paused transfer resume and update rollback. | `tests/cli.rs` |
 | U13 | Exercised | Standalone and forwarded commands, schema 1 JSON, queue controls and repeatable public headers. The migration example `/d URL /p DIR /f NAME /q /n` saves a paused job. See README for supported switches. | `crates/drift-cli/src/lib.rs` |

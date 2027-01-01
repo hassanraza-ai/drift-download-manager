@@ -16,3 +16,15 @@ Use only artifacts produced by this build. The script runs the AppImage to check
 - The Flatpak bundle declares the Freedesktop 25.08 x86-64 runtime and the development branch. The build checks export and import into an isolated OSTree repository. It requests access to the Downloads folder, display, GPU, networking, notifications, the tray watcher and the session secret service. Other locations and external helpers may be unavailable. Native browser integration needs a separate host or a portal. Do not assume a sandboxed Firefox or Chromium can find a native host installed outside its sandbox.
 
 Before release, test installation, startup, transfers, desktop integration, upgrades and removal on clean machines. Keep user data when uninstalling. Disable start at login before removing a native package.
+
+### Check start at login and link review
+
+Open **Settings → Desktop integration** to change start at login, or run `drift startup status`, `drift startup enable` or `drift startup disable` from the installed binary. This setting is per user and takes effect immediately. For a native installation in a path containing a percent sign, Drift uses `/usr/bin/env` to pass the path as one argument. If a previous entry for this path failed to launch, disable and enable it again. Drift leaves edited entries and entries belonging to other installations alone.
+
+For an isolated Linux test, build the debug workspace and run the following with Xvfb, D-Bus, PyGObject and AT-SPI installed.
+
+```sh
+DRIFT_ISOLATED_BUS=1 GSETTINGS_BACKEND=memory xvfb-run -a dbus-run-session -- /usr/bin/python3 -P tools/accessibility_probe.py --launchers
+```
+
+This test uses a temporary home and XDG profile. GIO launches the registered entry, then opens a web shortcut and a Drift link through the two packaged desktop files. The test checks the review field and cancels both requests before any download. It also checks removal of the login entry. A real logout and login, distribution package uninstall and interactive file manager menus remain separate release checks.

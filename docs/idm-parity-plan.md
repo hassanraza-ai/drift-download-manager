@@ -8,10 +8,7 @@
 
 | Scope | Owner | Work in progress | Files or checks in use |
 |---|---|---|---|
-| Gate 17 | Codex (parity/engine) | Exercise optimized adaptive media HLS fixtures | `tools/media_probe.py` |
-| Gate 18 | Codex (parity/engine) | Exercise optimized adaptive media DASH fixtures | `tools/media_probe.py` |
-| Gate 19 | Codex (parity/engine) | Exercise optimized protected stream refusal | `tools/media_probe.py` |
-| Gate 20 | Codex (parity/engine) | Exercise optimized live stream restart | `tools/media_probe.py` |
+| Gate 15 | Codex (parity/engine) | Measure reservation latency on a warm desktop and check end-to-end Chromium timing | `browser/native_probe.py`, `browser/capture_probe.py` |
 | Gate 26 | Codex (parity/engine) | Apply Windows reparse-point checks to the project root and verify redirected output folder refusal | `crates/drift-grabber/src/`, `docs/grabber.md` |
 | Gate 1 | Codex (parity/engine) | Check 1 MiB, 4 GiB and 20 GiB payloads across release builds | `tools/crash_probe.py`, `.github/workflows/tests.yml` |
 | Gate 2 | Codex (parity/engine) | Verify cross-platform process recovery with disposable loopback payloads | `tools/crash_probe.py`, `.github/workflows/tests.yml` |
@@ -1496,6 +1493,8 @@ offset reads, and disk-full (small tmpfs).
 
 ## 15. Roadmap and delivery plan
 
+**2027-01-01 review.** The [assignment board](#active-assignments) tracks ownership and the [feature inventory](parity-checklist.md) records focused checks for 78 of 84 items. Browser coverage, login handoff, provider review and assistive technology remain partial. Store approvals require publishers. E20 remains deferred. The [release gates](release-gates.md) track the separate phase exits, including real-site trials and native performance. Phases 5 and 6 still require outside reviews, a beta and launch decisions.
+
 Assumes 4 engineers + 0.5 designer + 0.5 PM, 2-week sprints, no hiring lag.
 Parallel tracks are marked; dependencies are explicit.
 
@@ -1685,6 +1684,8 @@ cannot match without breaking its business model.
 ---
 
 ## 18. Success metrics
+
+**2027-01-01 measurements.** On Linux, [200/200 restarts](evidence/recovery-4gib-89e6e9f.csv) reached payload in under two seconds and the 4 GiB digest matched. On hosted Chromium, [100/100 loopback origins](release-gates.md#browser-and-media) completed with no pending reservations. Representative websites remain unmeasured. [20 warm launches](evidence/startup-release-89e6e9f.csv) on a virtual display took 246 ms at the median and 561 ms at p95. [Software rendering](implementation-status.md#visible-scroll-updates) missed the 10,000-row frame target. The remaining beta and business metrics require a user cohort or launch.
 
 **Engineering**
 

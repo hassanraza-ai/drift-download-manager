@@ -8,7 +8,7 @@
 
 | Scope | Owner | Work in progress | Files or checks in use |
 |---|---|---|---|
-| B6 | Codex (parity/engine) | Offer a single HTTPS link for desktop review with same-origin referrer, user agent and user-selected keyring login | `browser/extension/`, `browser/background.test.cjs`, `crates/drift-browser-host/`, `crates/drift-platform/src/lib.rs`, `src/browser.rs`, `src/ui.rs`, `docs/browser.md` |
+| U6 | Codex (parity/engine) | Translate download, network, automation and site project controls across 31 catalogs and render at two widths | `crates/drift-ui/locales/`, `src/ui.rs`, `src/ui/`, `tools/locale_coverage.py` |
 | Q12 | Codex (parity/engine) | Linux sandbox passed. Await hosted Windows AppContainer and macOS sandbox-exec checks | `src/ui/completion.rs`, `crates/drift-platform/`, `docs/automation.md`, `.github/workflows/tests.yml` |
 
 ### Coordinating changes
@@ -183,7 +183,7 @@ the 0.4.0 code as read.
 | B3 | Media panel / floating button | ✅ | ❌ | ✅ overlay + popup list | Done |
 | B4 | Download all links | ✅ filtered dialog | ❌ | ✅ | Done |
 | B5 | Capture exclusions | Site/type/size lists | ❌ | ✅ | Done |
-| B6 | Pass cookies/referer/UA | ✅ | Headers passed | ✅ + encrypted storage | Claimed |
+| B6 | Pass cookies/referer/UA | ✅ | Headers passed | ✅ + encrypted storage | Partial |
 | B7 | Private/incognito behavior | Configurable | Skipped | Configurable | Done |
 | B8 | Extension auto-update | Via store | Manual sideload | Store + signed self-update | External |
 | B9 | Native host install | Silent | DEB only | Per-user installer, all OSes | Done |
@@ -233,7 +233,7 @@ the 0.4.0 code as read.
 | U3 | Tray icon + speed | ✅ | ❌ | ✅ | Done |
 | U4 | Notifications/sounds | ✅ | ❌ | ✅ native toasts | Done |
 | U5 | Themes/DPI/RTL | ✅ | Light only | ✅ dark/light/system, RTL | Done |
-| U6 | Localization | ~50 languages | English | 30+ at 1.0 | Partial |
+| U6 | Localization | ~50 languages | English | 30+ at 1.0 | Claimed |
 | U7 | Keyboard shortcuts | ✅ | Partial | ✅ full + customizable | Done |
 | U8 | Accessibility | Weak | Weak | ✅ screen reader, contrast | Partial |
 | U9 | Floating drop window | ✅ | ❌ | ✅ optional | Done |

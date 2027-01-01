@@ -95,6 +95,7 @@ impl Filter {
 
 #[derive(Default)]
 struct Access {
+    browser_target: Option<String>,
     remote: remote::Browser,
     ftp_active: bool,
     ftp_ascii: bool,
@@ -467,15 +468,21 @@ impl Drift {
         let clipboard = crate::clipboard::Clipboard::start(watch_clipboard, move || {
             clipboard_ctx.request_repaint()
         });
+        let (tx, rx) = std::sync::mpsc::sync_channel(8);
         let browser = queue.as_ref().ok().and_then(|queue| {
             let ctx = ctx.clone();
-            match crate::browser::Bridge::start(&directory, queue.clone(), move |focus| {
-                if focus {
-                    shell::show(&ctx);
-                } else {
-                    ctx.request_repaint();
-                }
-            }) {
+            match crate::browser::Bridge::start(
+                &directory,
+                queue.clone(),
+                tx.clone(),
+                move |focus| {
+                    if focus {
+                        shell::show(&ctx);
+                    } else {
+                        ctx.request_repaint();
+                    }
+                },
+            ) {
                 Ok(bridge) => Some(bridge),
                 Err(error) => {
                     eprintln!("Drift browser integration: {error}");
@@ -483,7 +490,6 @@ impl Drift {
                 }
             }
         });
-        let (tx, rx) = std::sync::mpsc::sync_channel(8);
         let normal_start = initial == Launch::Focus;
         if !normal_start {
             let _ = tx.try_send(initial);
@@ -531,6 +537,18 @@ impl Drift {
                 self.add_dialog(settings, url);
                 if let Some(Dialog::Add { access, .. }) = &mut self.dialog {
                     access.referer = referer.unwrap_or_default();
+                }
+            }
+            Some(Launch::BrowserReview {
+                url,
+                referer,
+                user_agent,
+            }) => {
+                self.add_dialog(settings, url.clone());
+                if let Some(Dialog::Add { access, .. }) = &mut self.dialog {
+                    access.browser_target = Some(url);
+                    access.referer = referer;
+                    access.user_agent = user_agent;
                 }
             }
             Some(Launch::Grab(url)) => self.grabber.review(url),
@@ -1663,6 +1681,9 @@ impl Drift {
                     later,
                 } => {
                     let links_label = ui.heading(tr("Download links"));
+                    if access.browser_target.is_some() {
+                        ui.label("Browser review · Check the site referrer and user agent below. Choose a saved HTTPS login if needed. Changing the link clears these fields.");
+                    }
                     ui.label(
                         RichText::new("Paste one file or YouTube video link per line.")
                             .color(colors.muted),
@@ -1806,6 +1827,12 @@ impl Drift {
                             ui.add(egui::DragValue::new(record_kib).range(1..=4_194_304)).accessible_name(tr("Maximum recorded payload (KiB)"));
                             ui.label(tr("Complete segments before muxing"));
                         });
+                    }
+                    if access.browser_target.as_ref().is_some_and(|target| target!=links) {
+                        access.browser_target=None;
+                        access.login.clear();
+                        access.referer.clear();
+                        access.user_agent.clear();
                     }
                     let sftp=links.lines().any(|url|url.trim_start().get(..7).is_some_and(|s|s.eq_ignore_ascii_case("sftp://")));
                     let direct=!*stream && links.lines().filter(|line| !line.trim().is_empty()).all(|line|

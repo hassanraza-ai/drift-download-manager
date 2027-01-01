@@ -19,6 +19,18 @@ function directUrl(raw) {
   }
 }
 
+// A separate manual review action. The page path, query and fragment stay
+// in the tab. Only the target URL itself can include a download query.
+function reviewRequest(tab, link, userAgent) {
+  if (tab?.incognito !== false || !directUrl(tab.url) || !directUrl(link) ||
+      typeof userAgent !== "string" || !/^[\x20-\x7e]{1,512}$/.test(userAgent)) return null;
+  const target = new URL(directUrl(link));
+  const page = new URL(tab.url);
+  if (page.protocol !== "https:" || target.origin !== page.origin ||
+      /\.(m3u8|mpd)$/i.test(target.pathname)) return null;
+  return { action: "review", url: target.href, referer: page.origin + "/", user_agent: userAgent };
+}
+
 // User-initiated import only. The original browser entry stays intact.
 async function recentDownloads() {
   const results = await driftBrowser.downloads.search({

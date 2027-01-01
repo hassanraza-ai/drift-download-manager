@@ -555,3 +555,78 @@ for (const browser of ["browser", "chrome"]) {
     }
   });
 }
+
+test("manual login review shares an origin only for a non-private HTTPS link", () => {
+  const context = vm.createContext({ URL, chrome: {} });
+  vm.runInContext(fs.readFileSync(path.join(sources, "common.js"), "utf8"), context);
+  const tab = {incognito:false, url:"https://site.test/private/path?account=123#p"};
+  const link = "https://site.test/file.zip?version=1#download";
+  const request = context.reviewRequest(tab, link, "Browser/1.0");
+  assert.deepEqual({...request}, {
+    action:"review", url:"https://site.test/file.zip?version=1",
+    referer:"https://site.test/", user_agent:"Browser/1.0",
+  });
+  for (const bad of [undefined, {...tab,incognito:true}, {url:tab.url},
+    {...tab,url:"https://name:secret@site.test/"}, {...tab,url:"file:///docs"}]) {
+    assert.equal(context.reviewRequest(bad,link,"browser"), null);
+  }
+  for (const bad of ["https://site.test:8443/file.zip", "https://sub.site.test/path",
+      "http://site.test/file", "https://name:pass@site.test/path", "https://site.test/video.m3u8"]) {
+    assert.equal(context.reviewRequest(tab,bad,"browser"), null);
+  }
+  for (const bad of [undefined,"","a".repeat(513),"agent\r\nOther: header"]) {
+    assert.equal(context.reviewRequest(tab,link,bad), null);
+  }
+});
+
+for (const browser of ["browser", "chrome"]) {
+  test(browser + " login review requires a current selection and a compatible host", async () => {
+    const tab = {id: 7, incognito:false, url:"https://site.test/page?secret=private"};
+    const link = "https://site.test/report.pdf";
+    const messages = [];
+    let supported = false;
+    const api = {
+      tabs: {async query() { return [{...tab}]; }},
+      storage: {local:{async get() { return {}; }}},
+      scripting: {async executeScript() { return [{result:[link]}]; }},
+      runtime: {async sendNativeMessage(_,request) {
+        if (request.action === "hello") {
+          const caps = ["check","reserve","finish"];
+          if (supported) caps.push("review");
+          return {ok:true,proto:2,caps};
+        }
+        messages.push({...request});
+        return {ok:true};
+      }},
+    };
+    const elements = new Map();
+    const element = () => ({hidden:true, checked:false, value:"",
+      append() {}, replaceChildren() {}, addEventListener() {}});
+    const get = id => {
+      if (!elements.has(id)) elements.set(id,element());
+      return elements.get(id);
+    };
+    const document = {getElementById:get, querySelector: s => get(s.slice(1)), createElement:element};
+    const context = vm.createContext({[browser]:api, URL, TextEncoder, document, navigator:{userAgent:"Browser/1.0"}});
+    for (const script of ["common.js","popup.js"]) {
+      vm.runInContext(fs.readFileSync(path.join(sources,script),"utf8"),context);
+    }
+    await new Promise(resolve => setImmediate(resolve));
+    await get("links").onclick();
+    assert.equal(get("loginReview").hidden,true);
+    get("select").checked = true;
+    get("select").onchange();
+    assert.equal(get("loginReview").hidden,false);
+    await get("reviewLink").onclick();
+    assert.deepEqual(messages,[]);
+    supported = true;
+    const original = tab.url;
+    tab.url = "https://site.test/different";
+    await get("reviewLink").onclick();
+    assert.deepEqual(messages,[]);
+    tab.url = original;
+    await get("reviewLink").onclick();
+    assert.deepEqual(messages,[{action:"review",url:link,referer:"https://site.test/",user_agent:"Browser/1.0"}]);
+    assert.equal(get("loginReview").hidden,true);
+  });
+}

@@ -22,6 +22,11 @@ pub enum Request {
     Ping,
     Hello,
     Open,
+    Review {
+        url: String,
+        referer: String,
+        user_agent: String,
+    },
     Progress,
     Stream {
         url: String,
@@ -90,6 +95,7 @@ pub fn run_host() -> io::Result<()> {
                 "stream",
                 "progress",
                 "open",
+                "review",
                 "reserve_mime",
             ]
             .map(String::from)
@@ -159,6 +165,7 @@ pub fn send_to_desktop(directory: &Path, request: &Request) -> io::Result<Reply>
             if !matches!(
                 request,
                 Request::Open
+                    | Request::Review { .. }
                     | Request::Reserve { .. }
                     | Request::Video { .. }
                     | Request::Batch { .. }

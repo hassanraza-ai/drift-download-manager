@@ -60,7 +60,7 @@ Run `python3 tools/parity_coverage.py` to verify coverage, ordering and evidence
 | B3 | Exercised | [Chromium panel and Firefox keyboard checks](https://github.com/hassanraza-ai/drift-download-manager/actions/runs/53067676993/job/164327549083) exercised synthetic media selection and one-time review. Broader site coverage belongs to gate 16. | `browser/extension/popup.js` |
 | B4 | Exercised | Page link selection, filtering, hidden selection counts and paused batch review. | `browser/background.test.cjs` |
 | B5 | Exercised | Domain, type and minimum size filters with exclusion precedence. | `browser/extension/common.js` |
-| B6 | Open | Browser session credentials are not passed. A desktop login profile is available for supported HTTPS jobs. | `docs/browser.md` |
+| B6 | Partial | Completed manual same-origin HTTPS review with site referrer and browser UA. Users choose a keyring profile in Drift. 39 extension tests and 100 native handoffs passed. Browser cookie transfer remains unavailable. | `docs/browser.md` |
 | B7 | Exercised | Manual private popup review needs per-selection confirmation. Both browser API mocks cover default skip, missing flags, consent reset and tab changes. Native private-window trials remain under gate 16. | `browser/extension/background.js` |
 | B8 | Open | Sideloaded packages only. Store signing, submission, approvals and live update checks remain. | `browser/package.py` |
 | B9 | Exercised | Windows MSI install, native hello and removal in hosted checks. Six Linux and macOS profile registrations, hello, repeat install, conflict handling and uninstall in disposable profiles. Real browser matrix stays in gate 16. | `browser/package_test.py` |

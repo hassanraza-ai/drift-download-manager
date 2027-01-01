@@ -75,6 +75,7 @@ byId("save").onclick = async () => {
 };
 
 let candidates = [];
+let reviewTab;
 const selected = new Set();
 function isStream(url) {
   return /\.(m3u8|mpd)$/i.test(new URL(url).pathname);
@@ -108,6 +109,9 @@ function renderLinks() {
   const stream = [...selected].some(isStream);
   byId("quality").hidden = !stream;
   byId("send").textContent = stream ? (selected.size === 1 ? "Capture stream with FFmpeg" : "Select one stream at a time") : "Send " + selected.size + " to Drift";
+  byId("loginReview").hidden = !!hidden || selected.size !== 1 ||
+    !reviewRequest(reviewTab, [...selected][0], globalThis.navigator?.userAgent);
+  byId("reviewLink").disabled = sending;
   byId("confirmPrivate").checked = false;
   updateSend();
 }
@@ -143,6 +147,7 @@ async function discover(mode) {
     else urls = frame.result;
   }
   if (request !== generation) return;
+  reviewTab = mode === "recent" || tab.incognito !== false ? undefined : tab;
   candidates = [...new Set(urls.map(directUrl).filter(Boolean))];
   selected.clear();
   if (pick && candidates.includes(pick)) {
@@ -162,6 +167,33 @@ for (const mode of ["links","media","panel","extras","recent"]) {
     feedback.textContent = "Open a normal HTTP or HTTPS tab to review links.";
   });
 }
+byId("reviewLink").onclick = async () => {
+  if (sending || byId("loginReview").hidden || !reviewTab || selected.size !== 1) return;
+  const [link] = selected;
+  const request = ++generation;
+  sending = true;
+  byId("reviewLink").disabled = true;
+  updateSend();
+  try {
+    await requireActions("review");
+    const tab = await currentTab();
+    const message = reviewRequest(tab, link, globalThis.navigator?.userAgent);
+    if (request !== generation || !message || directUrl(tab.url) !== directUrl(reviewTab.url) ||
+        selected.size !== 1 || !selected.has(link) || byId("loginReview").hidden) {
+      throw Error("The page or selection changed. Review the link again.");
+    }
+    const reply = await sendToDrift(message);
+    if (!reply?.ok) throw Error("Could not open the review in Drift.");
+    selected.clear();
+    feedback.textContent = "Choose a login and confirm the download in Drift.";
+  } catch (error) {
+    feedback.textContent = error.message;
+  } finally {
+    sending = false;
+    renderLinks();
+  }
+};
+
 byId("send").onclick = async () => {
   updateSend();
   if (byId("send").disabled || !sourceTab) return;

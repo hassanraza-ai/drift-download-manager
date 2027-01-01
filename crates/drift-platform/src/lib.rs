@@ -11,6 +11,11 @@ pub enum Launch {
         url: String,
         referer: Option<String>,
     },
+    BrowserReview {
+        url: String,
+        referer: String,
+        user_agent: String,
+    },
     Grab(String),
 }
 

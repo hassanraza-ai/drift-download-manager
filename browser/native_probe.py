@@ -40,7 +40,9 @@ def main():
             return response
 
         try:
-            assert {"progress", "open"}.issubset(invoke({"action": "hello"})["caps"])
+            assert {"progress", "open", "review"}.issubset(
+                invoke({"action": "hello"})["caps"]
+            )
             invoke({"action": "progress"}, False)
             assert not (root / "desktop.pid").exists()
             start = time.monotonic()
@@ -70,6 +72,16 @@ def main():
             assert len(list((root / "Downloads").iterdir())) == 100
             assert invoke({"action": "progress"})["active"] == []
             invoke({"action": "open"})
+            review = dict(
+                action="review",
+                url="https://site.invalid/manual.pdf",
+                user_agent="Browser/1",
+                referer="https://site.invalid/",
+            )
+            invoke(dict(review, referer="https://other.invalid/"), False)
+            invoke(review)
+            assert len(cap.jobs(root)) == 100
+            print("Review opened without creating another job.")
             print(
                 "100/100 check, reserve, finish, saved bytes, zero pending; cold %.3fs total %.3fs"
                 % (cold, time.monotonic() - start)

@@ -41,7 +41,13 @@ Choose **Recent** to review up to 100 completed browser downloads. Drift exclude
 
 Filter by site, filename or a comma-separated extension list such as `pdf, zip`. The site field includes subdomains. Query strings stay hidden and are preserved when you send the link. **Select visible links** affects only the filtered list. Check the hidden selection count before sending or use **Clear all** to start over. **Save paused** lets you inspect jobs in the desktop before starting them.
 
-Some downloads require a logged-in session. The extension does not automatically transfer browser cookies. For a supported HTTPS origin, see [site logins](logins.md). For a media manifest, check [stream compatibility](streams.md).
+For a media manifest, check [stream compatibility](streams.md).
+
+## Review with a saved site login
+
+In a normal HTTPS tab, select one visible direct file link from the same origin. Choose **Review with a site login…**. This sends the full file URL, the browser user agent and the site origin as the referrer. The extension leaves browser cookies and the current page path in the browser. The option is unavailable for private tabs, recent downloads and media manifests.
+
+In Drift, check the destination, referrer and user agent, then enter a [saved HTTPS login](logins.md) if needed. The profile can supply cookies from your system keyring. Editing the link clears these fields. Nothing is queued until you confirm in Drift. Choose whether to start or save paused in the desktop dialog.
 
 ## Review a link in a private window
 

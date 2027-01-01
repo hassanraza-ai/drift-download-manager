@@ -8,6 +8,8 @@ use drift_ipc::{
     local::{Listener, Stream},
     read_frame, write_frame,
 };
+use drift_platform::Launch;
+use std::sync::mpsc::SyncSender;
 use std::{
     collections::VecDeque,
     io,
@@ -32,6 +34,7 @@ impl Bridge {
     pub fn start(
         directory: &Path,
         queue: Queue,
+        reviews: SyncSender<Launch>,
         repaint: impl Fn(bool) + Send + 'static,
     ) -> io::Result<Self> {
         let socket = drift_ipc::local::socket_path(directory, "browser.sock")?;
@@ -46,7 +49,7 @@ impl Bridge {
                     match listener.accept() {
                         Ok(stream) => {
                             if let Ok(Some(focus)) =
-                                handle_request(stream, &queue, &mut reservations)
+                                handle_request(stream, &queue, &mut reservations, &reviews)
                             {
                                 repaint(focus);
                             }
@@ -81,6 +84,7 @@ fn handle_request(
     mut stream: Stream,
     queue: &Queue,
     reservations: &mut VecDeque<Instant>,
+    reviews: &SyncSender<Launch>,
 ) -> io::Result<Option<bool>> {
     drift_ipc::local::check_peer(&stream)?;
     stream.set_read_timeout(Some(IPC_TIMEOUT))?;
@@ -92,6 +96,40 @@ fn handle_request(
             Reply {
                 ok: true,
                 ..Default::default()
+            }
+        }
+        Ok(Request::Review {
+            url,
+            referer,
+            user_agent,
+        }) => {
+            // Accept only one direct link and its own HTTPS origin. The
+            // extension cannot select a login or start work through this verb.
+            let valid = url.len() <= 8192
+                && url.trim() == url
+                && (1..=512).contains(&user_agent.len())
+                && !user_agent.trim().is_empty()
+                && user_agent.bytes().all(|b| (32..=126).contains(&b))
+                && validate_url(&url).is_ok_and(|target| {
+                    let path = target.path().to_ascii_lowercase();
+                    target.scheme() == "https"
+                        && target.fragment().is_none()
+                        && !path.ends_with(".m3u8")
+                        && !path.ends_with(".mpd")
+                        && !crate::video::youtube_host(&target)
+                        && referer == format!("{}/", target.origin().ascii_serialization())
+                });
+            focus = valid
+                && reviews
+                    .try_send(Launch::BrowserReview {
+                        url,
+                        referer,
+                        user_agent,
+                    })
+                    .is_ok();
+            Reply {
+                ok: focus,
+                ..Reply::default()
             }
         }
         Ok(Request::Progress) => {
@@ -227,7 +265,8 @@ mod tests {
         let download_folder = root.join("files");
         queue.configure(&download_folder, 1, 1, true).unwrap();
         let (tx, rx) = std::sync::mpsc::channel();
-        let bridge = Bridge::start(&root, queue.clone(), move |focus| {
+        let (reviews, pending) = std::sync::mpsc::sync_channel(1);
+        let bridge = Bridge::start(&root, queue.clone(), reviews, move |focus| {
             let _ = tx.send(focus);
         })
         .unwrap();
@@ -235,6 +274,42 @@ mod tests {
         assert!(status.ok && status.active.unwrap().is_empty());
         assert!(send_to_desktop(&root, &Request::Open).unwrap().ok);
         assert!(rx.recv_timeout(IPC_TIMEOUT).unwrap());
+        let review = |url: &str, referer: &str, agent: &str| {
+            send_to_desktop(
+                &root,
+                &Request::Review {
+                    url: url.into(),
+                    referer: referer.into(),
+                    user_agent: agent.into(),
+                },
+            )
+            .unwrap()
+            .ok
+        };
+        let site = "https://site.test/";
+        let file = "https://site.test/file.pdf?version=1";
+        for (link, origin, ua) in [
+            (file, "https://site.test/private", "demo"),
+            (file, "https://other.test/", "demo"),
+            (file, site, "agent\r\nCookie: value"),
+            ("http://site.test/file", "http://site.test/", "demo"),
+            ("https://user:secret@site.test/file", site, "demo"),
+            ("https://site.test/list.mpd", site, "demo"),
+        ] {
+            assert!(!review(link, origin, ua));
+        }
+        assert!(review(file, site, "demo"));
+        assert!(rx.recv_timeout(IPC_TIMEOUT).unwrap());
+        assert!(!review(file, site, "demo"));
+        assert_eq!(
+            pending.recv_timeout(IPC_TIMEOUT).unwrap(),
+            Launch::BrowserReview {
+                url: file.into(),
+                referer: site.into(),
+                user_agent: "demo".into()
+            }
+        );
+        assert!(queue.snapshot().0.is_empty());
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let url = Url::parse(&format!(
             "http://{}/file.zip",

@@ -35,6 +35,10 @@
       </label>
       <label id="privateWarning" hidden><input type="checkbox" id="confirmPrivate" autocomplete="off"> Save this selection in Drift. Full URLs, including hidden query values, remain in desktop history after private browsing ends.</label>
       <button id="send" disabled>Send to Drift</button>
+      <div id="loginReview" hidden>
+        <p id="reviewInfo">Send the link, site origin and browser user agent to Drift. Choose a saved login and confirm the download there. Browser cookies stay in the browser.</p>
+        <button id="reviewLink" aria-describedby="reviewInfo">Review with a site login…</button>
+      </div>
     </section>
     <details id="rules" hidden><summary>Automatic capture rules</summary>
       <p>Leave both allow lists blank for all sites and file types. Exclusions take priority. Turn off Capture downloads for manual use only.</p>

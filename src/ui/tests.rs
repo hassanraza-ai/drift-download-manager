@@ -135,6 +135,39 @@ fn history_render_budget() {
 }
 
 #[test]
+fn browser_review_is_pending_and_sensitive_fields_clear_on_edit() {
+    with_desktop(|app, ctx, _| {
+        let (tx, rx) = std::sync::mpsc::sync_channel(1);
+        app.launches = Some(rx);
+        let target = "https://site.test/manual.pdf?version=1";
+        tx.send(Launch::BrowserReview {
+            url: target.into(),
+            referer: "https://site.test/".into(),
+            user_agent: "Browser/1".into(),
+        })
+        .unwrap();
+        frame(app, ctx, vec![], [1100., 700.]);
+        let Some(Dialog::Add { links, access, .. }) = app.dialog.as_mut() else {
+            panic!("missing browser review")
+        };
+        assert_eq!(links, target);
+        assert_eq!(access.referer, "https://site.test/");
+        assert_eq!(access.user_agent, "Browser/1");
+        assert!(access.login.is_empty());
+        access.login = "saved-name".into();
+        *links = "https://other.test/report".into();
+        frame(app, ctx, vec![], [1100., 700.]);
+        let Some(Dialog::Add { access, .. }) = app.dialog.take() else {
+            panic!("missing edited browser review")
+        };
+        assert!(
+            access.referer.is_empty() && access.user_agent.is_empty() && access.login.is_empty()
+        );
+        assert!(app.queue.as_ref().unwrap().snapshot().0.is_empty());
+    });
+}
+
+#[test]
 fn external_links_wait_for_the_active_dialog_and_never_start_a_transfer() {
     with_desktop(|app, ctx, _| {
         let (tx, rx) = std::sync::mpsc::sync_channel(8);

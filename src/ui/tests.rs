@@ -182,6 +182,10 @@ fn change_language_and_render_catalogs_at_two_widths() {
         settings.desktop.history.received = true;
         settings.desktop.history.limit = true;
         settings.desktop.history.folder = true;
+        settings.desktop.history.description = true;
+        settings.desktop.history.site = true;
+        settings.desktop.history.added = true;
+        settings.desktop.history.finished = true;
         for code in locale::tags().chain(["en"]) {
             settings.desktop.language = code.into();
             queue
@@ -202,6 +206,17 @@ fn change_language_and_render_catalogs_at_two_widths() {
             frame(app, ctx, vec![], [925., 560.]);
             app.add_dialog(&settings, "https://example.org/Settings".into());
             frame(app, ctx, vec![], [925., 560.]);
+            if let Some(Dialog::Add {
+                stream,
+                record_seconds,
+                ..
+            }) = &mut app.dialog
+            {
+                *stream = true;
+                *record_seconds = 60;
+            }
+            frame(app, ctx, vec![], [1366., 768.]);
+            frame(app, ctx, vec![], [925., 560.]);
             app.dialog = None;
             let (jobs, saved, _) = queue.snapshot();
             assert_eq!(saved.desktop.language, code);
@@ -220,6 +235,7 @@ fn change_language_and_render_catalogs_at_two_widths() {
                     watch_clipboard: saved.watch_clipboard,
                     limits: saved.automation.limits,
                 },
+                Dialog::Statistics(Default::default()),
                 Dialog::Automation(Box::new(automation::Editor::new(&saved.automation))),
                 Dialog::Welcome(Box::new(welcome::Setup::new(&saved))),
             ] {
@@ -233,6 +249,11 @@ fn change_language_and_render_catalogs_at_two_widths() {
             frame(app, ctx, vec![], [925., 560.]);
             app.grabber.open = false;
             if code == "en-XA" {
+                assert!(
+                    history::headers()
+                        .iter()
+                        .all(|label| label.starts_with('['))
+                );
                 assert!(tr("Queues and schedules").starts_with('['));
                 assert!(storage_message().starts_with('['));
                 assert!(tr("Verify checksum").ends_with(']'));

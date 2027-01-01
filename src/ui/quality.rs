@@ -1,5 +1,5 @@
 //! A user-requested manifest preview, independent of the download queue.
-use super::{egui, queue};
+use super::{egui, queue, tr};
 use crate::video::stream;
 use std::{
     sync::{
@@ -69,32 +69,41 @@ impl super::Access {
         ui.horizontal_wrapped(|ui| {
             if self.preview.as_ref().is_some_and(|p|p.result.is_none()) {
                 ui.spinner();
-                ui.label("Reading manifest…");
-                if ui.button("Stop preview").clicked(){self.preview=None;}
+                ui.label(tr("Reading manifest…"));
+                if ui.button(tr("Stop preview")).clicked(){self.preview=None;}
                 ui.ctx().request_repaint_after(Duration::from_millis(80));
                 return;
             }
-            if ui.add_enabled(queue::validate_url(address).is_ok(),egui::Button::new("Check qualities"))
-                .on_hover_text("Fetch one manifest with the current connection settings. No media segments will be downloaded.")
+            if ui.add_enabled(queue::validate_url(address).is_ok(),egui::Button::new(tr("Check qualities")))
+                .on_hover_text(tr("Fetch one manifest with the current connection settings. No media segments will be downloaded."))
                 .clicked(){
                 self.preview=Some(Preview::start(address,self.network(false,0)));
                 ui.ctx().request_repaint();
             }
-            if let Some(result)=self.preview.as_ref().and_then(|p|p.result.as_ref()){
+            if let Some(result) = self.preview.as_ref().and_then(|p| p.result.as_ref()) {
                 match result {
-                    Err(message)=>super::error_text(ui,message),
-                    Ok(choices) if choices.live && choices.heights.is_empty()=>{ui.label(format!("Live {}. Choose a recording duration below.", choices.format));}
-                    Ok(choices) if choices.heights.is_empty()=>{ui.label(format!("{} · No alternative heights advertised",choices.format));}
-                    Ok(choices)=>{
-                        if choices.live { ui.label(format!("Live {}. Choose a recording duration below.", choices.format)); } else { ui.label(choices.format); }
-                        egui::ComboBox::from_id_salt("stream-height")
-                        .selected_text(if *height==0 {"Highest bitrate".to_owned()}else{format!("Up to {height}p")})
-                        .show_ui(ui,|ui|{
-                            ui.selectable_value(height,0,"Highest bitrate");
-                            for &h in &choices.heights{
-                                ui.selectable_value(height,h,format!("Up to {h}p"));
-                            }
-                        });
+                    Err(message) => super::error_text(ui, message),
+                    Ok(choices) => {
+                        ui.label(choices.format);
+                        if choices.live {
+                            ui.label(tr("Live stream. Choose a recording duration below."));
+                        } else if choices.heights.is_empty() {
+                            ui.label(tr("No alternative heights advertised"));
+                        }
+                        if !choices.heights.is_empty() {
+                            egui::ComboBox::from_id_salt("stream-height")
+                                .selected_text(if *height == 0 {
+                                    tr("Highest bitrate").to_owned()
+                                } else {
+                                    format!("≤ {height}p")
+                                })
+                                .show_ui(ui, |ui| {
+                                    ui.selectable_value(height, 0, tr("Highest bitrate"));
+                                    for &h in &choices.heights {
+                                        ui.selectable_value(height, h, format!("≤ {h}p"));
+                                    }
+                                });
+                        }
                     }
                 }
             }

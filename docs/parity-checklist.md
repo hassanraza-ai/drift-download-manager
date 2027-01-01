@@ -110,7 +110,7 @@ Run `python3 tools/parity_coverage.py` to verify coverage, ordering and evidence
 | U3 | Partial | Live speed, limit choices and menu relabeling tested on Linux. Verify installed tray hosts and native menu actions elsewhere. | `crates/drift-platform/src/tray/linux.rs` |
 | U4 | Partial | Native notifications, translated actions and sound settings. Verify OS sound policy and activation on each platform. | `src/ui/shell.rs` |
 | U5 | Partial | Theme selection, high contrast, zoom and right-to-left library layout. Mixed scripts and monitor transitions need review. | `src/ui.rs` |
-| U6 | Partial | 31 draft catalogs, 30 languages and expanded English. Static label inventory excludes dynamic text. Human review and coverage remain open. | `tools/locale_coverage.py` |
+| U6 | Partial | 31 draft catalogs with 169 messages each. Two-width render checks cover all history headers, statistics and stream capture. 175 direct English label candidates remain. Dynamic text and human review are outstanding. | `tools/locale_coverage.py` |
 | U7 | Exercised | All 18 defaults and remaps dispatched once. Desktop tests exercised 100-row scrolling, range selection, search, rename, paste, pause, resume and removal confirmation. | `crates/drift-ui/src/keys.rs` |
 | U8 | Partial | Linux AT-SPI add, pause, removal, storage warning and verification checks. NVDA, Orca and VoiceOver review pending. | `tools/accessibility_probe.py` |
 | U9 | Exercised | Optional floating drop target, visibility and completion behavior. | `src/ui/drop_zone.rs` |

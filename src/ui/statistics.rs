@@ -128,9 +128,9 @@ impl Dashboard {
         graph.show(ui, Instant::now(), rate);
         ui.ctx().request_repaint_after(Duration::from_millis(500));
         ui.add_space(7.);
-        ui.strong("Active HTTP ranges");
+        ui.strong(tr("Active HTTP ranges"));
         if event.segments.is_empty() {
-            ui.label("No active ranges");
+            ui.label(tr("No active ranges"));
         } else {
             for job in &event.jobs {
                 let Some(ranges) = event.segments.get(&job.id) else {
@@ -154,12 +154,14 @@ impl Dashboard {
             }
         }
         ui.separator();
-        ui.strong("History snapshot");
-        ui.label("All queues, including partial files. Removed jobs are excluded.");
+        ui.strong(tr("History snapshot"));
+        ui.label(tr(
+            "All queues, including partial files. Removed jobs are excluded.",
+        ));
         let refresh = ui
             .horizontal(|ui| {
-                ui.selectable_value(&mut self.by_type, false, "Site");
-                ui.selectable_value(&mut self.by_type, true, "File type");
+                ui.selectable_value(&mut self.by_type, false, tr("Site"));
+                ui.selectable_value(&mut self.by_type, true, tr("File type"));
                 ui.add_enabled(self.waiting.is_none(), egui::Button::new(tr("Refresh")))
                     .clicked()
             })
@@ -192,7 +194,7 @@ impl Dashboard {
             }
         }
         if self.failed {
-            ui.label("Could not read history. Try Refresh.");
+            ui.label(tr("Could not read history. Try Refresh."));
         }
         if let Some(data) = &self.data {
             let rows = &data[usize::from(self.by_type)];
@@ -210,8 +212,12 @@ impl Dashboard {
                 row(
                     ui,
                     [
-                        if self.by_type { "File type" } else { "Site" },
-                        "Jobs",
+                        if self.by_type {
+                            tr("File type")
+                        } else {
+                            tr("Site")
+                        },
+                        tr("Jobs"),
                         tr("Completed"),
                         tr("Failed"),
                         tr("Received"),

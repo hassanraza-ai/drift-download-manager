@@ -23,16 +23,50 @@ DIRECT = re.compile(
 )
 
 
+def catalog(path):
+    labels = {}
+    for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+        key, _, value = line.partition(" = ")
+        if (
+            not re.fullmatch("[a-z][a-z0-9-]*", key)
+            or key in labels
+            or not value.strip()
+            or value != value.strip()
+            or re.search(r"[\u202a-\u202e\u2066-\u2069\ufffd]", value)
+        ):
+            raise SystemExit(f"{path.name}:{number}: invalid or duplicate message")
+        labels[key] = value
+    return labels
+
+
+def check_catalogs():
+    source = catalog(CATALOGS / "en.ftl")
+    if len(set(source.values())) != len(source):
+        raise SystemExit("Duplicate English lookup text")
+    language_file = CATALOGS.parent / "src/languages.rs"
+    expected = set(
+        re.findall(r'\("([^"]+)",', language_file.read_text(encoding="utf-8"))
+    )
+    paths = {p.stem: p for p in CATALOGS.glob("*.ftl")}
+    if expected != paths.keys():
+        raise SystemExit(
+            f"Catalog registration mismatch: {sorted(expected ^ paths.keys())}"
+        )
+    for path in paths.values():
+        messages = catalog(path)
+        if messages.keys() != source.keys():
+            diff = sorted(messages.keys() ^ source.keys())
+            raise SystemExit(f"{path.name}: missing or unexpected identifiers: {diff}")
+    return set(source.values())
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "--list", action="store_true", help="Print candidate labels for review"
     )
     args = parser.parse_args()
-    english = {
-        line.split(" = ", 1)[1]
-        for line in (CATALOGS / "en.ftl").read_text(encoding="utf-8").splitlines()
-    }
+    english = check_catalogs()
     translated = set()
     candidates = {}
     for file in sorted([ROOT / "src/ui.rs", *(ROOT / "src/ui").rglob("*.rs")]):

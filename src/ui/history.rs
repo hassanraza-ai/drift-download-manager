@@ -182,10 +182,10 @@ pub(super) fn headers() -> [&'static str; HISTORY_COLUMNS] {
         tr("Received"),
         tr("Speed limit"),
         tr("Folder"),
-        "Site",
-        "Description",
-        "Added (UTC)",
-        "Completed (UTC)",
+        tr("Site"),
+        tr("Description"),
+        tr("Added (UTC)"),
+        tr("Completed (UTC)"),
     ]
 }
 
@@ -195,7 +195,7 @@ pub(super) fn editor(ui: &mut egui::Ui, desktop: &mut Desktop, filter: Filter) {
     if ui
         .checkbox(
             &mut custom,
-            format!("Customize only the {} view", filter.label()),
+            format!("{} · {}", tr("Customize this view only"), filter.label()),
         )
         .changed()
         && !custom
@@ -211,13 +211,15 @@ pub(super) fn editor(ui: &mut egui::Ui, desktop: &mut Desktop, filter: Filter) {
         &mut desktop.history
     };
     if !custom {
-        ui.label("These settings apply to all views without their own layout.");
+        ui.label(tr(
+            "These settings apply to all views without their own layout.",
+        ));
     }
-    ui.label("Group rows by");
+    ui.label(tr("Group rows by"));
     ui.horizontal_wrapped(|ui| {
         for (value, label) in [
-            (HistoryGroup::None, "None"),
-            (HistoryGroup::Site, "Site"),
+            (HistoryGroup::None, tr("None")),
+            (HistoryGroup::Site, tr("Site")),
             (HistoryGroup::Status, tr("Status")),
             (HistoryGroup::Queue, tr("Queue")),
             (HistoryGroup::Category, tr("Category")),
@@ -225,7 +227,7 @@ pub(super) fn editor(ui: &mut egui::Ui, desktop: &mut Desktop, filter: Filter) {
             ui.selectable_value(&mut settings.group, value, label);
         }
     });
-    ui.label("Extra columns. The grouping column is always visible.");
+    ui.label(tr("Extra columns. The grouping column is always visible."));
     ui.horizontal_wrapped(|ui| {
         ui.checkbox(&mut settings.queue, tr("Queue"));
         ui.checkbox(&mut settings.category, tr("Category"));
@@ -233,10 +235,10 @@ pub(super) fn editor(ui: &mut egui::Ui, desktop: &mut Desktop, filter: Filter) {
         ui.checkbox(&mut settings.received, tr("Received"));
         ui.checkbox(&mut settings.limit, tr("Speed limit"));
         ui.checkbox(&mut settings.folder, tr("Folder"));
-        ui.checkbox(&mut settings.site, "Site");
-        ui.checkbox(&mut settings.description, "Description");
-        ui.checkbox(&mut settings.added, "Added (UTC)");
-        ui.checkbox(&mut settings.finished, "Completed (UTC)");
+        ui.checkbox(&mut settings.site, tr("Site"));
+        ui.checkbox(&mut settings.description, tr("Description"));
+        ui.checkbox(&mut settings.added, tr("Added (UTC)"));
+        ui.checkbox(&mut settings.finished, tr("Completed (UTC)"));
     });
     let labels = headers();
     let sizes = widths(*settings);
@@ -254,35 +256,35 @@ pub(super) fn editor(ui: &mut egui::Ui, desktop: &mut Desktop, filter: Filter) {
         settings.sort = None;
     }
     ui.horizontal_wrapped(|ui| {
-        ui.label("Default sort");
+        ui.label(tr("Default sort"));
         let mut sort = settings.sort.map(|(i, _)| i);
         egui::ComboBox::from_id_salt("history-sort")
-            .selected_text(sort.map_or("Newest first", |i| labels[i]))
+            .selected_text(sort.map_or(tr("Newest first"), |i| labels[i]))
             .show_ui(ui, |ui| {
-                ui.selectable_value(&mut sort, None, "Newest first");
+                ui.selectable_value(&mut sort, None, tr("Newest first"));
                 for &(_, i) in &visible {
                     ui.selectable_value(&mut sort, Some(i), labels[i]);
                 }
             });
         let mut desc = settings.sort.is_some_and(|(_, desc)| desc);
         if sort.is_some() {
-            ui.checkbox(&mut desc, "Descending");
+            ui.checkbox(&mut desc, tr("Descending"));
         }
         settings.sort = sort.map(|i| (i, desc));
     });
-    ui.collapsing("Column order", |ui| {
+    ui.collapsing(tr("Column order"), |ui| {
         for (n, &(pos, i)) in visible.iter().enumerate() {
             ui.horizontal(|ui| {
                 if ui
                     .add_enabled(n > 0, egui::Button::new("←"))
-                    .accessible_name(format!("Move {} left", labels[i]))
+                    .accessible_name(format!("{} · {}", tr("Move left"), labels[i]))
                     .clicked()
                 {
                     settings.order.exchange(pos, visible[n - 1].0);
                 }
                 if ui
                     .add_enabled(n + 1 < visible.len(), egui::Button::new("→"))
-                    .accessible_name(format!("Move {} right", labels[i]))
+                    .accessible_name(format!("{} · {}", tr("Move right"), labels[i]))
                     .clicked()
                 {
                     settings.order.exchange(pos, visible[n + 1].0);
@@ -290,7 +292,7 @@ pub(super) fn editor(ui: &mut egui::Ui, desktop: &mut Desktop, filter: Filter) {
                 ui.label(labels[i]);
             });
         }
-        if ui.button("Restore column order").clicked() {
+        if ui.button(tr("Restore column order")).clicked() {
             settings.order = Default::default();
         }
     });

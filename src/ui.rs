@@ -1778,14 +1778,14 @@ impl Drift {
                                 .range(0..=1048576)
                                 .suffix(" KiB/s"),
                         )
-                        .accessible_name(tr("Limit")).on_hover_text("0 for unlimited");
+                        .accessible_name(tr("Limit")).on_hover_text(tr("0 for unlimited"));
                     });
-                    ui.horizontal(|ui| {
-                        ui.checkbox(stream, "Capture HLS or DASH (FFmpeg)");
+                    ui.horizontal_wrapped(|ui| {
+                        ui.checkbox(stream, tr("Capture HLS or DASH (FFmpeg)"));
                         if *stream {
-                            ui.label("Max height");
+                            ui.label(tr("Maximum video height"));
                             ui.add(egui::DragValue::new(height).range(0..=16384))
-                                .accessible_name("Maximum video height").on_hover_text("0 for highest quality");
+                                .accessible_name(tr("Maximum video height")).on_hover_text(tr("0 for highest quality"));
                         }
                     });
                     if *stream {
@@ -1795,16 +1795,16 @@ impl Drift {
                     }
                     if *stream{
                         ui.horizontal_wrapped(|ui|{
-                            ui.label("Live HLS or DASH recording");
-                            ui.add(egui::DragValue::new(record_seconds).range(0..=7200).suffix(" s")).accessible_name("Live recording duration in seconds");
-                            ui.label("0 for on-demand video. Live requires an HLS media playlist or a dynamic DASH timeline.");
+                            ui.label(tr("Live HLS or DASH recording (s)"));
+                            ui.add(egui::DragValue::new(record_seconds).range(0..=7200)).accessible_name(tr("Live HLS or DASH recording (s)"));
+                            ui.label(tr("0 for on-demand video. Live requires an HLS media playlist or a dynamic DASH timeline."));
                         });
                     }
                     if *stream && *record_seconds>0 {
                         ui.horizontal_wrapped(|ui|{
-                            ui.label("Maximum recorded payload");
-                            ui.add(egui::DragValue::new(record_kib).range(1..=4_194_304).suffix(" KiB")).accessible_name("Maximum recorded payload in KiB");
-                            ui.label("Complete segments before muxing");
+                            ui.label(tr("Maximum recorded payload (KiB)"));
+                            ui.add(egui::DragValue::new(record_kib).range(1..=4_194_304)).accessible_name(tr("Maximum recorded payload (KiB)"));
+                            ui.label(tr("Complete segments before muxing"));
                         });
                     }
                     let sftp=links.lines().any(|url|url.trim_start().get(..7).is_some_and(|s|s.eq_ignore_ascii_case("sftp://")));
@@ -1879,7 +1879,7 @@ impl Drift {
                 } => {
                     ui.heading(tr("Settings"));
                     locale::editor(ui,desktop);
-                    ui.collapsing("History columns and grouping",|ui| history::editor(ui,desktop,self.filter));
+                    ui.collapsing(tr("History columns and grouping"),|ui| history::editor(ui,desktop,self.filter));
                     ui.collapsing(tr("About and updates"), |ui| self.updates.show(ui));
                     ui.collapsing(tr("Desktop integration"),|ui|{
                         drift_ui::integration(ui,desktop);

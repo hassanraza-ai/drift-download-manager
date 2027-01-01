@@ -2,7 +2,7 @@
 
 In **Settings**, select **Language** and choose **Save settings**. Drift remembers the selection in your profile. Select **en** to return to English. Profiles from earlier builds and unknown locale codes default to English.
 
-The current translation set covers the library filters, transfer states, history columns, download controls, disk warnings, checksum results, tray actions, notification titles, and parts of setup, settings, queue scheduling and the site wizard. Some labels, errors, help and number formatting still use English. The preview includes 31 catalogs covering 30 languages, with Simplified and Traditional Chinese in separate catalogs. These are draft translations awaiting review.
+The current translation set covers the library filters, transfer states, all history columns, grouping, statistics, recording limits, quality selection, download controls, disk warnings, checksum results, tray actions, notification titles, and parts of setup, settings, queue scheduling and the site wizard. Some labels, errors, help and number formatting still use English. The preview includes 31 catalogs covering 30 languages, with Simplified and Traditional Chinese in separate catalogs. These are draft translations awaiting review.
 
 ## Fonts and layout
 
@@ -24,6 +24,6 @@ Choose **Quick start by language** in the offline manual. The three steps for ea
 
 ## Find labels that still need work
 
-Run `python3 tools/locale_coverage.py --list` from the repository root to list direct English labels and their source locations. This inventory checks common desktop widget calls. Review each candidate in context. Names such as ZIP and WARC may stay unchanged. CI also checks for literal translation keys missing from the English catalog and for catalog labels passed directly to these widgets.
+Run `python3 tools/locale_coverage.py --list` from the repository root to list direct English labels and their source locations. This inventory checks common desktop widget calls. Review each candidate in context. Names such as ZIP and WARC may stay unchanged. CI checks each registered catalog against the English identifiers. It rejects duplicate identifiers, ambiguous English keys, empty labels and explicit direction overrides. It also flags missing English lookups and catalog labels passed directly to these widgets.
 
 The scan omits dynamic text, some helper functions, browser controls and errors from the engine. Its counts cannot certify the 95% translation target. Test the running application with native speakers, especially for text direction, mixed scripts and wrapping.

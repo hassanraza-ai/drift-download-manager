@@ -205,7 +205,7 @@ impl Editor {
                             .range(0..=1_048_576)
                             .suffix(" KiB/s"),
                     );
-                    ui.label("0 for unlimited");
+                    ui.label(tr("0 for unlimited"));
                 });
                 folder(ui, &mut rule.folder);
                 !ui.button("Remove queue").clicked()

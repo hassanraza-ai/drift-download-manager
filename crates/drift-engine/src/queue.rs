@@ -668,6 +668,27 @@ impl EngineHandle {
     pub fn request_action(&self, ids: Vec<String>, action: Action) -> Reply {
         self.post(move |inner| inner.action(&ids, action).map_err(|e| e.to_string()))
     }
+    /// Update only this filter so an unrelated settings change is preserved.
+    pub fn ignore_clipboard_site(&self, host: String) -> Reply {
+        self.post(move |inner| {
+            if host.is_empty() || host.contains(',') || host.chars().any(char::is_whitespace) {
+                return Err("Choose a single site name.".into());
+            }
+            let mut rules = inner.state.settings.desktop.clipboard.clone();
+            if !rules.excluded_sites.is_empty() {
+                rules.excluded_sites.push_str(", ");
+            }
+            rules.excluded_sites.push_str(&host);
+            rules.validate()?;
+            let previous = std::mem::replace(&mut inner.state.settings.desktop.clipboard, rules);
+            if let Err(error) = inner.save() {
+                inner.state.settings.desktop.clipboard = previous;
+                return Err(error.to_string());
+            }
+            inner.dirty = true;
+            Ok(())
+        })
+    }
     pub fn request_settings(
         &self,
         folder: PathBuf,

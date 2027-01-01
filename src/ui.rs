@@ -910,13 +910,18 @@ impl Drift {
                         && self.dialog.is_none()
                         && let Some(links) = self.clipboard.links()
                     {
-                        ui.horizontal(|ui| {
+                        ui.horizontal_wrapped(|ui| {
                             let caption = if links.lines().count() == 1 {
                                 "Link copied to clipboard".into()
                             } else {
                                 format!("{} links copied to clipboard", links.lines().count())
                             };
                             ui.label(RichText::new(caption).color(colors.accent));
+                            if let Some(host)=crate::clipboard::single_site(&links)
+                                && ui.button(format!("Ignore {host}")).on_hover_text("Stop suggestions for this site and its subdomains. Undo in Settings.").clicked(){
+                                    self.pending=Some(queue.ignore_clipboard_site(host));
+                                    self.clipboard.dismiss();
+                                }
                             if ui.button(tr("Review links")).clicked() {
                                 self.clipboard.dismiss();
                                 self.add_dialog(settings, links);
@@ -1537,6 +1542,15 @@ impl Drift {
                 }) => self
                     .clipboard
                     .configure(watch_clipboard.then_some(desktop.clipboard)),
+                None => {
+                    let event = self.events.as_ref().unwrap().borrow();
+                    self.clipboard.configure(
+                        event
+                            .settings
+                            .watch_clipboard
+                            .then(|| event.settings.desktop.clipboard.clone()),
+                    );
+                }
                 _ => (),
             },
         }
@@ -1913,6 +1927,12 @@ impl Drift {
                             ui.label("Only affects automatic suggestions. Paste still accepts other links.");
                             ui.checkbox(&mut rules.https_only,"Only suggest HTTPS links");
                             ui.checkbox(&mut rules.skip_query,"Skip links with a query or fragment");
+                            ui.horizontal(|ui|{
+                                let label=ui.label("Minimum matching links");
+                                ui.add(egui::DragValue::new(&mut rules.minimum_links).range(1..=500)).labelled_by(label.id);
+                            });
+                            let sites=ui.label("Only suggest these sites and their subdomains");
+                            ui.add(egui::TextEdit::singleline(&mut rules.included_sites).desired_width(430.).hint_text("example.org or blank for all")).labelled_by(sites.id);
                             ui.label("Only suggest these file extensions");
                             ui.add(egui::TextEdit::singleline(&mut rules.extensions).desired_width(430.).hint_text("pdf, zip, tar.gz or blank for all"));
                             ui.label("Ignore these sites and their subdomains");
@@ -2094,6 +2114,14 @@ impl eframe::App for Drift {
     }
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         self.render(ui);
+        ui.ctx().output(|out| {
+            if let Some(text) = out.commands.iter().rev().find_map(|command| match command {
+                egui::OutputCommand::CopyText(text) => Some(text),
+                _ => None,
+            }) {
+                self.clipboard.copied(text);
+            }
+        });
     }
 }
 impl Drift {

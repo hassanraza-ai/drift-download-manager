@@ -21,4 +21,4 @@ tray-icon = { version="0.29", default-features=false }
 
 [target.'cfg(target_os = "windows")'.dependencies]
 windows-registry = "0.6"
-windows-sys = { version = "0.61", features = ["Win32_System_Power", "Win32_System_SystemInformation"] }
+windows-sys = { version = "0.61", features = ["Win32_System_Power", "Win32_System_SystemInformation", "Win32_System_DataExchange", "Win32_UI_WindowsAndMessaging"] }

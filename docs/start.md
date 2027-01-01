@@ -12,7 +12,9 @@ To import links, drop a list into the setup window or paste its full path. Choos
 
 ## Filter automatic clipboard suggestions
 
-Open **Settings** and enable **Detect links on the clipboard**. Under **Clipboard filters**, choose whether to suggest only HTTPS links or skip URLs with a query or fragment. Enter comma-separated extensions such as `pdf, tar.gz` to limit suggestions. An empty list accepts all extensions. An ignored host such as `example.org` also excludes its subdomains.
+Open **Settings** and enable **Detect links on the clipboard**. Under **Clipboard filters**, choose whether to suggest only HTTPS links or skip URLs with a query or fragment. Enter comma-separated extensions such as `pdf, tar.gz` or site names such as `example.org`. Empty allow lists accept any extension or site. Ignored sites take precedence. Both site lists include subdomains. **Minimum matching links** applies after the other filters.
+
+For suggestions from one site, **Ignore** adds that host to the saved exclusion list. Remove it in Settings to see suggestions again. Copying a URL from Drift does not trigger a new suggestion.
 
 Drift reads clipboard text locally to apply these filters. It only suggests links when the copied text contains one supported URL per nonblank line. Changing the rules or turning monitoring off clears the current suggestion. Manual paste bypasses the filters and still opens review.
 

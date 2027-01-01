@@ -82,13 +82,28 @@ pub enum CloseBehavior {
 }
 
 /// Applies to automatic suggestions only. Explicit paste always opens review.
-#[derive(Clone, Default, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ClipboardRules {
     pub extensions: String,
+    pub included_sites: String,
+    pub minimum_links: usize,
     pub excluded_sites: String,
     pub https_only: bool,
     pub skip_query: bool,
+}
+
+impl Default for ClipboardRules {
+    fn default() -> Self {
+        Self {
+            extensions: String::new(),
+            included_sites: String::new(),
+            excluded_sites: String::new(),
+            https_only: false,
+            skip_query: false,
+            minimum_links: 1,
+        }
+    }
 }
 
 fn tokens(text: &str) -> impl Iterator<Item = &str> {
@@ -98,7 +113,13 @@ fn tokens(text: &str) -> impl Iterator<Item = &str> {
 
 impl ClipboardRules {
     pub fn validate(&self) -> Result<(), &'static str> {
-        if self.extensions.len() > 2048 || self.excluded_sites.len() > 4096 {
+        if !(1..=500).contains(&self.minimum_links) {
+            return Err("Choose a minimum of 1 to 500 links.");
+        }
+        if self.extensions.len() > 2048
+            || self.excluded_sites.len() > 4096
+            || self.included_sites.len() > 4096
+        {
             return Err("Shorten the clipboard filters.");
         }
         for item in tokens(&self.extensions) {
@@ -113,7 +134,7 @@ impl ClipboardRules {
                 return Err("Enter file extensions such as pdf, zip or tar.gz.");
             }
         }
-        for item in tokens(&self.excluded_sites) {
+        for item in tokens(&self.excluded_sites).chain(tokens(&self.included_sites)) {
             let host = domain(item);
             if host.len() > 253
                 || host.split('.').any(|label| {
@@ -142,13 +163,17 @@ impl ClipboardRules {
             return false;
         };
         let host = host.trim_end_matches('.');
-        if tokens(&self.excluded_sites).any(|item| {
+        let matches_host = |item: &str| {
             let site = domain(item).to_ascii_lowercase();
             host == site
                 || host
                     .strip_suffix(&site)
                     .is_some_and(|prefix| prefix.ends_with('.'))
-        }) {
+        };
+        let mut allowed = tokens(&self.included_sites).peekable();
+        if tokens(&self.excluded_sites).any(matches_host)
+            || (allowed.peek().is_some() && !allowed.any(matches_host))
+        {
             return false;
         }
         let mut types = tokens(&self.extensions).peekable();

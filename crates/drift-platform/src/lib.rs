@@ -1,4 +1,5 @@
 //! Desktop integration. OS launches may only focus the window or prefill a review form.
+pub mod clipboard;
 use drift_core::validate_url;
 use std::io;
 use url::Url;

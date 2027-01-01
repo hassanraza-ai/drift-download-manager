@@ -78,7 +78,7 @@ Run `python3 tools/parity_coverage.py` to verify coverage, ordering and evidence
 | Q6 | Exercised | Pause and resume globally or in a named queue. Pending browser reservations are excluded. | `tests/cli.rs` |
 | Q7 | Exercised | Wildcard expansion, dry run, review and optional probe. | `crates/drift-core/src/batch.rs` |
 | Q8 | Exercised | JSON, CSV, HTML and text lists. URL redaction and private export options tested. | `crates/drift-cli/src/lists.rs` |
-| Q9 | Partial | Optional clipboard monitoring with suggestion filters. Verify platform clipboard behavior and broader rule patterns. | `src/clipboard.rs` |
+| Q9 | Exercised | Host allow and ignore lists, minimum qualifying count and suppression of Drift copies passed an isolated X11 test. Windows listener cross-compiled. Native runner checks still pending. | `src/clipboard.rs` |
 | Q10 | Partial | Opt-in startup registration. Check after login and uninstall on each desktop. | `crates/drift-platform/src/startup.rs` |
 | Q11 | Partial | Session approval and countdown for exit or power actions. Real power tests pending. macOS hibernate is unavailable. | `src/ui/completion.rs` |
 | Q12 | Partial | One-time trusted executable, verified hash, literal arguments and a restricted environment. No OS sandbox for arbitrary processes. | `crates/drift-platform/src/completion.rs` |

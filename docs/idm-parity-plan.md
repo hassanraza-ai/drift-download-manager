@@ -8,9 +8,9 @@
 
 | Scope | Owner | Work in progress | Files or checks in use |
 |---|---|---|---|
-| B3 | Codex (parity/engine) | Verify the media picker across browser fixtures and fix any failures | `browser/extension/common.js`, `browser/smoke.py` | Claimed |
-| B10 | Codex (parity/engine) | Verify recent-download review and import after the Chromium test fix | `browser/capture_probe.py`, `browser/firefox_probe.py` | Claimed |
-| U1 | Codex (parity/engine) | Extend the desktop history columns and saved view controls in §9.1 | `src/ui/history.rs`, history rendering in `src/ui.rs`, `crates/drift-core/src/desktop.rs` | Claimed |
+| B3 | Codex (parity/engine) | Verify the media picker across browser fixtures and fix any failures | `browser/extension/common.js`, `browser/smoke.py` |
+| B10 | Codex (parity/engine) | Verify recent-download review and import after the Chromium test fix | `browser/capture_probe.py`, `browser/firefox_probe.py` |
+| U1 | Codex (parity/engine) | Extend the desktop history columns and saved view controls in §9.1 | `src/ui/history.rs`, history rendering in `src/ui.rs`, `crates/drift-core/src/desktop.rs` |
 | Gate 13 | Codex (parity/engine) | Confirm the portable import crash fixture on macOS after resolving its temporary path | `tests/cli.rs` crash tests and the macOS CI job |
 
 ### Coordinating changes

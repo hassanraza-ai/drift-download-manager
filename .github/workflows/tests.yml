@@ -370,6 +370,24 @@ jobs:
           source "$RUNNER_TEMP/drift-playwright/bin/activate"
           python -m pip install selenium==4.36.0
           timeout 120 xvfb-run -a python browser/firefox_probe.py
+      - name: Verify native file transfers on a disposable runner
+        if: runner.os != 'Linux' && runner.environment == 'github-hosted'
+        timeout-minutes: 8
+        shell: bash
+        env:
+          DRIFT_DISPOSABLE_FILE_TEST: "1"
+          DRIFT_RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: |
+          if [[ "$RUNNER_OS" == "Windows" ]]; then
+            python -m venv "$RUNNER_TEMP/file-fixture"
+            client="$RUNNER_TEMP/file-fixture/Scripts/python.exe"
+          else
+            python3 -m venv "$RUNNER_TEMP/file-fixture"
+            client="$RUNNER_TEMP/file-fixture/bin/python"
+            export DRIFT_FIXTURE_OPENSSL="$(brew --prefix openssl@3)/bin/openssl"
+          fi
+          "$client" -m pip install asyncssh==2.25.0 pyftpdlib==2.2.0 pyopenssl==26.5.1
+          "$client" tools/file_probe.py
       - name: Exercise per-user MSI upgrade, downgrade refusal, native host and uninstall
         if: runner.os == 'Windows'
         run: |

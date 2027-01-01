@@ -1,4 +1,4 @@
-"""Linux loopback tests with disposable TLS and SSH keys. No system registration."""
+"""Loopback tests with disposable TLS and SSH keys on isolated native runners."""
 
 import asyncio
 import hashlib
@@ -6,10 +6,12 @@ import http.server
 import json
 import logging
 import os
+import secrets
 import select
 import socket
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -19,7 +21,8 @@ from pyftpdlib.authorizers import DummyAuthorizer
 from pyftpdlib.handlers import FTPHandler, TLS_FTPHandler
 from pyftpdlib.servers import FTPServer
 
-BINARY = Path("target/debug/drift").resolve()
+WINDOWS = sys.platform == "win32"
+BINARY = Path("target/debug", "drift.exe" if WINDOWS else "drift").resolve()
 HOST = "127.0.0.1"
 DATA = hashlib.shake_128(b"test fixture").digest(5 * 1024**2 + 11)
 
@@ -137,6 +140,7 @@ def ftp(root, env, scheme):
 
     active_commands = []
     transfer_types = []
+    tls_requested = threading.Event()
 
     base = FTPHandler if scheme == "ftp" else TLS_FTPHandler
     passive = {}
@@ -198,6 +202,10 @@ def ftp(root, env, scheme):
             active_commands.append("EPRT")
             return super().ftp_EPRT(line)
 
+        def secure_connection(self, *args, **kwargs):
+            tls_requested.set()
+            return super().secure_connection(*args, **kwargs)
+
         if scheme == "ftps":
 
             def handle(self):
@@ -234,6 +242,20 @@ def ftp(root, env, scheme):
                 )
             )
 
+        if scheme != "ftp":
+            # Require an attempted TLS handshake and a rejected listing before
+            # trusting the disposable CA on clients with file-based bundles.
+            untrusted = dict(env)
+            untrusted.pop("CURL_CA_BUNDLE", None)
+            rejected = subprocess.run(
+                [BINARY, "ftp-list", address, "--json"],
+                env=untrusted, timeout=25, capture_output=True,
+            )
+            assert rejected.returncode != 0 and tls_requested.is_set() and not offsets
+            print(scheme, "untrusted listing refused", flush=True)
+            if WINDOWS:
+                # Do not install a certificate into the Schannel trust store.
+                return
         rows = {r["url"]: r for r in listing(address)}
         assert rows[address + "file.bin"]["size"] == len(DATA)
         assert rows[address + "nested/"]["collection"]
@@ -329,16 +351,29 @@ def ftp(root, env, scheme):
 async def sftp(root, env):
     host = asyncssh.generate_private_key("ssh-ed25519")
     user = asyncssh.generate_private_key("ssh-ed25519")
-    user.write_private_key(root / "identity")
-    (root / "identity").chmod(0o600)
-    sock = str(root / "agent")
-    env = dict(env, SSH_AUTH_SOCK=sock)
-    agent = subprocess.Popen(["ssh-agent", "-D", "-a", sock], stdout=subprocess.DEVNULL)
+    agent = None
+    profile = "drift-ci-" + secrets.token_hex(10)
+    secret = secrets.token_urlsafe(32)
+    saved = False
+    if not WINDOWS:
+        user.write_private_key(root / "identity")
+        (root / "identity").chmod(0o600)
+        sock = str(root / "agent")
+        env = dict(env, SSH_AUTH_SOCK=sock)
+        agent = subprocess.Popen(
+            ["ssh-agent", "-D", "-a", sock], stdout=subprocess.DEVNULL
+        )
     offsets = []
 
     class Server(asyncssh.SSHServer):
+        def password_auth_supported(self):
+            return WINDOWS
+
+        def validate_password(self, username, password):
+            return username == "tester" and password == secret
+
         def public_key_auth_supported(self):
-            return True
+            return not WINDOWS
 
         def validate_public_key(self, username, key):
             return username == "tester" and user.convert_to_public() == key
@@ -349,11 +384,12 @@ async def sftp(root, env):
             return super().read(file_obj, offset, size)
 
     try:
-        for _ in range(100):
-            if Path(sock).exists():
-                break
-            await asyncio.sleep(0.02)
-        subprocess.run(["ssh-add", root / "identity"], env=env, check=True)
+        if agent is not None:
+            for _ in range(100):
+                if Path(sock).exists():
+                    break
+                await asyncio.sleep(0.02)
+            subprocess.run(["ssh-add", root / "identity"], env=env, check=True)
         async with asyncssh.listen(
             HOST,
             0,
@@ -363,6 +399,16 @@ async def sftp(root, env):
         ) as server:
             port = server.get_port()
             args = ["--ssh-user", "tester", "--ssh-host-key"]
+            if WINDOWS:
+                # Only an isolated hosted Windows job may create this unique,
+                # loopback-only profile. Do not load a real user's SSH agent.
+                subprocess.run(
+                    [BINARY, "login", "set-sftp", profile, f"sftp://{HOST}:{port}/",
+                     "tester", host.get_fingerprint("sha256"), "--stdin"],
+                    input=(secret + "\n").encode(), env=env, check=True, timeout=20,
+                )
+                saved = True
+                args = ["--ssh-login", profile, *args]
             bad = await asyncio.to_thread(
                 subprocess.run,
                 [
@@ -389,15 +435,26 @@ async def sftp(root, env):
                 host.get_fingerprint("sha256"),
             )
     finally:
-        agent.terminate()
-        agent.wait(timeout=10)
+        if saved:
+            subprocess.run(
+                [BINARY, "login", "forget-sftp", profile], env=env, check=True, timeout=20
+            )
+        if agent is not None:
+            agent.terminate()
+            agent.wait(timeout=10)
 
 
 if __name__ == "__main__":
+    if WINDOWS and (
+        os.getenv("DRIFT_DISPOSABLE_FILE_TEST") != "1"
+        or os.getenv("DRIFT_RUNNER_ENVIRONMENT") != "github-hosted"
+    ):
+        raise SystemExit("Windows requires a disposable hosted CI runner")
     if BINARY.with_name("drift.portable").exists():
         raise SystemExit("Use an isolated non-portable test binary")
     logging.basicConfig(level=logging.ERROR)
-    with tempfile.TemporaryDirectory() as tmp:
+    # macOS runner temp paths can exceed the Unix socket path limit.
+    with tempfile.TemporaryDirectory(dir="/tmp" if sys.platform == "darwin" else None) as tmp:
         root = Path(tmp)
         (root / "public").mkdir()
         (root / "public/file.bin").write_bytes(DATA)
@@ -406,7 +463,7 @@ if __name__ == "__main__":
         (root / "public/data.csv").write_bytes(b"row,value\n1,first\n")
         subprocess.run(
             [
-                "openssl",
+                os.getenv("DRIFT_FIXTURE_OPENSSL", "openssl"),
                 "req",
                 "-new",
                 "-x509",
@@ -434,6 +491,7 @@ if __name__ == "__main__":
             XDG_DATA_HOME=tmp,
             LOCALAPPDATA=tmp,
             CURL_CA_BUNDLE=str(root / "cert.pem"),
+            NO_PROXY="127.0.0.1",
         )
         webdav(root, env)
         for protocol in ["ftp", "ftpes", "ftps"]:

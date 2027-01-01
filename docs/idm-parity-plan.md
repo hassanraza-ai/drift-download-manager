@@ -8,6 +8,7 @@
 
 | Scope | Owner | Work in progress | Files or checks in use |
 |---|---|---|---|
+| B1 | Codex (parity/engine) | Verify native Chromium handoff across diverse loopback origins and response types | `browser/capture_probe.py`, `browser/test_capture_probe.py` |
 | Gate 14 | Codex (parity/engine) | Test WebDAV, FTP, encrypted FTP and pinned SFTP on disposable native runners | `tools/file_probe.py`, `.github/workflows/tests.yml`, `docs/remote-files.md` |
 | E11 | Codex (parity/engine) | Add opt-in HTTPS login profiles using Windows native enterprise authentication. Test origin scoping and failure handling | `crates/drift-http/`, `docs/logins.md`, `Cargo.lock` |
 | U11 | Codex (parity/engine) | Verify MSI upgrades, publisher checks and optional macOS Sparkle packaging | `packaging/windows.py`, `crates/drift-update/`, `src/ui/updates.rs`, `docs/updates.md`, `packaging/`, `src/build.rs`, `.github/workflows/tests.yml` |
@@ -179,7 +180,7 @@ the 0.4.0 code as read.
 
 | # | Capability | IDM behavior | Drift 0.4 | Target | Work |
 |---|---|---|---|---|---|
-| B1 | Take over browser downloads | ✅ all major browsers | ✅ Chrome/Firefox (Linux) | ✅ Chrome/Edge/Brave/Opera/Firefox, Win/mac/Linux | Partial |
+| B1 | Take over browser downloads | ✅ all major browsers | ✅ Chrome/Firefox (Linux) | ✅ Chrome/Edge/Brave/Opera/Firefox, Win/mac/Linux | Claimed |
 | B2 | "Download with..." context menu | ✅ | Partial (YouTube button) | ✅ links, media, page | Done |
 | B3 | Media panel / floating button | ✅ | ❌ | ✅ overlay + popup list | Done |
 | B4 | Download all links | ✅ filtered dialog | ❌ | ✅ | Done |

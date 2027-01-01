@@ -91,5 +91,6 @@ FTP, FTPS and SFTP use one data stream. Drift saves completed 64 KiB blocks and 
 
 For the Linux loopback test, build the workspace and use a Python virtual environment with `pyftpdlib==2.2.0`, `pyopenssl==26.5.1` and `asyncssh==2.25.0`. Run `python tools/file_probe.py` with curl, OpenSSL and the OpenSSH client tools installed. The script uses temporary profiles, keys and servers. It checks the resumed offset against Drift's bitmap, verifies the result bytes and rejects a wrong SFTP host key.
 
+The hosted macOS job runs the same checks with Homebrew OpenSSL. Both Linux and macOS first reject the untrusted local FTPS and FTPES certificates, then use the temporary CA bundle. The hosted Windows job checks rejection only for these two protocols to leave the system trust store unchanged. It exercises WebDAV, FTP and SFTP transfers with a unique disposable SFTP login scoped to the loopback server. The job removes that login on exit. Do not run the Windows fixture against a personal profile.
 
 Run `python tools/sftp_login_probe.py` in the same environment with GNOME Keyring and D-Bus to check password authentication. It uses a temporary keyring and verifies the server receives no password for an account mismatch or an incorrect host key.

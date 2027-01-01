@@ -118,6 +118,10 @@ The startup JSON now includes a `web` URL. The optional host sets the expected H
 
 For another device, use a private tunnel over Tailscale or WireGuard with TLS passthrough to the **web port only**. Preserve the name and port in the browser URL. Keep the API port and native socket private. Do not expose either listener publicly. Give the dashboard its own host name because browsers share cookies across ports.
 
+### Verify a local tunnel
+
+On Linux, run `python tools/web_probe.py --tunnel` after building the debug binary and installing the test dependency `asyncssh==2.25.0`. The probe uses disposable SSH keys, a temporary profile and a test TLS certificate. It forwards HTTPS between two loopback addresses, checks the gateway refuses the API port, signs in, starts and pauses a local sample, signs out and tests a restart. The gateway enforces the forwarding restriction. Configure your own tunnel to permit only the web port. This test stays on one machine.
+
 ### Sign in and rotate keys
 
 Enter the generated password and a fresh authenticator code. Five login attempts per minute are allowed. One sign-in replaces the previous session. A separate request token stays in page memory. Reloading requires signing in again. The session ends on sign-out, server restart, 15 minutes of inactivity or eight hours of use. The dashboard refreshes every five seconds while visible. Sign out before leaving the computer.

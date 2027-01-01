@@ -1,6 +1,8 @@
 """Exercise the private web preview on disposable loopback listeners."""
 
 import argparse
+import asyncio
+from contextlib import AsyncExitStack, contextmanager, ExitStack
 import base64
 import hmac
 import http.client
@@ -19,7 +21,83 @@ from urllib.parse import urlsplit
 binary = Path(__file__).resolve().parents[1] / "target/debug/drift"
 parser = argparse.ArgumentParser()
 parser.add_argument("--browser", action="store_true")
+parser.add_argument(
+    "--tunnel",
+    action="store_true",
+    help="Forward only the HTTPS port between two Linux loopback addresses",
+)
 options = parser.parse_args()
+LOCAL = "127.0.0.1"
+DASHBOARD = "127.0.0.2" if options.tunnel else LOCAL
+
+
+async def open_tunnel(stack, web_port, api_port):
+    """Use disposable keys and deny all destinations except this web listener."""
+    import asyncssh
+
+    server_key = asyncssh.generate_private_key("ssh-ed25519")
+    client_key = asyncssh.generate_private_key("ssh-ed25519")
+    allowed = []
+
+    class Gateway(asyncssh.SSHServer):
+        def public_key_auth_supported(self):
+            return True
+
+        def validate_public_key(self, username, key):
+            return username == "fixture" and key == client_key.convert_to_public()
+
+        def connection_requested(self, host, port, *_):
+            if (host, port) != (LOCAL, web_port):
+                raise asyncssh.ChannelOpenError(
+                    asyncssh.OPEN_ADMINISTRATIVELY_PROHIBITED, "Web port only"
+                )
+            allowed.append(port)
+            return True
+
+    server = await stack.enter_async_context(
+        asyncssh.listen(
+            LOCAL, 0, server_factory=Gateway, server_host_keys=[server_key], config=None
+        )
+    )
+    client = await stack.enter_async_context(
+        asyncssh.connect(
+            LOCAL,
+            server.get_port(),
+            username="fixture",
+            client_keys=[client_key],
+            known_hosts=([server_key.convert_to_public()], [], []),
+            agent_path=None,
+            config=None,
+        )
+    )
+    try:
+        await client.open_connection(LOCAL, api_port)
+    except asyncssh.ChannelOpenError as error:
+        assert error.code == asyncssh.OPEN_ADMINISTRATIVELY_PROHIBITED
+    else:
+        raise AssertionError("Unexpected API tunnel")
+    await stack.enter_async_context(
+        await client.forward_local_port(DASHBOARD, web_port, LOCAL, web_port)
+    )
+    return allowed
+
+
+async def tunneled_trial(root, port):
+    loop = asyncio.get_running_loop()
+    async with AsyncExitStack() as stack:
+
+        @contextmanager
+        def forward(web, api):
+            try:
+                yield asyncio.run_coroutine_threadsafe(
+                    open_tunnel(stack, web, api), loop
+                ).result(timeout=10)
+            finally:
+                asyncio.run_coroutine_threadsafe(stack.aclose(), loop).result(
+                    timeout=10
+                )
+
+        await asyncio.to_thread(trial, root, port, forward)
 
 
 def totp(key, counter):
@@ -46,7 +124,7 @@ class Source(http.server.BaseHTTPRequestHandler):
         pass
 
 
-def trial(root, port):
+def trial(root, port, forward=None):
     cmd = [binary, "--portable"]
 
     def invoke(*args, expected=2):
@@ -82,7 +160,7 @@ def trial(root, port):
             "-subj",
             "/CN=127.0.0.1",
             "-addext",
-            "subjectAltName=IP:127.0.0.1",
+            f"subjectAltName=IP:{DASHBOARD}",
             "-keyout",
             "key.pem",
             "-out",
@@ -94,6 +172,8 @@ def trial(root, port):
     )
     tls = ssl.create_default_context(cafile=str(root / "cert.pem"))
     args = ["serve", "--remote", "--tls-key", "key.pem", "--tls-cert", "cert.pem"]
+    if forward:
+        args.extend(["--web-host", DASHBOARD])
     invoke(*args, expected=5)
     pair.unlink()
     if os.name == "posix":
@@ -108,6 +188,7 @@ def trial(root, port):
             stderr=subprocess.PIPE,
             text=True,
         )
+        tunnels = ExitStack()
         try:
             line = process.stdout.readline()
             assert line and password not in line and key not in line
@@ -116,10 +197,13 @@ def trial(root, port):
             origin = config["web"]
             web = urlsplit(origin)
             assert (
-                web.hostname == api.hostname == "127.0.0.1"
+                web.hostname == DASHBOARD
+                and api.hostname == LOCAL
                 and web.scheme == "https"
                 and web.port != api.port
             )
+            if forward:
+                allowed = tunnels.enter_context(forward(web.port, api.port))
             token = Path(config["token_file"]).read_text()
             headers = {
                 "Content-Type": "application/json",
@@ -162,6 +246,9 @@ def trial(root, port):
                     )
                 return data, response
 
+            if forward:
+                send("/jobs", 403, extra={"Origin": f"https://{LOCAL}:{web.port}"})
+                assert allowed == [web.port]
             if run == 1:
                 send("/login", 401, login)
                 send("/jobs", 401, extra=session)
@@ -244,9 +331,12 @@ def trial(root, port):
             )
             send("/jobs", 401, extra=session)
         finally:
-            if process.poll() is None:
-                process.send_signal(signal.SIGINT)
-            output, err = process.communicate(timeout=12)
+            try:
+                tunnels.close()
+            finally:
+                if process.poll() is None:
+                    process.send_signal(signal.SIGINT)
+                output, err = process.communicate(timeout=12)
             assert process.returncode == 0, process.returncode
             assert all(value not in output + err for value in (password, key))
 
@@ -290,7 +380,11 @@ with tempfile.TemporaryDirectory() as temp, http.server.ThreadingHTTPServer(
 ) as source:
     threading.Thread(target=source.serve_forever, daemon=True).start()
     try:
-        trial(Path(temp), source.server_port)
+        if options.tunnel:
+            asyncio.run(tunneled_trial(Path(temp), source.server_port))
+            print("SSH forwarded the web port and denied the API on both starts.")
+        else:
+            trial(Path(temp), source.server_port)
     finally:
         source.shutdown()
 print(

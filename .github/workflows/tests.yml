@@ -327,6 +327,7 @@ jobs:
           source "$RUNNER_TEMP/drift-playwright/bin/activate"
           timeout 60 python tools/api_probe.py
           timeout 75 python tools/web_probe.py --browser
+          timeout 75 python tools/web_probe.py --tunnel
           python tools/media_probe.py
           timeout 300 xvfb-run -a python browser/smoke.py --captures 100
       - name: Hand off to the published Linux 0.4.0 host and migrate its queue

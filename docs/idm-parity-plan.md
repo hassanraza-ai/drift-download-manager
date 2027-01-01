@@ -8,7 +8,7 @@
 
 | Scope | Owner | Work in progress | Files or checks in use |
 |---|---|---|---|
-| U14 | Codex (parity/engine) | Verify HTTPS login, job controls and API separation over a disposable private SSH tunnel | `tools/web_probe.py`, `.github/workflows/tests.yml`, `docs/local-api.md` |
+| Q11 | Codex (parity/engine) | Verify completion countdown and platform requests with simulated dispatch, without changing machine power | `src/ui/completion.rs`, `crates/drift-platform/src/completion.rs`, `docs/automation.md` |
 
 ### Coordinating changes
 
@@ -202,7 +202,7 @@ the 0.4.0 code as read.
 | Q8 | Import/export | ✅ text/HTML | ❌ | ✅ JSON/CSV/HTML/text | Done |
 | Q9 | Clipboard monitoring | ✅ prompt | ✅ prompt | ✅ patterns + rules | Done |
 | Q10 | "Start on startup" | ✅ | ❌ | ✅ | Done |
-| Q11 | Exit/hibernate/shutdown when done | ✅ | ❌ | ✅ | Partial |
+| Q11 | Exit/hibernate/shutdown when done | ✅ | ❌ | ✅ | Claimed |
 | Q12 | Run program after download | ✅ | ❌ | ✅ sandboxed | Partial |
 | Q13 | History/search/filter | ✅ | Filter only | ✅ full-text + filters | Done |
 | Q14 | Statistics | ✅ per site/type | ❌ | ✅ dashboard | Done |
@@ -240,7 +240,7 @@ the 0.4.0 code as read.
 | U11 | Installer/updater | ✅ | DEB only | MSI/DMG/DEB/RPM/Flatpak + signed update | Partial |
 | U12 | Portable mode | Unofficial | ❌ | ✅ first-class | Done |
 | U13 | Command line | ✅ `idman /d ...` | `--version` only | ✅ full + IDM-compatible shim | Done |
-| U14 | Remote control | ❌ | ❌ | ✅ web UI/API (differentiator) | Claimed |
+| U14 | Remote control | ❌ | ❌ | ✅ web UI/API (differentiator) | Done |
 | U15 | Crash reporting | ✅ | ❌ | ✅ opt-in | Done |
 | U16 | Multi-language help | ✅ | README | ✅ docs site | Partial |
 

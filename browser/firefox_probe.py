@@ -18,7 +18,7 @@ import capture_probe as cap
 from package import install_user, load_manifests, write_extensions
 
 
-class Origin(cap.File):
+class Origin(cap.Recent):
     def do_GET(self):
         if self.path == "/":
             body = b'<a id="save" href="/fixture.txt">Download test file</a>'
@@ -27,6 +27,13 @@ class Origin(cap.File):
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
             self.wfile.write(body)
+            return
+        if self.path == "/recent.txt":
+            return super().do_GET()
+        if self.path == "/imported":
+            self.server.imported.set()
+            self.send_response(204)
+            self.end_headers()
             return
         if self.path == "/stopping":
             self.server.stopping.set()
@@ -52,7 +59,7 @@ class Origin(cap.File):
             self.send_error(404)
             return
         if "Firefox/" not in self.headers.get("User-Agent", ""):
-            return super().do_GET()
+            return cap.File.do_GET(self)
         self.do_HEAD()
         self.server.started.set()
         try:
@@ -66,7 +73,7 @@ class Origin(cap.File):
 
 
 def observe(driver, root, origin):
-    """A second disposable extension reports one synthetic download's state.
+    """Exercise packaged history filtering and observe synthetic capture.
 
     The packaged Drift extension stays unchanged. Only fixed state strings
     are sent to this test's loopback server.
@@ -76,7 +83,7 @@ def observe(driver, root, origin):
         "name": "Drift test observer",
         "version": "1.0",
         "permissions": ["downloads"],
-        "background": {"scripts": ["observe.js"]},
+        "background": {"scripts": ["common.js", "observe.js"]},
         "browser_specific_settings": {
             "gecko": {
                 "id": "fixture@drift.example",
@@ -90,6 +97,13 @@ def observe(driver, root, origin):
     browser.downloads.onChanged.addListener(async delta => {
         if (!["complete","interrupted"].includes(delta.state?.current)) return;
         let [item] = await browser.downloads.search({id:delta.id});
+        if (item?.url === origin+"/recent.txt" && item.state === "complete") {
+            const links = await recentDownloads();
+            if (links.length === 1 && links[0] === item.url) {
+                await browser.tabs.create({url:origin+"/imported",active:false});
+            }
+            return;
+        }
         if (checking || item?.url !== origin+"/fixture.txt" || item.incognito) return;
         checking=true;
         // Firefox can notify interrupted before the download has stopped.
@@ -109,10 +123,13 @@ def observe(driver, root, origin):
         }
         await browser.tabs.create({url:origin+"/"+result,active:false});
     });
+    browser.downloads.download({url:origin+"/recent.txt",saveAs:false});
     """.replace("ORIGIN", json.dumps(origin))
     observer = root / "observer.xpi"
     with ZipFile(observer, "w") as archive:
         archive.writestr("manifest.json", json.dumps(manifest))
+        with ZipFile(root / "drift-firefox.xpi") as packaged:
+            archive.writestr("common.js", packaged.read("common.js"))
         archive.writestr("observe.js", script)
     driver.install_addon(str(observer), temporary=True)
 
@@ -137,10 +154,16 @@ def capture(root, server, host):
     options.set_preference("browser.helperApps.neverAsk.saveToDisk", "text/plain")
     with webdriver.Firefox(options=options, service=Service(env=env)) as driver:
         print("Firefox", driver.capabilities["browserVersion"], flush=True)
-        addon = driver.install_addon(str(root / "drift-firefox.xpi"), temporary=True)
-        assert addon == manifests["firefox"]["browser_specific_settings"]["gecko"]["id"]
         origin = f"http://127.0.0.1:{server.server_port}"
         observe(driver, root, origin)
+        assert server.imported.wait(15), "Firefox history review failed"
+        recent = firefox_folder / "recent.txt"
+        assert recent.read_bytes() == cap.BODY
+        print(
+            "Reviewed one completed Firefox download through the packaged history filter"
+        )
+        addon = driver.install_addon(str(root / "drift-firefox.xpi"), temporary=True)
+        assert addon == manifests["firefox"]["browser_specific_settings"]["gecko"]["id"]
         driver.get(origin + "/")
         assert not (root / "desktop.pid").exists()
         driver.find_element(By.ID, "save").click()
@@ -156,7 +179,7 @@ def capture(root, server, host):
             if (
                 len(records) == 1
                 and records[0]["status"] == "Completed"
-                and not any(firefox_folder.iterdir())
+                and list(firefox_folder.iterdir()) == [recent]
             ):
                 break
             time.sleep(0.1)
@@ -184,6 +207,7 @@ def main():
     ) as server:
         root = Path(folder)
         host = cap.install(root, binary)
+        server.imported = threading.Event()
         server.started = threading.Event()
         server.stopping = threading.Event()
         server.observed = threading.Event()

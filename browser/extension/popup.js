@@ -85,8 +85,7 @@ async function discover(mode) {
   if (!tab || tab.incognito) throw Error("Choose a non-private tab.");
   let urls;
   if (mode === "recent") {
-    const recent = await driftBrowser.downloads.search({limit: 100, state: "complete", orderBy: ["-startTime"]});
-    urls = recent.filter(item => !item.incognito && item.danger === "safe").map(item => item.finalUrl || item.url);
+    urls = await recentDownloads();
   } else {
     const [frame] = await driftBrowser.scripting.executeScript({
       target: {tabId: tab.id}, func: inspectPage, args: [mode],

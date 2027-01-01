@@ -19,6 +19,20 @@ function directUrl(raw) {
   }
 }
 
+// User-initiated import only. The original browser entry stays intact.
+async function recentDownloads() {
+  const results = await driftBrowser.downloads.search({
+    limit: 100, state: "complete", orderBy: ["-startTime"],
+  });
+  const links = new Set();
+  for (const item of results.slice(0, 100)) {
+    if (item.incognito || item.danger !== "safe" || item.state !== "complete") continue;
+    const url = directUrl(item.finalUrl || item.url);
+    if (url) links.add(url);
+  }
+  return [...links];
+}
+
 function captureAllowed(item, url, settings) {
   const tokens = (value) => String(value ?? "").toLowerCase().split(/[,\s]+/).filter(Boolean);
   const parsed = new URL(url);

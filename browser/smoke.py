@@ -108,6 +108,8 @@ def main():
             page.reload()
             expect(toggle).to_be_enabled()
             expect(toggle).not_to_be_checked()
+            if captures:
+                capture_probe.history(page, root)
             print(
                 "Verified native v2 negotiation, link review, popup rules and capture toggle"
             )

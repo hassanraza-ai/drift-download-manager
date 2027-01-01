@@ -302,3 +302,32 @@ test("allow lists intersect, exclusions win, and late changes discard the reserv
     }
   }
 });
+
+for (const browser of ["browser", "chrome"]) {
+  test(browser + " recent downloads include only safe, complete, public HTTP URLs", async () => {
+    const item = {...download, state: "complete"};
+    const files = [
+      {...item, finalUrl: "https://example.test/redirect.zip?key=fixture#fragment"},
+      {...item, incognito: true, url: "https://example.test/private"},
+      {...item, danger: "uncommon", url: "https://example.test/uncommon"},
+      {...item, danger: undefined, url: "https://example.test/unknown"},
+      {...item, state: "interrupted", url: "https://example.test/incomplete"},
+      {...item, finalUrl: "file:///private"},
+      {...item, url: "https://name:password@example.test/path"},
+      item, {...item, url: item.url + "#same"},
+      ...Array(91).fill(item), {...item, url: "https://example.test/too-old"},
+    ];
+    const ctx = vm.createContext({URL, [browser]: {downloads: {
+      async search(query) {
+        assert.deepEqual(JSON.parse(JSON.stringify(query)), {
+          limit: 100, state: "complete", orderBy: ["-startTime"],
+        });
+        return files;
+      },
+    }}});
+    vm.runInContext(fs.readFileSync(path.join(sources, "common.js"), "utf8"), ctx);
+    assert.deepEqual(Array.from(await ctx.recentDownloads()), [
+      "https://example.test/redirect.zip?key=fixture", item.url,
+    ]);
+  });
+}

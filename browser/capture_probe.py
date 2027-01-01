@@ -187,3 +187,50 @@ def exercise(page, root, count):
             )
         finally:
             origin.shutdown()
+
+
+class Recent(File):
+    def do_GET(self):
+        if self.path != "/recent.txt":
+            self.send_error(404)
+            return
+        self.do_HEAD()
+        self.wfile.write(BODY)
+
+
+def history(page, root):
+    """With automatic capture off, import one completed browser item paused."""
+    with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Recent) as origin:
+        threading.Thread(target=origin.serve_forever, daemon=True).start()
+        try:
+            before = len(jobs(root))
+            url = f"http://127.0.0.1:{origin.server_port}/recent.txt"
+            identifier = page.evaluate(
+                "url => chrome.downloads.download({url,saveAs:false})", url
+            )
+            complete = """async id => {
+                const [item] = await chrome.downloads.search({id});
+                return item?.state === "complete" && item.exists;
+            }"""
+            page.wait_for_function(complete, arg=identifier, timeout=15000)
+            page.locator("#recent").click()
+            item = page.locator("#results label").filter(has_text="/recent.txt")
+            item.wait_for(timeout=5000)
+            assert page.locator("#send").is_disabled()
+            assert len(jobs(root)) == before
+            item.locator("input").check()
+            assert page.locator("#later").is_checked()
+            page.locator("#send").click()
+            page.wait_for_function(
+                "document.querySelector('#status').textContent.includes('sent to Drift')",
+                timeout=10000,
+            )
+            records = jobs(root)
+            assert len(records) == before + 1 and records[-1]["url"] == url
+            assert records[-1]["status"] == "Paused"
+            assert page.evaluate(complete, identifier)
+            print(
+                "Imported one completed Chromium download paused and kept the browser entry"
+            )
+        finally:
+            origin.shutdown()

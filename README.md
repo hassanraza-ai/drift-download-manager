@@ -7,6 +7,10 @@ Drift is a Rust desktop app for downloading files from direct HTTP and HTTPS lin
 - See transfer speed, progress, and time remaining. Filter the queue and open completed files or their folders.
 - Keep existing files. Drift adds a numbered suffix when a filename is already taken.
 
+## Contributing to the parity plan
+
+Check [active assignments](docs/idm-parity-plan.md#active-assignments) before starting. The [feature checklist](docs/parity-checklist.md) links completed work to evidence and describes the remaining gaps.
+
 ## Development manual
 
 Start with [your first download](docs/start.md), [browser setup](docs/browser.md) or [troubleshooting](docs/troubleshooting.md). The [support runbook](docs/runbook.md) covers recovery and release triage.

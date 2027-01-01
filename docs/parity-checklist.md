@@ -1,5 +1,7 @@
 # Drift feature verification
 
+**Check [active assignments](idm-parity-plan.md#active-assignments) before starting work.** The plan’s **Work** column records ownership. This page records evidence.
+
 This is the development branch inventory for [the feature matrix](idm-parity-plan.md#3-competitive-baseline-what-idm-actually-does). Use it alongside the [32 release gates](release-gates.md), [reproduction instructions and results](implementation-status.md) and [support runbook](runbook.md). The public 0.4 release predates this work.
 Run `python3 tools/parity_coverage.py` to verify coverage, ordering and evidence paths. The script checks inventory consistency. Reproduce each test separately before relying on its results.
 
@@ -55,14 +57,14 @@ Run `python3 tools/parity_coverage.py` to verify coverage, ordering and evidence
 |---|---|---|---|
 | B1 | Partial | Chromium and Firefox Linux handoffs plus cancellation race tests. Complete the browser, operating system and 100-site matrix. | `browser/smoke.py` |
 | B2 | Partial | Context menus for links, images, media and pages. Verify each menu on every supported browser. | `browser/extension/background.js` |
-| B3 | Partial | On-demand floating panel, popup review, resource timing and DOM discovery. Verify discovery and keyboard access across browser families. | `browser/extension/popup.js` |
+| B3 | Partial | On-demand floating panel, popup review, resource timing and DOM discovery. Chromium keyboard selection passed in a synthetic panel. Firefox and live-tab checks remain. | `browser/extension/popup.js` |
 | B4 | Exercised | Page link selection, filtering, hidden selection counts and paused batch review. | `browser/background.test.cjs` |
 | B5 | Exercised | Domain, type and minimum size filters with exclusion precedence. | `browser/extension/common.js` |
 | B6 | Open | Browser session credentials are not passed. A desktop login profile is available for supported HTTPS jobs. | `docs/browser.md` |
 | B7 | Partial | Private downloads are skipped. The requested user-configurable private mode remains open. | `browser/extension/background.js` |
 | B8 | Open | Sideloaded packages only. Store signing, submission, approvals and live update checks remain. | `browser/package.py` |
 | B9 | Partial | User registration and package integration. Verify clean installs and removal in each browser and OS combination. | `browser/package_test.py` |
-| B10 | Partial | Recent lists up to 100 safe completed downloads for explicit selection. Synthetic history tests on both browser APIs await hosted verification. | `browser/extension/popup.js` |
+| B10 | Partial | Recent lists up to 100 safe completed downloads for explicit selection. Chromium reached the send action. Recheck the updated confirmation step and Firefox history filter. | `browser/extension/popup.js` |
 
 ## Queues, automation and organization
 
@@ -103,7 +105,7 @@ Run `python3 tools/parity_coverage.py` to verify coverage, ordering and evidence
 
 | ID | State | Implementation or remaining check | Evidence path |
 |---|---|---|---|
-| U1 | Exercised | Optional history columns, grouped rows, sorting, search and narrow viewport tests. | `src/ui/tests.rs` |
+| U1 | Partial | Optional history columns, grouping, sorting and search tested. Per-view ordering and additional columns remain. | `src/ui/tests.rs` |
 | U2 | Exercised | Active HTTP segments and bounded speed history. | `src/ui/statistics.rs` |
 | U3 | Partial | Live speed, limit choices and menu relabeling tested on Linux. Verify installed tray hosts and native menu actions elsewhere. | `crates/drift-platform/src/tray/linux.rs` |
 | U4 | Partial | Native notifications, translated actions and sound settings. Verify OS sound policy and activation on each platform. | `src/ui/shell.rs` |
@@ -115,7 +117,7 @@ Run `python3 tools/parity_coverage.py` to verify coverage, ordering and evidence
 | U10 | Partial | File-manager review, startup links and deep links. Verify Explorer, Finder and Linux service menus after clean installs. | `crates/drift-platform/src/shortcut.rs` |
 | U11 | Partial | Development MSI, DMG and Linux formats. Disposable-key Linux portable update and rollback. Publisher signing and platform updaters remain. | `docs/updates.md` |
 | U12 | Exercised | Portable root validation, relocation, paused transfer resume and update rollback. | `tests/cli.rs` |
-| U13 | Exercised | CLI and local forwarding with JSON and a limited IDM-style argument shim. | `crates/drift-cli/src/lib.rs` |
+| U13 | Partial | CLI and local forwarding with JSON and a limited IDM-style argument shim. | `crates/drift-cli/src/lib.rs` |
 | U14 | Partial | Loopback bearer API and separate HTTPS web dashboard with password and TOTP. Private tunnel trials and external review pending. | `tools/web_probe.py` |
 | U15 | Partial | Opt-in local panic reports. No automatic upload. Validate broader crash coverage and consent handling before release. | `src/diagnostics.rs` |
 | U16 | Partial | Offline manual and catalog-linked quick starts. Full translated manuals and editorial review remain. | `tools/build_docs.py` |

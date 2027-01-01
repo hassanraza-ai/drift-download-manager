@@ -2,6 +2,26 @@
 
 **Status:** Draft v1 · **Date:** 2026-12-10 · **Baseline:** Drift 0.4.0 (`0ba9a07`)
 
+## Active assignments
+
+**Use [parity/engine](https://github.com/hassanraza-ai/drift-download-manager/tree/parity/engine) for the current implementation.** The original 0.4 comparison below is historical. Look in [section 3](#3-competitive-baseline-what-idm-actually-does) for the **Work** column on all 84 features. [Feature verification](parity-checklist.md) lists the evidence and remaining gaps. [Release gates](release-gates.md) tracks the separate acceptance tests.
+
+| Scope | Owner | Work in progress | Files or checks in use |
+|---|---|---|---|
+| B3 | Codex (parity/engine) | Verify the media picker across browser fixtures and fix any failures | `browser/extension/common.js`, `browser/smoke.py` | Claimed |
+| B10 | Codex (parity/engine) | Verify recent-download review and import after the Chromium test fix | `browser/capture_probe.py`, `browser/firefox_probe.py` | Claimed |
+| U1 | Codex (parity/engine) | Extend the desktop history columns and saved view controls in §9.1 | `src/ui/history.rs`, history rendering in `src/ui.rs`, `crates/drift-core/src/desktop.rs` | Claimed |
+| Gate 13 | Codex (parity/engine) | Confirm the portable import crash fixture on macOS after resolving its temporary path | `tests/cli.rs` crash tests and the macOS CI job |
+
+### Coordinating changes
+
+Check the latest branch before claiming work. Add a row above with your name, branch, scope and touched files. Mark the feature **Claimed** in section 3. For a release gate use its number. Keep the claim as narrow as possible. When finished, remove the assignment, update the Work cell and record the check or outstanding gap in the linked evidence. Run `python3 tools/parity_coverage.py` before pushing.
+
+- **Done** means the feature target has an implementation and a focused passing check. Platform coverage and release approval may still be outstanding.
+- **Claimed** means the named owner is working on the scope above. Coordinate before editing those files.
+- **Partial** and **Open** are available. Partial work already has an implementation to build on. Read the evidence first.
+- **External** needs a publisher, reviewer or other outside action. **Deferred** is outside the 1.0 scope.
+
 ---
 
 ## 1. Executive summary
@@ -115,117 +135,117 @@ the 0.4.0 code as read.
 
 ### 3.1 Transfer engine
 
-| # | Capability | IDM behavior | Drift 0.4 | Target |
-|---|---|---|---|---|
-| E1 | Segmented download | Splits into parts, default 8, configurable 1–32 | ✅ up to 8, fixed at start | 1–32, configurable |
-| E2 | Dynamic segmentation | Splits busy parts mid-transfer to add connections | ❌ | Split/merge at runtime |
-| E3 | Resume | Resume after pause/reboot/crash from temp data | ✅ validated ranges | ✅ + sparse file, crash-safe |
-| E4 | Resume when server ignores Range | Restarts cleanly, warns | Partial (RangeMismatch → fail) | Auto-restart with preserved metadata |
-| E5 | Resume when file changed | Detects via ETag/Last-Modified/size | ✅ strong validators | ✅ + weak validator policy |
-| E6 | Retry/backoff | Retries transient failures | ❌ single attempt | Classified retries, jitter, cap |
-| E7 | Timeouts | Connect/read timeouts, configurable | ✅ fixed 10 s | Configurable + stall detection |
-| E8 | HTTP/2 | Not used (HTTP/1.1) | ❌ | ✅ with fallback |
-| E9 | Connection reuse | Keeps connections alive per host | Per-request agent | ✅ pooled, per-host caps |
-| E10 | Proxy support | HTTP/FTP/SOCKS, auth, exceptions | ❌ | ✅ all schemes |
-| E11 | Auth | Basic/Digest/NTLM/Kerberos, site logins | URL userinfo only | ✅ + OS keychain |
-| E12 | Cookies/headers | Cookie import, Referer, UA, custom | ❌ (browser path only) | ✅ per job/profile |
-| E13 | Mirrors | Multiple URLs per file | ❌ | ✅ probe + failover |
-| E14 | Checksum | Size/integrity checks | ❌ | MD5/SHA-1/SHA-256/CRC32 |
-| E15 | Disk safety | Temp folder, atomic publish | ✅ hard-link publish | ✅ + fsync, preallocate, disk-full handling |
-| E16 | Bandwidth limit | Global + per download | ❌ | ✅ + schedules |
-| E17 | File collision | Rename/number/overwrite/skip policies | ✅ numbered suffix | ✅ full policy set |
-| E18 | Redirects | Follows, preserves headers safely | ✅ limited | ✅ policy + cross-origin header stripping |
-| E19 | IPv6 / Happy Eyeballs | OS default | OS default | ✅ explicit |
-| E20 | Torrent | ❌ (IDM has none) | ❌ | Post-1.0 optional |
+| # | Capability | IDM behavior | Drift 0.4 | Target | Work |
+|---|---|---|---|---|---|
+| E1 | Segmented download | Splits into parts, default 8, configurable 1–32 | ✅ up to 8, fixed at start | 1–32, configurable | Done |
+| E2 | Dynamic segmentation | Splits busy parts mid-transfer to add connections | ❌ | Split/merge at runtime | Partial |
+| E3 | Resume | Resume after pause/reboot/crash from temp data | ✅ validated ranges | ✅ + sparse file, crash-safe | Done |
+| E4 | Resume when server ignores Range | Restarts cleanly, warns | Partial (RangeMismatch → fail) | Auto-restart with preserved metadata | Done |
+| E5 | Resume when file changed | Detects via ETag/Last-Modified/size | ✅ strong validators | ✅ + weak validator policy | Done |
+| E6 | Retry/backoff | Retries transient failures | ❌ single attempt | Classified retries, jitter, cap | Done |
+| E7 | Timeouts | Connect/read timeouts, configurable | ✅ fixed 10 s | Configurable + stall detection | Done |
+| E8 | HTTP/2 | Not used (HTTP/1.1) | ❌ | ✅ with fallback | Done |
+| E9 | Connection reuse | Keeps connections alive per host | Per-request agent | ✅ pooled, per-host caps | Done |
+| E10 | Proxy support | HTTP/FTP/SOCKS, auth, exceptions | ❌ | ✅ all schemes | Partial |
+| E11 | Auth | Basic/Digest/NTLM/Kerberos, site logins | URL userinfo only | ✅ + OS keychain | Partial |
+| E12 | Cookies/headers | Cookie import, Referer, UA, custom | ❌ (browser path only) | ✅ per job/profile | Partial |
+| E13 | Mirrors | Multiple URLs per file | ❌ | ✅ probe + failover | Done |
+| E14 | Checksum | Size/integrity checks | ❌ | MD5/SHA-1/SHA-256/CRC32 | Done |
+| E15 | Disk safety | Temp folder, atomic publish | ✅ hard-link publish | ✅ + fsync, preallocate, disk-full handling | Partial |
+| E16 | Bandwidth limit | Global + per download | ❌ | ✅ + schedules | Done |
+| E17 | File collision | Rename/number/overwrite/skip policies | ✅ numbered suffix | ✅ full policy set | Done |
+| E18 | Redirects | Follows, preserves headers safely | ✅ limited | ✅ policy + cross-origin header stripping | Done |
+| E19 | IPv6 / Happy Eyeballs | OS default | OS default | ✅ explicit | Done |
+| E20 | Torrent | ❌ (IDM has none) | ❌ | Post-1.0 optional | Deferred |
 
 ### 3.2 Protocols and media
 
-| # | Capability | IDM behavior | Drift 0.4 | Target |
-|---|---|---|---|---|
-| M1 | HTTP/HTTPS | ✅ | ✅ | ✅ |
-| M2 | FTP/FTPS | ✅ passive/active, resume | ❌ | ✅ |
-| M3 | SFTP | ❌ (some builds via plugin) | ❌ | ✅ differentiator |
-| M4 | WebDAV | ❌ | ❌ | ✅ differentiator |
-| M5 | Progressive video | Sniffs MP4/WebM/FLV | Via yt-dlp only | ✅ direct |
-| M6 | HLS (m3u8) | ✅ | ❌ | ✅ VOD + live capture |
-| M7 | DASH (MPD) | ✅ | ❌ | ✅ |
-| M8 | Separate A/V mux | ✅ | ❌ | ✅ ffmpeg optional |
-| M9 | Quality/resolution picker | ✅ media panel | ❌ | ✅ |
-| M10 | Subtitles/thumbnails | Partial | ❌ | ✅ optional |
-| M11 | YouTube and similar | Removed/unreliable | ✅ via yt-dlp | Optional sidecar, clear legal notice |
-| M12 | Live stream record | Partial | ❌ | ✅ with duration cap |
-| M13 | DRM content | Refuses/fails | ❌ | Detect and refuse explicitly |
+| # | Capability | IDM behavior | Drift 0.4 | Target | Work |
+|---|---|---|---|---|---|
+| M1 | HTTP/HTTPS | ✅ | ✅ | ✅ | Done |
+| M2 | FTP/FTPS | ✅ passive/active, resume | ❌ | ✅ | Done |
+| M3 | SFTP | ❌ (some builds via plugin) | ❌ | ✅ differentiator | Done |
+| M4 | WebDAV | ❌ | ❌ | ✅ differentiator | Done |
+| M5 | Progressive video | Sniffs MP4/WebM/FLV | Via yt-dlp only | ✅ direct | Done |
+| M6 | HLS (m3u8) | ✅ | ❌ | ✅ VOD + live capture | Done |
+| M7 | DASH (MPD) | ✅ | ❌ | ✅ | Partial |
+| M8 | Separate A/V mux | ✅ | ❌ | ✅ ffmpeg optional | Done |
+| M9 | Quality/resolution picker | ✅ media panel | ❌ | ✅ | Done |
+| M10 | Subtitles/thumbnails | Partial | ❌ | ✅ optional | Partial |
+| M11 | YouTube and similar | Removed/unreliable | ✅ via yt-dlp | Optional sidecar, clear legal notice | Partial |
+| M12 | Live stream record | Partial | ❌ | ✅ with duration cap | Done |
+| M13 | DRM content | Refuses/fails | ❌ | Detect and refuse explicitly | Done |
 
 ### 3.3 Browser integration
 
-| # | Capability | IDM behavior | Drift 0.4 | Target |
-|---|---|---|---|---|
-| B1 | Take over browser downloads | ✅ all major browsers | ✅ Chrome/Firefox (Linux) | ✅ Chrome/Edge/Brave/Opera/Firefox, Win/mac/Linux |
-| B2 | "Download with..." context menu | ✅ | Partial (YouTube button) | ✅ links, media, page |
-| B3 | Media panel / floating button | ✅ | ❌ | ✅ overlay + popup list |
-| B4 | Download all links | ✅ filtered dialog | ❌ | ✅ |
-| B5 | Capture exclusions | Site/type/size lists | ❌ | ✅ |
-| B6 | Pass cookies/referer/UA | ✅ | Headers passed | ✅ + encrypted storage |
-| B7 | Private/incognito behavior | Configurable | Skipped | Configurable |
-| B8 | Extension auto-update | Via store | Manual sideload | Store + signed self-update |
-| B9 | Native host install | Silent | DEB only | Per-user installer, all OSes |
-| B10 | Browser download history import | Partial | ❌ | ✅ (Chrome/Firefox APIs) |
+| # | Capability | IDM behavior | Drift 0.4 | Target | Work |
+|---|---|---|---|---|---|
+| B1 | Take over browser downloads | ✅ all major browsers | ✅ Chrome/Firefox (Linux) | ✅ Chrome/Edge/Brave/Opera/Firefox, Win/mac/Linux | Partial |
+| B2 | "Download with..." context menu | ✅ | Partial (YouTube button) | ✅ links, media, page | Partial |
+| B3 | Media panel / floating button | ✅ | ❌ | ✅ overlay + popup list | Claimed |
+| B4 | Download all links | ✅ filtered dialog | ❌ | ✅ | Done |
+| B5 | Capture exclusions | Site/type/size lists | ❌ | ✅ | Done |
+| B6 | Pass cookies/referer/UA | ✅ | Headers passed | ✅ + encrypted storage | Open |
+| B7 | Private/incognito behavior | Configurable | Skipped | Configurable | Partial |
+| B8 | Extension auto-update | Via store | Manual sideload | Store + signed self-update | External |
+| B9 | Native host install | Silent | DEB only | Per-user installer, all OSes | Partial |
+| B10 | Browser download history import | Partial | ❌ | ✅ (Chrome/Firefox APIs) | Claimed |
 
 ### 3.4 Queue, automation, and organization
 
-| # | Capability | IDM behavior | Drift 0.4 | Target |
-|---|---|---|---|---|
-| Q1 | Multiple queues | ✅ | ❌ single list | ✅ |
-| Q2 | Categories by file type | ✅ auto-folder | ❌ | ✅ rules engine |
-| Q3 | Per-queue concurrency/folder | ✅ | Global only | ✅ |
-| Q4 | Priorities | ✅ | ❌ | ✅ + fairness |
-| Q5 | Scheduler | ✅ time/queue/action | ❌ | ✅ recurring + completion actions |
-| Q6 | Start/stop all | ✅ | Per item | ✅ |
-| Q7 | Batch/wildcards | ✅ `*` + numeric ranges | ❌ | ✅ + preview/probe |
-| Q8 | Import/export | ✅ text/HTML | ❌ | ✅ JSON/CSV/HTML/text |
-| Q9 | Clipboard monitoring | ✅ prompt | ✅ prompt | ✅ patterns + rules |
-| Q10 | "Start on startup" | ✅ | ❌ | ✅ |
-| Q11 | Exit/hibernate/shutdown when done | ✅ | ❌ | ✅ |
-| Q12 | Run program after download | ✅ | ❌ | ✅ sandboxed |
-| Q13 | History/search/filter | ✅ | Filter only | ✅ full-text + filters |
-| Q14 | Statistics | ✅ per site/type | ❌ | ✅ dashboard |
-| Q15 | Persistent retry across restarts | ✅ | ❌ | ✅ |
+| # | Capability | IDM behavior | Drift 0.4 | Target | Work |
+|---|---|---|---|---|---|
+| Q1 | Multiple queues | ✅ | ❌ single list | ✅ | Done |
+| Q2 | Categories by file type | ✅ auto-folder | ❌ | ✅ rules engine | Done |
+| Q3 | Per-queue concurrency/folder | ✅ | Global only | ✅ | Done |
+| Q4 | Priorities | ✅ | ❌ | ✅ + fairness | Done |
+| Q5 | Scheduler | ✅ time/queue/action | ❌ | ✅ recurring + completion actions | Partial |
+| Q6 | Start/stop all | ✅ | Per item | ✅ | Done |
+| Q7 | Batch/wildcards | ✅ `*` + numeric ranges | ❌ | ✅ + preview/probe | Done |
+| Q8 | Import/export | ✅ text/HTML | ❌ | ✅ JSON/CSV/HTML/text | Done |
+| Q9 | Clipboard monitoring | ✅ prompt | ✅ prompt | ✅ patterns + rules | Partial |
+| Q10 | "Start on startup" | ✅ | ❌ | ✅ | Partial |
+| Q11 | Exit/hibernate/shutdown when done | ✅ | ❌ | ✅ | Partial |
+| Q12 | Run program after download | ✅ | ❌ | ✅ sandboxed | Partial |
+| Q13 | History/search/filter | ✅ | Filter only | ✅ full-text + filters | Done |
+| Q14 | Statistics | ✅ per site/type | ❌ | ✅ dashboard | Done |
+| Q15 | Persistent retry across restarts | ✅ | ❌ | ✅ | Done |
 
 ### 3.5 Site grabber
 
-| # | Capability | IDM behavior | Drift 0.4 | Target |
-|---|---|---|---|---|
-| G1 | Recursive crawl | ✅ levels, max pages | ❌ | ✅ BFS with frontier |
-| G2 | URL/type/size filters | ✅ | ❌ | ✅ regex + MIME |
-| G3 | Same-site restriction | ✅ | ❌ | ✅ host/domain/path |
-| G4 | robots.txt | Optional | ❌ | ✅ default respect |
-| G5 | Offline rewriting | ✅ HTML/CSS links | ❌ | ✅ + srcset, CSS `url()` |
-| G6 | Project resume | ✅ | ❌ | ✅ SQLite frontier |
-| G7 | Auth/cookies for crawl | ✅ | ❌ | ✅ |
-| G8 | Politeness/delay/concurrency | Partial | ❌ | ✅ per-host token bucket |
-| G9 | Asset dedupe/hashing | Partial | ❌ | ✅ content hash |
-| G10 | WARC export | ❌ | ❌ | ✅ differentiator |
+| # | Capability | IDM behavior | Drift 0.4 | Target | Work |
+|---|---|---|---|---|---|
+| G1 | Recursive crawl | ✅ levels, max pages | ❌ | ✅ BFS with frontier | Done |
+| G2 | URL/type/size filters | ✅ | ❌ | ✅ regex + MIME | Done |
+| G3 | Same-site restriction | ✅ | ❌ | ✅ host/domain/path | Partial |
+| G4 | robots.txt | Optional | ❌ | ✅ default respect | Done |
+| G5 | Offline rewriting | ✅ HTML/CSS links | ❌ | ✅ + srcset, CSS `url()` | Partial |
+| G6 | Project resume | ✅ | ❌ | ✅ SQLite frontier | Done |
+| G7 | Auth/cookies for crawl | ✅ | ❌ | ✅ | Partial |
+| G8 | Politeness/delay/concurrency | Partial | ❌ | ✅ per-host token bucket | Done |
+| G9 | Asset dedupe/hashing | Partial | ❌ | ✅ content hash | Done |
+| G10 | WARC export | ❌ | ❌ | ✅ differentiator | Done |
 
 ### 3.6 UI, platform, and operations
 
-| # | Capability | IDM behavior | Drift 0.4 | Target |
-|---|---|---|---|---|
-| U1 | Detailed list + columns | ✅ 10+ columns | ✅ basic | ✅ sortable, grouped |
-| U2 | Segment/progress visualization | ✅ blocks + graph | Progress bar | ✅ per-segment + speed graph |
-| U3 | Tray icon + speed | ✅ | ❌ | ✅ |
-| U4 | Notifications/sounds | ✅ | ❌ | ✅ native toasts |
-| U5 | Themes/DPI/RTL | ✅ | Light only | ✅ dark/light/system, RTL |
-| U6 | Localization | ~50 languages | English | 30+ at 1.0 |
-| U7 | Keyboard shortcuts | ✅ | Partial | ✅ full + customizable |
-| U8 | Accessibility | Weak | Weak | ✅ screen reader, contrast |
-| U9 | Floating drop window | ✅ | ❌ | ✅ optional |
-| U10 | Shell integration | ✅ IE/Explorer menus | ❌ | ✅ Explorer/Finder/Nautilus |
-| U11 | Installer/updater | ✅ | DEB only | MSI/DMG/DEB/RPM/Flatpak + signed update |
-| U12 | Portable mode | Unofficial | ❌ | ✅ first-class |
-| U13 | Command line | ✅ `idman /d ...` | `--version` only | ✅ full + IDM-compatible shim |
-| U14 | Remote control | ❌ | ❌ | ✅ web UI/API (differentiator) |
-| U15 | Crash reporting | ✅ | ❌ | ✅ opt-in |
-| U16 | Multi-language help | ✅ | README | ✅ docs site |
+| # | Capability | IDM behavior | Drift 0.4 | Target | Work |
+|---|---|---|---|---|---|
+| U1 | Detailed list + columns | ✅ 10+ columns | ✅ basic | ✅ sortable, grouped | Claimed |
+| U2 | Segment/progress visualization | ✅ blocks + graph | Progress bar | ✅ per-segment + speed graph | Done |
+| U3 | Tray icon + speed | ✅ | ❌ | ✅ | Partial |
+| U4 | Notifications/sounds | ✅ | ❌ | ✅ native toasts | Partial |
+| U5 | Themes/DPI/RTL | ✅ | Light only | ✅ dark/light/system, RTL | Partial |
+| U6 | Localization | ~50 languages | English | 30+ at 1.0 | Partial |
+| U7 | Keyboard shortcuts | ✅ | Partial | ✅ full + customizable | Partial |
+| U8 | Accessibility | Weak | Weak | ✅ screen reader, contrast | Partial |
+| U9 | Floating drop window | ✅ | ❌ | ✅ optional | Done |
+| U10 | Shell integration | ✅ IE/Explorer menus | ❌ | ✅ Explorer/Finder/Nautilus | Partial |
+| U11 | Installer/updater | ✅ | DEB only | MSI/DMG/DEB/RPM/Flatpak + signed update | Partial |
+| U12 | Portable mode | Unofficial | ❌ | ✅ first-class | Done |
+| U13 | Command line | ✅ `idman /d ...` | `--version` only | ✅ full + IDM-compatible shim | Partial |
+| U14 | Remote control | ❌ | ❌ | ✅ web UI/API (differentiator) | Partial |
+| U15 | Crash reporting | ✅ | ❌ | ✅ opt-in | Partial |
+| U16 | Multi-language help | ✅ | README | ✅ docs site | Partial |
 
 ### 3.7 Settings surface (must exist, not just defaults)
 

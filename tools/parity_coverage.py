@@ -47,7 +47,41 @@ def main():
         re.M,
     )
     require_equal("Release gates", gates, recorded)
-    counts = Counter(state for _, state, _ in rows)
+    work = re.findall(
+        r"^\| ([A-Z]+[0-9]+) \| .+ \| (Done|Partial|Open|Claimed|External|Deferred) \|$",
+        plan.split("\n## 3.", 1)[1].split("\n## 4.", 1)[0],
+        re.M,
+    )
+    require_equal("Work statuses", features, [key for key, _ in work])
+    evidence = {key: state for key, state, _ in rows}
+    for key, state in work:
+        if state == "Done" and evidence[key] != "Exercised":
+            raise SystemExit(
+                f"{key} needs a passing feature check before marking it done"
+            )
+    assignments = plan.split("## Active assignments", 1)[1].split(
+        "### Coordinating changes", 1
+    )[0]
+    owners = {}
+    for line in assignments.splitlines():
+        if not line.startswith("| ") or line.startswith("| Scope |"):
+            continue
+        cells = [cell.strip() for cell in line.strip("|").split("|")]
+        if len(cells) != 4 or not all(cells):
+            raise SystemExit(f"Incomplete assignment: {line}")
+        key, owner, _, _ = cells
+        if key in owners:
+            raise SystemExit(f"{key} already assigned to {owners[key]}")
+        if key.startswith("Gate "):
+            if key[5:] not in gates:
+                raise SystemExit(f"Unknown release gate: {key}")
+        elif dict(work).get(key) != "Claimed":
+            raise SystemExit(f"{key} must be marked Claimed in section 3")
+        owners[key] = owner
+    for key, state in work:
+        if state == "Claimed" and key not in owners:
+            raise SystemExit(f"{key} needs an owner in Active assignments")
+    counts = Counter(state for _, state in work)
     print(f"{len(features)} features and {len(gates)} release gates inventoried.")
     print(", ".join(f"{n} {key.lower()}" for key, n in counts.items()))
 

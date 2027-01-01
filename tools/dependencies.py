@@ -6,7 +6,7 @@ import subprocess
 import tomllib
 
 RULES = {
-    "drift": "browser-host cli engine grabber ipc platform ui update testkit",
+    "drift": "browser-host cli engine grabber ipc platform ui update",
     "core": "",
     "http": "core",
     "store": "core",
@@ -35,6 +35,14 @@ def check_graph(packages, members):
             continue
         allowed = {"drift-" + dep for dep in RULES[name].split()}
         for dep in p["dependencies"]:
+            # Range recovery tests share the desktop fixture server. Keep it
+            # out of both production binaries and build scripts.
+            if (
+                name in ("drift", "engine")
+                and dep["name"] == "drift-testkit"
+                and dep["kind"] == "dev"
+            ):
+                continue
             if dep["source"] is None and dep["name"] not in allowed:
                 failures.append(f"{name} cannot depend on {dep['name']}")
     if failures:

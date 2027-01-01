@@ -8,7 +8,6 @@
 
 | Scope | Owner | Work in progress | Files or checks in use |
 |---|---|---|---|
-| E2 | Codex (parity/engine) | Repair CI dependency check for the new range scheduling test fixture without allowing it in production | `tools/dependencies.py` |
 | E15 | Codex (parity/engine) | Detect sparse allocation, add a cancellable fallback with a visible notice and test safe resume | `crates/drift-store`, transfer startup and progress reporting, disk tests |
 | M10 | Codex (parity/engine) | Verify poster and caption discovery with synthetic Chromium and Firefox documents | `browser/smoke.py`, `browser/firefox_probe.py` |
 
@@ -137,7 +136,7 @@ the 0.4.0 code as read.
 | # | Capability | IDM behavior | Drift 0.4 | Target | Work |
 |---|---|---|---|---|---|
 | E1 | Segmented download | Splits into parts, default 8, configurable 1–32 | ✅ up to 8, fixed at start | 1–32, configurable | Done |
-| E2 | Dynamic segmentation | Splits busy parts mid-transfer to add connections | ❌ | Split/merge at runtime | Claimed |
+| E2 | Dynamic segmentation | Splits busy parts mid-transfer to add connections | ❌ | Split/merge at runtime | Done |
 | E3 | Resume | Resume after pause/reboot/crash from temp data | ✅ validated ranges | ✅ + sparse file, crash-safe | Done |
 | E4 | Resume when server ignores Range | Restarts cleanly, warns | Partial (RangeMismatch → fail) | Auto-restart with preserved metadata | Done |
 | E5 | Resume when file changed | Detects via ETag/Last-Modified/size | ✅ strong validators | ✅ + weak validator policy | Done |

@@ -32,7 +32,10 @@ impl Check {
         ui.horizontal_wrapped(|ui| {
             ui.label(endpoint.label());
             if ui
-                .add_enabled(self.pending.is_none(), egui::Button::new("Check SSH host"))
+                .add_enabled(
+                    self.pending.is_none(),
+                    egui::Button::new(tr("Check SSH host")),
+                )
                 .clicked()
             {
                 let (tx, rx) = mpsc::channel();

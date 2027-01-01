@@ -270,6 +270,7 @@ fn change_language_and_render_catalogs_at_two_widths() {
                 },
                 Dialog::Statistics(Default::default()),
                 Dialog::Automation(Box::new(automation::Editor::new(&saved.automation))),
+                Dialog::Completion(Default::default()),
                 Dialog::Welcome(Box::new(welcome::Setup::new(&saved))),
             ] {
                 app.dialog = Some(dialog);

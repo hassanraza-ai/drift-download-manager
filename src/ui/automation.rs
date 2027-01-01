@@ -194,9 +194,9 @@ impl Editor {
                 ui.separator();
                 ui.strong(name);
                 ui.horizontal_wrapped(|ui| {
-                    ui.label("Simultaneous jobs");
+                    ui.label(tr("Simultaneous jobs"));
                     ui.add(egui::DragValue::new(&mut rule.active).range(1..=5));
-                    ui.checkbox(&mut rule.fifo, "First in, first out");
+                    ui.checkbox(&mut rule.fifo, tr("First in, first out"));
                 });
                 ui.horizontal_wrapped(|ui| {
                     ui.label(tr("Combined speed"));
@@ -208,7 +208,7 @@ impl Editor {
                     ui.label(tr("0 for unlimited"));
                 });
                 folder(ui, &mut rule.folder);
-                !ui.button("Remove queue").clicked()
+                !ui.button(tr("Remove queue")).clicked()
             })
             .inner
         });
@@ -246,7 +246,7 @@ impl Editor {
                     if index > 0 && ui.button(tr("Move up")).clicked() {
                         earlier = Some(index);
                     }
-                    if ui.button("Remove category").clicked() {
+                    if ui.button(tr("Remove category")).clicked() {
                         remove = Some(index);
                     }
                 });
@@ -261,7 +261,7 @@ impl Editor {
 
     fn profiles(&mut self, ui: &mut egui::Ui) {
         ui.label("First matching window wins. Times use a 24-hour clock. Pause active jobs before changing profiles.");
-        if ui.button("Add speed profile").clicked() {
+        if ui.button(tr("Add speed profile")).clicked() {
             self.draft.rate_profiles.push(RateProfile {
                 name: String::new(),
                 days: DAYS.map(String::from).to_vec(),
@@ -305,7 +305,7 @@ impl Editor {
                     if index > 0 && ui.button(tr("Move up")).clicked() {
                         earlier = Some(index);
                     }
-                    if ui.button("Remove profile").clicked() {
+                    if ui.button(tr("Remove profile")).clicked() {
                         remove = Some(index);
                     }
                 });
@@ -392,14 +392,14 @@ impl Editor {
                         );
                     }
                     Trigger::Cron(pattern) => {
-                        field(ui, "Cron with seconds", pattern);
+                        field(ui, tr("Cron with seconds"), pattern);
                         field(ui, tr("Time zone"), &mut entry.timezone);
                         ui.label("Use a zone such as Europe/Berlin or Asia/Karachi.");
                     }
                     Trigger::Once(when) => {
                         field(
                             ui,
-                            "Timestamp",
+                            tr("Timestamp"),
                             self.times
                                 .entry(name.clone())
                                 .or_insert_with(|| when.to_string()),
@@ -432,7 +432,7 @@ impl Editor {
                 }
                 let mut limited = entry.max_late_seconds.is_some();
                 if ui
-                    .checkbox(&mut limited, "Skip if overdue by more than")
+                    .checkbox(&mut limited, tr("Skip if overdue by more than"))
                     .changed()
                 {
                     entry.max_late_seconds = limited.then_some(3600);
@@ -444,7 +444,7 @@ impl Editor {
                             .suffix(" seconds"),
                     );
                 }
-                if ui.button("Remove schedule").clicked() {
+                if ui.button(tr("Remove schedule")).clicked() {
                     self.times.remove(name);
                     return false;
                 }

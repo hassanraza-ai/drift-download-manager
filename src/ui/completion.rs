@@ -15,12 +15,12 @@ enum Choice {
 impl Choice {
     fn label(self) -> &'static str {
         match self {
-            Self::Notify => "Show a notification",
+            Self::Notify => tr("Show a notification"),
             Self::Quit => tr("Quit Drift"),
-            Self::Power(Power::Sleep) => "Sleep",
-            Self::Power(Power::Hibernate) => "Hibernate",
-            Self::Power(Power::Shutdown) => "Shut down",
-            Self::Run => "Run a program",
+            Self::Power(Power::Sleep) => tr("Sleep"),
+            Self::Power(Power::Hibernate) => tr("Hibernate"),
+            Self::Power(Power::Shutdown) => tr("Shut down"),
+            Self::Run => tr("Run a program"),
         }
     }
 }
@@ -105,13 +105,16 @@ impl Batch {
 impl Completion {
     pub fn button(&mut self, ui: &mut egui::Ui) -> bool {
         if self.batch.is_some() || self.recurring.is_some() {
-            if ui.button("Cancel finish action").clicked() {
+            if ui.button(tr("Cancel finish action")).clicked() {
                 self.cancel();
             }
             false
         } else {
-            ui.add_enabled(self.result.is_none(), egui::Button::new("When finished…"))
-                .clicked()
+            ui.add_enabled(
+                self.result.is_none(),
+                egui::Button::new(tr("When finished…")),
+            )
+            .clicked()
         }
     }
     fn cancel(&mut self) {
@@ -127,7 +130,7 @@ impl Completion {
         queue: Option<&str>,
         engine: &Queue,
     ) -> bool {
-        ui.heading("When downloads finish");
+        ui.heading(tr("When downloads finish"));
         if let Some(rx) = &draft.preparing {
             match rx.try_recv() {
                 Ok(Ok(batch)) => {
@@ -139,7 +142,7 @@ impl Completion {
                 }
                 Err(mpsc::TryRecvError::Empty) => {
                     ui.spinner();
-                    ui.label("Checking the selected program…");
+                    ui.label(tr("Checking the selected program…"));
                     return !ui.button(tr("Cancel")).clicked();
                 }
             }
@@ -157,7 +160,7 @@ impl Completion {
         }
         let before = draft.schedule.clone();
         if rules.values().any(Schedule::recurring_start) {
-            egui::ComboBox::from_label("Apply after")
+            egui::ComboBox::from_label(tr("Apply after"))
                 .selected_text(
                     draft
                         .schedule

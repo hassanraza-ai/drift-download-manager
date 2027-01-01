@@ -113,7 +113,7 @@ impl Browser {
             match rx.try_recv() {
                 Err(mpsc::TryRecvError::Empty) => {
                     ui.spinner();
-                    ui.label("Reading directory…");
+                    ui.label(tr("Reading directory…"));
                     ui.ctx().request_repaint_after(Duration::from_millis(100));
                     return;
                 }
@@ -151,7 +151,7 @@ impl Browser {
                         .desired_width(287.)
                         .hint_text("ftps://files.example/reports/"),
                 )
-                .accessible_name("Remote folder URL")
+                .accessible_name(tr("Remote folder URL"))
                 .changed()
             {
                 self.rows.clear();
@@ -234,7 +234,7 @@ impl Browser {
 impl super::Access {
     pub(super) fn remote_files(&mut self, ui: &mut egui::Ui, links: &mut String) {
         let mut show_mode = false;
-        ui.collapsing("Browse FTP or WebDAV", |ui| {
+        ui.collapsing(tr("Browse FTP or WebDAV"), |ui| {
             show_mode = true;
             if !self.proxy.trim().is_empty() || !self.proxy_login.trim().is_empty() {
                 ui.label(

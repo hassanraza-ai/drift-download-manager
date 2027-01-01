@@ -228,14 +228,14 @@ impl Grabber {
             1,
         );
         ui.horizontal(|ui| {
-            ui.label("HTTPS login");
+            ui.label(tr("HTTPS login"));
             let mut profile = self.project.auth_profile.clone().unwrap_or_default();
             if ui
                 .add(
                     egui::TextEdit::singleline(&mut profile)
-                        .hint_text("Optional saved profile name"),
+                        .hint_text(tr("Optional saved profile name")),
                 )
-                .accessible_name("HTTPS login")
+                .accessible_name(tr("HTTPS login"))
                 .changed()
             {
                 self.project.auth_profile = (!profile.is_empty()).then_some(profile);

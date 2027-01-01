@@ -14,6 +14,19 @@ ROOT = Path(__file__).resolve().parents[1]
 CATALOGS = ROOT / "crates/drift-ui/locales"
 LITERAL = r'"((?:[^"\\]|\\.)*)"'
 TRANSLATED = re.compile(r"(?:\btr\(\s*|locale::native\([^,]+,\s*)" + LITERAL)
+# Keep fixed identifiers and syntax examples visible in the report. They
+# must survive translation unchanged, including punctuation in the PAC rule.
+FIXED = {
+    "Drift",
+    "WARC",
+    "ZIP",
+    "example.org",
+    "example.org, example.net",
+    "ftps://files.example/reports/",
+    "https://static.example.org",
+    "pdf, zip, tar.gz",
+    r"function FindProxyForURL(url, host) { return \"DIRECT\"; }",
+}
 DIRECT = re.compile(
     r"(?:\.(?:label|heading|button|small_button|strong|accessible_name|hint_text|on_hover_text|collapsing|link)"
     r"|(?:Button|RichText|Label)::new|ComboBox::from_label)\(\s*"
@@ -79,7 +92,7 @@ def main():
             text = match[1] or match[2]
             if not text or not any(c.isalpha() for c in text):
                 continue
-            line = source.count("\n", 0, match.start()) + 1
+            line = source.count("\n", 0, match.start(1 if match[1] else 2)) + 1
             candidates.setdefault(text, []).append(f"{file.relative_to(ROOT)}:{line}")
     untranslated = candidates.keys() & english
     if untranslated:
@@ -89,8 +102,9 @@ def main():
     missing = translated - english
     if missing:
         raise SystemExit(f"Literal tr() lookups missing from en.ftl: {sorted(missing)}")
+    fixed = candidates.keys() & FIXED
     print(
-        f"{len(english)} catalog messages, {len(translated)} unique literal lookups, {len(candidates)} unique direct-label candidates"
+        f"{len(english)} catalog messages, {len(translated)} unique literal lookups, {len(candidates)} unique direct-label candidates, including {len(fixed)} fixed names and examples"
     )
     if args.list:
         print(json.dumps(candidates, indent=2, sort_keys=True, ensure_ascii=False))

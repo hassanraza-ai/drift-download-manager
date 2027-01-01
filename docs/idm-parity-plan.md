@@ -8,7 +8,7 @@
 
 | Scope | Owner | Work in progress | Files or checks in use |
 |---|---|---|---|
-| U6 | Codex (parity/engine) | Translate download, network, automation and site project controls across 31 catalogs and render at two widths | `crates/drift-ui/locales/`, `src/ui.rs`, `src/ui/`, `tools/locale_coverage.py` |
+| U6 | Codex (parity/engine) | 42 network and automation messages added to all 31 catalogs. Translating site project controls and checking layout | `crates/drift-ui/locales/`, `src/ui.rs`, `src/ui/`, `tools/locale_coverage.py` |
 | Q12 | Codex (parity/engine) | Linux sandbox passed. Await hosted Windows AppContainer and macOS sandbox-exec checks | `src/ui/completion.rs`, `crates/drift-platform/`, `docs/automation.md`, `.github/workflows/tests.yml` |
 
 ### Coordinating changes

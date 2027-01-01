@@ -146,36 +146,36 @@ impl Access {
     fn edit(&mut self, ui: &mut egui::Ui, sftp: bool, direct: bool) {
         if sftp {
             ui.horizontal(|ui| {
-                ui.label("SSH user");
+                ui.label(tr("SSH user"));
                 ui.add(egui::TextEdit::singleline(&mut self.ssh_user).desired_width(150.0))
-                    .accessible_name("SSH user");
+                    .accessible_name(tr("SSH user"));
             });
             ui.horizontal(|ui| {
-                ui.label("SFTP login");
+                ui.label(tr("SFTP login"));
                 ui.add(
                     egui::TextEdit::singleline(&mut self.ssh_login)
                         .hint_text("Profile name or blank for SSH agent"),
                 )
-                .accessible_name("SFTP login");
+                .accessible_name(tr("SFTP login"));
             });
             ui.add(
                 egui::TextEdit::singleline(&mut self.ssh_host_key)
                     .desired_width(490.0)
                     .hint_text("Verified host fingerprint (SHA256:…)"),
             )
-            .accessible_name("Verified SSH host fingerprint");
+            .accessible_name(tr("Verified SSH host fingerprint"));
         } else {
             ui.horizontal(|ui| {
-                ui.label("HTTPS login");
+                ui.label(tr("HTTPS login"));
                 ui.add(
                     egui::TextEdit::singleline(&mut self.login)
                         .desired_width(305.0)
-                        .hint_text("Optional saved profile name"),
+                        .hint_text(tr("Optional saved profile name")),
                 )
-                .accessible_name("HTTPS login")
+                .accessible_name(tr("HTTPS login"))
                 .on_hover_text("Use the name from drift login set. Never paste passwords here.");
             });
-            ui.collapsing("Connection and proxy", |ui| {
+            ui.collapsing(tr("Connection and proxy"), |ui| {
                 egui::Grid::new("job-connection")
                     .num_columns(2)
                     .show(ui, |ui| {
@@ -230,23 +230,23 @@ impl Access {
                             ui.end_row();
                         }
                     });
-                ui.collapsing("Proxy auto-configuration (PAC)", |ui| {
+                ui.collapsing(tr("Proxy auto-configuration (PAC)"), |ui| {
                     ui.label("Paste simple FindProxyForURL host rules. Leave manual proxy fields blank. Saved with this job.");
                     ui.add(egui::TextEdit::multiline(&mut self.pac)
                         .font(egui::TextStyle::Monospace)
                         .desired_width(485.).desired_rows(4)
                         .hint_text("function FindProxyForURL(url, host) { return \"DIRECT\"; }"))
-                        .accessible_name("PAC policy");
+                        .accessible_name(tr("PAC policy"));
                 });
             });
             ui.horizontal(|ui| {
-                ui.label("Referrer");
+                ui.label(tr("Referrer"));
                 ui.add(
                     egui::TextEdit::singleline(&mut self.referer)
                         .desired_width(390.)
                         .hint_text("Optional HTTP(S) page without query or fragment"),
                 )
-                .accessible_name("Referrer");
+                .accessible_name(tr("Referrer"));
             });
         }
     }
@@ -1765,7 +1765,7 @@ impl Drift {
                                     Collision::Replace,
                                     "Replace existing file",
                                 );
-                            }).response.accessible_name("File collision policy");
+                            }).response.accessible_name(tr("File collision policy"));
                     });
                     if *collision == queue::Collision::Replace {
                         ui.colored_label(
@@ -1775,13 +1775,13 @@ impl Drift {
                     }
                     ui.add(
                         egui::TextEdit::singleline(description).char_limit(256)
-                            .desired_width(490.0).hint_text("Optional description"),
-                    ).accessible_name("Download description");
+                            .desired_width(490.0).hint_text(tr("Optional description")),
+                    ).accessible_name(tr("Download description"));
                     ui.add(
                         egui::TextEdit::singleline(checksum)
                             .desired_width(490.0)
                             .hint_text("Optional checksum for one file, e.g. sha256:…"),
-                    ).accessible_name("File checksum");
+                    ).accessible_name(tr("File checksum"));
                     ui.horizontal(|ui| {
                         egui::ComboBox::from_id_salt("route")
                             .selected_text(queue_name.as_deref().unwrap_or(tr("Automatic")))
@@ -1842,13 +1842,13 @@ impl Drift {
                     }
                     access.edit(ui,sftp,direct);
                     if direct {
-                        ui.collapsing("Alternate download links",|ui|{
+                        ui.collapsing(tr("Alternate download links"),|ui|{
                             ui.label("For one file only. Enter a trusted SHA-256 checksum above and one mirror per line. Site logins cannot be used with mirrors.");
-                            ui.add(egui::TextEdit::multiline(&mut access.mirrors).desired_rows(2).desired_width(460.)).accessible_name("Alternate download links");
+                            ui.add(egui::TextEdit::multiline(&mut access.mirrors).desired_rows(2).desired_width(460.)).accessible_name(tr("Alternate download links"));
                             ui.checkbox(&mut access.fastest_mirror,"Compare source speeds before downloading").on_hover_text("Requests up to 128 KiB from the primary link and each of up to seven mirrors. All sources must offer the same file.");
                         });
                     }
-                    ui.checkbox(later, "Save paused for later");
+                    ui.checkbox(later, tr("Save paused for later"));
                     folder.render(ui);
                     if direct && name.trim().is_empty(){
                         access.check_links(ui,links,folder.path.trim(),queue_name,&self.events.as_ref().unwrap().borrow().settings);
@@ -2066,9 +2066,9 @@ impl Drift {
                     });
                 }
                 Dialog::Refresh(id,address)=>{
-                    ui.heading("Refresh download address");
+                    ui.heading(tr("Refresh download address"));
                     ui.label("Paste a new link for the same site and file path. Drift checks the size and validator before saving it. The job stays paused.");
-                    ui.add(egui::TextEdit::singleline(address).password(true).desired_width(490.).hint_text("New signed URL"));
+                    ui.add(egui::TextEdit::singleline(address).password(true).desired_width(490.).hint_text(tr("New signed URL")));
                     error_text(ui,&self.form_error);
                     ui.horizontal(|ui|{
                         if ui.add_enabled(!address.is_empty(),egui::Button::new(tr("Verify and save"))).clicked(){
@@ -2078,7 +2078,7 @@ impl Drift {
                     });
                 }
                 Dialog::Rename(id,name)=>{
-                    ui.heading("Rename pending download");
+                    ui.heading(tr("Rename pending download"));
                     ui.label("The new name will be numbered if a file already exists.");
                     ui.text_edit_singleline(name);
                     error_text(ui,&self.form_error);

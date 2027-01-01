@@ -8,10 +8,10 @@
 
 | Scope | Owner | Work in progress | Files or checks in use |
 |---|---|---|---|
+| U13 | Codex (parity/engine) | Check IDM-style flags and add repeatable public HTTP header options with redirect tests | `crates/drift-cli`, HTTP network settings and `tests/cli.rs` |
 | E2 | Codex (parity/engine) | Merge short interrupted tails with adjacent pending ranges, verify request count and saved bytes | `crates/drift-engine/src/transfer.rs`, engine tests |
 | B3 | Codex (parity/engine) | Verify the media picker across browser fixtures and fix any failures | `browser/extension/common.js`, `browser/smoke.py` |
 | G2 | Codex (parity/engine) | Verify the corrected project startup order in the interrupted chunk test on Windows | `crates/drift-grabber/src/tests.rs` |
-| Gate 13 | Codex (parity/engine) | Confirm the portable import crash fixture on macOS after resolving its temporary path | `tests/cli.rs` crash tests and the macOS CI job |
 
 ### Coordinating changes
 
@@ -242,7 +242,7 @@ the 0.4.0 code as read.
 | U10 | Shell integration | ✅ IE/Explorer menus | ❌ | ✅ Explorer/Finder/Nautilus | Partial |
 | U11 | Installer/updater | ✅ | DEB only | MSI/DMG/DEB/RPM/Flatpak + signed update | Partial |
 | U12 | Portable mode | Unofficial | ❌ | ✅ first-class | Done |
-| U13 | Command line | ✅ `idman /d ...` | `--version` only | ✅ full + IDM-compatible shim | Partial |
+| U13 | Command line | ✅ `idman /d ...` | `--version` only | ✅ full + IDM-compatible shim | Claimed |
 | U14 | Remote control | ❌ | ❌ | ✅ web UI/API (differentiator) | Partial |
 | U15 | Crash reporting | ✅ | ❌ | ✅ opt-in | Partial |
 | U16 | Multi-language help | ✅ | README | ✅ docs site | Partial |

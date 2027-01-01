@@ -10,6 +10,7 @@ const fn rgb(r: u8, g: u8, b: u8) -> Color32 {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct Palette {
+    theme: Theme,
     pub bg: Color32,
     pub side: Color32,
     pub panel: Color32,
@@ -29,6 +30,7 @@ impl Palette {
             desktop.theme == Theme::Light || (desktop.theme == Theme::System && system_light);
         let mut colors = if light {
             Self {
+                theme: desktop.theme,
                 bg: rgb(239, 244, 248),
                 side: rgb(225, 234, 241),
                 panel: Color32::WHITE,
@@ -44,6 +46,7 @@ impl Palette {
             }
         } else {
             Self {
+                theme: desktop.theme,
                 bg: rgb(16, 21, 30),
                 side: rgb(21, 28, 39),
                 panel: rgb(26, 35, 49),
@@ -96,6 +99,14 @@ impl Palette {
             visuals.selection.stroke = egui::Stroke::new(2.0, self.accent);
         }
         ctx.data_mut(|d| d.insert_temp(egui::Id::unique("drift-colors"), self));
+        // egui keeps a separate style for each OS theme. Select the
+        // requested style before updating it, even when both palettes
+        // currently have the same colors (e.g. Dark and System).
+        ctx.set_theme(match self.theme {
+            Theme::Dark | Theme::Contrast => egui::ThemePreference::Dark,
+            Theme::Light => egui::ThemePreference::Light,
+            Theme::System => egui::ThemePreference::System,
+        });
         ctx.set_visuals(visuals);
     }
 }

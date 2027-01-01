@@ -711,3 +711,98 @@ fn keyboard_add_batch_toggle_and_confirm_removal() {
         assert_eq!(queue.snapshot().0.len(), 1);
     });
 }
+
+#[test]
+fn appearance_survives_system_and_monitor_changes() {
+    use queue::desktop::Theme;
+    with_desktop(|app, ctx, dir| {
+        let queue = app.queue.as_ref().unwrap().clone();
+        let address = "https://example.org/data-2026.pdf?file=abc";
+        queue
+            .enqueue(address, dir, true, Default::default())
+            .unwrap();
+        let (_, mut settings, _) = queue.snapshot();
+        for (theme, zoom, language) in [
+            (Theme::Dark, 100, "en"),
+            (Theme::System, 100, "en"),
+            (Theme::Light, 125, "he"),
+            (Theme::Contrast, 150, "ar"),
+            (Theme::System, 200, "ur"),
+            (Theme::System, 100, "en"),
+        ] {
+            settings.desktop.theme = theme;
+            settings.desktop.zoom = zoom;
+            settings.desktop.language = language.into();
+            queue
+                .request_settings(
+                    dir.into(),
+                    settings.active,
+                    settings.connections,
+                    false,
+                    settings.automation.limits,
+                    settings.desktop.clone(),
+                )
+                .recv()
+                .unwrap()
+                .unwrap();
+            for (native, system) in [
+                (1., egui::Theme::Dark),
+                (1.25, egui::Theme::Light),
+                (1.5, egui::Theme::Dark),
+                (2., egui::Theme::Light),
+                (1., egui::Theme::Dark),
+            ] {
+                let input = || {
+                    let mut raw = RawInput {
+                        system_theme: Some(system),
+                        screen_rect: Some(egui::Rect::from_min_size(
+                            egui::Pos2::ZERO,
+                            egui::vec2(1024., 660.),
+                        )),
+                        ..Default::default()
+                    };
+                    raw.viewports
+                        .get_mut(&raw.viewport_id)
+                        .unwrap()
+                        .native_pixels_per_point = Some(native);
+                    raw
+                };
+                // Egui applies a requested zoom on the next frame.
+                ctx.run_ui(input(), |ui| app.render(ui))
+                    .textures_delta
+                    .clear();
+                let mut out = ctx.run_ui(input(), |ui| app.render(ui));
+                out.textures_delta.clear();
+                assert_eq!(out.pixels_per_point, native * f32::from(zoom) / 100.);
+                let palette = Palette::new(&settings.desktop, system == egui::Theme::Light);
+                let preference = ctx.options(|o| o.theme_preference);
+                assert_eq!(
+                    preference == egui::ThemePreference::System,
+                    theme == Theme::System
+                );
+                let visuals = &ctx.global_style().visuals;
+                assert_eq!(visuals.panel_fill, palette.bg, "{theme:?} with {system:?}");
+                assert_eq!(visuals.override_text_color, Some(palette.text));
+                assert_eq!(visuals.dark_mode, palette.ink != Color32::WHITE);
+                if theme == Theme::Contrast {
+                    assert_eq!(visuals.widgets.inactive.bg_stroke.color, Color32::WHITE);
+                }
+                let brand = out
+                    .shapes
+                    .iter()
+                    .find_map(|shape| match &shape.shape {
+                        egui::Shape::Text(text) if text.galley.text() == "Drift" => {
+                            Some(text.pos.x)
+                        }
+                        _ => None,
+                    })
+                    .expect("visible library title");
+                assert_eq!(brand > 512., language != "en");
+                assert!(!ctx.tessellate(out.shapes, out.pixels_per_point).is_empty());
+            }
+            let jobs = queue.snapshot().0;
+            assert_eq!(jobs[0].url, address);
+            assert_eq!(jobs[0].name, "data-2026.pdf");
+        }
+    });
+}

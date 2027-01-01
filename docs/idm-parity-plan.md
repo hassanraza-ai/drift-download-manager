@@ -8,7 +8,7 @@
 
 | Scope | Owner | Work in progress | Files or checks in use |
 |---|---|---|---|
-| U5 | Codex (parity/engine) | Test light, dark, system and high contrast preferences across display scale and direction changes | `src/ui/tests.rs`, `crates/drift-ui/src/lib.rs`, desktop palette and layout |
+| E10 | Codex (parity/engine) | Exercise proxy-side SOCKS4a and local SOCKS5 against loopback fixtures and support IPv6 relay addresses in PAC policies | `crates/drift-http/src/pac.rs`, `tools/proxy_faults.py`, `tools/login_probe.py` |
 
 ### Coordinating changes
 
@@ -143,7 +143,7 @@ the 0.4.0 code as read.
 | E7 | Timeouts | Connect/read timeouts, configurable | ✅ fixed 10 s | Configurable + stall detection | Done |
 | E8 | HTTP/2 | Not used (HTTP/1.1) | ❌ | ✅ with fallback | Done |
 | E9 | Connection reuse | Keeps connections alive per host | Per-request agent | ✅ pooled, per-host caps | Done |
-| E10 | Proxy support | HTTP/FTP/SOCKS, auth, exceptions | ❌ | ✅ all schemes | Partial |
+| E10 | Proxy support | HTTP/FTP/SOCKS, auth, exceptions | ❌ | ✅ all schemes | Claimed |
 | E11 | Auth | Basic/Digest/NTLM/Kerberos, site logins | URL userinfo only | ✅ + OS keychain | Partial |
 | E12 | Cookies/headers | Cookie import, Referer, UA, custom | ❌ (browser path only) | ✅ per job/profile | Partial |
 | E13 | Mirrors | Multiple URLs per file | ❌ | ✅ probe + failover | Done |
@@ -231,7 +231,7 @@ the 0.4.0 code as read.
 | U2 | Segment/progress visualization | ✅ blocks + graph | Progress bar | ✅ per-segment + speed graph | Done |
 | U3 | Tray icon + speed | ✅ | ❌ | ✅ | Done |
 | U4 | Notifications/sounds | ✅ | ❌ | ✅ native toasts | Done |
-| U5 | Themes/DPI/RTL | ✅ | Light only | ✅ dark/light/system, RTL | Claimed |
+| U5 | Themes/DPI/RTL | ✅ | Light only | ✅ dark/light/system, RTL | Done |
 | U6 | Localization | ~50 languages | English | 30+ at 1.0 | Partial |
 | U7 | Keyboard shortcuts | ✅ | Partial | ✅ full + customizable | Done |
 | U8 | Accessibility | Weak | Weak | ✅ screen reader, contrast | Partial |

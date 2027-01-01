@@ -8,6 +8,7 @@
 
 | Scope | Owner | Work in progress | Files or checks in use |
 |---|---|---|---|
+| M7 | Codex (parity/engine) | Support static DASH SegmentBase byte indexes for clear fragmented MP4 and verify exact ranges and playback | `crates/drift-media/src/stream`, `tools/media_probe.py` |
 | Q9 | Codex (parity/engine) | Add clipboard host and count filters, ignore own copies, and test notifications in an isolated desktop | `src/clipboard.rs`, `src/ui.rs`, clipboard rules, Windows event listener |
 | M10 | Codex (parity/engine) | Verify poster and caption discovery with synthetic Chromium and Firefox documents | `browser/smoke.py`, `browser/firefox_probe.py` |
 
@@ -166,7 +167,7 @@ the 0.4.0 code as read.
 | M4 | WebDAV | ❌ | ❌ | ✅ differentiator | Done |
 | M5 | Progressive video | Sniffs MP4/WebM/FLV | Via yt-dlp only | ✅ direct | Done |
 | M6 | HLS (m3u8) | ✅ | ❌ | ✅ VOD + live capture | Done |
-| M7 | DASH (MPD) | ✅ | ❌ | ✅ | Partial |
+| M7 | DASH (MPD) | ✅ | ❌ | ✅ | Claimed |
 | M8 | Separate A/V mux | ✅ | ❌ | ✅ ffmpeg optional | Done |
 | M9 | Quality/resolution picker | ✅ media panel | ❌ | ✅ | Done |
 | M10 | Subtitles/thumbnails | Partial | ❌ | ✅ optional | Claimed |

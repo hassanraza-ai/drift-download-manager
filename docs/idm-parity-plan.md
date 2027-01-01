@@ -8,6 +8,7 @@
 
 | Scope | Owner | Work in progress | Files or checks in use |
 |---|---|---|---|
+| Gate 20 | Codex (parity/engine) | Verify overlapping live HLS segments and discontinuities as windows move | `crates/drift-media/src/stream/`, `tools/media_probe.py`, `docs/streams.md` |
 | Gate 30 | Codex (parity/engine) | Measure distinct visible updates during 10,000-row desktop scrolling on a private Xvfb display | `tools/history_probe.py`, `docs/implementation-status.md` |
 | Gate 1 | Codex (parity/engine) | Check 1 MiB, 4 GiB and 20 GiB payloads across release builds | `tools/crash_probe.py`, `.github/workflows/tests.yml` |
 | Gate 2 | Codex (parity/engine) | Verify cross-platform process recovery with disposable loopback payloads | `tools/crash_probe.py`, `.github/workflows/tests.yml` |

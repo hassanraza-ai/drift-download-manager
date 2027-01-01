@@ -9,7 +9,6 @@
 | Scope | Owner | Work in progress | Files or checks in use |
 |---|---|---|---|
 | U8 | Codex (parity/engine) | Test Orca speech generation and focus order on a disposable Linux session and synthetic downloads | `tools/accessibility_probe.py`, `tools/`, `src/ui/`, Linux accessibility tests |
-| Q12 | Codex (parity/engine) | Linux live sandbox passed locally. Verify hosted Ubuntu policy refusal and recheck corrected Windows and macOS launchers | `src/ui/completion.rs`, `crates/drift-platform/`, `docs/automation.md`, `.github/workflows/tests.yml` |
 
 ### Coordinating changes
 
@@ -204,7 +203,7 @@ the 0.4.0 code as read.
 | Q9 | Clipboard monitoring | ✅ prompt | ✅ prompt | ✅ patterns + rules | Done |
 | Q10 | "Start on startup" | ✅ | ❌ | ✅ | Done |
 | Q11 | Exit/hibernate/shutdown when done | ✅ | ❌ | ✅ | Done |
-| Q12 | Run program after download | ✅ | ❌ | ✅ sandboxed | Claimed |
+| Q12 | Run program after download | ✅ | ❌ | ✅ sandboxed | Done |
 | Q13 | History/search/filter | ✅ | Filter only | ✅ full-text + filters | Done |
 | Q14 | Statistics | ✅ per site/type | ❌ | ✅ dashboard | Done |
 | Q15 | Persistent retry across restarts | ✅ | ❌ | ✅ | Done |

@@ -436,3 +436,9 @@ The Linux debug workspace passed 188 tests with four ignored, plus strict Clippy
 ## Saving separate tracks
 
 The Linux debug workspace passed 190 tests with four ignored, strict Clippy and the Windows GNU cross-check. The local media probe exercised `--keep-tracks` with a two-track DASH fixture. ffprobe identified only video in the MP4 and only audio in the M4A. An occupied video path retained its original bytes. Drift saved distinct public copies, retained the private inputs, then merged without a network request after the manifest was removed. The public copies survived. Unit tests cover the missing-helper decision, checksum restrictions and an edited public copy during a retry. This runner had both helpers installed.
+
+## Category rules and desktop dependency audit
+
+The Linux debug workspace passed 191 tests with four ignored and strict Clippy. The isolated CLI test routed an extensionless video with `--mime VIDEO/MP4` to a custom queue and folder, while audio used Main. The API probe created and removed a MIME-only rule and rejected an invalid wildcard. The 32 Node tests cover browser request compatibility, including hosts without MIME support. Older clients can omit both new optional fields.
+
+The dependency job for `4aadbb1` [reported RUSTSEC-2026-0752](https://github.com/hassanraza-ai/drift-download-manager/actions/runs/53064860753/job/164318323637) for both versions of zbus. After updating the lockfile to 5.19.3 and 6.12.0, `tools/audit.sh` passed locally, including advisories, license checks, sources and unused dependencies.

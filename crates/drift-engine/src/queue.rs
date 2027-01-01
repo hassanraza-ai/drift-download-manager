@@ -541,7 +541,14 @@ impl EngineHandle {
         self.call(move |inner| inner.enqueue(&text, &folder, later, options))
     }
     pub fn reserve_browser_download(&self, url: Url) -> Result<String, Error> {
-        self.call(move |inner| inner.reserve_browser_download(url))
+        self.reserve_browser_item(url, None)
+    }
+    pub fn reserve_browser_item(
+        &self,
+        url: Url,
+        mime_type: Option<String>,
+    ) -> Result<String, Error> {
+        self.call(move |inner| inner.reserve_browser_download(url, mime_type))
     }
     pub fn finish_browser_download(&self, id: String, start: bool) -> io::Result<bool> {
         self.call(move |inner| inner.finish_browser_download(id, start))
@@ -1242,13 +1249,20 @@ impl Inner {
         Ok(ids)
     }
 
-    fn reserve_browser_download(&mut self, url: Url) -> Result<String, Error> {
+    fn reserve_browser_download(
+        &mut self,
+        url: Url,
+        mime_type: Option<String>,
+    ) -> Result<String, Error> {
         let folder = self.state.settings.folder.clone();
         self.add_jobs(
             vec![url],
             &folder,
             Status::Paused,
-            JobOptions::default(),
+            JobOptions {
+                mime_type,
+                ..Default::default()
+            },
             true,
         )
         .map(|mut ids| ids.remove(0))

@@ -5,7 +5,7 @@
 Open **Queues and schedules** in the sidebar. Changes stay in a draft until you choose **Save changes**. Use **Cancel** to discard all four tabs.
 
 - In **Queues**, add a name, choose the number of simultaneous jobs and optionally set a folder. Move existing jobs and change rules that reference a queue before removing it.
-- In **Categories**, enter comma-separated extensions and pick a queue. Use **Move up** to give a rule precedence.
+- In **Categories**, enter comma-separated extensions, a MIME prefix or both, then pick a queue. Use **Move up** to give a rule precedence.
 - In **Schedules**, choose an interval, a cron expression with a time zone or a single timestamp with its UTC offset. Choose the action and turn on **Enabled** when ready. New schedules start disabled.
 - In **Speed profiles**, set the days, start and end times, time zone and global rate. Put the most specific rules first.
 
@@ -22,7 +22,7 @@ Use `drift automation list` to inspect the current configuration. To replace it,
     "Media": {"active": 1, "fifo": false, "limit_kib": 2048}
   },
   "categories": [
-    {"name": "Video", "extensions": ["mp4", "webm"], "queue": "Media"}
+    {"name": "Video", "extensions": ["mp4", "webm"], "mime_prefix": "video/", "queue": "Media"}
   ],
   "schedules": {
     "Weekday start": {
@@ -42,7 +42,7 @@ Use `drift automation list` to inspect the current configuration. To replace it,
 }
 ```
 
-The built-in Main queue follows global concurrency. Other queues can run 1 to 5 jobs under the same global ceiling. The first matching file extension selects a category, ignoring case. Desktop and CLI choices override automatic routing. Select a queue from the Library, or run `drift list --queue Media`.
+The built-in Main queue follows global concurrency. Other queues can run 1 to 5 jobs under the same global ceiling. The first rule with a matching file extension or MIME prefix selects a category, ignoring case. Extensions may include several parts such as `tar.gz`. A prefix like `video/` matches any video type. When a browser reports a media type, the extension passes the type without parameters to compatible hosts. For a direct link, supply a known type with `drift add URL --mime video/mp4`. Without that hint a direct link uses the filename. The rule engine does not contact the site to determine its type. Desktop and CLI choices override automatic routing. Select a queue from the Library, or run `drift list --queue Media`.
 
 Use **Queue actions** under Library to pause active and queued jobs or resume paused downloads. These commands apply to every job in the selected queue, including jobs hidden by the search and status filters. Select **All queues** for a global action. Automatic resume skips browser reservations and jobs waiting for disk space.
 

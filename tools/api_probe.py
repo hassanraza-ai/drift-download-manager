@@ -148,6 +148,13 @@ with tempfile.TemporaryDirectory() as tmp, http.server.ThreadingHTTPServer(
         request(group, "DELETE", 409)
         request(group, "PUT", 200, {"active": 1, "limit_kib": 0})
         assert request("queues")["rules"]["Reading list"]["active"] == 1
+        mime_only = {"mime_prefix": "video/", "queue": "Reading list"}
+        request("categories/Video", "PUT", 400, dict(mime_only, mime_prefix="video/*"))
+        request("categories/Video", "PUT", 201, mime_only)
+        assert request("categories")["categories"] == [
+            dict(mime_only, name="Video", extensions=[])
+        ]
+        request("categories/Video", "DELETE")
         category = {"extensions": ["bin"], "queue": "Reading list"}
         request("categories/Files", "PUT", 400, dict(category, folder=tmp))
         request("categories/Files", "PUT", 400, dict(category, queue="unknown"))

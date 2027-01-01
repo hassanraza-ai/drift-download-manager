@@ -77,6 +77,11 @@ impl Editor {
     fn prepared(&self) -> Result<Automation, String> {
         let mut result = self.draft.clone();
         for category in &mut result.categories {
+            category.mime_prefix = category
+                .mime_prefix
+                .as_ref()
+                .map(|s| s.trim().to_ascii_lowercase())
+                .filter(|s| !s.is_empty());
             if self
                 .original
                 .categories
@@ -210,10 +215,11 @@ impl Editor {
     }
 
     fn categories(&mut self, ui: &mut egui::Ui, names: &[String]) {
-        ui.label("The first matching extension wins. Separate extensions with commas.");
+        ui.label("First matching extension or MIME prefix wins. Separate extensions with commas.");
         if ui.button(tr("Add category")).clicked() {
             self.draft.categories.push(Category {
                 name: String::new(),
+                mime_prefix: None,
                 extensions: vec![],
                 queue: "Main".into(),
                 folder: None,
@@ -231,6 +237,9 @@ impl Editor {
                 if text != before {
                     item.extensions = text.split(',').map(String::from).collect();
                 }
+                let mut prefix = item.mime_prefix.clone().unwrap_or_default();
+                field(ui, "MIME prefix (e.g. video/)", &mut prefix);
+                item.mime_prefix = (!prefix.is_empty()).then_some(prefix);
                 select_queue(ui, names, &mut item.queue);
                 folder(ui, &mut item.folder);
                 ui.horizontal(|ui| {
@@ -473,6 +482,7 @@ fn unchanged_rules_keep_the_current_clock_and_stale_drafts_do_not_overwrite_edit
     );
     editor.draft.categories.push(Category {
         name: "Reading".into(),
+        mime_prefix: None,
         extensions: vec![".PDF".into(), " epub ".into()],
         queue: "Docs".into(),
         folder: None,

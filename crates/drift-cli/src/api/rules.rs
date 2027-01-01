@@ -15,7 +15,9 @@ struct QueueInput {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct CategoryInput {
+    #[serde(default)]
     extensions: Vec<String>,
+    mime_prefix: Option<String>,
     queue: String,
 }
 fn name(segment: &str) -> Option<String> {
@@ -56,7 +58,13 @@ fn categories(config: &Automation) -> Value {
     let items = config
         .categories
         .iter()
-        .map(|c| json!({"name":c.name,"extensions":c.extensions,"queue":c.queue}))
+        .map(|c| {
+            let mut item = json!({"name":c.name,"extensions":c.extensions,"queue":c.queue});
+            if let Some(prefix) = &c.mime_prefix {
+                item["mime_prefix"] = json!(prefix);
+            }
+            item
+        })
         .collect::<Vec<_>>();
     json!({"schema":1,"categories":items})
 }
@@ -158,6 +166,7 @@ fn edit(config: &mut Automation, method: &str, path: &[&str], body: &[u8]) -> Re
                     name: key,
                     queue: input.queue,
                     extensions: input.extensions,
+                    mime_prefix: input.mime_prefix,
                     folder: None,
                 };
                 if let Some(i) = index {
@@ -254,6 +263,7 @@ mod tests {
             config.categories.push(Category {
                 name: label.into(),
                 queue: "Q".into(),
+                mime_prefix: None,
                 extensions: vec!["txt".into()],
                 folder: folder.clone(),
             });

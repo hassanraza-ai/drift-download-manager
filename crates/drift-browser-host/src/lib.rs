@@ -38,6 +38,8 @@ pub enum Request {
     },
     Reserve {
         url: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        mime: Option<String>,
     },
     Finish {
         id: String,
@@ -80,7 +82,15 @@ pub fn run_host() -> io::Result<()> {
             proto: Some(2),
             version: Some(env!("CARGO_PKG_VERSION").into()),
             caps: [
-                "check", "reserve", "finish", "batch", "video", "stream", "progress", "open",
+                "check",
+                "reserve",
+                "finish",
+                "batch",
+                "video",
+                "stream",
+                "progress",
+                "open",
+                "reserve_mime",
             ]
             .map(String::from)
             .to_vec(),

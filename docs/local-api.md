@@ -81,11 +81,11 @@ For example, to create a queue that accepts two simultaneous transfers, route ne
 | Method and path | JSON body |
 |---|---|
 | PUT `/queues/Reading%20list` | `{"active":2,"fifo":true,"limit_kib":0}` |
-| PUT `/categories/Documents` | `{"extensions":["pdf"],"queue":"Reading list"}` |
+| PUT `/categories/Documents` | `{"extensions":["pdf"],"mime_prefix":"application/pdf","queue":"Reading list"}` |
 | PUT `/schedules/Hourly` | `{"action":"pause_queue","queue":"Reading list","trigger":{"every":3600}}` |
 | PATCH `/settings` | `{"host_connections":4}` |
 
-The built-in Main queue cannot be replaced or deleted. New categories go last. Editing a category preserves its position. Resolve duplicate category names in the desktop editor before changing them through the API. The first matching extension rule applies to incoming jobs. See [automation](automation.md) for trigger formats. Omit the computed `next` field when saving a schedule. Unrelated edits preserve its next run.
+The built-in Main queue cannot be replaced or deleted. New categories go last. Supply one or both of `extensions` and `mime_prefix`. The first matching extension or MIME prefix wins. Use `video/` for the whole family. Parameters and wildcards are rejected. Editing a category preserves its position. Resolve duplicate category names in the desktop editor before changing them through the API. The first matching extension rule applies to incoming jobs. See [automation](automation.md) for trigger formats. Omit the computed `next` field when saving a schedule. Unrelated edits preserve its next run.
 
 A settings patch accepts any nonempty subset of `global_connections`, `host_connections`, `global_kib` and `host_kib`. A zero speed means unlimited. Pause active transfers before changing shared limits. Conflicts return 409, including a queue with unfinished jobs or dependent rules. Before deleting a queue, move or finish those jobs and remove or revise its categories and schedules. After any conflict, read the current state again before resubmitting changes.
 

@@ -75,7 +75,7 @@ async function capture(item) {
 
   replayDecisions().catch(() => {});
   const size = Number.isSafeInteger(item.totalBytes) && item.totalBytes > 0 ? item.totalBytes : null;
-  await requireActions("check", "reserve", "finish");
+  const protocol = await requireActions("check", "reserve", "finish");
   const check = await sendToDrift({ action: "check", url, size });
   if (check?.ok !== true) {
     return;
@@ -84,7 +84,14 @@ async function capture(item) {
   if (downloadUrl(current) !== url || current.paused) {
     return;
   }
-  const reservation = await sendToDrift({ action: "reserve", url });
+  const request = { action: "reserve", url };
+  if (protocol.caps.includes("reserve_mime") && typeof current.mime === "string") {
+    const type = current.mime.split(";", 1)[0].trim().toLowerCase();
+    const token = /^[a-z0-9][a-z0-9!#$&^_.+-]{0,126}$/;
+    const parts = type.split("/");
+    if (parts.length === 2 && parts.every(part => token.test(part))) request.mime = type;
+  }
+  const reservation = await sendToDrift(request);
   if (reservation?.ok !== true || typeof reservation.id !== "string") {
     return;
   }

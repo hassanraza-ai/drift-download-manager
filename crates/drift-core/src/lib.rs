@@ -436,6 +436,8 @@ pub struct JobOptions {
     pub stream: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub keep_tracks: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mime_type: Option<String>,
     pub record_seconds: Option<u64>,
     pub record_kib: Option<u64>,
     pub max_height: Option<u64>,

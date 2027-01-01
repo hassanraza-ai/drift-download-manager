@@ -111,6 +111,7 @@ mod tests {
         config.categories.push(drift_core::automation::Category {
             name: "Documents".into(),
             queue: "Main".into(),
+            mime_prefix: None,
             extensions: vec!["pdf".into()],
             folder: Some(route.clone()),
         });

@@ -42,6 +42,7 @@ function browserFixture(browser, options = {}) {
           assert.equal(message.url, "https://www.youtube.com/watch?v=aqz-KE-bpKQ");
           return { ok: true };
         }
+        if (message.action === "reserve") options.received?.push(message.mime);
         if (message.action === "reserve" && options.newRules) Object.assign(store, options.newRules);
         if (message.action === "finish") {
           assert.equal(message.id, reservation);
@@ -389,3 +390,22 @@ test("media picker requires a trusted click, fresh resources and popup review", 
   resources = [];
   assert.equal(inspect("panel"), 0);
 });
+
+for (const browser of ["browser", "chrome"]) {
+  test(browser + " only sends a valid MIME hint to a host advertising support", async () => {
+    for (const [mime, enabled, expected] of [
+      ["Application/Zip; charset=utf-8", true, "application/zip"],
+      ["video/webm", false, undefined],
+      ["invalid", true, undefined],
+      ["video/mp4/other", true, undefined],
+      ["video/" + "a".repeat(128), true, undefined],
+    ]) {
+      const received = [];
+      const caps = ["check","reserve","finish"];
+      if (enabled) caps.push("reserve_mime");
+      const run = browserFixture(browser, {updated:{mime}, received, hello:{ok:true, proto:2, caps}});
+      assert.deepEqual(await run(), ["check","reserve","cancel","start"]);
+      assert.deepEqual(received, [expected]);
+    }
+  });
+}

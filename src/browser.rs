@@ -169,7 +169,7 @@ fn handle_request(
                 },
             }
         }
-        Ok(Request::Reserve { url }) if url.len() <= 8192 && !url.contains(['\r', '\n']) => {
+        Ok(Request::Reserve { url, mime }) if url.len() <= 8192 && !url.contains(['\r', '\n']) => {
             let now = Instant::now();
             while reservations
                 .front()
@@ -182,7 +182,7 @@ fn handle_request(
             } else {
                 reservations.push_back(now);
                 let id = validate_url(&url)
-                    .and_then(|url| queue.reserve_browser_download(url))
+                    .and_then(|url| queue.reserve_browser_item(url, mime))
                     .ok();
                 Reply {
                     ok: id.is_some(),
@@ -257,6 +257,7 @@ mod tests {
                 .unwrap();
         });
         let reserve = Request::Reserve {
+            mime: Some("application/zip".into()),
             url: url.to_string(),
         };
         let reply = send_to_desktop(&root, &reserve).unwrap();
@@ -265,6 +266,7 @@ mod tests {
         let saved: serde_json::Value =
             serde_json::to_value(crate::transfer::Database::open(&root).unwrap().1).unwrap();
         assert_eq!(saved["jobs"][0]["url"], url.as_str());
+        assert_eq!(saved["jobs"][0]["options"]["mime_type"], "application/zip");
         assert_eq!(
             saved["jobs"][0]["folder"],
             download_folder.canonicalize().unwrap().to_str().unwrap()

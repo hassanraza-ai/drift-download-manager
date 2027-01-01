@@ -69,7 +69,7 @@ Run `python3 tools/parity_coverage.py` to verify coverage, ordering and evidence
 | ID | State | Implementation or remaining check | Evidence path |
 |---|---|---|---|
 | Q1 | Exercised | Built-in Main and named queues. Desktop, CLI and bearer API changes persist. | `tools/api_probe.py` |
-| Q2 | Partial | Ordered extension rules choose a queue and folder. MIME prefix routing is missing. | `crates/drift-core/src/automation.rs` |
+| Q2 | Exercised | Ordered MIME prefix and extension rules choose a queue and folder, including compound extensions and explicit overrides. | `crates/drift-core/src/automation.rs` |
 | Q3 | Exercised | Queue workers, folders, speed limits and FIFO options. Explicit save location takes precedence. | `src/tests.rs` |
 | Q4 | Exercised | Round-robin queue dispatch with priority and age credit within a queue. | `crates/drift-engine/src/queue.rs` |
 | Q5 | Partial | Intervals, cron, one-time schedules and one-batch actions. Recurring completion actions and real sleep/wake trials remain. | `docs/automation.md` |

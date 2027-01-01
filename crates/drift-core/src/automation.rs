@@ -29,7 +29,10 @@ pub struct QueueRule {
 #[serde(deny_unknown_fields)]
 pub struct Category {
     pub name: String,
+    #[serde(default)]
     pub extensions: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mime_prefix: Option<String>,
     pub queue: String,
     pub folder: Option<PathBuf>,
 }
@@ -189,6 +192,21 @@ pub fn scheduled_rate(profiles: &[RateProfile], instant: Timestamp, default: u64
         .map_or(default, |p| p.global_kib)
 }
 
+/// A concrete media type or a category prefix (e.g. video/). Data from
+/// browsers is a routing hint only, never a file extension or command.
+pub fn valid_mime(value: &str, prefix: bool) -> bool {
+    let Some((group, subtype)) = value.split_once('/') else {
+        return false;
+    };
+    let token = |s: &str| {
+        s.len() <= 127
+            && s.as_bytes().first().is_some_and(u8::is_ascii_alphanumeric)
+            && s.bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"!#$&^_.+-".contains(&b))
+    };
+    token(group) && ((prefix && subtype.is_empty()) || token(subtype))
+}
+
 impl Automation {
     pub fn has_queue(&self, name: &str) -> bool {
         name == "Main" || self.queues.contains_key(name)
@@ -199,12 +217,34 @@ impl Automation {
         filename: &str,
         options: &crate::JobOptions,
     ) -> Result<(String, Option<&Category>, Option<&PathBuf>), crate::Error> {
-        let extension = filename.rsplit_once('.').map(|(_, ext)| ext);
+        let mime = options.mime_type.as_deref();
+        if mime.is_some_and(|m| !valid_mime(m, false)) {
+            return Err(crate::Error::Message(
+                "Use a MIME type without parameters, such as video/mp4.".into(),
+            ));
+        }
         let category = self.categories.iter().find(|c| {
             if let Some(name) = &options.category {
                 return &c.name == name;
             }
-            extension.is_some_and(|ext| c.extensions.iter().any(|e| e.eq_ignore_ascii_case(ext)))
+            c.extensions.iter().any(|ext| {
+                let boundary = filename.len().saturating_sub(ext.len());
+                !ext.is_empty()
+                    && boundary > 0
+                    && filename.as_bytes()[boundary - 1] == b'.'
+                    && filename
+                        .get(boundary..)
+                        .is_some_and(|suffix| suffix.eq_ignore_ascii_case(ext))
+            }) || c
+                .mime_prefix
+                .as_deref()
+                .zip(mime)
+                .is_some_and(|(prefix, mime)| {
+                    valid_mime(prefix, true)
+                        && mime
+                            .get(..prefix.len())
+                            .is_some_and(|s| s.eq_ignore_ascii_case(prefix))
+                })
         });
         if options.category.is_some() && category.is_none() {
             return Err(crate::Error::Message("Unknown category.".into()));
@@ -267,7 +307,11 @@ impl Automation {
         for rule in &self.categories {
             if !valid(&rule.name)
                 || !self.has_queue(&rule.queue)
-                || rule.extensions.is_empty()
+                || (rule.extensions.is_empty() && rule.mime_prefix.is_none())
+                || rule
+                    .mime_prefix
+                    .as_deref()
+                    .is_some_and(|s| !valid_mime(s, true))
                 || rule.folder.as_ref().is_some_and(|p| !p.is_absolute())
             {
                 return Err("Invalid category, queue or folder.".into());
@@ -380,6 +424,59 @@ impl Limits {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn type_and_compound_suffixes_follow_route_order_and_explicit_choices() {
+        let mut config = Automation::default();
+        config.categories.push(Category {
+            name: "Video".into(),
+            mime_prefix: Some("video/".into()),
+            extensions: vec![],
+            queue: "Main".into(),
+            folder: Some(std::env::temp_dir()),
+        });
+        config.categories.push(Category {
+            name: "Archive".into(),
+            mime_prefix: None,
+            extensions: vec!["Tar.Gz".into()],
+            queue: "Main".into(),
+            folder: None,
+        });
+        config.initialize(now()).unwrap();
+        let mut options = crate::JobOptions::default();
+        assert!(config.route("tar.gz", &options).unwrap().1.is_none());
+        assert_eq!(
+            config.route("包.TAR.gz", &options).unwrap().1.unwrap().name,
+            "Archive"
+        );
+        options.mime_type = Some("Video/MP4".into());
+        let (_, rule, folder) = config.route("archive.tar.gz", &options).unwrap();
+        assert_eq!(rule.unwrap().name, "Video");
+        assert!(folder.is_some());
+        options.explicit_folder = true;
+        assert!(config.route("download", &options).unwrap().2.is_none());
+        options.category = Some("Archive".into());
+        assert_eq!(
+            config.route("download", &options).unwrap().1.unwrap().name,
+            "Archive"
+        );
+        for invalid in [
+            "",
+            "video/",
+            "video/*",
+            "a/b/c",
+            "x/y;z",
+            "video/mp4\n",
+            "video/视频",
+        ] {
+            options.mime_type = Some(invalid.into());
+            assert!(config.route("download", &options).is_err(), "{invalid:?}");
+        }
+        for invalid in ["", "/", "video", "video/*", "video/mp4;"] {
+            config.categories[0].mime_prefix = Some(invalid.into());
+            assert!(config.initialize(now()).is_err());
+        }
+    }
     #[test]
     fn rate_profiles_follow_wall_time_across_wake_dst_and_midnight() {
         let profile = RateProfile {

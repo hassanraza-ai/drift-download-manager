@@ -549,6 +549,49 @@ mod tests {
         assert_eq!(fall.after(first).unwrap(), Some(at("2026-11-02T06:30:00Z")));
     }
     #[test]
+    fn clock_rewind_and_repeated_local_time_do_not_replay_a_committed_tick() {
+        let mut config = Automation::default();
+        config
+            .schedules
+            .insert("Morning".into(), schedule("0 30 1 * * *"));
+        config.initialize(at("2026-11-01T04:00:00Z")).unwrap();
+        for (time, due) in [
+            ("2026-11-01T05:29:59Z", false),
+            ("2026-11-01T05:30:00Z", true),
+            ("2026-11-01T05:00:00Z", false),
+            ("2026-11-01T05:30:00Z", false),
+            ("2026-11-01T06:30:00Z", false),
+            ("2026-11-02T06:30:00Z", true),
+        ] {
+            assert_eq!(config.evaluate(&mut [], at(time)).unwrap(), due, "{time}");
+        }
+        assert_eq!(
+            config.schedules["Morning"].next,
+            Some(at("2026-11-03T06:30:00Z"))
+        );
+    }
+
+    #[test]
+    fn every_minute_of_the_repeated_hour_runs_only_once() {
+        for minute in 0..60 {
+            let mut rule = schedule(&format!("0 {minute} 1 * * *"));
+            rule.initialize(at("2026-11-01T04:00:00Z")).unwrap();
+            let first = at(&format!("2026-11-01T05:{minute:02}:00Z"));
+            assert_eq!(rule.next, Some(first));
+            assert_eq!(
+                rule.after(first).unwrap(),
+                Some(at(&format!("2026-11-02T06:{minute:02}:00Z")))
+            );
+            let mut gap = schedule(&format!("0 {minute} 2 * * *"));
+            gap.initialize(at("2026-03-08T05:00:00Z")).unwrap();
+            assert_eq!(
+                gap.next,
+                Some(at(&format!("2026-03-09T06:{minute:02}:00Z")))
+            );
+        }
+    }
+
+    #[test]
     fn missed_intervals_coalesce_without_drift() {
         let mut s = schedule("");
         s.trigger = Trigger::Every(60);

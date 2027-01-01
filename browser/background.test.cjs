@@ -537,11 +537,11 @@ for (const browser of ["browser", "chrome"]) {
     }
     await install();
     await install();
-    assert.equal(menus.length,3);
+    assert.equal(menus.length,4);
     const tab = {id:42,incognito:false};
     const urls = {pageUrl:"https://docs.test/index",linkUrl:"https://docs.test/file",srcUrl:"https://cdn.test/item"};
     for (const [type, key] of Object.entries({link:"linkUrl",page:"pageUrl",image:"srcUrl",audio:"srcUrl",video:"srcUrl"})) {
-      const menu = menus.find(m => m.contexts.includes(type));
+      const menu = menus.find(m => m.id !== "drift-links" && m.contexts.includes(type));
       assert.deepEqual([...menu.documentUrlPatterns],["http://*/*","https://*/*"]);
       const info = {...urls,menuItemId:menu.id};
       await click(info,{...tab,incognito:true});
@@ -628,5 +628,108 @@ for (const browser of ["browser", "chrome"]) {
     await get("reviewLink").onclick();
     assert.deepEqual(messages,[{action:"review",url:link,referer:"https://site.test/",user_agent:"Browser/1.0"}]);
     assert.equal(get("loginReview").hidden,true);
+  });
+}
+
+for (const browser of ["browser", "chrome"]) {
+  test(browser + " context menu reviews one current non-private page and sends only chosen links", async () => {
+    let click, message, reviewPage, now = 100;
+    const opened = [], sent = [], scans = [];
+    const tab = {id:42, windowId:7, incognito:false, url:"https://docs.test/page?private=1#start"};
+    const info = {menuItemId:"drift-links", pageUrl:tab.url};
+    const link = "https://docs.test/guide.pdf?token=fixture";
+    const api = {
+      runtime:{
+        id:"test-extension",
+        getURL: path => "chrome-extension://test-extension/" + path,
+        onStartup:{addListener() {}},
+        onMessage:{addListener(callback) {message = callback;}},
+        async sendNativeMessage(name, request) {
+          assert.equal(name, host);
+          if (request.action === "hello") return {ok:true, proto:2, caps:["batch"]};
+          sent.push(request);
+          return {ok:true};
+        },
+      },
+      downloads:{onCreated:{addListener() {}}},
+      contextMenus:{onClicked:{addListener(callback) {click = callback;}}},
+      action:{async setBadgeText() {assert.fail("unexpected badge");}},
+      tabs:{
+        async create({url, windowId}) {
+          assert.equal(windowId, tab.windowId);
+          reviewPage = url;
+          opened.push(url);
+        },
+        async get(id) {assert.equal(id,tab.id); return {...tab};},
+      },
+      scripting:{
+        async executeScript({target,args}) {
+          scans.push([target.tabId,...args]);
+          return [{result:[link,link+"#same","https://docs.test/other.zip","blob:ignored"]}];
+        },
+      },
+    };
+    const bg = vm.createContext({[browser]:api,URL,TextEncoder, Date:{now:()=>now},
+      crypto:{randomUUID:()=>String(now)}, setTimeout(){}, clearTimeout(){}});
+    const run = (script, context) => vm.runInContext(
+      fs.readFileSync(path.join(sources,script+".js"),"utf8"),context
+    );
+    run("common",bg);
+    run("background",bg);
+    const receive = (changes = {}) => {
+      let reply;
+      message({type:"drift-link-review"},
+        {id:api.runtime.id, url:reviewPage, frameId:0, tab:{incognito:false}, ...changes},
+        value => {reply = value;});
+      return reply;
+    };
+    api.runtime.sendMessage = async () => receive();
+    await click(info,{...tab,incognito:true});
+    await click(info,{...tab,incognito:undefined});
+    await click(info,{...tab,url:"https://another.test/"});
+    assert.deepEqual(opened,[]);
+    await click(info,tab);
+    now += 16000;
+    assert.equal(receive(),undefined);
+    await click(info,tab);
+    assert.equal(opened.length,2);
+    assert.equal(reviewPage, api.runtime.getURL("popup.html?links=" + now));
+    for (const invalid of [{frameId:1},{tab:{incognito:true}},{id:"other"},{url:tab.url}]) {
+      assert.equal(receive(invalid),undefined);
+    }
+    const elements = new Map();
+    const element = () => ({hidden:true,checked:false,value:"",
+      append(){},replaceChildren(){},addEventListener(){}});
+    const get = id => {
+      if (!elements.has(id)) elements.set(id,element());
+      return elements.get(id);
+    };
+    const document = {body:{classList:{add(){}}},getElementById:get,
+      querySelector:s=>get(s.slice(1)),createElement:element};
+    const page = vm.createContext({[browser]:api,URL,TextEncoder,document,location:new URL(reviewPage)});
+    run("common",page);
+    run("popup",page);
+    await new Promise(resolve=>setImmediate(resolve));
+    assert.equal(receive(),undefined);
+    assert.deepEqual(scans,[[42,"links"]]);
+    assert.match(get("selection").textContent,/2 shown .* 0 selected/);
+    assert.equal(get("send").disabled,true);
+    assert.equal(get("rules").hidden,true);
+    assert.deepEqual(sent,[]);
+    get("types").value = "pdf";
+    get("types").oninput();
+    get("select").checked = get("later").checked = true;
+    get("select").onchange();
+    assert.match(get("selection").textContent,/1 shown .* 1 selected/);
+    const original = tab.url;
+    for (const changes of [{url:"https://docs.test/different"},{incognito:true}]) {
+      Object.assign(tab,changes);
+      await get("send").onclick();
+      assert.deepEqual(sent,[]);
+      Object.assign(tab,{url:original,incognito:false});
+    }
+    await get("send").onclick();
+    assert.equal(sent.length,1);
+    assert.deepEqual(JSON.parse(JSON.stringify(sent[0])), {action:"batch", urls:[link], later:true});
   });
 }

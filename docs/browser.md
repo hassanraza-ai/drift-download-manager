@@ -37,6 +37,10 @@ Use the extension popup to pause capture or exclude a site, file type or small f
 
 Use **Show media panel** to place a temporary picker on the current page. Choose a file or playlist, open Drift’s extension again and select **Media**. Review the selected host and path, choose the stream quality if offered and press the send button. Your choice expires on navigation or if the source disappears from the scan. Choose **Close** or press Escape inside the panel to discard the choice. Open the panel again to refresh the list. The panel works on demand in the main document and does not send anything to the desktop by itself.
 
+To review a whole page, right-click the page or a link and choose **Download all links with Drift…**. Drift opens a review tab with up to 500 direct links. The list starts with nothing selected. Filter by site, filename or extension, then choose **Select visible links**. Changing the filter keeps earlier selections and shows how many are hidden. **Clear all** clears hidden selections too. **Save paused** starts checked. Leave the original page open and unchanged until you send the links.
+
+The review tab gets a single-use reference valid for 15 seconds while the tab opens. The review itself has no countdown. If you reload it or navigate away from the original page, open a fresh review from that page. This menu action skips private tabs.
+
 Choose **Recent** to review up to 100 completed browser downloads. Drift excludes flagged items and private downloads. Selecting a recent URL creates a new download and leaves the browser's copy intact.
 
 Filter by site, filename or a comma-separated extension list such as `pdf, zip`. The site field includes subdomains. Query strings stay hidden and are preserved when you send the link. **Select visible links** affects only the filtered list. Check the hidden selection count before sending or use **Clear all** to start over. **Save paused** lets you inspect jobs in the desktop before starting them.

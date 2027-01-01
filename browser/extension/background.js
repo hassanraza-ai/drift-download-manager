@@ -112,7 +112,34 @@ async function capture(item) {
 
 driftBrowser.downloads.onCreated.addListener((item) => capture(item).catch(() => {}));
 
+// A review can outlive the toolbar popup. Match it to a single menu click
+// without putting the source address or any links into storage or history.
+const pendingReviews = new Map();
+async function openLinkReview(info, tab) {
+  const url = directUrl(tab.url);
+  if (!url || url !== directUrl(info.pageUrl) || !Number.isInteger(tab.id)) return;
+  const page = driftBrowser.runtime.getURL("popup.html?links=" + crypto.randomUUID());
+  if (pendingReviews.size >= 8) pendingReviews.delete(pendingReviews.keys().next().value);
+  pendingReviews.set(page, {id:tab.id, url, incognito:false, expires:Date.now() + 15000});
+  const expiry = setTimeout(() => pendingReviews.delete(page), 15000);
+  try {
+    await driftBrowser.tabs.create({url:page, windowId:tab.windowId});
+  } catch (error) {
+    clearTimeout(expiry);
+    pendingReviews.delete(page);
+    throw error;
+  }
+}
+
 driftBrowser.runtime.onMessage.addListener((message, sender, respond) => {
+  if (message?.type === "drift-link-review") {
+    const tab = pendingReviews.get(sender.url);
+    if (!tab || sender.frameId !== 0 || sender.tab?.incognito !== false ||
+        sender.id !== driftBrowser.runtime.id || Date.now() > tab.expires) return false;
+    pendingReviews.delete(sender.url);
+    respond(tab);
+    return false;
+  }
   if (message?.type !== "drift-youtube" || typeof message.url !== "string" ||
       sender.frameId !== 0 || sender.tab?.incognito !== false ||
       !/^https:\/\/(?:www|m)\.youtube\.com\//.test(sender.url ?? "") ||
@@ -131,6 +158,7 @@ driftBrowser.runtime.onMessage.addListener((message, sender, respond) => {
 const manualActions = [
   { id: "drift-send", title: "Download link with Drift", contexts: ["link"], field: "linkUrl" },
   { id: "drift-media", title: "Download media with Drift", contexts: ["image", "video", "audio"], field: "srcUrl" },
+  { id: "drift-links", title: "Download all links with Drift…", contexts: ["page", "link"] },
   { id: "drift-page", title: "Download page with Drift", contexts: ["page"], field: "pageUrl" },
 ];
 function installMenus() {
@@ -153,6 +181,10 @@ driftBrowser.contextMenus?.onClicked.addListener(async (info, tab) => {
   try {
     // A linked image has both linkUrl and srcUrl. Never silently substitute
     // the enclosing link or page when the selected target is unsupported.
+    if (action.id === "drift-links") {
+      await openLinkReview(info, tab);
+      return;
+    }
     await queueLinks([info[action.field]], false);
     text = "✓";
   } catch { /* The badge reports that the handoff was declined. */ }

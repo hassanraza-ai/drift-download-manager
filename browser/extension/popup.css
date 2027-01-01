@@ -51,3 +51,9 @@ details input { width: 185px; }
 #results { max-height: 140px; }
 #activity { display: block; font-size: 13px; color: #a6b8cc; }
 #activity:not(:empty) { padding-top: 8px; line-height: 1.5; }
+
+body.page-links { width: min(680px, 90vw); margin: 4vh auto; }
+.page-links #review { margin-top: 18px; }
+.page-links #results { max-height: 50vh; }
+.page-links #results label { font-size: 14px; }
+.page-links #filter { box-sizing: border-box; }

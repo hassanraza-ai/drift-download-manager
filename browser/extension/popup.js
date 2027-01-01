@@ -5,12 +5,16 @@ const feedback = document.querySelector("#status");
 
 const byId = id => document.getElementById(id);
 const ruleKeys = ["includedSites", "includedTypes", "excludedSites", "excludedTypes", "minKiB"];
+const menuReview = globalThis.location?.search?.startsWith("?links=");
 let sourceTab;
 let sending = false;
 let generation = 0;
 async function currentTab() {
-  const [tab] = await driftBrowser.tabs.query({active: true, currentWindow: true});
+  const tab = menuReview
+    ? await driftBrowser.tabs.get(sourceTab.id)
+    : (await driftBrowser.tabs.query({active: true, currentWindow: true}))[0];
   if (!Number.isInteger(tab?.id) || typeof tab.incognito !== "boolean" ||
+      (menuReview && (!directUrl(tab.url) || directUrl(tab.url) !== sourceTab.url)) ||
       (sourceTab && (tab.id !== sourceTab.id || tab.incognito !== sourceTab.incognito))) {
     throw Error("Reopen Drift on the tab you want to review.");
   }
@@ -18,6 +22,16 @@ async function currentTab() {
 }
 
 async function initialize() {
+  if (menuReview) {
+    document.body.classList.add("page-links");
+    document.querySelector("h1").textContent = "Drift · Page links";
+    const source = await driftBrowser.runtime.sendMessage({type:"drift-link-review"});
+    if (!source || source.incognito !== false || !Number.isInteger(source.id) ||
+        !directUrl(source.url)) throw Error("Expired review");
+    sourceTab = source;
+    await discover("links");
+    return;
+  }
   sourceTab = await currentTab();
   if (sourceTab.incognito) {
     // Never persist approval, private links or review state in shared storage.
@@ -63,7 +77,9 @@ async function initialize() {
 }
 
 initialize().catch(() => {
-  feedback.textContent = "Could not load settings.";
+  feedback.textContent = menuReview
+    ? "Reopen Download all links on the original page."
+    : "Could not load settings.";
 });
 
 byId("save").onclick = async () => {
@@ -146,6 +162,7 @@ async function discover(mode) {
     if (mode === "media") ({urls, pick} = frame.result);
     else urls = frame.result;
   }
+  if (menuReview) await currentTab();
   if (request !== generation) return;
   reviewTab = mode === "recent" || tab.incognito !== false ? undefined : tab;
   candidates = [...new Set(urls.map(directUrl).filter(Boolean))];

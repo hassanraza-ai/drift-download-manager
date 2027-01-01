@@ -8,6 +8,7 @@
 
 | Scope | Owner | Work in progress | Files or checks in use |
 |---|---|---|---|
+| Gate 29 | Codex (parity/engine) | Suspend a disposable Linux desktop across missed schedules and verify saved wake decisions and restarts | `tools/schedule_probe.py`, `docs/automation.md`, `crates/drift-core/src/automation.rs` |
 | Gate 1 | Codex (parity/engine) | Check 1 MiB, 4 GiB and 20 GiB payloads across release builds | `tools/crash_probe.py`, `.github/workflows/tests.yml` |
 | Gate 2 | Codex (parity/engine) | Verify cross-platform process recovery with disposable loopback payloads | `tools/crash_probe.py`, `.github/workflows/tests.yml` |
 | B1 | Codex (parity/engine) | Handle unsupported HEAD and verify diverse loopback origins and response types | `browser/*probe.py`, `crates/drift-browser-host/`, `crates/drift-http/src/lib.rs` |

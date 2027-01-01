@@ -6,8 +6,8 @@ See the [feature inventory](parity-checklist.md) for individual features. This c
 
 | Gate | Evidence | Outstanding |
 |---|---|---|
-| 1. File identity | A 1 MiB mirror fixture and 4 and 20 GiB Linux process tests verified completed bytes. | Repeat all sizes on release builds across platforms. |
-| 2. Recovery within two seconds | The 12 and 20 GiB Linux repeats passed 200 kills each with worst times of 0.530 s and 0.448 s. Earlier trials exceeded two seconds. | Repeat on Windows and macOS. |
+| 1. File identity | A 1 MiB mirror fixture and 4 and 20 GiB Linux process tests verified completed bytes. | An [optimized Linux build](implementation-status.md#linux-release-recovery-at-4-gib) also passed 1 MiB and 4 GiB. Repeat 20 GiB on Linux release and all sizes on Windows and macOS. |
+| 2. Recovery within two seconds | The 12 and 20 GiB Linux repeats passed 200 kills each with worst times of 0.530 s and 0.448 s. A [4 GiB release trial](evidence/recovery-4gib-89e6e9f.csv) passed all 200 with a 1.210 s maximum. Earlier trials exceeded two seconds. | Repeat on Windows and macOS. |
 | 3. Ignored ranges | Both an initial 200 and a later rejected range produce identical bytes. The desktop and CLI report a single stream. A restart test checks the saved notice. | Verify the notice while resuming on each desktop. |
 | 4. Changed ETag | The change between probe and range triggers one full retry. A separate case replaces the file while paused. | Include redirects and authenticated origins in the matrix. |
 | 5. Invalid ranges | Wrong bounds, short EOF and compressed ranges exercise fallback and byte comparison. A TLS fixture covers HTTP/2 negotiation and HTTP/1.1 recovery. | Repeat with production proxies and authenticated redirects. |

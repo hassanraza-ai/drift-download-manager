@@ -476,3 +476,7 @@ The Linux debug workspace passed 195 tests with six ignored. Strict Clippy and t
 Run `/usr/bin/python3 -P tools/shell_probe.py` with PyGObject, Cargo and dbus-run-session installed. The probe starts a private session, registers a status notifier watcher and notification service, and exchanges messages with the actual platform crate. It does not post to the user's desktop or play audio.
 
 Four local runs passed with two speed labels, a language switch and eight actions including limits and reset. The service checked the title, count, icon, empty body, action labels and sound hints of five notifications. A folder action was accepted for one successful file. Stale folder commands were ignored for failures and groups. Real notification hosts, sound policy and native Windows and macOS actions still require release checks.
+
+## Linux release recovery at 4 GiB
+
+The optimized Linux binary from `89e6e9f` passed the 1 MiB and 4 GiB cases in `tools/recovery_matrix.py`. The 1 MiB SHA-256 was `13f2e35ae72af37832120f6b0dec625b8f8ddaa427e5e2046be6e4592b42563f`. The 4 GiB run used eight connections, seed 227, an 80 Mbps simulated cap and 200 process kills. [All 200 restarts](evidence/recovery-4gib-89e6e9f.csv) received payload within two seconds of process start. The median was 0.154 s, p95 was 0.285 s and the maximum was 1.210 s. The final SHA-256 matched `42ce036ac2ccbbccdd2232d1fd41bb786a07fb8576f6082f9e7ebb9d14c91235`. This was a shared development machine with concurrent build activity. The separate 20 GiB debug result does not establish release performance.

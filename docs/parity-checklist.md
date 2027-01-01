@@ -107,8 +107,8 @@ Run `python3 tools/parity_coverage.py` to verify coverage, ordering and evidence
 |---|---|---|---|
 | U1 | Exercised | Sixteen history columns, site grouping, descriptions and UTC timestamps. Saved views restore order and sorting, including recovery from invalid indices. | `src/ui/tests.rs` |
 | U2 | Exercised | Active HTTP segments and bounded speed history. | `src/ui/statistics.rs` |
-| U3 | Partial | Live speed, limit choices and menu relabeling tested on Linux. Verify installed tray hosts and native menu actions elsewhere. | `crates/drift-platform/src/tray/linux.rs` |
-| U4 | Partial | Native notifications, translated actions and sound settings. Verify OS sound policy and activation on each platform. | `src/ui/shell.rs` |
+| U3 | Exercised | A private Linux watcher verified speed and language changes, activation, menu commands and all four limits over D-Bus. Installed hosts on other platforms still need validation. | `crates/drift-platform/src/tray/linux.rs` |
+| U4 | Exercised | A private Linux desktop service verified five notifications, actions and sound hints including rejection of stale folder actions. Actual playback, Windows and macOS still need review. | `src/ui/shell.rs` |
 | U5 | Partial | Theme selection, high contrast, zoom and right-to-left library layout. Mixed scripts and monitor transitions need review. | `src/ui.rs` |
 | U6 | Partial | 31 draft catalogs with 197 messages each. Two-width render checks cover all history headers, statistics and stream capture. 151 direct English label candidates remain. Dynamic text and human review are outstanding. | `tools/locale_coverage.py` |
 | U7 | Exercised | All 18 defaults and remaps dispatched once. Desktop tests exercised 100-row scrolling, range selection, search, rename, paste, pause, resume and removal confirmation. | `crates/drift-ui/src/keys.rs` |

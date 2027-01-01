@@ -452,3 +452,9 @@ With at least 5 GiB free, run `cargo test -p drift-grabber --locked two_gib_asse
 ## History views and metadata
 
 The Linux debug workspace passed 195 tests with six ignored. Strict Clippy and the Windows GNU cross-check passed. Headless tests switched between shared and custom layouts, sorted descriptions within site groups, restored the default order for invalid saved indices and hid user info and queries in site labels. The CLI test read back a description and both timestamps from a finished transfer after restarting, then rejected 257 characters. Existing profiles retain their shared layout. Old jobs have no invented timestamps.
+
+### Linux tray and notification round trip
+
+Run `/usr/bin/python3 -P tools/shell_probe.py` with PyGObject, Cargo and dbus-run-session installed. The probe starts a private session, registers a status notifier watcher and notification service, and exchanges messages with the actual platform crate. It does not post to the user's desktop or play audio.
+
+Four local runs passed with two speed labels, a language switch and eight actions including limits and reset. The service checked the title, count, icon, empty body, action labels and sound hints of five notifications. A folder action was accepted for one successful file. Stale folder commands were ignored for failures and groups. Real notification hosts, sound policy and native Windows and macOS actions still require release checks.

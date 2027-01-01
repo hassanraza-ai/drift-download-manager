@@ -147,7 +147,8 @@ pub fn notify(
                 .summary(&title)
                 .timeout(8000)
                 .action("show", labels.show);
-            if !failed && count == 1 {
+            let offer_folder = !failed && count == 1;
+            if offer_folder {
                 notice.action("folder", labels.folder);
             }
             #[cfg(target_os = "linux")]
@@ -169,8 +170,9 @@ pub fn notify(
             }
             if let Ok(handle) = notice.show() {
                 handle.wait_for_action(move |action| match action {
-                    "folder" => activate(true),
-                    text if text == labels.folder => activate(true),
+                    text if offer_folder && (text == "folder" || text == labels.folder) => {
+                        activate(true)
+                    }
                     "show" | "default" => activate(false),
                     text if text == labels.show => activate(false),
                     _ => (),

@@ -24,7 +24,17 @@ The following are dummy examples of the accepted JSON formats.
 {"method":"cookie","value":"session=example-only"}
 ```
 
-Avoid placing actual passwords or cookies in command arguments, the clipboard or URLs. A cookie profile sends its supplied Cookie header to the entire origin, including other paths on that origin. It does not import browser state, parse Set-Cookie or refresh expired sessions. The input limit is 16 KiB. Operating systems may impose smaller limits.
+Avoid placing actual passwords or cookies in command arguments, the clipboard or URLs. By default a cookie profile sends its supplied Cookie header to the entire origin, including other paths on that origin. It ignores Set-Cookie responses. The input limit is 16 KiB. Operating systems may impose smaller limits.
+
+### Renew cookies for one run
+
+Use the following format for a service that updates its cookie during a transfer or crawl.
+
+```json
+{"method":"cookie","value":"session=example-only","renew":true}
+```
+
+Use an empty value to start with no cookies. Otherwise supply semicolon-separated name and value pairs. The starting cookies apply to the entire HTTPS origin. During a run, Drift accepts Set-Cookie updates for that exact host and port, applies path and expiry rules and ignores partitioned cookies and broader domains. It keeps at most 64 cookies with a combined request header of 16 KiB. Each update is limited to 4 KiB. The session lives in memory. Each new job, restarted transfer or crawl reloads the original profile from the keyring. If a site invalidates that original value, update the saved profile before retrying. Drift does not sign in through a web form or read browser cookies.
 
 ## Send a saved header profile
 

@@ -1,10 +1,12 @@
 //! Only the opaque profile name is part of the queue. Secrets never implement Debug.
+mod session;
 pub mod ssh;
 use super::{Error, Url, header};
 use digest_auth::{AuthContext, HttpMethod, WwwAuthenticateHeader};
 use keyring::Entry;
 use reqwest::{RequestBuilder, Response};
 use serde::{Deserialize, Serialize};
+use session::Session;
 use std::{cell::RefCell, io::Read};
 use zeroize::{ZeroizeOnDrop, Zeroizing};
 
@@ -69,6 +71,8 @@ enum Credential {
     },
     Cookie {
         value: String,
+        #[serde(default)]
+        renew: bool,
     },
     Headers {
         fields: Vec<Field>,
@@ -160,9 +164,11 @@ fn store(entry: &Entry, origin: &Url, reader: impl Read) -> Result<(), Error> {
         Credential::Bearer { token } => {
             !token.is_empty() && token.bytes().all(|b| b.is_ascii_graphic())
         }
-        Credential::Cookie { value } => {
-            value.contains('=') && value.is_ascii() && !value.chars().any(char::is_control)
-        }
+        Credential::Cookie { value, renew: true } => Session::new(origin, value).is_ok(),
+        Credential::Cookie {
+            value,
+            renew: false,
+        } => value.contains('=') && value.is_ascii() && !value.chars().any(char::is_control),
     };
     if !valid {
         return Err(invalid());
@@ -187,6 +193,7 @@ pub fn forget(name: &str) -> Result<(), Error> {
 }
 
 pub(super) struct Login {
+    session: Option<Session>,
     credential: Credential,
     prompt: RefCell<Option<WwwAuthenticateHeader>>,
 }
@@ -201,6 +208,10 @@ impl Login {
             return Err(error("The site login belongs to a different HTTPS origin."));
         }
         Ok(Self {
+            session: match &saved.credential {
+                Credential::Cookie { value, renew: true } => Some(Session::new(origin, value)?),
+                _ => None,
+            },
             credential: saved.credential,
             prompt: RefCell::new(None),
         })
@@ -230,7 +241,17 @@ impl Login {
                 return Ok(request.basic_auth(username, Some(password)));
             }
             Credential::Bearer { token } => return Ok(request.bearer_auth(token)),
-            Credential::Cookie { value } => (header::COOKIE, value.to_owned()),
+            Credential::Cookie { value, .. } => {
+                let value = if let Some(session) = &self.session {
+                    let Some(header) = session.header(url) else {
+                        return Ok(request);
+                    };
+                    header
+                } else {
+                    value.to_owned()
+                };
+                (header::COOKIE, value)
+            }
             Credential::Digest { username, password } => {
                 let mut prompt = self.prompt.borrow_mut();
                 let Some(prompt) = prompt.as_mut() else {
@@ -367,6 +388,9 @@ pub(super) async fn send(
         .send()
         .await
         .map_err(transport)?;
+    if let Some(session) = &login.session {
+        session.receive(url, response.headers());
+    }
     if response.status() != 401 || !matches!(login.credential, Credential::Digest { .. }) {
         return Ok(response);
     }
@@ -451,6 +475,36 @@ mod tests {
         let url = Url::parse("https://files.test/").unwrap();
         let request = reqwest::Client::new().get(url.clone());
         assert!(proxy.authorize(request, &url, "GET").is_err());
+    }
+
+    #[test]
+    #[ignore = "requires tools/login_probe.py and its disposable HTTPS keyring"]
+    fn site_session_on_private_tls_fixture() {
+        let port = std::env::var("DRIFT_TEST_SESSION_PORT")
+            .unwrap()
+            .parse::<u16>()
+            .unwrap();
+        let url = Url::parse(&format!("https://127.0.0.1:{port}/site")).unwrap();
+        let client =
+            SiteClient::new(&url, reqwest::Client::builder(), Some("session-fixture")).unwrap();
+        let page = RUNTIME.block_on(client.get(&url, false)).unwrap();
+        assert_eq!(page.status(), 302);
+        let robots = url.join("/robots.txt").unwrap();
+        assert_eq!(
+            RUNTIME
+                .block_on(client.get(&robots, true))
+                .unwrap()
+                .status(),
+            200
+        );
+        let detail = url.join("/members/content").unwrap();
+        assert_eq!(
+            RUNTIME
+                .block_on(client.get(&detail, false))
+                .unwrap()
+                .status(),
+            200
+        );
     }
 
     #[test]

@@ -18,3 +18,4 @@ digest_auth = "0.4"
 keyring = {version="3.6.3", features=["windows-native","apple-native","sync-secret-service","crypto-rust","vendored"]}
 url.workspace = true
 h2 = "0.4"
+cookie_store = { version = "0.22.1", default-features = false }

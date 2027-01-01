@@ -23,7 +23,7 @@ Run `python3 tools/parity_coverage.py` to verify coverage, ordering and evidence
 | E9 | Exercised | Shared client pool and connection permits. Ten jobs share the configured origin cap. | `crates/drift-http/src/lib.rs` |
 | E10 | Exercised | 110 manual and PAC byte checks plus proxy login and exception trials. Passive FTP, FTPES and FTPS resumed through CONNECT with matching SHA-256 in `tools/file_probe.py`. PAC supports simple host policies. | `tools/proxy_faults.py` |
 | E11 | Partial | Keyring profiles, Basic, Digest, bearer and HTTPS proxy login. NTLM, enterprise single sign-on and form sessions remain. | `docs/logins.md` |
-| E12 | Partial | Named header and cookie profiles, referrer and user agent. No automatic browser cookie import or general persistent cookie jar. | `crates/drift-http/src/auth.rs` |
+| E12 | Exercised | Opt-in, bounded job cookies seeded from a keyring profile. Two TLS downloads exercised renewal, isolation and redaction. Fixed cookie/header profiles, UA and referrer supported. No automatic browser import. | `crates/drift-http/src/auth.rs` |
 | E13 | Exercised | Bounded mirror comparison and failover with a mandatory SHA-256 and origin-scoped headers. | `tools/login_probe.py` |
 | E14 | Exercised | MD5, SHA-1, SHA-256 and CRC32. Completed-file verification and mismatch handling tested. | `crates/drift-engine/src/checksum.rs` |
 | E15 | Exercised | Sparse allocation and pausable reservation passed on Linux. Windows and macOS tests and Linux full-volume recovery [passed](https://github.com/hassanraza-ai/drift-download-manager/actions/runs/53074948351). All three locked fuzz targets ran 2,048 inputs each after updating the separate lockfile. Physical exFAT, network volumes and quotas still need release checks. | `crates/drift-store/src/sink.rs` |
@@ -96,7 +96,7 @@ Run `python3 tools/parity_coverage.py` to verify coverage, ordering and evidence
 | G4 | Exercised | Cached robots rules, wildcards, redirects and pacing. An earlier public sample may have requested excluded stylesheets before the wildcard fix. | `crates/drift-grabber/src/robots.rs` |
 | G5 | Exercised | Offline HTML, source sets, CSS imports and image sets, optional folder preservation and external warnings. Resumed nested site and ZIP matched. Links resolve at final export. | `crates/drift-grabber/src/rewrite.rs` |
 | G6 | Exercised | SQLite frontier, process interruption, project lock and explicit start and resume. | `crates/drift-grabber/src/tests.rs` |
-| G7 | Partial | Optional saved HTTPS profiles, including fixed cookie headers. Dynamic form sessions remain open. | `crates/drift-grabber/src/network.rs` |
+| G7 | Exercised | HTTPS crawl client used an updated session across a redirect, ignored Set-Cookie on anonymous robots requests and refused foreign origins. No automatic web form submission. | `crates/drift-grabber/src/network.rs` |
 | G8 | Exercised | Bounded overlap, a shared pacing clock and retry delays. Verify long crawls across hosts. | `crates/drift-grabber/src/parallel.rs` |
 | G9 | Exercised | SQLite content deduplication by SHA-256 with individual URLs retained. | `crates/drift-grabber/src/tests.rs` |
 | G10 | Exercised | WARC 1.1 request and response records plus ZIP and a report. Independent archive validation still useful. | `crates/drift-grabber/src/export.rs` |

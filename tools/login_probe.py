@@ -184,6 +184,27 @@ def probe(root):
     key = secrets.token_hex()
     proxy_key = secrets.token_hex()
     header_key = secrets.token_hex()
+    initial = secrets.token_hex()
+    renewed = secrets.token_hex()
+    artifacts = subprocess.check_output(
+        [
+            "cargo",
+            "test",
+            "--locked",
+            "-p",
+            "drift-http",
+            "--lib",
+            "--no-run",
+            "--message-format=json",
+        ],
+        text=True,
+        timeout=300,
+    )
+    (tests,) = [
+        msg["executable"]
+        for msg in map(json.loads, artifacts.splitlines())
+        if msg.get("executable") and msg["target"]["name"] == "drift_http"
+    ]
     encoded = base64.b64encode(("demo:" + proxy_key).encode()).decode()
     events = []
     payload = b"authenticated test download"
@@ -241,7 +262,32 @@ def probe(root):
                 if "Proxy-Authorization" in self.headers:
                     events.append("proxy secret sent to site")
                     return self.send_error(403)
-                if self.path == "/headers":
+                if self.path in ("/renew-a", "/renew-b", "/site", "/robots.txt"):
+                    anonymous = self.path == "/robots.txt"
+                    if self.headers.get("Cookie") != (
+                        None if anonymous else "sid=" + initial
+                    ):
+                        return self.send_error(401)
+                    events.append(self.path)
+                    self.send_response(200 if anonymous else 302)
+                    if not anonymous:
+                        self.send_header("Location", "/members/content")
+                    self.send_header(
+                        "Set-Cookie",
+                        "sid="
+                        + ("anonymous" if anonymous else renewed)
+                        + "; Secure; HttpOnly; Path=/",
+                    )
+                    self.send_header(
+                        "Set-Cookie", "unrelated=ignored; Secure; Path=/outside"
+                    )
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+                    return
+                if self.path == "/members/content":
+                    if self.headers.get("Cookie") != "sid=" + renewed:
+                        return self.send_error(401)
+                elif self.path == "/headers":
                     if (
                         self.headers.get("X-Api-Key") != header_key
                         or self.headers.get("Accept-Language") != "en"
@@ -271,6 +317,8 @@ def probe(root):
         IFS= read -r site
         IFS= read -r proxy
         IFS= read -r fields
+        IFS= read -r session
+        printf '%s' "$session" | "$1" login set session-fixture "$2" --stdin
         printf '%s' "$fields" | "$1" login set headers "$2" --stdin
         printf '%s' "$site" | "$1" login set fixture "$2" --stdin
         printf '%s' "$proxy" | "$1" login set tunnel "$2" --stdin
@@ -280,6 +328,10 @@ def probe(root):
         "$1" add "$2/tunnel" --proxy "$2" --proxy-login tunnel --login fixture --folder "$HOME"
         "$1" add "$2/direct" --proxy "$2" --proxy-login tunnel --no-proxy 127.0.0.1 --login fixture --folder "$HOME"
         "$1" add "$2/headers" --proxy "$2" --proxy-login tunnel --login headers --folder "$HOME"
+        "$1" add "$2/renew-a" --login session-fixture --folder "$HOME" --name renew-a
+        "$1" add "$2/renew-b" --login session-fixture --folder "$HOME" --name renew-b
+        "$3" --exact auth::tests::site_session_on_private_tls_fixture --ignored
+        "$1" login forget session-fixture
         "$1" list --json
         "$1" login forget headers
         "$1" login forget tunnel
@@ -295,6 +347,7 @@ def probe(root):
             XDG_CACHE_HOME=str(root / "cache"),
             SSL_CERT_FILE=str(root / "ca.pem"),
             NO_PROXY="127.0.0.1",
+            DRIFT_TEST_SESSION_PORT=str(server.server_port),
         )
         for name in [
             "DBUS_SESSION_BUS_ADDRESS",
@@ -315,6 +368,7 @@ def probe(root):
                 "drift-test",
                 BINARY,
                 origin,
+                tests,
             ],
             env=env,
             capture_output=True,
@@ -336,9 +390,15 @@ def probe(root):
                     }
                 )
                 + "\n"
+                + json.dumps(
+                    {"method": "cookie", "value": "sid=" + initial, "renew": True}
+                )
+                + "\n"
             ).encode(),
         )
-        secrets_to_check = [s.encode() for s in (key, proxy_key, encoded, header_key)]
+        secrets_to_check = [
+            s.encode() for s in (key, proxy_key, encoded, header_key, initial, renewed)
+        ]
         for secret in secrets_to_check:
             assert secret not in result.stdout + result.stderr
         if result.returncode:
@@ -346,7 +406,7 @@ def probe(root):
         assert (root / "blob").read_bytes() == payload and not (
             root / "removed"
         ).exists()
-        for target in ["forward", "tunnel", "direct", "headers"]:
+        for target in ["forward", "tunnel", "direct", "headers", "renew-a", "renew-b"]:
             assert (root / target).read_bytes() == payload
         assert events == [
             "/blob",
@@ -357,7 +417,17 @@ def probe(root):
             "/direct",
             "connect",
             "/headers",
+            "/renew-a",
+            "/members/content",
+            "/renew-b",
+            "/members/content",
+            "/site",
+            "/robots.txt",
+            "/members/content",
         ], events
+        print(
+            "Verified two independent HTTPS session renewals, crawl cookie scope and anonymous robots"
+        )
         assert b"HTTP 407" in result.stderr
         files = list((root / "share" / "Drift").rglob("*"))
         assert files

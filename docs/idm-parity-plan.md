@@ -8,8 +8,7 @@
 
 | Scope | Owner | Work in progress | Files or checks in use |
 |---|---|---|---|
-| G7 | Codex (parity/engine) | Scope updated profile cookies to authorized crawl requests, keep robots anonymous | `crates/drift-http/src/auth.rs`, `crates/drift-grabber/src/network.rs`, `docs/grabber.md` |
-| E12 | Codex (parity/engine) | Per-job HTTPS cookie updates for opted-in profiles with strict origin and path boundaries | `crates/drift-http/`, `tools/login_probe.py`, `docs/logins.md` |
+| B6 | Codex (parity/engine) | Offer a single HTTPS link for desktop review with same-origin referrer, user agent and user-selected keyring login | `browser/extension/`, `browser/background.test.cjs`, `crates/drift-browser-host/`, `crates/drift-platform/src/lib.rs`, `src/browser.rs`, `src/ui.rs`, `docs/browser.md` |
 | Q12 | Codex (parity/engine) | Linux sandbox passed. Await hosted Windows AppContainer and macOS sandbox-exec checks | `src/ui/completion.rs`, `crates/drift-platform/`, `docs/automation.md`, `.github/workflows/tests.yml` |
 
 ### Coordinating changes
@@ -147,7 +146,7 @@ the 0.4.0 code as read.
 | E9 | Connection reuse | Keeps connections alive per host | Per-request agent | ✅ pooled, per-host caps | Done |
 | E10 | Proxy support | HTTP/FTP/SOCKS, auth, exceptions | ❌ | ✅ all schemes | Done |
 | E11 | Auth | Basic/Digest/NTLM/Kerberos, site logins | URL userinfo only | ✅ + OS keychain | Partial |
-| E12 | Cookies/headers | Cookie import, Referer, UA, custom | ❌ (browser path only) | ✅ per job/profile | Claimed |
+| E12 | Cookies/headers | Cookie import, Referer, UA, custom | ❌ (browser path only) | ✅ per job/profile | Done |
 | E13 | Mirrors | Multiple URLs per file | ❌ | ✅ probe + failover | Done |
 | E14 | Checksum | Size/integrity checks | ❌ | MD5/SHA-1/SHA-256/CRC32 | Done |
 | E15 | Disk safety | Temp folder, atomic publish | ✅ hard-link publish | ✅ + fsync, preallocate, disk-full handling | Done |
@@ -184,7 +183,7 @@ the 0.4.0 code as read.
 | B3 | Media panel / floating button | ✅ | ❌ | ✅ overlay + popup list | Done |
 | B4 | Download all links | ✅ filtered dialog | ❌ | ✅ | Done |
 | B5 | Capture exclusions | Site/type/size lists | ❌ | ✅ | Done |
-| B6 | Pass cookies/referer/UA | ✅ | Headers passed | ✅ + encrypted storage | Open |
+| B6 | Pass cookies/referer/UA | ✅ | Headers passed | ✅ + encrypted storage | Claimed |
 | B7 | Private/incognito behavior | Configurable | Skipped | Configurable | Done |
 | B8 | Extension auto-update | Via store | Manual sideload | Store + signed self-update | External |
 | B9 | Native host install | Silent | DEB only | Per-user installer, all OSes | Done |
@@ -220,7 +219,7 @@ the 0.4.0 code as read.
 | G4 | robots.txt | Optional | ❌ | ✅ default respect | Done |
 | G5 | Offline rewriting | ✅ HTML/CSS links | ❌ | ✅ + srcset, CSS `url()` | Done |
 | G6 | Project resume | ✅ | ❌ | ✅ SQLite frontier | Done |
-| G7 | Auth/cookies for crawl | ✅ | ❌ | ✅ | Claimed |
+| G7 | Auth/cookies for crawl | ✅ | ❌ | ✅ | Done |
 | G8 | Politeness/delay/concurrency | Partial | ❌ | ✅ per-host token bucket | Done |
 | G9 | Asset dedupe/hashing | Partial | ❌ | ✅ content hash | Done |
 | G10 | WARC export | ❌ | ❌ | ✅ differentiator | Done |

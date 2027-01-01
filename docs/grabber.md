@@ -39,7 +39,7 @@ The option starts off. Saved links and assets keep their local paths. The ZIP in
 
 ## Use a saved site login
 
-For content you have permission to archive, enter the name of a [saved login](logins.md) in **HTTPS login** or add `"auth_profile": "private-docs"` to the project JSON. A profile matches the exact main HTTPS origin including the port. Drift fetches robots rules and resources from additional page and stylesheet hosts anonymously. It never imports a browser session or stores cookies sent back by the server. An empty login field uses anonymous requests throughout.
+For content you have permission to archive, enter the name of a [saved login](logins.md) in **HTTPS login** or add `"auth_profile": "private-docs"` to the project JSON. A profile matches the exact main HTTPS origin including the port. Drift fetches robots rules and resources from additional page and stylesheet hosts anonymously. With [cookie renewal](logins.md#renew-cookies-for-one-run) enabled, this crawl can use updated cookies from that exact HTTPS origin. Requests for robots rules neither send nor update these cookies. Closing the crawl discards the updates. An empty login field uses anonymous requests throughout.
 
 Keep authenticated projects private. Their database, files and archives can include personal content and signed links. The project records the profile name so the next crawl can request credentials from the keyring. Review the origin, scope and profile name before starting a project supplied by someone else.
 

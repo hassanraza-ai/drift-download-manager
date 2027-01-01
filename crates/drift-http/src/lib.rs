@@ -395,12 +395,24 @@ pub struct Exchange {
     _global: OwnedSemaphorePermit,
 }
 
-pub fn head(url: Url, timeout: Duration) -> Result<Exchange, Error> {
+/// Check an anonymous download under one deadline. Only request a byte when
+/// the origin explicitly does not implement HEAD. Never retry a login refusal.
+pub fn probe_download(url: Url, timeout: Duration) -> Result<Exchange, Error> {
     RUNTIME.block_on(async {
         let profile = Profile::new(url.clone(), &Network::default())?;
-        tokio::time::timeout(timeout, profile.request(url, true, None, None))
-            .await
-            .map_err(|_| Error::Message("Check timed out".into()))?
+        tokio::time::timeout(timeout, async {
+            let head = profile.inspect().await?;
+            match head.response.status().as_u16() {
+                405 | 501 => {
+                    drop(head);
+                    profile.request(url, false, Some((0, 0)), None).await
+                }
+                200 => Ok(head),
+                _ => Err(Error::Message("No anonymous download available.".into())),
+            }
+        })
+        .await
+        .map_err(|_| Error::Message("Check timed out".into()))?
     })
 }
 

@@ -61,6 +61,8 @@ Automatic capture, the context menu, the media panel and recent-download import 
 
 ## Recover an interrupted handoff
 
+Before reserving an automatic download, Drift makes an anonymous HEAD request. If the server explicitly reports that HEAD is unavailable (405 or 501), Drift requests the first byte and checks the returned headers within the same four-second deadline. A server can ignore the range and start a full response. Drift drops that response after inspecting the headers. A refused login, HTML response, invalid range or conflicting size leaves the browser in control. For single-use URLs, exclude the site before starting the download.
+
 When the browser reports a file type, compatible hosts receive its MIME type without parameters for [category routing](automation.md). Older hosts still receive just the link for the reservation. The desktop reserves a paused job before the extension cancels a browser download. The extension checks the item again before cancellation. If the browser finished first, Drift discards the reservation. If cancellation succeeded and the browser history entry disappeared, Drift keeps the reserved copy. A lost acknowledgement can be retried after the browser restarts. A short-lived reservation can remain in the desktop for manual review.
 
 If a job appears twice, pause it and check the browser's download history and destination folder before resuming. A completed browser download should stay intact. Avoid removing a partial transfer until you know which copy to keep.

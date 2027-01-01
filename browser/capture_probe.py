@@ -1,6 +1,8 @@
 """Exercise native download handoff from Chromium in a disposable Linux session."""
 
+from contextlib import ExitStack, contextmanager
 import http.server
+import re
 import json
 import os
 from pathlib import Path
@@ -26,8 +28,11 @@ class File(http.server.BaseHTTPRequestHandler):
 
     def do_GET(self):
         self.do_HEAD()
+        self.send_payload(BODY)
+
+    def send_payload(self, data):
         try:
-            self.wfile.write(BODY[:1024])
+            self.wfile.write(data[:1024])
             # Keep the real browser transfer open while the host checks the
             # URL and starts the desktop. Drift receives an ordinary full body.
             if "Chrome/" in self.headers.get("User-Agent", ""):
@@ -37,7 +42,7 @@ class File(http.server.BaseHTTPRequestHandler):
                         return
                 except TimeoutError:
                     pass
-            self.wfile.write(BODY[1024:])
+            self.wfile.write(data[1024:])
         except (BrokenPipeError, ConnectionResetError):
             pass
 
@@ -121,14 +126,92 @@ def diagnostics(root):
     )
 
 
+class Attachment(File):
+    def do_HEAD(self):
+        if self.server.variant == 1:
+            self.send_error(405)
+        else:
+            self.attachment()
+
+    def do_GET(self):
+        data = self.attachment()
+        if data:
+            self.send_payload(data)
+
+    def attachment(self):
+        if self.path != self.server.path:
+            self.send_error(404)
+            return
+        name = self.server.filename
+        data = self.server.payload
+        variant = self.server.variant
+        total = len(data)
+        if variant == 2 and "Range" in self.headers:
+            match = re.fullmatch(r"bytes=(\d+)-(\d*)", self.headers["Range"])
+            if not match:
+                self.send_error(416)
+                return
+            start = int(match[1])
+            end = min(int(match[2] or total - 1), total - 1)
+            if not start <= end:
+                self.send_error(416)
+                return
+            data = data[start : end + 1]
+            self.send_response(206)
+            self.send_header("Content-Range", f"bytes {start}-{end}/{total}")
+        else:
+            self.send_response(200)
+        if variant == 2:
+            self.send_header("Accept-Ranges", "bytes")
+            self.send_header("ETag", f'"{name}"')
+        self.send_header(
+            "Content-Type",
+            "application/octet-stream" if variant == 3 else "text/plain; charset=utf-8",
+        )
+        self.send_header("Content-Disposition", self.server.disposition)
+        if variant != 4:
+            self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        return data
+
+
+@contextmanager
+def fixture(sockets, index):
+    # Keep the bound sockets until the end to prevent ephemeral port reuse.
+    # Only the current origin needs a serving thread.
+    server = sockets.enter_context(
+        http.server.ThreadingHTTPServer(("127.0.0.1", 0), Attachment)
+    )
+    name = f"capture-{index:03}.txt"
+    server.variant = index % 5
+    server.filename = name
+    server.payload = name.encode() + b"\n" + BODY
+    server.disposition = (
+        "attachment"
+        + (
+            f'; filename="{name}"',
+            f"; filename={name}",
+            f"; filename*=UTF-8''{name}",
+            "",
+        )[index // 5 % 4]
+    )
+    server.path = ("/", "/files/", "/a/b/", "/test%20data/", "/v1/")[index // 20] + name
+    if index % 2:
+        server.path += "?part=1&format=text"
+    thread = threading.Thread(target=server.serve_forever, args=(0.01,), daemon=True)
+    thread.start()
+    try:
+        yield f"http://127.0.0.1:{server.server_port}{server.path}", name, server.payload
+    finally:
+        server.shutdown()
+        thread.join()
+
+
 def exercise(page, root, count):
     assert not (root / "desktop.pid").exists()
-    with http.server.ThreadingHTTPServer(("127.0.0.1", 0), File) as origin:
-        threading.Thread(target=origin.serve_forever, daemon=True).start()
-        try:
-            for index in range(count):
-                filename = f"capture-{index:03}.txt"
-                url = f"http://127.0.0.1:{origin.server_port}/{filename}"
+    with ExitStack() as sockets:
+        for index in range(count):
+            with fixture(sockets, index) as (url, filename, payload):
                 item_id = page.evaluate(
                     "url => chrome.downloads.download({url,saveAs:false})", url
                 )
@@ -172,21 +255,19 @@ def exercise(page, root, count):
                 assert record["handoff"] == "Accepted" and record["url"] == url
                 path = Path(record["path"])
                 assert path.parent == root / "Downloads" and path.name == filename
-                assert path.read_bytes() == BODY
-            page.wait_for_function(
-                """async () => !Object.keys(await chrome.storage.local.get(null))
-                .some(key => key.startsWith('driftFinal.'))""",
-                timeout=5000,
-            )
-            records = jobs(root)
-            assert len(records) == count and all(
-                r.get("handoff") == "Accepted" for r in records
-            )
-            print(
-                f"Verified {count} Chromium downloads from one loopback origin, cold launch, cancellations, saved bytes and zero pending reservations"
-            )
-        finally:
-            origin.shutdown()
+                assert path.read_bytes() == payload
+        page.wait_for_function(
+            """async () => !Object.keys(await chrome.storage.local.get(null))
+            .some(key => key.startsWith('driftFinal.'))""",
+            timeout=5000,
+        )
+        records = jobs(root)
+        assert len(records) == count and all(
+            r.get("handoff") == "Accepted" for r in records
+        )
+        print(
+            f"Verified {count} Chromium downloads from {count} loopback origins, cold launch, cancellations, saved bytes and zero pending reservations"
+        )
 
 
 class Recent(File):

@@ -1,0 +1,55 @@
+"""Verify every capture fixture independently of the hosted browser run."""
+
+from contextlib import ExitStack
+import http.client
+import unittest
+from urllib.parse import urlsplit
+
+from capture_probe import fixture
+
+
+class CaptureOrigins(unittest.TestCase):
+    def test_origins(self):
+        seen = set()
+        with ExitStack() as sockets:
+            for index in range(100):
+                with self.subTest(index=index), fixture(sockets, index) as (
+                    url,
+                    name,
+                    data,
+                ):
+                    target = urlsplit(url)
+                    self.assertNotIn(target.netloc, seen)
+                    seen.add(target.netloc)
+                    path = url.removeprefix("http://" + target.netloc)
+                    connection = http.client.HTTPConnection(target.netloc, timeout=3)
+                    try:
+                        connection.request("HEAD", path)
+                        head = connection.getresponse()
+                        self.assertEqual(head.status, 405 if index % 5 == 1 else 200)
+                        head.read()
+                        connection.request("GET", path)
+                        body = connection.getresponse()
+                        self.assertEqual(body.status, 200)
+                        self.assertEqual(body.headers.get_filename(name), name)
+                        self.assertEqual(
+                            body.headers.get("Content-Length") is None, index % 5 == 4
+                        )
+                        self.assertEqual(body.read(), data)
+                        if index % 5 == 2:
+                            connection.request(
+                                "GET", path, headers={"Range": "bytes=10-29"}
+                            )
+                            partial = connection.getresponse()
+                            self.assertEqual(partial.status, 206)
+                            self.assertEqual(
+                                partial.getheader("Content-Range"),
+                                f"bytes 10-29/{len(data)}",
+                            )
+                            self.assertEqual(partial.read(), data[10:30])
+                    finally:
+                        connection.close()
+
+
+if __name__ == "__main__":
+    unittest.main()

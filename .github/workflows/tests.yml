@@ -336,6 +336,7 @@ jobs:
           timeout 75 python tools/web_probe.py --browser
           timeout 75 python tools/web_probe.py --tunnel
           python tools/media_probe.py
+          python browser/test_capture_probe.py
           timeout 300 xvfb-run -a python browser/smoke.py --captures 100
       - name: Hand off to the published Linux 0.4.0 host and migrate its queue
         if: matrix.os == 'ubuntu-24.04'

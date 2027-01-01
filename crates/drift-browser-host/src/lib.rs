@@ -120,13 +120,10 @@ pub fn run_host() -> io::Result<()> {
 }
 
 fn can_download(url: &Url, expected_size: Option<u64>) -> bool {
-    let Ok(exchange) = drift_http::head(url.clone(), Duration::from_secs(4)) else {
+    let Ok(exchange) = drift_http::probe_download(url.clone(), Duration::from_secs(4)) else {
         return false;
     };
     let response = exchange.response;
-    if response.status() != 200 {
-        return false;
-    }
     let headers = response.headers();
     let media_type = headers
         .get("content-type")
@@ -143,6 +140,22 @@ fn can_download(url: &Url, expected_size: Option<u64>) -> bool {
         .get("content-length")
         .and_then(|value| value.to_str().ok())
         .and_then(|value| value.parse::<u64>().ok());
+    let size = match response.status().as_u16() {
+        200 if !headers.contains_key("content-range") => size,
+        206 if size.is_none_or(|n| n == 1) => {
+            let Some(total) = headers
+                .get("content-range")
+                .and_then(|v| v.to_str().ok())
+                .and_then(|v| v.strip_prefix("bytes 0-0/"))
+                .and_then(|v| v.parse::<u64>().ok())
+                .filter(|&n| n > 0)
+            else {
+                return false;
+            };
+            Some(total)
+        }
+        _ => return false,
+    };
     expected_size
         .zip(size)
         .is_none_or(|(expected, actual)| expected == actual)
@@ -240,6 +253,44 @@ mod tests {
         io::{Read, Write},
         net::TcpListener,
     };
+    fn check_fixture(replies: &[String]) -> bool {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = Url::parse(&format!("http://{}/file", listener.local_addr().unwrap())).unwrap();
+        thread::scope(|scope| {
+            let server = scope.spawn(|| {
+                for (index, reply) in replies.iter().enumerate() {
+                    let (mut stream, _) = listener.accept().unwrap();
+                    stream.set_read_timeout(Some(IPC_TIMEOUT)).unwrap();
+                    let mut request = Vec::new();
+                    while !request.ends_with(b"\r\n\r\n") {
+                        let mut byte = [0];
+                        stream.read_exact(&mut byte).unwrap();
+                        request.push(byte[0]);
+                    }
+                    if index == 0 {
+                        assert!(request.starts_with(b"HEAD /file HTTP/1.1\r\n"));
+                    } else {
+                        assert!(request.starts_with(b"GET /file HTTP/1.1\r\n"));
+                        assert!(
+                            String::from_utf8(request)
+                                .unwrap()
+                                .to_ascii_lowercase()
+                                .contains("\r\nrange: bytes=0-0\r\n")
+                        );
+                    }
+                    write!(stream, "HTTP/1.1 {reply}\r\nConnection: close\r\n\r\n").unwrap();
+                }
+            });
+            let allowed = can_download(&url, Some(12));
+            // Wake the listener if the host unexpectedly skipped a request.
+            if !server.is_finished() {
+                let _ = std::net::TcpStream::connect(listener.local_addr().unwrap());
+            }
+            server.join().unwrap();
+            allowed
+        })
+    }
+
     #[test]
     fn availability_check_requires_anonymous_file_response() {
         for (status, mime, size, expected) in [
@@ -247,26 +298,49 @@ mod tests {
             ("200 OK", "text/html; charset=utf-8", 12, false),
             ("200 OK", "application/zip", 7, false),
             ("403 Forbidden", "application/zip", 12, false),
+            ("401 Unauthorized", "application/zip", 12, false),
         ] {
-            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-            let url =
-                Url::parse(&format!("http://{}/file", listener.local_addr().unwrap())).unwrap();
-            let worker = thread::spawn(move || {
-                let (mut stream, _) = listener.accept().unwrap();
-                stream.set_read_timeout(Some(IPC_TIMEOUT)).unwrap();
-                let mut request = Vec::new();
-                while !request.ends_with(b"\r\n\r\n") {
-                    let mut byte = [0];
-                    stream.read_exact(&mut byte).unwrap();
-                    request.push(byte[0]);
-                }
-                assert!(request.starts_with(b"HEAD /file HTTP/1.1\r\n"));
-                write!(stream,
-                    "HTTP/1.1 {status}\r\nContent-Type: {mime}\r\nContent-Length: {size}\r\nConnection: close\r\n\r\n"
-                ).unwrap();
-            });
-            assert_eq!(can_download(&url, Some(12)), expected);
-            worker.join().unwrap();
+            let reply = format!("{status}\r\nContent-Type: {mime}\r\nContent-Length: {size}");
+            assert_eq!(check_fixture(&[reply]), expected);
+        }
+    }
+
+    #[test]
+    fn unsupported_head_checks_the_total_and_rejects_login_pages() {
+        for (status, headers, allowed) in [
+            (
+                "405 Method Not Allowed",
+                "206 Partial Content\r\nContent-Range: bytes 0-0/12\r\nContent-Length: 1",
+                true,
+            ),
+            ("501 Not Implemented", "200 OK\r\nContent-Length: 12", true),
+            (
+                "405 Method Not Allowed",
+                "206 Partial Content\r\nContent-Range: bytes 0-0/13",
+                false,
+            ),
+            (
+                "405 Method Not Allowed",
+                "206 Partial Content\r\nContent-Range: bytes 1-1/12",
+                false,
+            ),
+            (
+                "405 Method Not Allowed",
+                "206 Partial Content\r\nContent-Length: 1",
+                false,
+            ),
+            (
+                "405 Method Not Allowed",
+                "200 OK\r\nContent-Type: text/html",
+                false,
+            ),
+            ("405 Method Not Allowed", "403 Forbidden", false),
+        ] {
+            assert_eq!(
+                check_fixture(&[status.into(), headers.into()]),
+                allowed,
+                "{headers}"
+            );
         }
     }
 }

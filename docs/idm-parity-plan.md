@@ -8,7 +8,8 @@
 
 | Scope | Owner | Work in progress | Files or checks in use |
 |---|---|---|---|
-| B1 | Codex (parity/engine) | Verify native Chromium handoff across diverse loopback origins and response types | `browser/capture_probe.py`, `browser/test_capture_probe.py` |
+| Gate 2 | Codex (parity/engine) | Verify cross-platform process recovery with disposable loopback payloads | `tools/crash_probe.py`, `.github/workflows/tests.yml` |
+| B1 | Codex (parity/engine) | Handle unsupported HEAD and verify diverse loopback origins and response types | `browser/*probe.py`, `crates/drift-browser-host/`, `crates/drift-http/src/lib.rs` |
 | Gate 14 | Codex (parity/engine) | Test WebDAV, FTP, encrypted FTP and pinned SFTP on disposable native runners | `tools/file_probe.py`, `.github/workflows/tests.yml`, `docs/remote-files.md` |
 | E11 | Codex (parity/engine) | Add opt-in HTTPS login profiles using Windows native enterprise authentication. Test origin scoping and failure handling | `crates/drift-http/`, `docs/logins.md`, `Cargo.lock` |
 | U11 | Codex (parity/engine) | Verify MSI upgrades, publisher checks and optional macOS Sparkle packaging | `packaging/windows.py`, `crates/drift-update/`, `src/ui/updates.rs`, `docs/updates.md`, `packaging/`, `src/build.rs`, `.github/workflows/tests.yml` |

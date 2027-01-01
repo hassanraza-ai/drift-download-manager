@@ -6,17 +6,13 @@ import subprocess
 import time
 import struct
 import json
-import threading
-import http.server
+from contextlib import ExitStack
 from pathlib import Path
 import capture_probe as cap
 
 
 def main():
-    with tempfile.TemporaryDirectory() as tmp, http.server.ThreadingHTTPServer(
-        ("127.0.0.1", 0), cap.File
-    ) as origin:
-        threading.Thread(target=origin.serve_forever, daemon=True).start()
+    with tempfile.TemporaryDirectory() as tmp, ExitStack() as sockets:
         root = Path(tmp)
         binary = Path(__file__).resolve().parents[1] / "target/debug/drift-browser-host"
         host = cap.install(root, binary)
@@ -48,27 +44,32 @@ def main():
             start = time.monotonic()
             cold = None
             for index in range(100):
-                name = f"fixture-{index}.txt"
-                url = f"http://127.0.0.1:{origin.server_port}/{name}"
-                invoke(dict(action="check", url=url, size=len(cap.BODY)))
-                job = invoke(dict(action="reserve", url=url))["id"]
-                if cold is None:
-                    cold = time.monotonic() - start
-                invoke(dict(action="finish", id=job, start=True))
-                deadline = time.monotonic() + 8
-                while True:
-                    jobs = cap.jobs(root)
-                    last = jobs[-1]
-                    if last["status"] == "Completed":
-                        break
-                    assert time.monotonic() < deadline, (index, last["status"])
-                    time.sleep(0.04)
-                assert (
-                    len(jobs) == index + 1
-                    and last["id"] == job
-                    and last["handoff"] == "Accepted"
-                )
-                assert (root / "Downloads" / name).read_bytes() == cap.BODY
+                with cap.fixture(sockets, index) as (url, name, payload):
+                    invoke(
+                        dict(
+                            action="check",
+                            url=url,
+                            size=len(payload) if index % 5 != 4 else None,
+                        )
+                    )
+                    job = invoke(dict(action="reserve", url=url))["id"]
+                    if cold is None:
+                        cold = time.monotonic() - start
+                    invoke(dict(action="finish", id=job, start=True))
+                    deadline = time.monotonic() + 8
+                    while True:
+                        jobs = cap.jobs(root)
+                        last = jobs[-1]
+                        if last["status"] == "Completed":
+                            break
+                        assert time.monotonic() < deadline, (index, last["status"])
+                        time.sleep(0.04)
+                    assert (
+                        len(jobs) == index + 1
+                        and last["id"] == job
+                        and last["handoff"] == "Accepted"
+                    )
+                    assert (root / "Downloads" / name).read_bytes() == payload
             assert len(list((root / "Downloads").iterdir())) == 100
             assert invoke({"action": "progress"})["active"] == []
             invoke({"action": "open"})
@@ -83,12 +84,11 @@ def main():
             assert len(cap.jobs(root)) == 100
             print("Review opened without creating another job.")
             print(
-                "100/100 check, reserve, finish, saved bytes, zero pending; cold %.3fs total %.3fs"
+                "100/100 origins, check, reserve, finish, saved bytes, zero pending; cold %.3fs total %.3fs"
                 % (cold, time.monotonic() - start)
             )
         finally:
             cap.shutdown(root, binary)
-            origin.shutdown()
 
 
 if __name__ == "__main__":

@@ -355,3 +355,4 @@ stopped-early-retry-later-if-the-site-is-busy = Oprire anticipată. Reîncearcă
 use-a-profile-name-only-private-pages-will-be-saved-to-disk-and-included-in-exports = Folosește doar numele profilului. Paginile private se salvează pe disc și se includ în exporturi.
 use-regular-expressions-on-full-urls-include-rules-apply-to-discovered-links-exclusions-also-apply-to-start-urls-and-redirects = Aplică expresii regulate adreselor URL complete. Includerile vizează linkurile găsite. Excluderile se aplică și adreselor inițiale și redirecționărilor.
 warn-before-opening-links-outside-the-offline-copy = Avertizează înainte de deschiderea linkurilor din afara copiei offline
+capture-immediate = Se aplică imediat tuturor browserelor. Descărcările manuale rămân disponibile.

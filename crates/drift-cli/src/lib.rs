@@ -45,6 +45,7 @@ pub const HELP: &str = r#"Usage: drift [--portable] [COMMAND] [--json]
   export FILE [--format json|csv|text|html] [--status STATUS] [--include-private-urls]
   diagnostics preview | save FILE | clear
   update check | apply [SIGNED_MANIFEST EXECUTABLE] | rollback   Linux portable builds
+  browser-capture status|enable|disable   Automatic handoff for all browsers in this profile
   startup status|enable|disable   Manage start at login for this user
   --open [DRIFT_URI]   Show the desktop and review a deep link
   --review-file PATH   Review a single HTTP(S) shortcut or text file

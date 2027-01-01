@@ -355,3 +355,4 @@ stopped-early-retry-later-if-the-site-is-busy = Pysähtyi ennenaikaisesti. Yrit�
 use-a-profile-name-only-private-pages-will-be-saved-to-disk-and-included-in-exports = Käytä vain profiilin nimeä. Yksityiset sivut tallennetaan levylle ja sisällytetään vienteihin.
 use-regular-expressions-on-full-urls-include-rules-apply-to-discovered-links-exclusions-also-apply-to-start-urls-and-redirects = Käytä säännöllisiä lausekkeita koko osoitteisiin. Sisällytykset koskevat löydettyjä linkkejä. Poissulut koskevat myös aloitusosoitteita ja uudelleenohjauksia.
 warn-before-opening-links-outside-the-offline-copy = Varoita ennen offlinekopion ulkopuolisten linkkien avaamista
+capture-immediate = Tulee heti voimaan kaikissa selaimissa. Manuaalinen lataus on edelleen mahdollista.

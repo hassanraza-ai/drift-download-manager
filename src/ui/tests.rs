@@ -260,6 +260,7 @@ fn change_language_and_render_catalogs_at_two_widths() {
             for dialog in [
                 Dialog::Settings {
                     startup: None,
+                    capture: None,
                     report: None,
                     desktop: Box::new(saved.desktop.clone()),
                     folder: FolderField::new(&saved.folder),

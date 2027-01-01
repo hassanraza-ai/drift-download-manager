@@ -355,3 +355,4 @@ stopped-early-retry-later-if-the-site-is-busy = Korán leállt. Ha a webhely fog
 use-a-profile-name-only-private-pages-will-be-saved-to-disk-and-included-in-exports = Csak profilnevet adjon meg. A privát oldalak lemezre kerülnek és az exportban is szerepelnek.
 use-regular-expressions-on-full-urls-include-rules-apply-to-discovered-links-exclusions-also-apply-to-start-urls-and-redirects = A teljes URL-re alkalmazzon reguláris kifejezést. A befogadás a talált linkekre érvényes. A kizárás a kezdőcímekre és átirányításokra is vonatkozik.
 warn-before-opening-links-outside-the-offline-copy = Figyelmeztetés az offline másolaton kívüli linkek megnyitása előtt
+capture-immediate = Azonnal érvényes minden böngészőben. A kézi letöltés továbbra is elérhető.

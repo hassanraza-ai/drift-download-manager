@@ -355,3 +355,4 @@ stopped-early-retry-later-if-the-site-is-busy = Đã dừng sớm. Thử lại s
 use-a-profile-name-only-private-pages-will-be-saved-to-disk-and-included-in-exports = Chỉ dùng tên hồ sơ. Trang riêng tư sẽ được lưu vào đĩa và có trong bản xuất.
 use-regular-expressions-on-full-urls-include-rules-apply-to-discovered-links-exclusions-also-apply-to-start-urls-and-redirects = Dùng biểu thức chính quy trên URL đầy đủ. Quy tắc đưa vào áp dụng cho liên kết tìm thấy. Quy tắc loại trừ còn áp dụng cho URL đầu và chuyển hướng.
 warn-before-opening-links-outside-the-offline-copy = Cảnh báo trước khi mở liên kết ngoài bản sao ngoại tuyến
+capture-immediate = Áp dụng ngay cho tất cả trình duyệt. Bạn vẫn có thể tải xuống thủ công.

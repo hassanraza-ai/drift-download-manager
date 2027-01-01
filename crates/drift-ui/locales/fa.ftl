@@ -355,3 +355,4 @@ stopped-early-retry-later-if-the-site-is-busy = زود متوقف شد. اگر �
 use-a-profile-name-only-private-pages-will-be-saved-to-disk-and-included-in-exports = فقط نام نمایه را وارد کنید. صفحه‌های خصوصی روی دیسک ذخیره و در خروجی‌ها گنجانده می‌شوند.
 use-regular-expressions-on-full-urls-include-rules-apply-to-discovered-links-exclusions-also-apply-to-start-urls-and-redirects = عبارت‌های منظم را روی نشانی‌های کامل به کار ببرید. قواعد شمول برای پیوندهای پیداشده‌اند. استثناها برای نشانی‌های آغاز و تغییر مسیرها هم اعمال می‌شوند.
 warn-before-opening-links-outside-the-offline-copy = پیش از باز کردن پیوندهای خارج از نسخهٔ آفلاین هشدار بده
+capture-immediate = فوراً در همهٔ مرورگرها اعمال می‌شود. بارگیری دستی همچنان در دسترس است.

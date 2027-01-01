@@ -50,7 +50,7 @@ function browserFixture(browser, options = {}) {
       onMessage: { addListener(callback) { receiver = callback; } },
       async sendNativeMessage(name, message) {
         assert.equal(name, host);
-        if (message.action === "hello") return options.hello ?? {ok:true, proto:2, caps:["check","reserve","finish","video"]};
+        if (message.action === "hello") return options.handshakes?.shift() ?? options.hello ?? {ok:true, proto:2, caps:["check","reserve","finish","video"]};
         if (message.action === "ping") return {ok:true, version:options.legacy};
         if (message.action === "video") {
           assert.equal(message.url, "https://www.youtube.com/watch?v=aqz-KE-bpKQ");
@@ -122,6 +122,21 @@ function browserFixture(browser, options = {}) {
 }
 
 for (const browser of ["chrome", "browser"]) {
+  test(`${browser} respects the desktop switch before prompting and before cancellation`, async () => {
+    const enabled = {ok:true, proto:2, caps:["check","reserve","finish"], automatic_capture:true};
+    const disabled = {...enabled, automatic_capture:false};
+    let prompts = 0;
+    const blocked = browserFixture(browser, {hello:disabled, rules:{askBeforeCapture:true},
+      onPrompt() { prompts++; throw Error("Unexpected prompt"); }});
+    assert.deepEqual(await blocked(), []);
+    assert.equal(prompts, 0);
+    assert.deepEqual(await browserFixture(browser,{hello:disabled})(), []);
+    assert.deepEqual(await browserFixture(browser,{handshakes:[enabled, disabled]})(),
+      ["check","reserve","discard"]);
+    assert.deepEqual(await browserFixture(browser,{hello:enabled})(),
+      ["check","reserve","cancel","start"]);
+  });
+
   test(`${browser} asks once before sharing a URL and accepts only the requesting extension page`, async () => {
     const rules = {askBeforeCapture:true};
     const preview = {type:"drift-confirm-preview"};

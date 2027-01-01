@@ -355,3 +355,4 @@ stopped-early-retry-later-if-the-site-is-busy = 途中で停止しました。�
 use-a-profile-name-only-private-pages-will-be-saved-to-disk-and-included-in-exports = プロファイル名のみ使用してください。非公開ページもディスクに保存され、エクスポートに含まれます。
 use-regular-expressions-on-full-urls-include-rules-apply-to-discovered-links-exclusions-also-apply-to-start-urls-and-redirects = 完全な URL に正規表現を適用します。対象ルールは検出したリンクに適用されます。除外ルールは開始 URL とリダイレクトにも適用されます。
 warn-before-opening-links-outside-the-offline-copy = オフラインコピーの外部リンクを開く前に警告する
+capture-immediate = すべてのブラウザーにすぐに適用されます。手動でのダウンロードは引き続き可能です。

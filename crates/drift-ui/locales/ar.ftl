@@ -355,3 +355,4 @@ stopped-early-retry-later-if-the-site-is-busy = توقّف مبكرًا. أعد 
 use-a-profile-name-only-private-pages-will-be-saved-to-disk-and-included-in-exports = استخدم اسم الملف الشخصي فقط. ستُحفظ الصفحات الخاصة على القرص وتُضمّن في عمليات التصدير.
 use-regular-expressions-on-full-urls-include-rules-apply-to-discovered-links-exclusions-also-apply-to-start-urls-and-redirects = استخدم تعبيرات نمطية على العناوين الكاملة. تسري قواعد التضمين على الروابط المكتشفة. تشمل الاستثناءات أيضًا عناوين البدء وإعادة التوجيه.
 warn-before-opening-links-outside-the-offline-copy = التحذير قبل فتح روابط خارج النسخة المحلية
+capture-immediate = يسري فورًا على كل المتصفحات. تظل التنزيلات اليدوية متاحة.

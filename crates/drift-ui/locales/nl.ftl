@@ -355,3 +355,4 @@ stopped-early-retry-later-if-the-site-is-busy = Vroegtijdig gestopt. Probeer lat
 use-a-profile-name-only-private-pages-will-be-saved-to-disk-and-included-in-exports = Gebruik alleen een profielnaam. Privépagina’s worden op schijf opgeslagen en in exports opgenomen.
 use-regular-expressions-on-full-urls-include-rules-apply-to-discovered-links-exclusions-also-apply-to-start-urls-and-redirects = Gebruik reguliere expressies op volledige URL’s. Insluitregels gelden voor gevonden links. Uitsluitingen gelden ook voor start-URL’s en omleidingen.
 warn-before-opening-links-outside-the-offline-copy = Waarschuwen vóór het openen van links buiten de offlinekopie
+capture-immediate = Geldt direct voor alle browsers. Handmatig downloaden blijft mogelijk.

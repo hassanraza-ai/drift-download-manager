@@ -355,3 +355,4 @@ stopped-early-retry-later-if-the-site-is-busy = Преждевременно с�
 use-a-profile-name-only-private-pages-will-be-saved-to-disk-and-included-in-exports = Използвайте само име на профил. Частните страници се записват на диска и се включват в експорта.
 use-regular-expressions-on-full-urls-include-rules-apply-to-discovered-links-exclusions-also-apply-to-start-urls-and-redirects = Използвайте регулярни изрази върху пълни адреси. Правилата за включване важат за намерените връзки. Изключенията важат също за началните адреси и пренасочванията.
 warn-before-opening-links-outside-the-offline-copy = Предупреждение преди отваряне на връзки извън офлайн копието
+capture-immediate = Важи веднага за всички браузъри. Ръчните изтегляния остават достъпни.

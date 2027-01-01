@@ -72,7 +72,10 @@ def main():
         key, owner, _, _ = cells
         if key in owners:
             raise SystemExit(f"{key} already assigned to {owners[key]}")
-        if key.startswith("Gate "):
+        if key == "Section 3.7":
+            if "### 3.7 Settings surface" not in plan:
+                raise SystemExit("Missing settings section")
+        elif key.startswith("Gate "):
             if key[5:] not in gates:
                 raise SystemExit(f"Unknown release gate: {key}")
         elif dict(work).get(key) != "Claimed":

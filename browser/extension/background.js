@@ -95,6 +95,8 @@ async function capture(item) {
   }
   const mode = await captureMode(item, url);
   if (mode === "skip") return;
+  const protocol = await requireActions("check", "reserve", "finish");
+  if (protocol.automatic_capture !== undefined && protocol.automatic_capture !== true) return;
   if (mode === "ask") {
     if (!await askBeforeCapture(url)) return;
     const [updated] = await driftBrowser.downloads.search({ id: item.id });
@@ -105,7 +107,6 @@ async function capture(item) {
 
   replayDecisions().catch(() => {});
   const size = Number.isSafeInteger(item.totalBytes) && item.totalBytes > 0 ? item.totalBytes : null;
-  const protocol = await requireActions("check", "reserve", "finish");
   const check = await sendToDrift({ action: "check", url, size });
   if (check?.ok !== true) {
     return;
@@ -129,6 +130,10 @@ async function capture(item) {
   try {
     const [latest] = await driftBrowser.downloads.search({ id: item.id });
     if (downloadUrl(latest) !== url || latest.paused) return;
+    if (protocol.automatic_capture === true) {
+      const fresh = await requireActions("check", "reserve", "finish");
+      if (fresh.automatic_capture !== true) return;
+    }
     const decision = await captureMode(latest, url);
     if (decision === "auto" || (decision === "ask" && mode === "ask")) {
       await driftBrowser.downloads.cancel(item.id);

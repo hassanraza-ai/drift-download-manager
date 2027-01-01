@@ -355,3 +355,4 @@ stopped-early-retry-later-if-the-site-is-busy = Erken durdu. Site meşgulse sonr
 use-a-profile-name-only-private-pages-will-be-saved-to-disk-and-included-in-exports = Yalnızca profil adı kullanın. Özel sayfalar diske kaydedilir ve dışa aktarımlara eklenir.
 use-regular-expressions-on-full-urls-include-rules-apply-to-discovered-links-exclusions-also-apply-to-start-urls-and-redirects = Tam URL’lerde düzenli ifadeler kullanın. Dahil etme kuralları bulunan bağlantılar için geçerlidir. Dışlamalar başlangıç URL’lerine ve yönlendirmelere de uygulanır.
 warn-before-opening-links-outside-the-offline-copy = Çevrimdışı kopya dışına giden bağlantıları açmadan önce uyar
+capture-immediate = Tüm tarayıcılarda hemen geçerli olur. Elle indirme hâlâ kullanılabilir.

@@ -69,6 +69,8 @@ pub struct Reply {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub active: Option<Vec<Active>>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub automatic_capture: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub proto: Option<u8>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub caps: Vec<String>,
@@ -80,11 +82,41 @@ pub struct Reply {
     pub error: Option<String>,
 }
 
+/// The host runs before the desktop or SQLite opens, including after a
+/// reboot. An empty directory is an atomic opt-out marker for this profile.
+/// Never remove a file or descend into a directory to undo the opt-out.
+pub fn automatic_capture(profile: &Path, change: Option<bool>) -> io::Result<bool> {
+    let marker = profile.join("browser-capture.disabled");
+    let enabled = match fs::symlink_metadata(&marker) {
+        Ok(metadata) if metadata.is_dir() => false,
+        Ok(_) => return Err(io::Error::other("Unexpected browser capture marker")),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => true,
+        Err(e) => return Err(e),
+    };
+    let Some(next) = change.filter(|&requested| requested != enabled) else {
+        return Ok(enabled);
+    };
+    if next {
+        fs::remove_dir(marker)?;
+    } else {
+        let mut directory = fs::DirBuilder::new();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::DirBuilderExt;
+            directory.mode(0o700);
+        }
+        directory.recursive(true).create(profile)?;
+        fs::create_dir(marker)?;
+    }
+    Ok(next)
+}
+
 pub fn run_host() -> io::Result<()> {
     let reply = match read_frame(io::stdin().lock()) {
         Ok(Request::Hello) => Reply {
             ok: true,
             proto: Some(2),
+            automatic_capture: Some(automatic_capture(&data_dir(), None).unwrap_or(false)),
             version: Some(env!("CARGO_PKG_VERSION").into()),
             caps: [
                 "check",
@@ -107,6 +139,11 @@ pub fn run_host() -> io::Result<()> {
             version: Some(env!("CARGO_PKG_VERSION").into()),
             ..Reply::default()
         },
+        Ok(Request::Check { .. } | Request::Reserve { .. })
+            if !automatic_capture(&data_dir(), None).unwrap_or(false) =>
+        {
+            Reply::default()
+        }
         Ok(Request::Check { url, size }) => Reply {
             ok: url.len() <= 8192
                 && !url.contains(['\r', '\n'])
@@ -253,6 +290,32 @@ mod tests {
         io::{Read, Write},
         net::TcpListener,
     };
+    #[test]
+    fn profile_capture_is_opt_out_and_preserves_unexpected_files() {
+        let root = std::env::temp_dir().join(format!("drift-capture-{}", std::process::id()));
+        fs::create_dir(&root).unwrap();
+        let profile = root.join("profile");
+        let marker = profile.join("browser-capture.disabled");
+        assert!(automatic_capture(&profile, None).unwrap());
+        assert!(!profile.exists());
+        for _ in 0..2 {
+            assert!(!automatic_capture(&profile, Some(false)).unwrap());
+            assert!(!automatic_capture(&profile, None).unwrap());
+            assert!(automatic_capture(&root, None).unwrap());
+        }
+        fs::write(marker.join("unrelated"), b"keep").unwrap();
+        assert!(automatic_capture(&profile, Some(true)).is_err());
+        fs::remove_file(marker.join("unrelated")).unwrap();
+        assert!(automatic_capture(&profile, Some(true)).unwrap());
+        assert!(automatic_capture(&profile, Some(true)).unwrap());
+        fs::write(&marker, b"keep").unwrap();
+        assert!(automatic_capture(&profile, Some(true)).is_err());
+        assert_eq!(fs::read(&marker).unwrap(), b"keep");
+        fs::remove_file(marker).unwrap();
+        fs::remove_dir(profile).unwrap();
+        fs::remove_dir(root).unwrap();
+    }
+
     fn check_fixture(replies: &[String]) -> bool {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let url = Url::parse(&format!("http://{}/file", listener.local_addr().unwrap())).unwrap();

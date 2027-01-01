@@ -52,17 +52,26 @@ fn main() -> eframe::Result {
             }
             return Ok(());
         }
-        Some("startup") => {
+        Some(command @ ("startup" | "browser-capture")) => {
             let change = match (args.next().as_deref(), args.next()) {
                 (Some("status"), None) => None,
                 (Some("enable"), None) => Some(true),
                 (Some("disable"), None) => Some(false),
                 _ => {
-                    eprintln!("Usage: drift startup status|enable|disable");
+                    eprintln!("Usage: drift {command} status|enable|disable");
                     std::process::exit(2);
                 }
             };
-            match drift_platform::startup(change) {
+            let capture = command == "browser-capture";
+            let result = if capture {
+                drift_browser_host::automatic_capture(&queue::data_dir(), change)
+                    .map_err(|e| e.to_string())
+            } else {
+                drift_platform::startup(change).map_err(|e| e.to_string())
+            };
+            match result {
+                Ok(true) if capture => println!("enabled"),
+                Ok(false) if capture => println!("disabled"),
                 Ok(true) => println!("registered"),
                 Ok(false) => println!("not registered"),
                 Err(e) => {

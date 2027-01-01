@@ -306,6 +306,7 @@ enum Dialog {
     },
     Settings {
         startup: Option<Result<bool, String>>,
+        capture: Option<Result<bool, String>>,
         report: Option<String>,
         desktop: Box<Desktop>,
         folder: FolderField,
@@ -825,6 +826,7 @@ impl Drift {
                             self.form_error.clear();
                             self.dialog = Some(Dialog::Settings {
                                 startup: None,
+                                capture: None,
                                 report: None,
                                 desktop: Box::new(settings.desktop.clone()),
                                 folder: FolderField::new(&settings.folder),
@@ -1902,7 +1904,7 @@ impl Drift {
                     });
                 }
                 Dialog::Settings {
-                    startup,desktop,report,
+                    startup,capture,desktop,report,
                     folder,
                     active,
                     connections,
@@ -1915,6 +1917,18 @@ impl Drift {
                     ui.collapsing(tr("About and updates"), |ui| self.updates.show(ui));
                     ui.collapsing(tr("Desktop integration"),|ui|{
                         drift_ui::integration(ui,desktop);
+                        ui.separator();
+                        let state=capture.get_or_insert_with(||drift_browser_host::automatic_capture(&queue::data_dir(),None).map_err(|e|e.to_string()));
+                        match state {
+                            Ok(enabled) => {
+                                if ui.checkbox(enabled,tr("Browser capture")).changed() {
+                                    *capture=Some(drift_browser_host::automatic_capture(&queue::data_dir(),Some(*enabled)).map_err(|e|e.to_string()));
+                                }
+                            }
+                            Err(error) => {error_text(ui,error);}
+                        }
+                        ui.label(tr("Applies immediately to all browsers. Manual downloads remain available."));
+                        ui.separator();
                         ui.checkbox(&mut desktop.prevent_sleep, tr("Keep the computer awake during downloads"))
                             .on_hover_text(tr("The screen may still turn off."));
                         ui.separator();

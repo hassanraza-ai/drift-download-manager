@@ -70,6 +70,10 @@ async function initialize() {
   try {
     const reply = await requireActions("check", "reserve", "finish");
     byId("desktop").hidden = !["open", "progress"].every(action => reply.caps.includes(action));
+    if (reply.automatic_capture === false) {
+      feedback.textContent = "Automatic capture is off in Drift for all browsers. Manual commands remain available.";
+      return;
+    }
     feedback.textContent = `Drift ${reply.version || "host"} is available.` +
       (reply.proto === 1 ? " Update the native host to send batches and streams." : "");
   } catch (error) {

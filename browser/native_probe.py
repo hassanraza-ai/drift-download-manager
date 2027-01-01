@@ -4,6 +4,7 @@ import argparse
 import csv
 import os
 import tempfile
+import socket
 import subprocess
 import time
 import struct
@@ -49,7 +50,38 @@ def main():
             assert response.get("ok") == expected, (what["action"], response)
             return response
 
+        def capture(operation, enabled):
+            actual = subprocess.check_output(
+                [binary.with_name("drift"), "browser-capture", operation],
+                text=True,
+                env=env,
+                timeout=5,
+            ).strip()
+            assert actual == ("enabled" if enabled else "disabled")
+            assert invoke({"action": "hello"})["automatic_capture"] is enabled
+
         try:
+            capture("status", True)
+            capture("disable", False)
+            capture("status", False)
+            with socket.socket() as origin:
+                origin.bind(("127.0.0.1", 0))
+                origin.listen()
+                url = f"http://127.0.0.1:{origin.getsockname()[1]}/skipped"
+                invoke({"action": "check", "url": url}, False)
+                invoke({"action": "reserve", "url": url}, False)
+                origin.setblocking(False)
+                try:
+                    accepted, _ = origin.accept()
+                except BlockingIOError:
+                    pass
+                else:
+                    accepted.close()
+                    raise AssertionError("Global opt-out contacted the origin")
+            capture("enable", True)
+            print(
+                "Global opt-out prevented both an origin request and a desktop launch."
+            )
             assert {"progress", "open", "review"}.issubset(
                 invoke({"action": "hello"})["caps"]
             )
@@ -85,6 +117,12 @@ def main():
                     )
                     assert (root / "Downloads" / name).read_bytes() == payload
             assert len(list((root / "Downloads").iterdir())) == 100
+            # Changing the policy after reservation must not strand an
+            # already in-flight handoff or disable explicit manual actions.
+            pending = invoke(dict(action="reserve", url=url))["id"]
+            capture("disable", False)
+            invoke(dict(action="finish", id=pending, start=False))
+            assert len(cap.jobs(root)) == 100
             assert invoke({"action": "progress"})["active"] == []
             invoke({"action": "open"})
             review = dict(

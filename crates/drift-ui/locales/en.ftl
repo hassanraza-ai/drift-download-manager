@@ -355,3 +355,4 @@ stopped-early-retry-later-if-the-site-is-busy = Stopped early. Retry later if th
 use-a-profile-name-only-private-pages-will-be-saved-to-disk-and-included-in-exports = Use a profile name only. Private pages will be saved to disk and included in exports.
 use-regular-expressions-on-full-urls-include-rules-apply-to-discovered-links-exclusions-also-apply-to-start-urls-and-redirects = Use regular expressions on full URLs. Include rules apply to discovered links. Exclusions also apply to start URLs and redirects.
 warn-before-opening-links-outside-the-offline-copy = Warn before opening links outside the offline copy
+capture-immediate = Applies immediately to all browsers. Manual downloads remain available.

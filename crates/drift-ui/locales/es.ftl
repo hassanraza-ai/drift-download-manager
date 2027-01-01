@@ -355,3 +355,4 @@ stopped-early-retry-later-if-the-site-is-busy = Se detuvo antes de tiempo. Inté
 use-a-profile-name-only-private-pages-will-be-saved-to-disk-and-included-in-exports = Usa solo un nombre de perfil. Las páginas privadas se guardarán en disco y se incluirán en las exportaciones.
 use-regular-expressions-on-full-urls-include-rules-apply-to-discovered-links-exclusions-also-apply-to-start-urls-and-redirects = Usa expresiones regulares sobre las URL completas. Las inclusiones se aplican a los enlaces descubiertos. Las exclusiones también afectan a las URL iniciales y redirecciones.
 warn-before-opening-links-outside-the-offline-copy = Avisar antes de abrir enlaces fuera de la copia sin conexión
+capture-immediate = Se aplica de inmediato a todos los navegadores. Las descargas manuales siguen disponibles.

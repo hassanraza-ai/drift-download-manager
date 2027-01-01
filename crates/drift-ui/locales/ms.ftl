@@ -355,3 +355,4 @@ stopped-early-retry-later-if-the-site-is-busy = Berhenti awal. Cuba lagi kemudia
 use-a-profile-name-only-private-pages-will-be-saved-to-disk-and-included-in-exports = Gunakan nama profil sahaja. Halaman peribadi disimpan ke cakera dan disertakan dalam eksport.
 use-regular-expressions-on-full-urls-include-rules-apply-to-discovered-links-exclusions-also-apply-to-start-urls-and-redirects = Gunakan ungkapan nalar pada URL penuh. Peraturan penyertaan meliputi pautan yang ditemui. Pengecualian juga meliputi URL awal dan ubah hala.
 warn-before-opening-links-outside-the-offline-copy = Beri amaran sebelum membuka pautan di luar salinan luar talian
+capture-immediate = Berkuat kuasa serta-merta untuk semua pelayar. Muat turun manual masih tersedia.

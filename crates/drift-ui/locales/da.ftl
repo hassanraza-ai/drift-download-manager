@@ -355,3 +355,4 @@ stopped-early-retry-later-if-the-site-is-busy = Stoppede tidligt. Prøv igen sen
 use-a-profile-name-only-private-pages-will-be-saved-to-disk-and-included-in-exports = Brug kun et profilnavn. Private sider gemmes på disk og medtages i eksport.
 use-regular-expressions-on-full-urls-include-rules-apply-to-discovered-links-exclusions-also-apply-to-start-urls-and-redirects = Brug regulære udtryk på hele URL’er. Inklusionsregler gælder fundne links. Udelukkelser gælder også startadresser og omdirigeringer.
 warn-before-opening-links-outside-the-offline-copy = Advar før links uden for offlinekopien åbnes
+capture-immediate = Gælder straks for alle browsere. Manuel download er stadig mulig.

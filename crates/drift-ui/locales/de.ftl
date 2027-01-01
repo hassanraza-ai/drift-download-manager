@@ -355,3 +355,4 @@ stopped-early-retry-later-if-the-site-is-busy = Vorzeitig beendet. Bei ausgelast
 use-a-profile-name-only-private-pages-will-be-saved-to-disk-and-included-in-exports = Nur Profilnamen verwenden. Private Seiten werden auf der Festplatte gespeichert und mit exportiert.
 use-regular-expressions-on-full-urls-include-rules-apply-to-discovered-links-exclusions-also-apply-to-start-urls-and-redirects = Reguläre Ausdrücke auf vollständige URLs anwenden. Einschlussregeln gelten für gefundene Links. Ausschlüsse gelten auch für Start-URLs und Weiterleitungen.
 warn-before-opening-links-outside-the-offline-copy = Vor dem Öffnen von Links außerhalb der Offlinekopie warnen
+capture-immediate = Gilt sofort für alle Browser. Manuelle Downloads bleiben möglich.

@@ -355,3 +355,4 @@ stopped-early-retry-later-if-the-site-is-busy = 已提早停止。如果網站�
 use-a-profile-name-only-private-pages-will-be-saved-to-disk-and-included-in-exports = 僅使用設定檔名稱。私人頁面將儲存至磁碟並包含在匯出內容中。
 use-regular-expressions-on-full-urls-include-rules-apply-to-discovered-links-exclusions-also-apply-to-start-urls-and-redirects = 對完整網址使用規則運算式。包含規則適用於找到的連結。排除規則也適用於起始網址和重新導向。
 warn-before-opening-links-outside-the-offline-copy = 開啟離線副本以外的連結前警告
+capture-immediate = 立即套用至所有瀏覽器。仍可手動下載。

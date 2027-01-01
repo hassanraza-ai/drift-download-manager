@@ -8,7 +8,7 @@
 
 | Scope | Owner | Work in progress | Files or checks in use |
 |---|---|---|---|
-| B5 | Codex (parity/engine) | Add a global automatic capture switch for every browser using the profile, with CLI and desktop controls | `crates/drift-browser-host/`, `src/main.rs`, `src/ui.rs`, `browser/` |
+| Section 3.7 | Codex (parity/engine) | Add local CLI settings overrides and organize desktop controls | `crates/drift-cli/`, `crates/drift-engine/src/queue.rs`, `src/ui.rs`, `src/ui/` |
 | Gate 15 | Codex (parity/engine) | Check hosted Chromium timing from click through cancellation | `browser/native_probe.py`, `browser/capture_probe.py` |
 | Gate 26 | Codex (parity/engine) | Apply Windows reparse-point checks to the project root and verify redirected output folder refusal | `crates/drift-grabber/src/`, `docs/grabber.md` |
 | Gate 1 | Codex (parity/engine) | Check 1 MiB, 4 GiB and 20 GiB payloads across release builds | `tools/crash_probe.py`, `.github/workflows/tests.yml` |
@@ -17,7 +17,7 @@
 
 ### Coordinating changes
 
-Check the latest branch before claiming work. Add a row above with your name, branch, scope and touched files. Mark the feature **Claimed** in section 3. For a release gate use its number. Keep the claim as narrow as possible. When finished, remove the assignment, update the Work cell and record the check or outstanding gap in the linked evidence. Run `python3 tools/parity_coverage.py` before pushing.
+Check the latest branch before claiming work. Add a row above with your name, branch, scope and touched files. Mark the feature **Claimed** in section 3. For a release gate use its number. Use **Section 3.7** for shared settings work outside the numbered matrix. Keep the claim as narrow as possible. When finished, remove the assignment, update the Work cell and record the check or outstanding gap in the linked evidence. Run `python3 tools/parity_coverage.py` before pushing.
 
 - **Done** means the feature target has an implementation and a focused passing check. Platform coverage and release approval may still be outstanding.
 - **Claimed** means the named owner is working on the scope above. Coordinate before editing those files.
@@ -186,7 +186,7 @@ the 0.4.0 code as read.
 | B2 | "Download with..." context menu | ✅ | Partial (YouTube button) | ✅ links, media, page | Done |
 | B3 | Media panel / floating button | ✅ | ❌ | ✅ overlay + popup list | Done |
 | B4 | Download all links | ✅ filtered dialog | ❌ | ✅ | Done |
-| B5 | Capture exclusions | Site/type/size lists | ❌ | ✅ | Claimed |
+| B5 | Capture exclusions | Site/type/size lists | ❌ | ✅ | Done |
 | B6 | Pass cookies/referer/UA | ✅ | Headers passed | ✅ + encrypted storage | Partial |
 | B7 | Private/incognito behavior | Configurable | Skipped | Configurable | Done |
 | B8 | Extension auto-update | Via store | Manual sideload | Store + signed self-update | External |

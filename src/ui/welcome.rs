@@ -116,7 +116,7 @@ impl Setup {
         ui.label("Install the matching extension to capture downloads. Use Recent in its popup to review browser history.");
         ui.hyperlink_to("Open browser installation guide","https://github.com/hassanraza-ai/drift-download-manager/blob/parity/engine/docs/browser.md");
         ui.separator();
-        ui.strong("Optional video tools");
+        ui.strong(tr("Optional video tools"));
         if self.tools.is_none() {
             match self.detection.try_recv() {
                 Ok(found) => self.tools = Some(found),
@@ -125,7 +125,7 @@ impl Setup {
                     ui.ctx().request_repaint_after(Duration::from_millis(100));
                 }
                 Err(TryRecvError::Disconnected) => {
-                    ui.label("Detection unavailable");
+                    ui.label(tr("Detection unavailable"));
                 }
             }
         }
@@ -153,9 +153,9 @@ impl Setup {
                     self.pending.is_none(),
                     egui::TextEdit::singleline(&mut self.path)
                         .desired_width(338.)
-                        .hint_text("Optional list file"),
+                        .hint_text(tr("Optional list file")),
                 )
-                .accessible_name("Optional list file")
+                .accessible_name(tr("Optional list file"))
                 .changed()
             {
                 self.message.clear();
@@ -164,7 +164,7 @@ impl Setup {
             if ui
                 .add_enabled(
                     self.pending.is_none() && !self.path.trim().is_empty(),
-                    egui::Button::new("Read list"),
+                    egui::Button::new(tr("Read list")),
                 )
                 .clicked()
             {

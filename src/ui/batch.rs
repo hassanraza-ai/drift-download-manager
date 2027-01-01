@@ -1,5 +1,5 @@
 //! Opt-in link metadata preview for direct downloads.
-use super::{Access, bytes, egui, queue};
+use super::{Access, bytes, egui, queue, tr};
 use drift_engine::preview::{self, Row};
 use std::{
     path::Path,
@@ -64,7 +64,7 @@ impl Checks {
                             );
                             ui.label(row.size.map_or_else(|| "—".into(), |n| bytes(n as f64)));
                             if row.exists == Some(true) {
-                                ui.strong("Exists");
+                                ui.strong(tr("Exists"));
                             }
                             ui.add(egui::Label::new(&row.name).truncate());
                         } else {

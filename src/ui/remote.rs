@@ -237,9 +237,9 @@ impl super::Access {
         ui.collapsing(tr("Browse FTP or WebDAV"), |ui| {
             show_mode = true;
             if !self.proxy.trim().is_empty() || !self.proxy_login.trim().is_empty() {
-                ui.label(
+                ui.label(tr(
                     "Directory browsing does not use custom proxy settings. Clear them to browse.",
-                );
+                ));
                 return;
             }
             self.remote.show(ui, self.login.trim(), links);
@@ -258,11 +258,11 @@ impl super::Access {
         if transfer || browse {
             ui.checkbox(
                 &mut self.remote.active,
-                "Use active FTP (allow an incoming data connection)",
+                tr("Use active FTP (allow an incoming data connection)"),
             )
-            .on_hover_text(
+            .on_hover_text(tr(
                 "Passive is the default. Enable only if the server requires active FTP.",
-            );
+            ));
         }
         self.ftp_active = transfer && self.remote.active;
         if transfer
@@ -276,10 +276,12 @@ impl super::Access {
         {
             ui.checkbox(
                 &mut self.ftp_ascii,
-                "Convert FTP text line endings (ASCII mode)",
+                tr("Convert FTP text line endings (ASCII mode)"),
             );
             if self.ftp_ascii {
-                ui.label("Converted files can differ from the original. Resume starts from zero.");
+                ui.label(tr(
+                    "Converted files can differ from the original. Resume starts from zero.",
+                ));
             }
         } else {
             self.ftp_ascii = false;

@@ -51,7 +51,7 @@ impl Check {
             match rx.try_recv() {
                 Ok(result) => self.result = Some(result),
                 Err(mpsc::TryRecvError::Empty) => {
-                    ui.label("Checking host key without signing in…");
+                    ui.label(tr("Checking host key without signing in…"));
                     ui.ctx().request_repaint_after(Duration::from_millis(100));
                     return;
                 }

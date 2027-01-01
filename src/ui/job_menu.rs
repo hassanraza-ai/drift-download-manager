@@ -117,7 +117,7 @@ impl Drift {
         }
         ui.add_enabled_ui(ready, |ui| {
             ui.menu_button("Move to queue", |ui| {
-                ui.label("The destination folder stays the same.");
+                ui.label(tr("The destination folder stays the same."));
                 for name in std::iter::once("Main")
                     .chain(settings.automation.queues.keys().map(String::as_str))
                 {
@@ -183,7 +183,7 @@ pub(super) fn properties(ui: &mut egui::Ui, job: &Job) {
         ));
         if job.options.fastest_mirror {
             if job.options.mirror_order.is_empty() {
-                ui.label("Compare speeds before starting");
+                ui.label(tr("Compare speeds before starting"));
             } else {
                 let names = job
                     .options

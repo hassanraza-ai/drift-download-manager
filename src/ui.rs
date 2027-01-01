@@ -154,14 +154,14 @@ impl Access {
                 ui.label(tr("SFTP login"));
                 ui.add(
                     egui::TextEdit::singleline(&mut self.ssh_login)
-                        .hint_text("Profile name or blank for SSH agent"),
+                        .hint_text(tr("Profile name or blank for SSH agent")),
                 )
                 .accessible_name(tr("SFTP login"));
             });
             ui.add(
                 egui::TextEdit::singleline(&mut self.ssh_host_key)
                     .desired_width(490.0)
-                    .hint_text("Verified host fingerprint (SHA256:…)"),
+                    .hint_text(tr("Verified host fingerprint (SHA256:…)")),
             )
             .accessible_name(tr("Verified SSH host fingerprint"));
         } else {
@@ -173,7 +173,9 @@ impl Access {
                         .hint_text(tr("Optional saved profile name")),
                 )
                 .accessible_name(tr("HTTPS login"))
-                .on_hover_text("Use the name from drift login set. Never paste passwords here.");
+                .on_hover_text(tr(
+                    "Use the name from drift login set. Never paste passwords here.",
+                ));
             });
             ui.collapsing(tr("Connection and proxy"), |ui| {
                 egui::Grid::new("job-connection")
@@ -184,28 +186,28 @@ impl Access {
                             ui.horizontal(|ui| {
                                 ui.add(egui::DragValue::new(&mut self.connections).range(0..=32))
                                     .accessible_name(tr("Connections"));
-                                ui.label("0 uses the app default");
+                                ui.label(tr("0 uses the app default"));
                             });
                             ui.end_row();
                         }
                         for (label, field, hint) in [
                             (
-                                "Proxy",
+                                tr("Proxy"),
                                 &mut self.proxy,
-                                "HTTP, HTTPS or SOCKS URL without credentials",
+                                tr("HTTP, HTTPS or SOCKS URL without credentials"),
                             ),
                             (
-                                "Proxy login",
+                                tr("Proxy login"),
                                 &mut self.proxy_login,
-                                "Saved proxy_basic name for HTTPS only",
+                                tr("Saved proxy_basic name for HTTPS only"),
                             ),
-                            ("Exceptions", &mut self.no_proxy, "localhost, .example.org"),
+                            (tr("Exceptions"), &mut self.no_proxy, "localhost, .example.org"),
                             ("Accept", &mut self.accept,"application/pdf"),
                             ("Accept-Language", &mut self.accept_language,"en-GB, en;q=0.8"),
                             (
-                                "User agent",
+                                tr("User agent"),
                                 &mut self.user_agent,
-                                "Default Drift user agent",
+                                tr("Default Drift user agent"),
                             ),
                         ] {
                             ui.label(label);
@@ -218,8 +220,8 @@ impl Access {
                             ui.end_row();
                         }
                         for (label, field, default) in [
-                            ("Connect timeout", &mut self.connect_seconds, 15),
-                            ("Stall timeout", &mut self.stall_seconds, 30),
+                            (tr("Connect timeout"), &mut self.connect_seconds, 15),
+                            (tr("Stall timeout"), &mut self.stall_seconds, 30),
                         ] {
                             ui.label(label);
                             ui.horizontal(|ui| {
@@ -244,7 +246,7 @@ impl Access {
                 ui.add(
                     egui::TextEdit::singleline(&mut self.referer)
                         .desired_width(390.)
-                        .hint_text("Optional HTTP(S) page without query or fragment"),
+                        .hint_text(tr("Optional HTTP(S) page without query or fragment")),
                 )
                 .accessible_name(tr("Referrer"));
             });
@@ -796,7 +798,7 @@ impl Drift {
                             self.dialog = Some(Dialog::Completion(Default::default()));
                         }
                         if ui
-                            .add_enabled(!self.closing, egui::Button::new("Setup and import"))
+                            .add_enabled(!self.closing, egui::Button::new(tr("Setup and import")))
                             .clicked()
                         {
                             self.form_error.clear();
@@ -1045,7 +1047,7 @@ impl Drift {
                                     if jobs.is_empty() {
                                         ui.label(
                                             RichText::new(
-                                                "Add a direct link to start downloading.",
+                                                tr("Add a direct link to start downloading."),
                                             )
                                             .color(colors.muted),
                                         );
@@ -1380,7 +1382,7 @@ impl Drift {
                             && job.status == Status::Downloading
                             && ui
                                 .add_enabled(stable, egui::Button::new(tr("Finish recording")))
-                                .on_hover_text("Save complete segments to MP4 now")
+                                .on_hover_text(tr("Save complete segments to MP4 now"))
                                 .clicked()
                         {
                             self.act(queue, &ids(), Action::FinishRecording);
@@ -1702,16 +1704,16 @@ impl Drift {
                     }
                     ui.horizontal(|ui| {
                         if links.contains('*') {
-                            ui.label("* from");
+                            ui.label(tr("* from"));
                             ui.add(
                                 egui::TextEdit::singleline(&mut self.wildcard[0])
                                     .desired_width(50.0),
-                            ).accessible_name("First wildcard number");
-                            ui.label("to");
+                            ).accessible_name(tr("First wildcard number"));
+                            ui.label(tr("to"));
                             ui.add(
                                 egui::TextEdit::singleline(&mut self.wildcard[1])
                                     .desired_width(50.0),
-                            ).accessible_name("Last wildcard number");
+                            ).accessible_name(tr("Last wildcard number"));
                         }
                         if ui
                             .button(tr("Expand batch"))
@@ -1745,8 +1747,8 @@ impl Drift {
                         ui.add(
                             egui::TextEdit::singleline(name)
                                 .desired_width(265.0)
-                                .hint_text("Filename for a single download"),
-                        ).accessible_name("Filename for a single download");
+                                .hint_text(tr("Filename for a single download")),
+                        ).accessible_name(tr("Filename for a single download"));
                         egui::ComboBox::from_id_salt("collision")
                             .selected_text(match collision {
                                 Collision::Number => "Number duplicates",
@@ -1780,7 +1782,7 @@ impl Drift {
                     ui.add(
                         egui::TextEdit::singleline(checksum)
                             .desired_width(490.0)
-                            .hint_text("Optional checksum for one file, e.g. sha256:…"),
+                            .hint_text(tr("Optional checksum for one file, e.g. sha256:…")),
                     ).accessible_name(tr("File checksum"));
                     ui.horizontal(|ui| {
                         egui::ComboBox::from_id_salt("route")
@@ -1845,7 +1847,7 @@ impl Drift {
                         ui.collapsing(tr("Alternate download links"),|ui|{
                             ui.label("For one file only. Enter a trusted SHA-256 checksum above and one mirror per line. Site logins cannot be used with mirrors.");
                             ui.add(egui::TextEdit::multiline(&mut access.mirrors).desired_rows(2).desired_width(460.)).accessible_name(tr("Alternate download links"));
-                            ui.checkbox(&mut access.fastest_mirror,"Compare source speeds before downloading").on_hover_text("Requests up to 128 KiB from the primary link and each of up to seven mirrors. All sources must offer the same file.");
+                            ui.checkbox(&mut access.fastest_mirror,tr("Compare source speeds before downloading")).on_hover_text("Requests up to 128 KiB from the primary link and each of up to seven mirrors. All sources must offer the same file.");
                         });
                     }
                     ui.checkbox(later, tr("Save paused for later"));
@@ -2036,7 +2038,7 @@ impl Drift {
                     if let Some(job)=event.jobs.iter().find(|j|j.id==*id) {
                         job_menu::properties(ui,job);
                         review.render(ui,job);
-                    }else{ui.label("This entry was removed.");}
+                    }else{ui.label(tr("This entry was removed."));}
                     keep = !ui.button(tr("Close")).clicked();
                 }
                 Dialog::HttpSettings(id,priority,access)=>{
@@ -2097,7 +2099,7 @@ impl Drift {
                             self.act(queue,ids,Action::Remove);
                             keep=false;
                         }
-                        if ui.button("Keep entries").clicked(){keep=false;}
+                        if ui.button(tr("Keep entries")).clicked(){keep=false;}
                     });
                 }
                 Dialog::Cancel(ids) => {
@@ -2116,12 +2118,12 @@ impl Drift {
                 Dialog::Message(message) => {
                     ui.heading("Drift");
                     ui.label(&*message);
-                    if ui.button("OK").clicked() {
+                    if ui.button(tr("OK")).clicked() {
                         keep = false;
                     }
                 }
                 Dialog::CloseError(message) => {
-                    ui.heading("Could not save the queue");
+                    ui.heading(tr("Could not save the queue"));
                     ui.label(&*message);
                     ui.horizontal(|ui| {
                         if ui.button(tr("Retry")).clicked() {
@@ -2167,7 +2169,7 @@ impl Drift {
             Ok(queue) => queue.clone(),
             Err(error) => {
                 egui::CentralPanel::default().show(ui, |ui| {
-                    ui.heading("Could not open Drift");
+                    ui.heading(tr("Could not open Drift"));
                     ui.label(error);
                 });
                 return;

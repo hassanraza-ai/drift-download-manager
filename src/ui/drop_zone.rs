@@ -97,7 +97,7 @@ impl DropZone {
             }
             egui::CentralPanel::default().show(ui, |ui| {
                 ui.strong(format!("Drift   •   {}/s", bytes(rate)));
-                ui.label("Drop a web shortcut or link file");
+                ui.label(tr("Drop a web shortcut or link file"));
                 ui.horizontal(|ui| {
                     if ui.button(tr("Paste links")).clicked() {
                         viewport.send_viewport_cmd(ViewportCommand::RequestPaste);

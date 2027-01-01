@@ -238,7 +238,7 @@ impl Editor {
                     item.extensions = text.split(',').map(String::from).collect();
                 }
                 let mut prefix = item.mime_prefix.clone().unwrap_or_default();
-                field(ui, "MIME prefix (e.g. video/)", &mut prefix);
+                field(ui, tr("MIME prefix (e.g. video/)"), &mut prefix);
                 item.mime_prefix = (!prefix.is_empty()).then_some(prefix);
                 select_queue(ui, names, &mut item.queue);
                 folder(ui, &mut item.folder);

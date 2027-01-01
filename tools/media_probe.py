@@ -3,6 +3,7 @@
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from tempfile import TemporaryDirectory
+import argparse
 import functools
 import json
 import os
@@ -11,9 +12,19 @@ import subprocess
 import threading
 import xml.etree.ElementTree as ET
 
-binary = Path(__file__).resolve().parents[1] / "target/debug/drift"
-if os.name == "nt":
-    binary = binary.with_suffix(".exe")
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument(
+    "--binary",
+    type=Path,
+    default=Path(__file__).resolve().parents[1]
+    / "target/debug"
+    / ("drift.exe" if os.name == "nt" else "drift"),
+    help="Drift executable to test (defaults to the debug build)",
+)
+binary = parser.parse_args().binary.resolve(strict=True)
+if not binary.is_file():
+    parser.error("Expected a Drift executable")
+print(f"Testing adaptive media with {binary}", flush=True)
 if binary.with_name("drift.portable").exists():
     raise SystemExit("Use a non-portable test build")
 with TemporaryDirectory() as d, TemporaryDirectory() as helpers:
@@ -167,8 +178,15 @@ with TemporaryDirectory() as d, TemporaryDirectory() as helpers:
     header, *chunks = window.split("#EXTINF:")
     assert len(chunks) == 12
 
-    def sliding(offset, *, changed=False):
-        periods = (3, 7)
+    # Three independently timed periods. The first packet of each starts
+    # at the same transport timestamp, even though sequence numbers advance.
+    for index in range(12):
+        (work / f"reset{index}.ts").write_bytes(
+            (work / f"window{index%4}.ts").read_bytes()
+        )
+
+    def sliding(offset, *, changed=False, reset=False):
+        periods = (4, 8) if reset else (3, 7)
         first = sum(i < offset for i in periods)
         result = re.sub(
             r"#EXT-X-MEDIA-SEQUENCE:\d+", f"#EXT-X-MEDIA-SEQUENCE:{offset}", header
@@ -177,7 +195,10 @@ with TemporaryDirectory() as d, TemporaryDirectory() as helpers:
         for index in range(offset, min(offset + 4, len(chunks))):
             if index in periods:
                 result += "#EXT-X-DISCONTINUITY\n"
-            result += "#EXTINF:" + chunks[index]
+            if reset:
+                result += f"#EXTINF:1.000000,\nreset{index}.ts\n"
+            else:
+                result += "#EXTINF:" + chunks[index]
         if changed:
             result = result.replace("window3.ts", "replaced.ts")
         return result
@@ -299,6 +320,10 @@ with TemporaryDirectory() as d, TemporaryDirectory() as helpers:
                 (work / "changed.m3u8").write_text(
                     sliding(2 if changed else 0, changed=changed)
                 )
+            if self.path == "/reset.m3u8":
+                (work / "reset.m3u8").write_text(
+                    sliding(min(requests.count(self.path) * 2, 8), reset=True)
+                )
             if self.path == "/moving.m3u8":
                 (work / "moving.m3u8").write_text(
                     sliding(min(requests.count(self.path) * 2, 8))
@@ -358,6 +383,7 @@ with TemporaryDirectory() as d, TemporaryDirectory() as helpers:
             "live.m3u8",
             "capped.m3u8",
             "moving.m3u8",
+            "reset.m3u8",
             "restart.m3u8",
             "early.m3u8",
             "separate.mpd",
@@ -456,7 +482,7 @@ with TemporaryDirectory() as d, TemporaryDirectory() as helpers:
                     )
                     + (
                         ["--record-seconds", "12"]
-                        if name in ("moving.m3u8", "changed.m3u8")
+                        if name in ("moving.m3u8", "reset.m3u8", "changed.m3u8")
                         else []
                     )
                     + (
@@ -532,8 +558,36 @@ with TemporaryDirectory() as d, TemporaryDirectory() as helpers:
                 "early.m3u8": 3,
                 "capped.m3u8": 2,
                 "moving.m3u8": 12,
+                "reset.m3u8": 12,
                 "restart.m3u8": 12,
             }.get(name, 4)
+            if name == "reset.m3u8":
+                entries = requests[before:]
+                assert entries.count("/" + name) == 5, entries
+                assert [p for p in entries if p.endswith(".ts")] == [
+                    f"/reset{i}.ts" for i in range(12)
+                ], entries
+                frames = json.loads(
+                    subprocess.check_output(
+                        [
+                            "ffprobe",
+                            "-v",
+                            "error",
+                            "-select_streams",
+                            "v:0",
+                            "-show_entries",
+                            "frame=best_effort_timestamp_time",
+                            "-of",
+                            "json",
+                            output,
+                        ]
+                    )
+                )["frames"]
+                stamps = [float(f["best_effort_timestamp_time"]) for f in frames]
+                assert len(stamps) == 120 and all(
+                    0.08 <= b - a <= 0.12 for a, b in zip(stamps, stamps[1:])
+                ), stamps
+                print("Verified 120 frames across two real HLS timestamp resets")
             if name in ("moving.m3u8", "restart.m3u8"):
                 entries = requests[before:]
                 assert entries.count("/" + name) == 5, entries

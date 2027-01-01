@@ -88,7 +88,13 @@ Choose a queue in the desktop and open **When finished…**. The action covers t
 - Drift waits until every included job completes successfully. A pause delays the action. Cancellation, removal, failure or a skipped file cancels it. New jobs are outside the original batch.
 - Choose a notification, quit Drift, sleep, hibernate, shut down or run a trusted native program. Hibernation is unavailable on macOS. Power requests can fail under OS policy, unsupported hardware or a restricted sandbox.
 - Apart from notifications, Drift waits for other transfers and the site grabber, brings the desktop forward and shows a 60-second countdown. Minimizing Drift or opening another Drift dialog resets the countdown. Drift checks the queue again before sending a request. A failed or missing job cancels the action. Use **Cancel finish action** while waiting or **Cancel action** during the countdown. Save other work before authorizing any power request.
-- For a program, enter an absolute path and optional literal arguments, one per line. Approve only a trusted executable in a directory you control. Drift records the executable hash in memory and verifies it again before launch. It starts the program in its own directory with a cleared environment except for SystemRoot on Windows. Scripts, shell expansion, URL substitution and interactive terminal input are unsupported. The desktop shows the path and outcome. No arguments are written to a log.
+- For a program, enter an absolute path and optional literal arguments, one per line. Approve only a trusted executable in a directory you control. Drift records the executable hash in memory and verifies it again before launch. Drift clears the inherited environment except for SystemRoot on Windows. Scripts, shell expansion, URL substitution and interactive terminal input are unsupported. The desktop shows the path and outcome. No arguments are written to a log.
+
+### Linux program isolation
+
+Use a trusted, self-contained executable. Install Bubblewrap at `/usr/bin/bwrap` with support for `--ro-bind-fd`, `--disable-userns` and unprivileged user namespaces. Drift passes the executable it checked to the sandbox as a read-only file. The program sees system library directories, `/dev/null` and an empty 16 MiB temporary working directory. The temporary files disappear on exit. The program has no access to downloads, home directories, desktop services or the host network. Commands that depend on those resources may fail.
+
+If Bubblewrap is missing or the sandbox cannot start, Drift reports failure and does not retry outside it. On Windows and macOS, approved programs currently run in their own directory with your account's normal permissions.
 
 ### Repeat after a schedule
 

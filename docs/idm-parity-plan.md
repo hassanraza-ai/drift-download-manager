@@ -8,7 +8,7 @@
 
 | Scope | Owner | Work in progress | Files or checks in use |
 |---|---|---|---|
-| Q12 | Codex (parity/engine) | Restrict completion programs with Linux sandbox isolation and verify safe failure on unsupported hosts | `src/ui/completion.rs`, `crates/drift-platform/src/completion.rs`, `docs/automation.md`, `.github/workflows/tests.yml` |
+| Q12 | Codex (parity/engine) | Linux sandbox and network denial verified. Extend program isolation to macOS and Windows | `src/ui/completion.rs`, `crates/drift-platform/`, `docs/automation.md`, `.github/workflows/tests.yml` |
 
 ### Coordinating changes
 

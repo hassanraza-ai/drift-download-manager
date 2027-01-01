@@ -232,6 +232,8 @@ impl Completion {
         changed |= before != draft.choice;
         if draft.choice == Choice::Run {
             ui.label("Allow one trusted native executable by absolute path. Never use a file from the download queue.");
+            #[cfg(target_os = "linux")]
+            ui.label("Requires Bubblewrap. The program runs with private temporary storage, without home files, downloads, desktop services or network access.");
             changed |= ui
                 .add(egui::TextEdit::singleline(&mut draft.path).desired_width(480.))
                 .changed();

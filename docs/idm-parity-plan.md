@@ -11,10 +11,7 @@
 | Gate 30 | Codex (parity/engine) | Measure distinct visible updates during 10,000-row desktop scrolling on a private Xvfb display | `tools/history_probe.py`, `docs/implementation-status.md` |
 | Gate 1 | Codex (parity/engine) | Check 1 MiB, 4 GiB and 20 GiB payloads across release builds | `tools/crash_probe.py`, `.github/workflows/tests.yml` |
 | Gate 2 | Codex (parity/engine) | Verify cross-platform process recovery with disposable loopback payloads | `tools/crash_probe.py`, `.github/workflows/tests.yml` |
-| B1 | Codex (parity/engine) | Handle unsupported HEAD and verify diverse loopback origins and response types | `browser/*probe.py`, `crates/drift-browser-host/`, `crates/drift-http/src/lib.rs` |
 | Gate 14 | Codex (parity/engine) | Test WebDAV, FTP, encrypted FTP and pinned SFTP on disposable native runners | `tools/file_probe.py`, `.github/workflows/tests.yml`, `docs/remote-files.md` |
-| E11 | Codex (parity/engine) | Add one-time HTTPS form sign-in with a named, expiring cookie in the system keyring | `crates/drift-http/src/auth*`, `crates/drift-cli/src/lib.rs`, `tools/login_probe.py`, `docs/logins.md` |
-| U11 | Codex (parity/engine) | Verify MSI upgrades, publisher checks and optional macOS Sparkle packaging | `packaging/windows.py`, `crates/drift-update/`, `src/ui/updates.rs`, `docs/updates.md`, `packaging/`, `src/build.rs`, `.github/workflows/tests.yml` |
 
 ### Coordinating changes
 
@@ -150,7 +147,7 @@ the 0.4.0 code as read.
 | E8 | HTTP/2 | Not used (HTTP/1.1) | ❌ | ✅ with fallback | Done |
 | E9 | Connection reuse | Keeps connections alive per host | Per-request agent | ✅ pooled, per-host caps | Done |
 | E10 | Proxy support | HTTP/FTP/SOCKS, auth, exceptions | ❌ | ✅ all schemes | Done |
-| E11 | Auth | Basic/Digest/NTLM/Kerberos, site logins | URL userinfo only | ✅ + OS keychain | Claimed |
+| E11 | Auth | Basic/Digest/NTLM/Kerberos, site logins | URL userinfo only | ✅ + OS keychain | Done |
 | E12 | Cookies/headers | Cookie import, Referer, UA, custom | ❌ (browser path only) | ✅ per job/profile | Done |
 | E13 | Mirrors | Multiple URLs per file | ❌ | ✅ probe + failover | Done |
 | E14 | Checksum | Size/integrity checks | ❌ | MD5/SHA-1/SHA-256/CRC32 | Done |
@@ -183,7 +180,7 @@ the 0.4.0 code as read.
 
 | # | Capability | IDM behavior | Drift 0.4 | Target | Work |
 |---|---|---|---|---|---|
-| B1 | Take over browser downloads | ✅ all major browsers | ✅ Chrome/Firefox (Linux) | ✅ Chrome/Edge/Brave/Opera/Firefox, Win/mac/Linux | Claimed |
+| B1 | Take over browser downloads | ✅ all major browsers | ✅ Chrome/Firefox (Linux) | ✅ Chrome/Edge/Brave/Opera/Firefox, Win/mac/Linux | Partial |
 | B2 | "Download with..." context menu | ✅ | Partial (YouTube button) | ✅ links, media, page | Done |
 | B3 | Media panel / floating button | ✅ | ❌ | ✅ overlay + popup list | Done |
 | B4 | Download all links | ✅ filtered dialog | ❌ | ✅ | Done |
@@ -243,7 +240,7 @@ the 0.4.0 code as read.
 | U8 | Accessibility | Weak | Weak | ✅ screen reader, contrast | Partial |
 | U9 | Floating drop window | ✅ | ❌ | ✅ optional | Done |
 | U10 | Shell integration | ✅ IE/Explorer menus | ❌ | ✅ Explorer/Finder/Nautilus | Done |
-| U11 | Installer/updater | ✅ | DEB only | MSI/DMG/DEB/RPM/Flatpak + signed update | Claimed |
+| U11 | Installer/updater | ✅ | DEB only | MSI/DMG/DEB/RPM/Flatpak + signed update | Done |
 | U12 | Portable mode | Unofficial | ❌ | ✅ first-class | Done |
 | U13 | Command line | ✅ `idman /d ...` | `--version` only | ✅ full + IDM-compatible shim | Done |
 | U14 | Remote control | ❌ | ❌ | ✅ web UI/API (differentiator) | Done |

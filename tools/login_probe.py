@@ -186,6 +186,8 @@ def probe(root):
     header_key = secrets.token_hex()
     initial = secrets.token_hex()
     renewed = secrets.token_hex()
+    form_key = secrets.token_hex()
+    form_cookie = secrets.token_hex()
     artifacts = subprocess.check_output(
         [
             "cargo",
@@ -253,6 +255,33 @@ def probe(root):
                 except OSError:
                     return
 
+        def do_POST(self):
+            events.append(self.path)
+            if self.path not in ("/signin", "/reject"):
+                return self.send_error(404)
+            body = self.rfile.read(int(self.headers["Content-Length"]))
+            if (
+                self.headers.get("Content-Type") != "application/x-www-form-urlencoded"
+                or body
+                != (
+                    "account=drift%40example.invalid&pass=" + form_key + "%2B%26"
+                ).encode()
+                or "Cookie" in self.headers
+                or "Authorization" in self.headers
+            ):
+                return self.send_error(400)
+            if self.path == "/reject":
+                return self.send_error(403)
+            self.send_response(303)
+            self.send_header("Location", "/must-not-follow")
+            self.send_header("Set-Cookie", "unrelated=ignored; Path=/; Secure")
+            self.send_header(
+                "Set-Cookie",
+                "sid=" + form_cookie + "; Secure; Path=/; HttpOnly; Max-Age=300",
+            )
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+
         def do_GET(self):
             if self.path == "http://origin.invalid/forward":
                 if not self.proxy_allowed():
@@ -284,7 +313,13 @@ def probe(root):
                     self.send_header("Content-Length", "0")
                     self.end_headers()
                     return
-                if self.path == "/members/content":
+                if self.path == "/signed-in":
+                    if self.headers.get("Cookie") != "sid=" + form_cookie:
+                        return self.send_error(401)
+                elif self.path == "/must-not-follow":
+                    events.append(self.path)
+                    return self.send_error(400)
+                elif self.path == "/members/content":
                     if self.headers.get("Cookie") != "sid=" + renewed:
                         return self.send_error(401)
                 elif self.path == "/headers":
@@ -318,6 +353,11 @@ def probe(root):
         IFS= read -r proxy
         IFS= read -r fields
         IFS= read -r session
+        IFS= read -r form
+        printf '%s' "$form" | "$1" login form member "$2/signin" --stdin
+        if printf '%s' "$form" | "$1" login form member "$2/reject" --stdin; then exit 1; fi
+        "$1" add "$2/signed-in" --login member --folder "$HOME"
+        "$1" login forget member
         printf '%s' "$session" | "$1" login set session-fixture "$2" --stdin
         printf '%s' "$fields" | "$1" login set headers "$2" --stdin
         printf '%s' "$site" | "$1" login set fixture "$2" --stdin
@@ -394,10 +434,30 @@ def probe(root):
                     {"method": "cookie", "value": "sid=" + initial, "renew": True}
                 )
                 + "\n"
+                + json.dumps(
+                    dict(
+                        username_field="account",
+                        password_field="pass",
+                        username="drift@example.invalid",
+                        password=form_key + "+&",
+                        cookie_name="sid",
+                    )
+                )
+                + "\n"
             ).encode(),
         )
         secrets_to_check = [
-            s.encode() for s in (key, proxy_key, encoded, header_key, initial, renewed)
+            s.encode()
+            for s in (
+                key,
+                proxy_key,
+                encoded,
+                header_key,
+                initial,
+                renewed,
+                form_key,
+                form_cookie,
+            )
         ]
         for secret in secrets_to_check:
             assert secret not in result.stdout + result.stderr
@@ -406,9 +466,20 @@ def probe(root):
         assert (root / "blob").read_bytes() == payload and not (
             root / "removed"
         ).exists()
-        for target in ["forward", "tunnel", "direct", "headers", "renew-a", "renew-b"]:
+        for target in [
+            "signed-in",
+            "forward",
+            "tunnel",
+            "direct",
+            "headers",
+            "renew-a",
+            "renew-b",
+        ]:
             assert (root / target).read_bytes() == payload
         assert events == [
+            "/signin",
+            "/reject",
+            "/signed-in",
             "/blob",
             "407",
             "forward",
@@ -427,6 +498,9 @@ def probe(root):
         ], events
         print(
             "Verified two independent HTTPS session renewals, crawl cookie scope and anonymous robots"
+        )
+        print(
+            "Verified explicit sign-in, no redirect replay and retained profile on refusal"
         )
         assert b"HTTP 407" in result.stderr
         files = list((root / "share" / "Drift").rglob("*"))

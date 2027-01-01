@@ -26,6 +26,20 @@ The following are dummy examples of the accepted JSON formats.
 
 Avoid placing actual passwords or cookies in command arguments, the clipboard or URLs. By default a cookie profile sends its supplied Cookie header to the entire origin, including other paths on that origin. It ignores Set-Cookie responses. The input limit is 16 KiB. Operating systems may impose smaller limits.
 
+### Sign in with a two-field form
+
+For a service you control or have permission to use, check the HTTPS form action and field names with the site operator. Pipe the following JSON format from your password manager to `drift login form members https://files.example/signin --stdin`. Replace the example action, field names and session cookie name with the site's values. Choose a new profile name unless you intend to replace a saved login.
+
+```json
+{"username_field":"account","password_field":"pass","username":"example","password":"example-only","cookie_name":"sid"}
+```
+
+Drift makes a single URL-encoded POST. The action must have no query, fragment or embedded credentials. Drift ignores redirects and keeps the existing login on refusal. The server must return 200, 204, 302 or 303 with one cookie of the requested name. It must specify `Secure`, `Path=/` and a future expiry or positive Max-Age. Domain cookies, partitioned cookies and session-only cookies are unsupported.
+
+After sign-in, the keyring record contains the action, field names, named cookie and absolute expiry. Drift discards the submitted username and password. Choose `members` in the desktop HTTPS login field or pass `--login members` to download from the same HTTPS origin. The cookie applies to all paths on that origin. Sign in again when it expires or the site revokes it. Use `drift login forget members` to remove it locally.
+
+Forms requiring extra fields, CSRF tokens, interactive verification or multi-step sign-in need the site's normal sign-in flow. Use the service's supported download links in those cases.
+
 ### Windows enterprise sites
 
 For a Windows HTTPS download or a WebDAV folder, choose the authentication method your administrator specifies. Use one of these synthetic records with the same keyring command. A username and password are both required.

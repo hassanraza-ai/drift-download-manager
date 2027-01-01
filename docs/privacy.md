@@ -5,7 +5,7 @@ Drift works without an account. This page describes development builds and the f
 ## What stays on the computer
 
 - The queue database contains full download addresses, destination paths, names, settings, login profile references and transfer history. URLs and filenames can reveal sensitive information. Keep the database, SQLite journal files, migration backups and partial directories private.
-- For HTTPS logins Drift uses the operating system keyring. To remove an entry, pause transfers using it and run `drift login forget NAME`. To revoke a credential, use the service that issued it.
+- For HTTPS logins Drift uses the operating system keyring. With explicit form sign-in, Drift sends the two fields to the selected HTTPS action once. It stores the action, field names, selected session cookie and expiry there. The submitted username and password are discarded. To remove an entry, pause transfers using it and run `drift login forget NAME`. To revoke a credential, use the service that issued it.
 - The browser extension stores capture preferences and pending handoff decisions in browser storage. Capture sends eligible download URLs to the installed native host. Page inspection runs when requested. The extension skips private downloads. Browser history and local extension data have separate controls in the browser.
 - Clipboard monitoring can identify copied links. Disable it in Settings if you do not want Drift to prompt you. Turn off system notifications if their appearance on a lock screen is a concern.
 - A grabber project can contain full addresses, response bodies and offline page copies. Keep archives private and review content before redistribution.

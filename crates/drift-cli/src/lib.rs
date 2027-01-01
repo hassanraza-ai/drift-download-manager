@@ -25,6 +25,7 @@ pub const HELP: &str = r#"Usage: drift [--portable] [COMMAND] [--json]
       [--connect-timeout SECONDS] [--stall-timeout SECONDS]
   batch PATTERN [--from N --to N] [--dry-run]
   login set NAME HTTPS_ORIGIN --stdin | login forget NAME
+  login form NAME HTTPS_ACTION --stdin
   login set-sftp NAME SFTP_ORIGIN USER SHA256:BASE64 --stdin | login forget-sftp NAME
   dav COLLECTION_URL [--login NAME] [--json]
   ssh-check SFTP_FILE_URL [--trust SHA256:BASE64]
@@ -386,14 +387,20 @@ pub fn run(args: Vec<String>) -> Result<()> {
         use drift_engine::auth;
         use std::io::IsTerminal;
         match &args[1..] {
-            [op, name, origin, flag] if op == "set" && flag == "--stdin" => {
+            [op, name, origin, flag]
+                if matches!(op.as_str(), "set" | "form") && flag == "--stdin" =>
+            {
                 let url = queue::validate_url(origin).map_err(usage)?;
                 if std::io::stdin().is_terminal() {
                     return Err(usage(
                         "Pipe login JSON from a secret manager. Interactive input would echo the secret.",
                     ));
                 }
-                auth::save(name, &url, std::io::stdin().lock()).map_err(unavailable)?;
+                if op == "form" {
+                    auth::sign_in(name, &url, std::io::stdin().lock()).map_err(unavailable)?;
+                } else {
+                    auth::save(name, &url, std::io::stdin().lock()).map_err(unavailable)?;
+                }
             }
             [op, name, origin, user, pin, flag] if op == "set-sftp" && flag == "--stdin" => {
                 if std::io::stdin().is_terminal() {

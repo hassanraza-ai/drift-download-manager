@@ -1,6 +1,6 @@
 //! One synchronous WinHTTP request per worker. WinHTTP owns the connection
 //! and its authentication exchange. No tokens are parsed or cached by Drift.
-use super::{Credential, Error, Login, Url, enterprise_user, error, invalid};
+use super::{Credential, Error, Login, Url, error, invalid, valid_user};
 use bytes::Bytes;
 use drift_core::Network;
 use http_body::{Body, Frame};
@@ -55,7 +55,7 @@ impl Identity {
             }
             _ => return Err(invalid()),
         };
-        if !enterprise_user(name, password) {
+        if !valid_user(name, password) {
             return Err(invalid());
         }
         Ok(Self {

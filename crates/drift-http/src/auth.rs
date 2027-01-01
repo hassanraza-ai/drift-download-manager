@@ -1,4 +1,6 @@
 //! Only the opaque profile name is part of the queue. Secrets never implement Debug.
+mod form;
+pub use form::sign_in;
 mod session;
 pub mod ssh;
 #[cfg(windows)]
@@ -84,6 +86,13 @@ enum Credential {
         #[serde(default)]
         renew: bool,
     },
+    Form {
+        endpoint: String,
+        username_field: String,
+        password_field: String,
+        value: String,
+        expires: i64,
+    },
     Headers {
         fields: Vec<Field>,
     },
@@ -138,7 +147,7 @@ struct Saved {
 }
 
 // Never substitute the interactive user's account for a missing profile.
-fn enterprise_user(username: &str, password: &str) -> bool {
+fn valid_user(username: &str, password: &str) -> bool {
     !username.trim().is_empty()
         && !password.is_empty()
         && !username
@@ -173,11 +182,12 @@ fn store(entry: &Entry, origin: &Url, reader: impl Read) -> Result<(), Error> {
             if !cfg!(windows) {
                 return Err(error("NTLM and Negotiate site logins require Windows."));
             }
-            if !enterprise_user(username, password) {
+            if !valid_user(username, password) {
                 return Err(invalid());
             }
             true
         }
+        Credential::Form { .. } => false,
         Credential::Headers { fields } => fields_for_request(fields).is_ok(),
         Credential::ProxyBasic { username, password }
         | Credential::Basic { username, password }
@@ -202,6 +212,10 @@ fn store(entry: &Entry, origin: &Url, reader: impl Read) -> Result<(), Error> {
     if !valid {
         return Err(invalid());
     }
+    persist(entry, origin, credential)
+}
+
+fn persist(entry: &Entry, origin: &Url, credential: Credential) -> Result<(), Error> {
     let saved = Saved {
         origin: origin.origin().ascii_serialization(),
         credential,
@@ -277,6 +291,10 @@ impl Login {
                 return Ok(request.basic_auth(username, Some(password)));
             }
             Credential::Bearer { token } => return Ok(request.bearer_auth(token)),
+            Credential::Form { value, expires, .. } => {
+                form::check_expiry(*expires)?;
+                (header::COOKIE, value.to_owned())
+            }
             Credential::Cookie { value, .. } => {
                 let value = if let Some(session) = &self.session {
                     let Some(header) = session.header(url) else {
@@ -476,8 +494,8 @@ mod tests {
 
     #[test]
     fn enterprise_login_never_uses_ambient_identity() {
-        assert!(enterprise_user(r"EXAMPLE\name", "test"));
-        assert!(enterprise_user("name@domain.test", "test"));
+        assert!(valid_user(r"EXAMPLE\name", "test"));
+        assert!(valid_user("name@domain.test", "test"));
         for (user, password) in [
             ("", "test"),
             (" ", "test"),
@@ -485,7 +503,7 @@ mod tests {
             ("x\0y", "p"),
             ("x", "p\n"),
         ] {
-            assert!(!enterprise_user(user, password));
+            assert!(!valid_user(user, password));
         }
         for method in ["negotiate", "ntlm"] {
             let input = format!(

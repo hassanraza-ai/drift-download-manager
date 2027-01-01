@@ -22,7 +22,7 @@ Run `python3 tools/parity_coverage.py` to verify coverage, ordering and evidence
 | E8 | Exercised | Local TLS server negotiated HTTP/2, then tested HTTP/1.1 fallback on protocol rejection and invalid ranges. A 403 stayed final. | `tools/http2_probe.cjs` |
 | E9 | Exercised | Shared client pool and connection permits. Ten jobs share the configured origin cap. | `crates/drift-http/src/lib.rs` |
 | E10 | Exercised | 110 manual and PAC byte checks plus proxy login and exception trials. Passive FTP, FTPES and FTPS resumed through CONNECT with matching SHA-256 in `tools/file_probe.py`. PAC supports simple host policies. | `tools/proxy_faults.py` |
-| E11 | Partial | Keyring profiles, Basic, Digest, bearer and HTTPS proxy login. Windows HTTPS NTLM and Negotiate profiles use WinHTTP. [Windows request preparation, origin and header tests passed](https://github.com/hassanraza-ai/drift-download-manager/actions/runs/53141495709/job/164560053841). Verify live domain interoperability and form sessions. | `docs/logins.md` |
+| E11 | Exercised | Keyring profiles, Basic, Digest, bearer and HTTPS proxy login. Windows HTTPS NTLM and Negotiate profiles use WinHTTP. [Windows request preparation, origin and header tests passed](https://github.com/hassanraza-ai/drift-download-manager/actions/runs/53141495709/job/164560053841). A private HTTPS form trial verified the saved cookie and rejected replacement. Live domain trials remain. | `docs/logins.md` |
 | E12 | Exercised | Opt-in, bounded job cookies seeded from a keyring profile. Two TLS downloads exercised renewal, isolation and redaction. Fixed cookie/header profiles, UA and referrer supported. No automatic browser import. | `crates/drift-http/src/auth.rs` |
 | E13 | Exercised | Bounded mirror comparison and failover with a mandatory SHA-256 and origin-scoped headers. | `tools/login_probe.py` |
 | E14 | Exercised | MD5, SHA-1, SHA-256 and CRC32. Completed-file verification and mismatch handling tested. | `crates/drift-engine/src/checksum.rs` |
@@ -55,7 +55,7 @@ Run `python3 tools/parity_coverage.py` to verify coverage, ordering and evidence
 
 | ID | State | Implementation or remaining check | Evidence path |
 |---|---|---|---|
-| B1 | Partial | Chromium and Firefox Linux handoffs plus cancellation race tests. Complete the browser, operating system and 100-site matrix. | `browser/smoke.py` |
+| B1 | Partial | Chromium on 100 distinct loopback origins, Firefox Linux handoff and cancellation race tests. Complete the browser, operating system and 100-site matrix. | `browser/smoke.py` |
 | B2 | Exercised | Menu installation and explicit link, media and page routing exercised with both API mocks, including linked images and private skips. Native menu trials remain under gate 16. | `browser/extension/background.js` |
 | B3 | Exercised | [Chromium panel and Firefox keyboard checks](https://github.com/hassanraza-ai/drift-download-manager/actions/runs/53067676993/job/164327549083) exercised synthetic media selection and one-time review. Broader site coverage belongs to gate 16. | `browser/extension/popup.js` |
 | B4 | Exercised | Page link selection, filtering, hidden selection counts and paused batch review. | `browser/background.test.cjs` |
@@ -115,7 +115,7 @@ Run `python3 tools/parity_coverage.py` to verify coverage, ordering and evidence
 | U8 | Partial | Linux AT-SPI actions, storage and verification checks plus Orca 48.1 speech strings, checked states and keyboard traversal. Human listening, NVDA and VoiceOver checks remain. | `tools/accessibility_probe.py` |
 | U9 | Exercised | Optional floating drop target, visibility and completion behavior. | `src/ui/drop_zone.rs` |
 | U10 | Exercised | Both packaged Linux launchers opened exact URLs for review through GIO and AT-SPI with no request. Verify installed Explorer, Finder and Linux menu associations on clean machines. | `crates/drift-platform/src/shortcut.rs` |
-| U11 | Partial | Development MSI, DMG and Linux formats. Disposable-key Linux portable update and rollback. Windows MSI staging, certificate checks and installer handoff added. Optional Sparkle controller and packaging added. Native tests and signed upgrades remain. | `docs/updates.md` |
+| U11 | Exercised | Development MSI, DMG and Linux formats. Disposable-key Linux portable update and rollback. Windows MSI staging, certificate checks and installer handoff added. Optional Sparkle controller and packaging added. Hosted MSI upgrade, downgrade refusal, unsigned updater rejection and a disposable-key Sparkle build passed. Publisher-signed live upgrades remain. | `docs/updates.md` |
 | U12 | Exercised | Portable root validation, relocation, paused transfer resume and update rollback. | `tests/cli.rs` |
 | U13 | Exercised | Standalone and forwarded commands, schema 1 JSON, queue controls and repeatable public headers. The migration example `/d URL /p DIR /f NAME /q /n` saves a paused job. See README for supported switches. | `crates/drift-cli/src/lib.rs` |
 | U14 | Exercised | Linux HTTPS login, progress, pause, resume, logout, restart and replay tests over a temporary SSH tunnel between two loopback addresses. Gateway denied the API port. Real-device checks and external review remain. | `tools/web_probe.py` |

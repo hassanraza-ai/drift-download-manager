@@ -100,6 +100,12 @@ Before caching the immutable event's row order and counts, a Linux debug build t
 
 The first cached debug run took 18.3 ms at the median and 39.1 ms at p95. Search took 130.3 ms on this run and the slowest frame took 874.6 ms. Both thresholds were missed on the shared machine.
 
+### Visible scroll updates
+
+Install Xvfb, xauth, XTest and `python-xlib==0.33`. Run `python3 tools/history_probe.py` after a release build, with `--rows 2000` for the smaller comparison. It opens a fresh virtual display with a 1100 × 700 Drift window, seeds paused jobs, sends wheel events outside the filename column and counts changes to a rectangle in that column. It discards one second of scrolling and measures five seconds. It confirms the imported row count and discards the temporary profile. Each sample is a checksum of the visible pixels. Sampling can miss updates or affect rendering time.
+
+The [12 Debian Linux trials](evidence/history-xvfb-89e6e9f.csv) at `89e6e9f` used software rendering. Three default 10,000-row runs measured 44.18, 48.62 and 52.18 updates/s with 32.27–41.09 ms p95 intervals. Three default 2,000-row runs measured 57.79–86.52 updates/s. Six alternating trials with `LP_NUM_THREADS=2` varied widely at both sizes, including a 2,000-row run slower than every 10,000-row run. The 60 fps goal remains open. Repeat with hardware acceleration and frame presentation timestamps before attributing the delay to history size. The stripped Linux executable was 41,273,720 bytes (SHA-256 `1dea54655ef1f170b3619e8e775d3cbd779599aaaea6834a82dd18d902332389`), above the 15 MB target.
+
 ## Launch behavior
 
 The simultaneous-launch test starts a second process entry point on a separate thread before the first desktop has finished opening its listener. It verifies exclusive profile ownership, forwarding, URI rejection, focus and an empty queue. A separate offscreen test checks that incoming links wait behind an existing dialog and open the correct form without starting a transfer. The Linux desktop entry passes desktop-file-validate. The DMG now includes a Swift Launch Services adapter. End-to-end OS handler selection remains open.

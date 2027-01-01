@@ -9,7 +9,6 @@
 | Scope | Owner | Work in progress | Files or checks in use |
 |---|---|---|---|
 | Gate 26 | Codex (parity/engine) | Apply Windows reparse-point checks to the project root and verify redirected output folder refusal | `crates/drift-grabber/src/`, `docs/grabber.md` |
-| Gate 30 | Codex (parity/engine) | Measure distinct visible updates during 10,000-row desktop scrolling on a private Xvfb display | `tools/history_probe.py`, `docs/implementation-status.md` |
 | Gate 1 | Codex (parity/engine) | Check 1 MiB, 4 GiB and 20 GiB payloads across release builds | `tools/crash_probe.py`, `.github/workflows/tests.yml` |
 | Gate 2 | Codex (parity/engine) | Verify cross-platform process recovery with disposable loopback payloads | `tools/crash_probe.py`, `.github/workflows/tests.yml` |
 | Gate 14 | Codex (parity/engine) | Verify encrypted FTP with a process-specific CA on native Windows | `crates/drift-ftp/src/lib.rs`, `tools/file_probe.py`, `.github/workflows/tests.yml`, `docs/remote-files.md` |

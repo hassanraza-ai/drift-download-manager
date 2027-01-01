@@ -10,7 +10,7 @@
 |---|---|---|---|
 | B3 | Codex (parity/engine) | Verify the media picker across browser fixtures and fix any failures | `browser/extension/common.js`, `browser/smoke.py` |
 | B10 | Codex (parity/engine) | Verify recent-download review and import after the Chromium test fix | `browser/capture_probe.py`, `browser/firefox_probe.py` |
-| G2 | Codex (parity/engine) | Fix Windows interrupted chunk fixture to open the project before staging downloads | `crates/drift-grabber/src/tests.rs` |
+| G2 | Codex (parity/engine) | Verify the corrected project startup order in the interrupted chunk test on Windows | `crates/drift-grabber/src/tests.rs` |
 | U7 | Codex (parity/engine) | Check all eighteen customizable shortcuts, improve keyboard row selection and focus handling | `crates/drift-ui/src/keys.rs`, keyboard handling in `src/ui.rs`, `src/ui/tests.rs` |
 | Gate 13 | Codex (parity/engine) | Confirm the portable import crash fixture on macOS after resolving its temporary path | `tests/cli.rs` crash tests and the macOS CI job |
 

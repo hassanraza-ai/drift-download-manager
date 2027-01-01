@@ -958,8 +958,9 @@ fn interrupted_chunk_transactions_and_exports_preserve_originals() -> Result<()>
         dir,
         bytes: 5 * 1024 * 1024 + 100,
     };
-    let mut response = fixture.get(&Url::parse(&p.start_urls[0])?, MAX_FILE)?;
+    // Windows keeps the temporary file visible. Follow real project startup order.
     let (_lock, mut db) = project_db(&p)?;
+    let mut response = fixture.get(&Url::parse(&p.start_urls[0])?, MAX_FILE)?;
     let stop = AtomicBool::new(true);
     {
         let tx = db.transaction()?;

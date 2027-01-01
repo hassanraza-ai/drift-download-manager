@@ -8,6 +8,7 @@
 
 | Scope | Owner | Work in progress | Files or checks in use |
 |---|---|---|---|
+| Q5 | Codex (parity/engine) | Bind session-approved finish actions to recurring starts and verify missed, overlapping and cancelled runs | `src/ui/completion.rs`, scheduler and queue event handling, `docs/automation.md` |
 | U13 | Codex (parity/engine) | Check IDM-style flags and add repeatable public HTTP header options with redirect tests | `crates/drift-cli`, HTTP network settings and `tests/cli.rs` |
 
 ### Coordinating changes
@@ -196,7 +197,7 @@ the 0.4.0 code as read.
 | Q2 | Categories by file type | ✅ auto-folder | ❌ | ✅ rules engine | Done |
 | Q3 | Per-queue concurrency/folder | ✅ | Global only | ✅ | Done |
 | Q4 | Priorities | ✅ | ❌ | ✅ + fairness | Done |
-| Q5 | Scheduler | ✅ time/queue/action | ❌ | ✅ recurring + completion actions | Partial |
+| Q5 | Scheduler | ✅ time/queue/action | ❌ | ✅ recurring + completion actions | Claimed |
 | Q6 | Start/stop all | ✅ | Per item | ✅ | Done |
 | Q7 | Batch/wildcards | ✅ `*` + numeric ranges | ❌ | ✅ + preview/probe | Done |
 | Q8 | Import/export | ✅ text/HTML | ❌ | ✅ JSON/CSV/HTML/text | Done |

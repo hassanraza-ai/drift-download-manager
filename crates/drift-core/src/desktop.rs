@@ -25,6 +25,8 @@ pub enum Accent {
 pub struct Desktop {
     pub clipboard: ClipboardRules,
     pub history: HistoryOptions,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub history_views: BTreeMap<String, HistoryOptions>,
     pub setup_pending: bool,
     pub language: String,
     pub prevent_sleep: bool,
@@ -48,6 +50,7 @@ impl Default for Desktop {
         Self {
             clipboard: Default::default(),
             history: Default::default(),
+            history_views: Default::default(),
             setup_pending: false,
             language: "en".into(),
             close: Default::default(),
@@ -178,6 +181,43 @@ pub struct HistoryOptions {
     pub received: bool,
     pub limit: bool,
     pub folder: bool,
+    pub site: bool,
+    pub description: bool,
+    pub added: bool,
+    pub finished: bool,
+    pub order: ColumnOrder,
+    pub sort: Option<(usize, bool)>,
+}
+
+pub const HISTORY_COLUMNS: usize = 16;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ColumnOrder([u8; HISTORY_COLUMNS]);
+
+impl Default for ColumnOrder {
+    fn default() -> Self {
+        Self(std::array::from_fn(|i| i as u8))
+    }
+}
+
+impl ColumnOrder {
+    pub fn indices(self) -> [usize; HISTORY_COLUMNS] {
+        let mut seen = [false; HISTORY_COLUMNS];
+        for i in self.0.map(usize::from) {
+            if i >= HISTORY_COLUMNS || seen[i] {
+                return std::array::from_fn(|i| i);
+            }
+            seen[i] = true;
+        }
+        self.0.map(usize::from)
+    }
+
+    pub fn exchange(&mut self, left: usize, right: usize) {
+        if left < HISTORY_COLUMNS && right < HISTORY_COLUMNS {
+            self.0 = self.indices().map(|i| i as u8);
+            self.0.swap(left, right);
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -187,5 +227,6 @@ pub enum HistoryGroup {
     None,
     Queue,
     Category,
+    Site,
     Status,
 }

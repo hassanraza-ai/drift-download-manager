@@ -418,6 +418,11 @@ fn detailed_history_keeps_sort_within_groups_and_omits_signed_queries() {
             received: true,
             limit: true,
             folder: true,
+            site: true,
+            added: true,
+            finished: true,
+            description: true,
+            ..Default::default()
         };
         queue
             .request_settings(
@@ -453,4 +458,112 @@ fn detailed_history_keeps_sort_within_groups_and_omits_signed_queries() {
         assert!(rows("secret").is_empty());
         frame(app, ctx, vec![], [925., 560.]);
     });
+}
+
+#[test]
+fn history_views_restore_column_order_grouping_and_default_sort() {
+    use queue::desktop::{HistoryGroup, HistoryOptions};
+    with_desktop(|app, ctx, dir| {
+        let queue = app.queue.as_ref().unwrap().clone();
+        for (site, description) in [("b", "Notes"), ("a", "Receipts"), ("b", "Invoices")] {
+            queue
+                .enqueue(
+                    &format!("https://{site}.example.org/{description}.pdf?key=private"),
+                    dir,
+                    true,
+                    queue::JobOptions {
+                        description: description.to_string(),
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+        }
+        let (jobs, mut settings, _) = queue.snapshot();
+        assert!(
+            jobs.iter()
+                .all(|j| j.added_at.is_some() && j.completed_at.is_none())
+        );
+        let mut layout = HistoryOptions {
+            group: HistoryGroup::Site,
+            description: true,
+            added: true,
+            finished: true,
+            sort: Some((13, false)),
+            ..Default::default()
+        };
+        layout.order.exchange(0, 12);
+        settings
+            .desktop
+            .history_views
+            .insert("paused".into(), layout);
+        queue
+            .request_settings(
+                dir.to_owned(),
+                settings.active,
+                settings.connections,
+                false,
+                settings.automation.limits,
+                settings.desktop,
+            )
+            .recv()
+            .unwrap()
+            .unwrap();
+        let stored = queue.snapshot().1.desktop;
+        let stored: queue::desktop::Desktop =
+            serde_json::from_value(serde_json::to_value(stored).unwrap()).unwrap();
+        let order = stored.history_views["paused"].order.indices();
+        assert_eq!([order[0], order[12]], [12, 0]);
+        assert!(history::widths(layout)[12] > 0.);
+        for _ in 0..2 {
+            app.filter = Filter::Paused;
+            frame(app, ctx, vec![], [925., 560.]);
+            assert_eq!(app.sort, Some((13, false)));
+            assert_eq!(app.history.group, HistoryGroup::Site);
+            assert_eq!(
+                app.history
+                    .rows(&jobs, Filter::Paused, "", app.sort)
+                    .as_slice(),
+                [1, 2, 0]
+            );
+            assert_eq!(
+                app.history
+                    .rows(&jobs, Filter::Paused, "invoices", app.sort)
+                    .as_slice(),
+                [2]
+            );
+            app.filter = Filter::All;
+            frame(app, ctx, vec![], [1366., 768.]);
+            assert!(app.sort.is_none());
+            assert_eq!(app.history.group, HistoryGroup::None);
+        }
+        let mut job = jobs[0].clone();
+        job.url = "https://u:p@[::1]:8443/secret?private=1".into();
+        assert_eq!(history::site(&job), "[::1]:8443");
+        let mut legacy = serde_json::to_value(job).unwrap();
+        legacy.as_object_mut().unwrap().remove("added_at");
+        legacy["options"]
+            .as_object_mut()
+            .unwrap()
+            .remove("description");
+        let job: Job = serde_json::from_value(legacy).unwrap();
+        assert!(job.added_at.is_none() && job.options.description.is_empty());
+    });
+}
+
+#[test]
+fn stored_history_layout_with_invalid_indices_resets_safely() {
+    let settings: queue::desktop::HistoryOptions = serde_json::from_value(serde_json::json!({
+        "order": [14,14,255,1,2,3,4,5,6,7,8,9,10,11,12,13], "sort":[1000,true]
+    }))
+    .unwrap();
+    assert_eq!(settings.order.indices(), std::array::from_fn(|i| i));
+    let mut desktop = queue::desktop::Desktop {
+        history: settings,
+        ..Default::default()
+    };
+    let mut output = Context::default().run_ui(RawInput::default(), |ui| {
+        history::editor(ui, &mut desktop, Filter::All);
+    });
+    output.textures_delta.clear();
+    assert_eq!(desktop.history.sort, None);
 }

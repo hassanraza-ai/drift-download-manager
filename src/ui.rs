@@ -66,6 +66,17 @@ impl Filter {
         }
     }
 
+    fn key(self) -> &'static str {
+        match self {
+            Self::All => "all",
+            Self::Active => "active",
+            Self::Paused => "paused",
+            Self::Completed => "completed",
+            Self::Failed => "failed",
+            Self::Cancelled => "cancelled",
+        }
+    }
+
     fn contains(self, status: Status) -> bool {
         match self {
             Self::All => true,
@@ -264,6 +275,7 @@ enum Dialog {
     Add {
         links: String,
         access: Box<Access>,
+        description: String,
         checksum: String,
         name: String,
         collision: queue::Collision,
@@ -414,6 +426,7 @@ pub struct Drift {
     queue_filter: Option<String>,
     search: String,
     sort: Option<(usize, bool)>,
+    active_view: Option<(Filter, queue::desktop::HistoryOptions)>,
     selection: HashSet<String>,
     dialog: Option<Dialog>,
     form_error: String,
@@ -554,6 +567,7 @@ impl Drift {
             queue_filter: None,
             search: String::new(),
             sort: None,
+            active_view: None,
             selection: HashSet::new(),
             dialog: None,
             form_error: String::new(),
@@ -567,6 +581,7 @@ impl Drift {
         self.dialog = Some(Dialog::Add {
             links,
             access: Default::default(),
+            description: String::new(),
             checksum: String::new(),
             name: String::new(),
             collision: Default::default(),
@@ -802,21 +817,17 @@ impl Drift {
         egui::CentralPanel::default()
             .frame(egui::Frame::new().fill(colors.bg).inner_margin(22))
             .show(ui, |ui| {
-                let headers = [
-                    tr("File"),
-                    tr("Status"),
-                    tr("Progress"),
-                    tr("Size"),
-                    tr("Speed"),
-                    tr("Time left"),
-                    tr("Queue"),
-                    tr("Category"),
-                    tr("Priority"),
-                    tr("Received"),
-                    tr("Speed limit"),
-                    tr("Folder"),
-                ];
-                let mut widths = history::widths(settings.desktop.history);
+                let headers = history::headers();
+                let layout = settings.desktop.history_views.get(self.filter.key()).copied().unwrap_or(settings.desktop.history);
+                if self.active_view != Some((self.filter, layout)) {
+                    if self.active_view.is_some() || self.sort.is_none() {
+                        self.sort = layout.sort;
+                    }
+                    self.active_view = Some((self.filter,layout));
+                }
+                self.history.set_group(layout.group);
+                let order = layout.order.indices();
+                let mut widths = history::widths(layout);
                 for (width, label) in widths.iter_mut().zip(headers) {
                     if *width > 0. {
                         *width = width.max(measure(ui, label, 14.) + 34.);
@@ -828,6 +839,7 @@ impl Drift {
                     "Cancelled",
                     "Cancelling",
                     "Completed",
+                    "Completed (unmerged)",
                     "Skipped",
                     "Failed",
                     "Paused",
@@ -836,7 +848,7 @@ impl Drift {
                 ] {
                     widths[1] = widths[1].max(measure(ui, tr(label), 14.) + 10.);
                 }
-                if self.sort.is_some_and(|(column, _)| widths[column] == 0.) {
+                if self.sort.is_some_and(|(column, _)| widths.get(column).is_none_or(|w|*w==0.)) {
                     self.sort = None;
                 }
                 let fixed = widths[1..].iter().sum::<f32>()
@@ -944,7 +956,7 @@ impl Drift {
                                 .fill(colors.side)
                                 .inner_margin(egui::Margin::symmetric(8, 6))
                                 .show(ui, |ui| {
-                                    row(ui, &columns, |ui, index, size| {
+                                    row(ui, &columns, &order, |ui, index, size| {
                                         let name = headers[index];
                                         let title = match self.sort {
                                             Some((column, desc)) if column == index => {
@@ -1046,7 +1058,7 @@ impl Drift {
                                                         },
                                                     ))
                                                     .show(ui, |ui| {
-                                                        row(ui, &columns, |ui, index, size| {
+                                                        row(ui, &columns, &order, |ui, index, size| {
                                                             if index == 0 {
                                                                 let response = ui
                                                                     .add_sized(
@@ -1193,6 +1205,12 @@ impl Drift {
                                                                         .display()
                                                                         .to_string(),
                                                                     colors.muted,
+                                                                ),
+                                                                12 => (history::site(job).to_string(), colors.text),
+                                                                13 => (job.options.description.clone(), colors.muted),
+                                                                14 | 15 => (
+                                                                    (if index == 14 {job.added_at} else {job.completed_at})
+                                                                    .map_or_else(|| "—".into(),|t|t.strftime("%Y-%m-%d %H:%M").to_string()), colors.muted
                                                                 ),
                                                                 _ => ("—".into(), colors.muted),
                                                             };
@@ -1586,6 +1604,7 @@ impl Drift {
                     access,
                     folder,
                     checksum,
+                    description,
                     name,
                     collision,
                     stream,
@@ -1689,6 +1708,10 @@ impl Drift {
                         );
                     }
                     ui.add(
+                        egui::TextEdit::singleline(description).char_limit(256)
+                            .desired_width(490.0).hint_text("Optional description"),
+                    ).accessible_name("Download description");
+                    ui.add(
                         egui::TextEdit::singleline(checksum)
                             .desired_width(490.0)
                             .hint_text("Optional checksum for one file, e.g. sha256:…"),
@@ -1775,6 +1798,7 @@ impl Drift {
                                 connections: if direct {access.connections()} else {None},
                                 fastest_mirror: direct && access.fastest_mirror,
                                 mirrors: if direct {access.mirrors.lines().map(str::trim).filter(|s|!s.is_empty()).map(str::to_owned).collect()} else {Vec::new()},
+                                description: description.trim().to_owned(),
                                 name: (!name.is_empty()).then(|| name.clone()),
                                 stream: *stream,
                                 max_height: (*stream && *height>0).then_some(*height),
@@ -1810,7 +1834,7 @@ impl Drift {
                 } => {
                     ui.heading(tr("Settings"));
                     locale::editor(ui,desktop);
-                    ui.collapsing("History columns and grouping",|ui| history::editor(ui,&mut desktop.history));
+                    ui.collapsing("History columns and grouping",|ui| history::editor(ui,desktop,self.filter));
                     ui.collapsing(tr("About and updates"), |ui| self.updates.show(ui));
                     ui.collapsing(tr("Desktop integration"),|ui|{
                         drift_ui::integration(ui,desktop);
@@ -2187,10 +2211,16 @@ fn measure(ui: &egui::Ui, text: &str, size: f32) -> f32 {
         .x
         .ceil()
 }
-fn row(ui: &mut egui::Ui, columns: &[f32], mut cell: impl FnMut(&mut egui::Ui, usize, egui::Vec2)) {
+fn row(
+    ui: &mut egui::Ui,
+    columns: &[f32],
+    order: &[usize],
+    mut cell: impl FnMut(&mut egui::Ui, usize, egui::Vec2),
+) {
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 4.0;
-        for (index, width) in columns.iter().enumerate() {
+        for &index in order {
+            let width = &columns[index];
             if *width == 0. {
                 continue;
             }

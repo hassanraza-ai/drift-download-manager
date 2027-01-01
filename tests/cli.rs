@@ -101,12 +101,24 @@ fn foreground_download() {
         &server.url,
         "--name",
         "saved",
+        "--description",
+        "January report",
         "--connections",
         "2",
         "--folder",
         ".",
     ]);
     assert_eq!(fs::read(tmp.0.join("saved")).unwrap(), *payload());
+    let snapshot: serde_json::Value = serde_json::from_str(&tmp.ok(&["list", "--json"])).unwrap();
+    let job = &snapshot["jobs"][0];
+    assert_eq!(job["options"]["description"], "January report");
+    assert!(job["added_at"].is_string() && job["completed_at"].is_string());
+    let invalid = "x".repeat(257);
+    assert!(
+        !tmp.invoke(&["add", &server.url, "--description", &invalid, "--later"])
+            .status
+            .success()
+    );
 }
 
 #[test]

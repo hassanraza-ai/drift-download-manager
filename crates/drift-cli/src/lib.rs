@@ -17,7 +17,7 @@ use std::{
 pub const HELP: &str = r#"Usage: drift [--portable] [COMMAND] [--json]
   add URL... [--queue NAME] [--category NAME] [--priority 0-10] [--folder DIR] [--later] [--name NAME] [--connections N]
       [--collision number|skip|replace] [--checksum sha256:HEX] [--mirror URL]... [--fastest-mirror] [--limit-kib N]
-      [--stream] [--keep-tracks] [--mime TYPE] [--max-height N] [--record-seconds N [--record-kib N]]
+      [--stream] [--keep-tracks] [--mime TYPE] [--description TEXT] [--max-height N] [--record-seconds N [--record-kib N]]
       [--pac FILE | --proxy URL] [--proxy-login NAME] [--no-proxy LIST] [--referer URL] [--user-agent UA]
       [--login NAME]
       [--ftp-active] [--ftp-ascii] [--ssh-user USER --ssh-host-key SHA256:BASE64|known_hosts [--ssh-login NAME]]
@@ -521,6 +521,7 @@ pub fn run(args: Vec<String>) -> Result<()> {
             "--connections" => options.connections = Some(next()?.parse().map_err(usage)?),
             "--checksum" => options.checksum = Some(next()?.to_ascii_lowercase()),
             "--queue" => options.queue = Some(next()?),
+            "--description" => options.description = next()?.trim().to_owned(),
             "--mime" => options.mime_type = Some(next()?.to_ascii_lowercase()),
             "--category" => options.category = Some(next()?),
             "--priority" => options.priority = next()?.parse().map_err(usage)?,

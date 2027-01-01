@@ -3,7 +3,7 @@ use super::tr;
 use super::{Filter, Job, Status, queue::EngineEvent};
 use super::{
     egui,
-    queue::desktop::{HistoryGroup, HistoryOptions},
+    queue::desktop::{Desktop, HISTORY_COLUMNS, HistoryGroup, HistoryOptions},
 };
 use std::{
     rc::Rc,
@@ -48,7 +48,7 @@ impl History {
                 self.active += 1;
                 self.rate += job.rate;
             }
-            if job.status == Status::Completed {
+            if matches!(job.status, Status::Completed | Status::Unmerged) {
                 self.completed += 1;
             }
             if self.in_queue(job) {
@@ -56,6 +56,12 @@ impl History {
                     *n += usize::from(filter.contains(job.status));
                 }
             }
+        }
+    }
+    pub fn set_group(&mut self, group: HistoryGroup) {
+        if self.group != group {
+            self.group = group;
+            self.order = None;
         }
     }
     pub fn rows(
@@ -84,6 +90,7 @@ impl History {
                 query.is_empty()
                     || job.name.to_lowercase().contains(&query)
                     || job.queue().to_lowercase().contains(&query)
+                    || job.options.description.to_lowercase().contains(&query)
                     || job
                         .options
                         .category
@@ -121,7 +128,11 @@ impl History {
                     8 => a.options.priority.cmp(&b.options.priority),
                     9 => a.received.cmp(&b.received),
                     10 => a.options.network.limit.cmp(&b.options.network.limit),
-                    _ => a.folder.cmp(&b.folder),
+                    11 => a.folder.cmp(&b.folder),
+                    12 => site(a).cmp(site(b)),
+                    13 => a.options.description.cmp(&b.options.description),
+                    14 => a.added_at.cmp(&b.added_at),
+                    _ => a.completed_at.cmp(&b.completed_at),
                 };
                 if reverse { order.reverse() } else { order }
             });
@@ -137,20 +148,76 @@ impl History {
     }
 }
 
+// Job URLs are normalized when enqueued. Borrow the authority so sorting
+// thousands of rows never reparses URLs or displays user info or queries.
+pub(super) fn site(job: &Job) -> &str {
+    job.url
+        .split_once("://")
+        .and_then(|(_, rest)| rest.split(['/', '?', '#']).next())
+        .and_then(|authority| authority.rsplit('@').next())
+        .unwrap_or_default()
+}
+
 pub(super) fn group_key(job: &Job, group: HistoryGroup) -> &str {
     match group {
         HistoryGroup::None => "",
+        HistoryGroup::Site => site(job),
         HistoryGroup::Status => job.status.label(),
         HistoryGroup::Queue => job.queue(),
         HistoryGroup::Category => job.options.category.as_deref().unwrap_or_default(),
     }
 }
 
-pub(super) fn editor(ui: &mut egui::Ui, settings: &mut HistoryOptions) {
+pub(super) fn headers() -> [&'static str; HISTORY_COLUMNS] {
+    [
+        tr("File"),
+        tr("Status"),
+        tr("Progress"),
+        tr("Size"),
+        tr("Speed"),
+        tr("Time left"),
+        tr("Queue"),
+        tr("Category"),
+        tr("Priority"),
+        tr("Received"),
+        tr("Speed limit"),
+        tr("Folder"),
+        "Site",
+        "Description",
+        "Added (UTC)",
+        "Completed (UTC)",
+    ]
+}
+
+pub(super) fn editor(ui: &mut egui::Ui, desktop: &mut Desktop, filter: Filter) {
+    let key = filter.key();
+    let mut custom = desktop.history_views.contains_key(key);
+    if ui
+        .checkbox(
+            &mut custom,
+            format!("Customize only the {} view", filter.label()),
+        )
+        .changed()
+        && !custom
+    {
+        desktop.history_views.remove(key);
+    }
+    let settings = if custom {
+        desktop
+            .history_views
+            .entry(key.to_owned())
+            .or_insert(desktop.history)
+    } else {
+        &mut desktop.history
+    };
+    if !custom {
+        ui.label("These settings apply to all views without their own layout.");
+    }
     ui.label("Group rows by");
     ui.horizontal_wrapped(|ui| {
         for (value, label) in [
             (HistoryGroup::None, "None"),
+            (HistoryGroup::Site, "Site"),
             (HistoryGroup::Status, tr("Status")),
             (HistoryGroup::Queue, tr("Queue")),
             (HistoryGroup::Category, tr("Category")),
@@ -166,11 +233,72 @@ pub(super) fn editor(ui: &mut egui::Ui, settings: &mut HistoryOptions) {
         ui.checkbox(&mut settings.received, tr("Received"));
         ui.checkbox(&mut settings.limit, tr("Speed limit"));
         ui.checkbox(&mut settings.folder, tr("Folder"));
+        ui.checkbox(&mut settings.site, "Site");
+        ui.checkbox(&mut settings.description, "Description");
+        ui.checkbox(&mut settings.added, "Added (UTC)");
+        ui.checkbox(&mut settings.finished, "Completed (UTC)");
+    });
+    let labels = headers();
+    let sizes = widths(*settings);
+    let visible: Vec<_> = settings
+        .order
+        .indices()
+        .into_iter()
+        .enumerate()
+        .filter(|(_, i)| sizes[*i] > 0.)
+        .collect();
+    if settings
+        .sort
+        .is_some_and(|(i, _)| sizes.get(i).is_none_or(|w| *w == 0.))
+    {
+        settings.sort = None;
+    }
+    ui.horizontal_wrapped(|ui| {
+        ui.label("Default sort");
+        let mut sort = settings.sort.map(|(i, _)| i);
+        egui::ComboBox::from_id_salt("history-sort")
+            .selected_text(sort.map_or("Newest first", |i| labels[i]))
+            .show_ui(ui, |ui| {
+                ui.selectable_value(&mut sort, None, "Newest first");
+                for &(_, i) in &visible {
+                    ui.selectable_value(&mut sort, Some(i), labels[i]);
+                }
+            });
+        let mut desc = settings.sort.is_some_and(|(_, desc)| desc);
+        if sort.is_some() {
+            ui.checkbox(&mut desc, "Descending");
+        }
+        settings.sort = sort.map(|i| (i, desc));
+    });
+    ui.collapsing("Column order", |ui| {
+        for (n, &(pos, i)) in visible.iter().enumerate() {
+            ui.horizontal(|ui| {
+                if ui
+                    .add_enabled(n > 0, egui::Button::new("←"))
+                    .accessible_name(format!("Move {} left", labels[i]))
+                    .clicked()
+                {
+                    settings.order.exchange(pos, visible[n - 1].0);
+                }
+                if ui
+                    .add_enabled(n + 1 < visible.len(), egui::Button::new("→"))
+                    .accessible_name(format!("Move {} right", labels[i]))
+                    .clicked()
+                {
+                    settings.order.exchange(pos, visible[n + 1].0);
+                }
+                ui.label(labels[i]);
+            });
+        }
+        if ui.button("Restore column order").clicked() {
+            settings.order = Default::default();
+        }
     });
 }
 
-pub(super) fn widths(settings: HistoryOptions) -> [f32; 12] {
-    let mut widths = [130., 91., 113., 69., 92., 68., 0., 0., 0., 0., 0., 0.];
+pub(super) fn widths(settings: HistoryOptions) -> [f32; HISTORY_COLUMNS] {
+    let mut widths = [0.; HISTORY_COLUMNS];
+    widths[..6].copy_from_slice(&[130., 91., 113., 69., 92., 68.]);
     for (column, (show, width)) in widths[6..].iter_mut().zip([
         (
             settings.queue || settings.group == HistoryGroup::Queue,
@@ -184,6 +312,10 @@ pub(super) fn widths(settings: HistoryOptions) -> [f32; 12] {
         (settings.received, 90.),
         (settings.limit, 112.),
         (settings.folder, 210.),
+        (settings.site || settings.group == HistoryGroup::Site, 160.),
+        (settings.description, 210.),
+        (settings.added, 152.),
+        (settings.finished, 152.),
     ]) {
         if show {
             *column = width;

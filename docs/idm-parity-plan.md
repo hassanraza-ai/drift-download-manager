@@ -10,7 +10,7 @@
 |---|---|---|---|
 | B3 | Codex (parity/engine) | Verify the media picker across browser fixtures and fix any failures | `browser/extension/common.js`, `browser/smoke.py` |
 | B10 | Codex (parity/engine) | Verify recent-download review and import after the Chromium test fix | `browser/capture_probe.py`, `browser/firefox_probe.py` |
-| U1 | Codex (parity/engine) | Extend the desktop history columns and saved view controls in §9.1 | `src/ui/history.rs`, history rendering in `src/ui.rs`, `crates/drift-core/src/desktop.rs` |
+| U7 | Codex (parity/engine) | Check all ten customizable shortcuts, improve keyboard row selection and focus handling | `crates/drift-ui/src/keys.rs`, keyboard handling in `src/ui.rs`, `src/ui/tests.rs` |
 | Gate 13 | Codex (parity/engine) | Confirm the portable import crash fixture on macOS after resolving its temporary path | `tests/cli.rs` crash tests and the macOS CI job |
 
 ### Coordinating changes
@@ -230,13 +230,13 @@ the 0.4.0 code as read.
 
 | # | Capability | IDM behavior | Drift 0.4 | Target | Work |
 |---|---|---|---|---|---|
-| U1 | Detailed list + columns | ✅ 10+ columns | ✅ basic | ✅ sortable, grouped | Claimed |
+| U1 | Detailed list + columns | ✅ 10+ columns | ✅ basic | ✅ sortable, grouped | Done |
 | U2 | Segment/progress visualization | ✅ blocks + graph | Progress bar | ✅ per-segment + speed graph | Done |
 | U3 | Tray icon + speed | ✅ | ❌ | ✅ | Partial |
 | U4 | Notifications/sounds | ✅ | ❌ | ✅ native toasts | Partial |
 | U5 | Themes/DPI/RTL | ✅ | Light only | ✅ dark/light/system, RTL | Partial |
 | U6 | Localization | ~50 languages | English | 30+ at 1.0 | Partial |
-| U7 | Keyboard shortcuts | ✅ | Partial | ✅ full + customizable | Partial |
+| U7 | Keyboard shortcuts | ✅ | Partial | ✅ full + customizable | Claimed |
 | U8 | Accessibility | Weak | Weak | ✅ screen reader, contrast | Partial |
 | U9 | Floating drop window | ✅ | ❌ | ✅ optional | Done |
 | U10 | Shell integration | ✅ IE/Explorer menus | ❌ | ✅ Explorer/Finder/Nautilus | Partial |

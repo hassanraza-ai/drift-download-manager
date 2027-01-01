@@ -86,6 +86,10 @@ pub struct Retry {
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct Job {
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub added_at: Option<jiff::Timestamp>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub completed_at: Option<jiff::Timestamp>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub retry: Option<Retry>,
     /// The last HTTP transfer had no safe range support. A pause requires
     /// a new full request. Older profiles have no recorded fallback.
@@ -432,6 +436,8 @@ pub enum Collision {
 #[derive(Clone, Default, Debug, Deserialize, Serialize)]
 #[serde(default)]
 pub struct JobOptions {
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub description: String,
     pub collision: Collision,
     pub stream: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]

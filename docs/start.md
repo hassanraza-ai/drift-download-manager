@@ -67,9 +67,11 @@ The queue allows up to ten attempts per source for transient network errors, fiv
 
 ## Find a job
 
-Filter by queue or status in the sidebar. Use Ctrl+F or Command+F to search filenames, site addresses, queues and categories. The search leaves out URL queries and fragments.
+Filter by queue or status in the sidebar. Use Ctrl+F or Command+F to search filenames, descriptions, site addresses, queues and categories. The search leaves out URL queries and fragments.
 
-Under **Settings → History columns and grouping**, choose whether to group downloads by status, queue or category. Click a column heading to sort within each group, reverse the order, then restore the original order. The six default columns can be expanded with queue, category, priority, bytes received, job speed limit and folder. The grouping column stays visible. Scroll sideways in a narrow window to see the additional columns. F1 displays keyboard shortcuts. Change the shortcuts, interface scale and theme in Settings.
+Under **Settings → History columns and grouping**, group downloads by status, site, queue or category. To keep a layout just for the selected status view, enable **Customize only**. Otherwise changes apply to all views that share the default layout. Click a column heading to sort within each group, reverse the order, then restore the original order. Choose **Default sort** to save an ordering. Under **Column order**, use the arrows to move visible columns. **Restore column order** restores the original sequence.
+
+The six default columns can be expanded with queue, category, priority, bytes received, job speed limit, folder, site, description and added and completed times in UTC. Older jobs with unknown timestamps show a dash. Add a single-line description of up to 256 characters in the Add dialog or pass `--description "January report"` on the command line. The grouping column stays visible. Scroll sideways in a narrow window to see the additional columns. F1 displays keyboard shortcuts. Change the shortcuts, interface scale and theme in Settings.
 
 Right-click the filename to view properties, change its speed limit, rename a pending file or [refresh an expired address](troubleshooting.md#a-signed-link-expired). Pause a transfer before moving it to another queue. The destination and staged data stay in their original folder. **Copy URL** includes the full query, which may contain private data.
 

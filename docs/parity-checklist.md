@@ -105,7 +105,7 @@ Run `python3 tools/parity_coverage.py` to verify coverage, ordering and evidence
 
 | ID | State | Implementation or remaining check | Evidence path |
 |---|---|---|---|
-| U1 | Partial | Optional history columns, grouping, sorting and search tested. Per-view ordering and additional columns remain. | `src/ui/tests.rs` |
+| U1 | Exercised | Sixteen history columns, site grouping, descriptions and UTC timestamps. Saved views restore order and sorting, including recovery from invalid indices. | `src/ui/tests.rs` |
 | U2 | Exercised | Active HTTP segments and bounded speed history. | `src/ui/statistics.rs` |
 | U3 | Partial | Live speed, limit choices and menu relabeling tested on Linux. Verify installed tray hosts and native menu actions elsewhere. | `crates/drift-platform/src/tray/linux.rs` |
 | U4 | Partial | Native notifications, translated actions and sound settings. Verify OS sound policy and activation on each platform. | `src/ui/shell.rs` |

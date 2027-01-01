@@ -693,6 +693,7 @@ impl EngineHandle {
             ) {
                 if let Some(path) = transfer::recover_published(&job.stage(), &job.folder) {
                     job.status = Status::Completed;
+                    job.completed_at = Some(automation::now());
                     job.name = path
                         .file_name()
                         .unwrap_or_default()
@@ -1053,6 +1054,13 @@ impl Inner {
         later: bool,
         mut options: JobOptions,
     ) -> Result<Vec<String>, Error> {
+        if options.description.chars().count() > 256
+            || options.description.contains(char::is_control)
+        {
+            return Err(Error::Message(
+                "Use a single-line description up to 256 characters.".into(),
+            ));
+        }
         if options.keep_tracks && (!options.stream || options.checksum.is_some()) {
             return Err(Error::Message(
                 "Separate tracks require a stream without a merged checksum.".into(),
@@ -1208,6 +1216,8 @@ impl Inner {
             options.queue = Some(queue);
             options.category = category.map(|c| c.name.clone());
             new_jobs.push(Job {
+                added_at: Some(automation::now()),
+                completed_at: None,
                 retry: None,
                 single_stream: false,
                 handoff: browser.then(|| Handoff::Waiting(automation::now().as_second() + 120)),
@@ -1843,6 +1853,7 @@ impl Inner {
                         bytes,
                     })) => {
                         current.status = Status::Unmerged;
+                        current.completed_at = Some(automation::now());
                         current.received = bytes;
                         current.total = Some(bytes);
                         current.path = video.to_string_lossy().into_owned();
@@ -1858,6 +1869,7 @@ impl Inner {
                     }
                     Ok(Some(Capture::File(path))) => {
                         current.status = Status::Completed;
+                        current.completed_at = Some(automation::now());
                         current.total = Some(current.received);
                         current.name = path
                             .file_name()

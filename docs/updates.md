@@ -1,14 +1,31 @@
-# Linux portable updates
+# Linux portable and Windows installer updates
 
-The source checkout has no configured publisher or feed. A standard build makes no update requests. Linux system packages should be updated through their original package source. Windows, macOS, AppImage and Flatpak installations have no built-in updater yet.
-
-Only a Linux executable named `drift` beside `drift.portable` can use this update path. The app itself is replaced. The browser host, helper programs and registrations stay in place. Release engineering must distribute a complete compatible bundle when any of those change.
+The source checkout has no configured publisher or feed. A standard build makes no update requests. Linux system packages should be updated through their original package source. macOS, AppImage, Flatpak and portable Windows installations have no built-in updater yet. The Windows MSI update path requires a publisher-signed build. Development packages cannot use it.
 
 ## Using a publisher build
 
 Use **Settings → About and updates → Check now** or `drift update check`. A configured desktop schedules a background check 30–299 seconds after launch and every 24 hours while open. It requests the same HTTPS manifest for every installation of that build. No identifiers, job history or profile settings are sent. The provider sees ordinary connection metadata, including the IP address.
 
-Review the release notes and minimum OS. The minimum OS is informational. Back up the data directory before an upgrade. Close the desktop and any active CLI transfers. Updates take the queue lock. To install the authenticated release or revert to the exact previous binary, run one of these commands from the portable installation folder.
+Review the release notes and minimum OS. The minimum OS is informational. Back up the data directory before an upgrade. Close the desktop and any active CLI transfers. Updates take the queue lock.
+
+## Windows per-user MSI
+
+Close Drift and the browser host. From PowerShell, run the installed script for an online upgrade. For an offline upgrade provide both the signed envelope and the matching MSI. Use only one command.
+
+```powershell
+& "$env:LOCALAPPDATA\DriftApp\Update-Drift.ps1"
+& "$env:LOCALAPPDATA\DriftApp\Update-Drift.ps1" -Manifest .\release.signed -Installer .\Drift-x64.msi
+```
+
+The script checks [Authenticode signatures](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.security/get-authenticodesignature) on itself and the installed executable. The application verifies the signed manifest, starting binary, target, release window and incoming package. The application exits before the script rechecks the MSI digest and signing certificate and calls [Windows Installer](https://learn.microsoft.com/en-us/windows-server/administration/windows-commands/msiexec) with no UI or automatic reboot. The script checks the installed signer and version before relaunching Drift.
+
+Retain the installation packages in `%LOCALAPPDATA%\Drift\updates`. The `last-good` marker records the most recently verified installed MSI. The Windows helper has no automatic downgrade path. If the installer reports a restart or an error, check the installed version before trying again. For a signing certificate change, obtain a new installer through the original distribution channel.
+
+## Linux portable installation
+
+Only a Linux executable named `drift` beside `drift.portable` can use this update path. The app itself is replaced. The browser host, helper programs and registrations stay in place. Release engineering must distribute a complete compatible bundle when any of those change.
+
+To install the authenticated release or revert to the exact previous binary, run one of these commands from the portable installation folder.
 
 ```sh
 ./drift update apply
@@ -27,15 +44,17 @@ The envelope starts with the detached 64-byte Ed25519 signature encoded as 128 h
 | Field | Required value |
 |---|---|
 | format, channel | `drift-release-v1`, `stable` |
-| target | `linux-x86_64-portable` or the corresponding Rust architecture |
+| target | `linux-x86_64-portable` or `windows-x86_64-msi` with the corresponding Rust architecture |
 | previous_version, version | Exact current version and a higher stable semantic version |
-| previous_sha256, sha256 | Lowercase SHA-256 of each raw executable |
-| size | New executable's exact length, up to 512 MiB |
+| previous_sha256, sha256 | Lowercase SHA-256 of the installed executable and the new artifact (MSI on Windows, executable on Linux) |
+| size | New artifact’s exact length, up to 512 MiB |
 | expires | Unix timestamp in seconds, in the future by at most 31 days |
 | url, notes | HTTPS artifact and notes URLs |
 | min_os | Readable minimum operating system |
 
-A feed publishes a single upgrade pair. A different starting version needs its own signed path. The downloader refuses redirects, verifies the installed file and stages the incoming file inside the installation folder. It verifies the new file and stores a synced backup before the final atomic rename. Offline rollback verifies the publisher signature and both hashes again. Expiry only applies to forward upgrades. The previous version must trust the same key.
+A feed publishes a single upgrade pair. A different starting version needs its own signed path. The downloader refuses redirects. On Linux it verifies the installed file and stages the incoming file inside the installation folder. It verifies the new file and stores a synced backup before the final atomic rename. Offline rollback verifies the publisher signature and both hashes again. Expiry only applies to forward upgrades. The previous version must trust the same key.
+
+For Windows, sign the application, native host and PowerShell script before building the MSI. Sign the final MSI before computing its hash. The script, application and MSI must have the same trusted signing certificate. Verify the pinned updater key across builds, review OS compatibility and test an upgrade on a disposable Windows account before distributing it.
 
 ## Verification
 

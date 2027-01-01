@@ -115,7 +115,7 @@ Run `python3 tools/parity_coverage.py` to verify coverage, ordering and evidence
 | U8 | Partial | Linux AT-SPI actions, storage and verification checks plus Orca 48.1 speech strings, checked states and keyboard traversal. Human listening, NVDA and VoiceOver checks remain. | `tools/accessibility_probe.py` |
 | U9 | Exercised | Optional floating drop target, visibility and completion behavior. | `src/ui/drop_zone.rs` |
 | U10 | Exercised | Both packaged Linux launchers opened exact URLs for review through GIO and AT-SPI with no request. Verify installed Explorer, Finder and Linux menu associations on clean machines. | `crates/drift-platform/src/shortcut.rs` |
-| U11 | Partial | Development MSI, DMG and Linux formats. Disposable-key Linux portable update and rollback. Publisher signing and platform updaters remain. | `docs/updates.md` |
+| U11 | Partial | Development MSI, DMG and Linux formats. Disposable-key Linux portable update and rollback. Windows MSI staging, certificate checks and installer handoff added. Native tests, publisher signing and macOS updates remain. | `docs/updates.md` |
 | U12 | Exercised | Portable root validation, relocation, paused transfer resume and update rollback. | `tests/cli.rs` |
 | U13 | Exercised | Standalone and forwarded commands, schema 1 JSON, queue controls and repeatable public headers. The migration example `/d URL /p DIR /f NAME /q /n` saves a paused job. See README for supported switches. | `crates/drift-cli/src/lib.rs` |
 | U14 | Exercised | Linux HTTPS login, progress, pause, resume, logout, restart and replay tests over a temporary SSH tunnel between two loopback addresses. Gateway denied the API port. Real-device checks and external review remain. | `tools/web_probe.py` |

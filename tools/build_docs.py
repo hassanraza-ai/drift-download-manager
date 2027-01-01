@@ -28,7 +28,7 @@ GROUPS = {
     "Get help": {
         "troubleshooting": "Troubleshooting",
         "privacy": "Privacy and diagnostics",
-        "updates": "Portable updates",
+        "updates": "Software updates",
     },
     "Development": {
         "local-api": "Local API",

@@ -1,4 +1,4 @@
-//! Authenticated, opt-in executable replacement for Linux portable builds.
+//! Authenticated update checks for Linux portable builds and Windows MSI installs.
 //! The trust anchor and optional feed come exclusively from the compiler.
 use anyhow::{Context, Result, bail, ensure};
 use drift_core::portable;
@@ -21,6 +21,9 @@ const CHANNEL: &str = "stable";
 const KEY: Option<&str> = option_env!("DRIFT_UPDATE_KEY");
 const FEED: Option<&str> = option_env!("DRIFT_UPDATE_FEED");
 const VERSION: &str = env!("CARGO_PKG_VERSION");
+#[cfg(windows)]
+pub const HELP: &str = "drift update check | stage DIRECTORY [SIGNED_MANIFEST MSI]. Install with Update-Drift.ps1 after closing Drift.";
+#[cfg(not(windows))]
 pub const HELP: &str = "drift update check | apply [SIGNED_MANIFEST EXECUTABLE] | rollback";
 
 #[derive(Deserialize)]
@@ -54,7 +57,11 @@ fn url(text: &str) -> Result<Url> {
 }
 
 fn target() -> String {
-    format!("linux-{}-portable", std::env::consts::ARCH)
+    if cfg!(windows) {
+        format!("windows-{}-msi", std::env::consts::ARCH)
+    } else {
+        format!("linux-{}-portable", std::env::consts::ARCH)
+    }
 }
 
 fn key() -> Result<VerifyingKey> {
@@ -166,6 +173,20 @@ fn remote() -> Result<Vec<u8>> {
 }
 
 fn installation() -> Result<PathBuf> {
+    if cfg!(windows) {
+        let exe = std::env::current_exe()?;
+        let root =
+            PathBuf::from(std::env::var_os("LOCALAPPDATA").context("Missing LocalAppData.")?);
+        let installed = root.join("DriftApp/drift.exe");
+        ensure!(
+            portable::root().is_none()
+                && installed.is_absolute()
+                && installed.canonicalize()? == exe.canonicalize()?
+                && exe.with_file_name("Update-Drift.ps1").is_file(),
+            "Use the installer for this Windows build."
+        );
+        return Ok(exe);
+    }
     ensure!(
         cfg!(target_os = "linux"),
         "Use your platform installer to update Drift."
@@ -191,8 +212,13 @@ pub fn check() -> Result<String> {
     if !m.eligible(VERSION, now()?)? {
         return Ok(format!("Drift {VERSION} is current."));
     }
+    let action = if cfg!(windows) {
+        "Close Drift and run Update-Drift.ps1 from its installation folder."
+    } else {
+        "Close Drift and run drift update apply."
+    };
     Ok(format!(
-        "Drift {} available. Requires {}. {}\nClose Drift and run drift update apply.",
+        "Drift {} available. Requires {}. {}\n{action}",
         m.version, m.min_os, m.notes
     ))
 }
@@ -297,12 +323,48 @@ impl Install<'_> {
     }
 }
 
+// The caller keeps the queue closed, checks the Authenticode publisher and
+// invokes Windows Installer only after this process has exited. This code
+// never executes an artifact or replaces a running executable.
+fn stage_msi(install: &Install<'_>, bytes: &[u8], local: Option<&Path>) -> Result<String> {
+    let m = manifest(bytes, &install.key)?;
+    ensure!(m.eligible(install.version, now()?)?, "Already up to date.");
+    ensure!(
+        digest(&mut File::open(install.exe)?)? == m.previous_sha256,
+        "Installed application does not match the signed upgrade."
+    );
+    let input: Box<dyn Read> = match local {
+        Some(path) => Box::new(File::open(path)?),
+        None => Box::new(fetch(&m.url, m.size)?),
+    };
+    let file = verified_copy(install.updates, input, &m.sha256, Some(m.size))?;
+    m.eligible(install.version, now()?)?;
+    file.persist_noclobber(install.updates.join("Drift.msi"))?;
+    Ok(serde_json::json!({"version":m.version,"sha256":m.sha256,"expires":m.expires}).to_string())
+}
+
 pub fn run(args: &[String]) -> Result<String> {
     if matches!(args, [action] if action == "check") {
         return check();
     }
     let exe = installation()?;
     let key = key()?;
+    if cfg!(windows) {
+        let (folder, bytes, local) = match args {
+            [action, dir] if action == "stage" => (dir, remote()?, None),
+            [action, dir, path, msi] if action == "stage" => {
+                (dir, envelope(File::open(path)?)?, Some(Path::new(msi)))
+            }
+            _ => bail!("{HELP}"),
+        };
+        let install = Install {
+            exe: &exe,
+            updates: Path::new(folder),
+            version: VERSION,
+            key,
+        };
+        return stage_msi(&install, &bytes, local);
+    }
     let data = exe.with_file_name("data");
     let updates = data.join("updates");
     portable::check(&updates)?;
@@ -406,5 +468,42 @@ mod tests {
         }
         let file = verified_copy(tmp.path(), &b"good"[..], &hash, Some(4)).unwrap();
         assert_eq!(fs::read(file.path()).unwrap(), b"good");
+    }
+
+    #[test]
+    fn installer_staging_binds_both_files_and_never_replaces_an_existing_path() {
+        let tmp = tempfile::tempdir().unwrap();
+        let exe = tmp.path().join("drift.exe");
+        let input = tmp.path().join("input.msi");
+        let output = tmp.path().join("Drift.msi");
+        let mut payload = fixture();
+        payload["expires"] = json!(now().unwrap() + 3600);
+        payload["previous_sha256"] = json!(hex::encode(Sha256::digest(b"old")));
+        payload["sha256"] = json!(hex::encode(Sha256::digest(b"new")));
+        payload["size"] = json!(3);
+        let (bytes, key) = signed(&payload);
+        let install = Install {
+            exe: &exe,
+            updates: tmp.path(),
+            version: "1.1.9",
+            key,
+        };
+        let stage = || stage_msi(&install, &bytes, Some(&input));
+        fs::write(&exe, b"changed").unwrap();
+        fs::write(&input, b"new").unwrap();
+        assert!(stage().is_err());
+        fs::write(&exe, b"old").unwrap();
+        fs::write(&input, b"bad").unwrap();
+        assert!(stage().is_err());
+        assert!(!output.exists());
+        fs::write(&input, b"new").unwrap();
+        let receipt: Value = serde_json::from_str(&stage().unwrap()).unwrap();
+        for field in ["version", "sha256", "expires"] {
+            assert_eq!(receipt[field], payload[field]);
+        }
+        assert_eq!(fs::read(&output).unwrap(), b"new");
+        fs::write(&output, b"already here").unwrap();
+        assert!(stage().is_err());
+        assert_eq!(fs::read(&output).unwrap(), b"already here");
     }
 }

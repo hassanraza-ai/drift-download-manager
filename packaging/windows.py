@@ -94,6 +94,7 @@ def prepare(stage, binaries, *, test_version=None):
     for name, source in [
         ("Drift", binaries / "drift.exe"),
         ("Host", binaries / "drift-browser-host.exe"),
+        ("UpdateScript", ROOT / "packaging/Update-Drift.ps1"),
         ("License", ROOT / "LICENSE"),
         ("Notices", stage / "third-party-licenses.txt"),
         ("Firefox", stage / "Firefox.json"),
@@ -194,6 +195,15 @@ def test_install(msi, previous, stage):
         active = msi
         assert installed(current) == app
         assert cli("--version") == "Drift " + current
+        # Development packages have no publisher. They must fail closed before
+        # opening a feed, launching an installer or touching the user's queue.
+        script = app.with_name("Update-Drift.ps1")
+        assert script.is_file()
+        refusal = subprocess.run(
+            ["pwsh", "-NonInteractive", "-NoProfile", "-File", script],
+            capture_output=True, timeout=30,
+        )
+        assert refusal.returncode and b"valid Authenticode signature" in refusal.stderr, refusal
         log = stage / "downgrade.log"
         downgrade = subprocess.run(
             ["msiexec.exe", "/i", previous, "/qn", "/norestart", "/l*v", log],

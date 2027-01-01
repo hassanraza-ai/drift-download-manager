@@ -145,17 +145,19 @@ pub(super) fn publish(site: &Path, name: &str, file: NamedTempFile) -> Result<()
     super::export::save(file, &dir.join(leaf))
 }
 
-pub(super) fn check_directory(path: &Path) -> Result<()> {
-    let meta = path.symlink_metadata()?;
-    ensure!(meta.is_dir(), "Invalid output folder");
+pub(super) fn redirected(meta: &std::fs::Metadata) -> bool {
     #[cfg(windows)]
     {
         use std::os::windows::fs::MetadataExt;
         use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
-        ensure!(
-            meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT == 0,
-            "Invalid output folder"
-        );
+        meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
     }
+    #[cfg(not(windows))]
+    meta.is_symlink()
+}
+
+pub(super) fn check_directory(path: &Path) -> Result<()> {
+    let meta = path.symlink_metadata()?;
+    ensure!(meta.is_dir() && !redirected(&meta), "Invalid output folder");
     Ok(())
 }

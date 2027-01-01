@@ -10,12 +10,9 @@ pub struct Failure {
 }
 
 pub fn failures(dir: &Path, offset: usize) -> Result<Vec<Failure>> {
-    ensure!(
-        dir.symlink_metadata()?.is_dir(),
-        "Invalid project directory"
-    );
+    layout::check_directory(dir).context("Invalid project directory")?;
+    check_project_files(dir)?;
     let path = dir.join("project.sqlite");
-    regular_or_absent(&path)?;
     let db = Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
     let mut query = db.prepare(
         "SELECT substr(url,1,8192),substr(coalesce(reason,'Unknown error'),1,512)

@@ -217,9 +217,19 @@ impl Rules {
 
 fn regular_or_absent(path: &Path) -> Result<()> {
     match path.symlink_metadata() {
-        Ok(m) => ensure!(m.is_file(), "Expected regular project file"),
+        Ok(m) => ensure!(
+            m.is_file() && !layout::redirected(&m),
+            "Expected regular project file"
+        ),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
         Err(e) => return Err(e.into()),
+    }
+    Ok(())
+}
+
+fn check_project_files(dir: &Path) -> Result<()> {
+    for suffix in ["", "-journal", "-shm", "-wal"] {
+        regular_or_absent(&dir.join(format!("project.sqlite{suffix}")))?;
     }
     Ok(())
 }
@@ -250,10 +260,7 @@ fn open_project(p: &Project, mode: OpenMode) -> Result<(File, Connection)> {
         builder.mode(0o700);
     }
     builder.recursive(true).create(dir)?;
-    ensure!(
-        dir.symlink_metadata()?.is_dir(),
-        "Choose a real project directory"
-    );
+    layout::check_directory(dir).context("Choose a real project directory")?;
     let lock_path = dir.join(".drift.lock");
     regular_or_absent(&lock_path)?;
     let lock = OpenOptions::new()
@@ -262,9 +269,7 @@ fn open_project(p: &Project, mode: OpenMode) -> Result<(File, Connection)> {
         .truncate(false)
         .open(lock_path)?;
     lock.try_lock().context("This project is already running")?;
-    for suffix in ["", "-journal", "-shm", "-wal"] {
-        regular_or_absent(&dir.join(format!("project.sqlite{suffix}")))?;
-    }
+    check_project_files(dir)?;
     // Check again under the exclusive project lock before any SQL writes.
     let exists = db.try_exists()?;
     ensure!(

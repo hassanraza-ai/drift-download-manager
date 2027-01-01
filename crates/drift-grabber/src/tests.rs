@@ -1117,6 +1117,43 @@ fn nested_site_falls_back_for_device_names_case_collisions_and_encoded_paths() {
 }
 
 #[cfg(unix)]
+fn link_folder(source: &Path, link: &Path) -> Result<()> {
+    std::os::unix::fs::symlink(source, link)?;
+    Ok(())
+}
+
+#[cfg(windows)]
+fn link_folder(source: &Path, link: &Path) -> Result<()> {
+    // Junctions do not require enabling developer mode. Only use fresh
+    // temporary folders and pass paths as data, never PowerShell source.
+    let shell = PathBuf::from(std::env::var_os("SystemRoot").context("Windows system directory")?)
+        .join("System32/WindowsPowerShell/v1.0/powershell.exe");
+    let status = std::process::Command::new(shell)
+        .args(["-NoProfile", "-NonInteractive", "-Command",
+            "New-Item -ErrorAction Stop -ItemType Junction -Path $env:DRIFT_TEST_LINK -Target $env:DRIFT_TEST_SOURCE | Out-Null"])
+        .env("DRIFT_TEST_LINK", link)
+        .env("DRIFT_TEST_SOURCE", source)
+        .status()?;
+    ensure!(status.success(), "Could not set up a test junction");
+    Ok(())
+}
+
+#[cfg(any(unix, windows))]
+#[test]
+fn redirected_project_root_blocks_creation_and_review() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let destination = tempfile::tempdir()?;
+    let linked = root.path().join("linked project");
+    link_folder(destination.path(), &linked)?;
+    assert!(project_db(&project(&linked)).is_err());
+    assert!(destination.path().read_dir()?.next().is_none());
+    drop(project_db(&project(destination.path()))?);
+    assert!(review::failures(destination.path(), 0)?.is_empty());
+    assert!(review::failures(&linked, 0).is_err());
+    Ok(())
+}
+
+#[cfg(any(unix, windows))]
 #[test]
 fn nested_site_rejects_symlinks_within_the_output_folder() -> Result<()> {
     let root = tempfile::tempdir()?;
@@ -1126,7 +1163,7 @@ fn nested_site_rejects_symlinks_within_the_output_folder() -> Result<()> {
     drop(project_db(&p)?);
     let site = root.path().join("site");
     fs::create_dir(&site)?;
-    std::os::unix::fs::symlink(outside.path(), site.join("docs"))?;
+    link_folder(outside.path(), &site.join("docs"))?;
     assert!(crawl(&p, &Fixture::default(), false).is_err());
     assert!(outside.path().read_dir()?.next().is_none());
     assert!(!root.path().join("site.zip").exists());

@@ -2,6 +2,8 @@
 
 Choose **Site grabber** in the desktop sidebar. In **1. Sources and scope**, enter an HTTP or HTTPS start address and choose an empty folder dedicated to this project. The path prefix restricts which pages and assets Drift can request. For example, `/manual/` includes its subdirectories but excludes stylesheets at `/assets/`. Choose `/` if the site needs assets from other directories. Only copy content you have permission to save.
 
+Use a regular project folder. Drift rejects a symbolic link or Windows directory junction as the project root or a nested site folder. If an existing project has been redirected, select its actual folder before resuming or reviewing failed pages.
+
 If the site serves stylesheets from another host, enter its exact HTTPS origin in **Optional CSS origin**, such as `https://static.example.org`. The CLI project field is `stylesheet_origin`. Leave it empty if you do not need a separate CSS host. This option permits stylesheet URLs ending in `.css` on one additional public HTTPS origin. Drift accepts only `text/css` responses there. It checks that origin's robots rules separately. Other pages on that host stay outside the project. Redirects stay on the resource’s original site.
 
 For documentation split between sites, choose **Add additional page origin**. List up to eight exact HTTPS origins. A host entry does not include sibling hosts or subdomains. Use **Add start URL** to include multiple starting pages on the main site or a listed site. All page sites use the same path prefix, filters and total project limits. Each gets its own robots rules. Only add hosts you trust and have permission to copy.

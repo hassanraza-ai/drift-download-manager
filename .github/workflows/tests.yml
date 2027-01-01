@@ -370,7 +370,7 @@ jobs:
           source "$RUNNER_TEMP/drift-playwright/bin/activate"
           python -m pip install selenium==4.36.0
           timeout 120 xvfb-run -a python browser/firefox_probe.py
-      - name: Exercise per-user MSI, native host and uninstall
+      - name: Exercise per-user MSI upgrade, downgrade refusal, native host and uninstall
         if: runner.os == 'Windows'
         run: |
           cargo build --workspace --locked

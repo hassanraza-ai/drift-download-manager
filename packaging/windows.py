@@ -2,6 +2,7 @@
 
 import argparse
 import json
+import os
 from pathlib import Path
 import struct
 import subprocess
@@ -33,7 +34,7 @@ def registrations():
         yield key, "Firefox" if browser == "Mozilla" else "Chromium"
 
 
-def prepare(stage, binaries):
+def prepare(stage, binaries, *, test_version=None):
     manifests = load_manifests()
     for name, allowed in zip(("Chromium", "Firefox"), origins(manifests)):
         host = (
@@ -48,13 +49,14 @@ def prepare(stage, binaries):
         (stage / f"{name}.json").write_text(
             json.dumps(host, indent=2) + "\n", encoding="utf8"
         )
+    version = test_version or manifests["chrome"]["version"]
     wix = ET.Element("Wix", xmlns="http://wixtoolset.org/schemas/v4/wxs")
     package = ET.SubElement(
         wix,
         "Package",
         Name="Drift Download Manager",
         Manufacturer="hassanraza-ai",
-        Version=manifests["chrome"]["version"],
+        Version=version,
         Scope="perUser",
         UpgradeCode="9a1b22be-1e44-4bfc-85dc-e85071acb6d4",
     )
@@ -79,6 +81,15 @@ def prepare(stage, binaries):
         Value="[INSTALLDIR]",
         Type="string",
         KeyPath="yes",
+    )
+    ET.SubElement(
+        app,
+        "RegistryValue",
+        Root="HKCU",
+        Key=r"Software\Drift",
+        Name="InstalledVersion",
+        Value=version,
+        Type="string",
     )
     for name, source in [
         ("Drift", binaries / "drift.exe"),
@@ -127,7 +138,7 @@ def prepare(stage, binaries):
     )
 
 
-def test_install(msi):
+def test_install(msi, previous, stage):
     import winreg
 
     def registration(key):
@@ -146,8 +157,58 @@ def test_install(msi):
         except FileNotFoundError:
             continue
         raise RuntimeError("Run this test on a clean machine")
-    subprocess.run(["msiexec.exe", "/i", msi, "/qn", "/norestart"], check=True)
+
+    def installed(expected):
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Drift") as key:
+            assert winreg.QueryValueEx(key, "InstalledVersion")[0] == expected
+            return Path(winreg.QueryValueEx(key, "InstallDir")[0]) / "drift.exe"
+
+    # Never read or write a runner's existing queue. Only the child CLI sees
+    # this profile, while Windows Installer uses the real per-user registry.
+    profile = stage / "isolated user"
+    profile.mkdir()
+    env = dict(os.environ, LOCALAPPDATA=str(profile), USERPROFILE=str(profile))
+
+    def cli(*args):
+        return subprocess.check_output(
+            [app, *args], env=env, text=True, timeout=30
+        ).strip()
+
+    def install(path):
+        subprocess.run(
+            ["msiexec.exe", "/i", path, "/qn", "/norestart"], check=True, timeout=180
+        )
+
+    current = load_manifests()["chrome"]["version"]
+    install(previous)
+    active = previous
     try:
+        app = installed("0.0.1")
+        job = cli("add", "https://example.org/upgrade.bin", "--later")
+        assert job and job in cli("list")
+        settings = stage / "settings.json"
+        settings.write_text('{"limits":{"global_kib":711}}', encoding="utf-8")
+        cli("automation", "apply", settings)
+
+        install(msi)
+        active = msi
+        assert installed(current) == app
+        assert cli("--version") == "Drift " + current
+        log = stage / "downgrade.log"
+        downgrade = subprocess.run(
+            ["msiexec.exe", "/i", previous, "/qn", "/norestart", "/l*v", log],
+            timeout=180,
+        )
+        if downgrade.returncode == 0:
+            active = previous
+            raise AssertionError("Older MSI unexpectedly installed")
+        # Reject a generic installer failure as evidence of downgrade protection.
+        assert b"A newer version of Drift is installed." in log.read_bytes().replace(b"\0", b"")
+        assert installed(current) == app
+        assert job in cli("list")
+        assert json.loads(cli("automation", "list"))["limits"]["global_kib"] == 711
+        print("MSI upgrade retained paused job and settings and refused older MSI")
+
         with winreg.OpenKey(winreg.HKEY_CURRENT_USER, REVIEW_COMMAND) as handle:
             command = winreg.QueryValueEx(handle, None)[0]
             assert command.startswith('"') and command.endswith(
@@ -173,7 +234,7 @@ def test_install(msi):
             )
             assert json.loads(reply[4:])["proto"] == 2
     finally:
-        subprocess.run(["msiexec.exe", "/x", msi, "/qn", "/norestart"], check=True)
+        subprocess.run(["msiexec.exe", "/x", active, "/qn", "/norestart"], check=True)
     for key in [
         PROTOCOL,
         OPEN,
@@ -187,6 +248,13 @@ def test_install(msi):
             continue
         raise RuntimeError("Registration left after uninstall")
     assert not path.exists()
+    assert not app.exists()
+    try:
+        installed(current)
+    except FileNotFoundError:
+        pass
+    else:
+        raise AssertionError("Installed version retained after uninstall")
 
 
 def main():
@@ -224,8 +292,17 @@ def main():
             cwd=stage,
             check=True,
         )
-    if args.test:
-        test_install(out)
+        if args.test:
+            # Exercise MSI version sequencing with the same compiled payload.
+            # Keep this synthetic predecessor out of the artifact directory.
+            previous = stage / "previous.msi"
+            prepare(stage, binaries, test_version="0.0.1")
+            subprocess.run(
+                ["wix", "build", "-arch", "x64", "Drift.wxs", "-o", previous],
+                cwd=stage,
+                check=True,
+            )
+            test_install(out, previous, stage)
 
 
 if __name__ == "__main__":

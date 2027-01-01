@@ -79,7 +79,7 @@ fn keyboard_focus_and_small_viewport() {
         assert!(app.dialog.is_none());
         ctx.memory_mut(|m| m.surrender_focus(egui::Id::unique("history-search")));
         frame(app, ctx, vec![key(Key::F1, Modifiers::NONE)], [462., 280.]);
-        assert!(matches!(app.dialog, Some(Dialog::Message(_))));
+        assert!(matches!(app.dialog, Some(Dialog::Help(_))));
         frame(app, ctx, vec![], [462., 280.]);
     });
 }
@@ -268,6 +268,7 @@ fn change_language_and_render_catalogs_at_two_widths() {
                     watch_clipboard: saved.watch_clipboard,
                     limits: saved.automation.limits,
                 },
+                Dialog::Help(keys::help(&saved.desktop)),
                 Dialog::Statistics(Default::default()),
                 Dialog::Automation(Box::new(automation::Editor::new(&saved.automation))),
                 Dialog::Completion(Default::default()),

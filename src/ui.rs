@@ -3,6 +3,7 @@ mod batch;
 mod completion;
 mod drop_zone;
 mod grabber;
+mod help;
 mod history;
 mod job_menu;
 mod navigation;
@@ -280,6 +281,7 @@ impl Access {
 }
 
 enum Dialog {
+    Help(String),
     Automation(Box<automation::Editor>),
     Welcome(Box<welcome::Setup>),
     Statistics(statistics::Dashboard),
@@ -2116,6 +2118,7 @@ impl Drift {
                         }
                     });
                 }
+                Dialog::Help(shortcuts) => keep=help::show(ui, shortcuts),
                 Dialog::Message(message) => {
                     ui.heading("Drift");
                     ui.label(&*message);
@@ -2230,7 +2233,7 @@ impl Drift {
                     self.clipboard.dismiss();
                     self.add_dialog(settings, links);
                 } else if self.shortcut == Some(Shortcut::Help) {
-                    self.dialog = Some(Dialog::Message(keys::help(&settings.desktop)));
+                    self.dialog = Some(Dialog::Help(keys::help(&settings.desktop)));
                 } else if self.shortcut == Some(Shortcut::Quit) {
                     self.closing = true;
                     self.grabber.pause();

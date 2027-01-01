@@ -1,0 +1,94 @@
+[
+  ["setup-and-import", [
+    ["save-to", ["choose-where-to-save-new-downloads-you-can-change-this-later-in-settings"]],
+    ["import-links", ["drop-a-text-drift-json-csv-html-or-idm-export-here-or-paste-its-full-path-you-will-review-the-links-before-anything-is-added"]],
+    ["expand-batch", ["preview-patterns-in-the-link-list"]],
+    ["review-links", ["optional-head-requests-use-your-current-connection-settings-some-sites-reject-checks-but-still-allow-downloads"]]
+  ]],
+  ["browser-capture", [
+    ["extensions", ["install-the-matching-extension-to-capture-downloads-use-recent-in-its-popup-to-review-browser-history"]],
+    ["review-links", ["browser-review-check-the-site-referrer-and-user-agent-below-choose-a-saved-https-login-if-needed-changing-the-link-clears-these-fields"]],
+    ["copy-url", ["includes-the-full-query-treat-signed-links-as-private"]]
+  ]],
+  ["clipboard-filters", [
+    ["clipboard-detect", ["offer-to-review-links-copied-to-the-clipboard"]],
+    ["allowed-hosts", ["allow-all"]],
+    ["ignored-hosts", ["stop-suggestions-for-this-site-and-its-subdomains-undo-in-settings"]],
+    ["paste-from-clipboard", ["clipboard-manual"]]
+  ]],
+  ["transfer-settings", [
+    ["save-changes", ["changes-apply-when-you-resume-existing-partial-data-stays-in-place"]],
+    ["refresh-download-address", ["paste-a-new-link-for-the-same-site-and-file-path-drift-checks-the-size-and-validator-before-saving-it-the-job-stays-paused"]],
+    ["rename-pending-download", ["the-new-name-will-be-numbered-if-a-file-already-exists"]],
+    ["cancel-downloads", ["drift-will-delete-partial-data-for-the-selected-downloads"]]
+  ]],
+  ["verify-checksum", [
+    ["file-checksum", ["optional-checksum-for-one-file-e-g-sha256"]],
+    ["calculate-sha-256", ["checksum-compare"]],
+    ["completed", ["checksum-match"]],
+    ["failed", ["checksum-mismatch"]]
+  ]],
+  ["alternate-download-links", [
+    ["file-checksum", ["for-one-file-only-enter-a-trusted-sha-256-checksum-above-and-one-mirror-per-line-site-logins-cannot-be-used-with-mirrors"]],
+    ["compare-speeds-before-starting", ["requests-up-to-128-kib-from-the-primary-link-and-each-of-up-to-seven-mirrors-all-sources-must-offer-the-same-file"]]
+  ]],
+  ["browse-ftp-or-webdav", [
+    ["remote-folder-url", ["enter-a-folder-url-ending-in-ftp-is-anonymous-webdav-can-use-the-https-login-below"]],
+    ["list-files", ["directory-browsing-does-not-use-custom-proxy-settings-clear-them-to-browse"]],
+    ["use-active-ftp-allow-an-incoming-data-connection", ["passive-is-the-default-enable-only-if-the-server-requires-active-ftp"]],
+    ["convert-ftp-text-line-endings-ascii-mode", ["converted-files-can-differ-from-the-original-resume-starts-from-zero"]]
+  ]],
+  ["connection-and-proxy", [
+    ["https-login", ["use-the-name-from-drift-login-set-never-paste-passwords-here"]],
+    ["proxy", ["http-https-or-socks-url-without-credentials"]],
+    ["proxy-login", ["saved-proxy-basic-name-for-https-only"]],
+    ["pac-policy", ["paste-simple-findproxyforurl-host-rules-leave-manual-proxy-fields-blank-saved-with-this-job"]],
+    ["sftp-login", ["profile-name-or-blank-for-ssh-agent"]],
+    ["check-ssh-host", ["verified-host-fingerprint-sha256"]]
+  ]],
+  ["queues-and-schedules", [
+    ["new-queue", ["main-follows-the-global-concurrency-limit-a-named-queue-can-use-up-to-five-of-those-slots"]],
+    ["new-schedule", ["keep-drift-running-a-start-action-also-resumes-manually-paused-jobs-new-schedules-start-disabled"]],
+    ["time-zone", ["use-a-zone-such-as-europe-berlin-or-asia-karachi"]],
+    ["timestamp", ["include-the-utc-offset-for-example-2030-06-01t08-00-00-05-00"]],
+    ["add-category", ["first-matching-extension-or-mime-prefix-wins-separate-extensions-with-commas"]]
+  ]],
+  ["speed-limit", [
+    ["shared-limits", ["limits-pause"]],
+    ["add-speed-profile", ["first-matching-window-wins-times-use-a-24-hour-clock-pause-active-jobs-before-changing-profiles"]],
+    ["properties", ["use-0-for-no-job-limit-global-and-site-limits-still-apply"]]
+  ]],
+  ["optional-video-tools", [
+    ["capture-stream", ["for-stream-capture-install-ffmpeg-with-ffprobe-and-add-both-tools-to-path-you-can-retry-packaging-after-installation"]],
+    ["check-qualities", ["manifest-only"]],
+    ["max-height", ["auto-quality"]],
+    ["live-recording", ["live-help"]],
+    ["recording-limit", ["unlimited-zero"]],
+    ["enable-youtube-downloads-with-yt-dlp", ["this-external-tool-receives-the-video-link-only-save-videos-you-have-permission-to-download-under-the-site-s-terms"]]
+  ]],
+  ["site-grabber", [
+    ["project-name", ["save-public-documentation-you-have-permission-to-copy"]],
+    ["scope", ["allow-up-to-eight-exact-https-sites-each-uses-the-same-path-prefix-and-its-own-robots-txt-saved-logins-only-apply-to-the-first-site"]],
+    ["profile", ["use-a-profile-name-only-private-pages-will-be-saved-to-disk-and-included-in-exports"]],
+    ["filters-and-file-size", ["keep-only-responses-matching-an-allowed-type-empty-lists-allow-all-blank-filter-rows-are-ignored", "use-regular-expressions-on-full-urls-include-rules-apply-to-discovered-links-exclusions-also-apply-to-start-urls-and-redirects"]],
+    ["start-or-resume", ["addresses-omit-queries-and-fragments-resume-the-saved-project-to-retry-failures"]],
+    ["offline-links", ["warn-before-opening-links-outside-the-offline-copy"]]
+  ]],
+  ["when-downloads-finish", [
+    ["when-finished", ["drift-waits-for-other-transfers-and-the-grabber-to-finish-then-shows-a-60-second-countdown-save-your-work-before-enabling-a-power-action"]],
+    ["run-a-program", ["allow-one-trusted-native-executable-by-absolute-path-never-use-a-file-from-the-download-queue", "optional-literal-arguments-one-per-line-no-shell-or-url-substitution"]],
+    ["Windows", ["runs-inside-windows-appcontainer-without-added-capabilities-choose-an-executable-accessible-to-packaged-applications"]],
+    ["macOS", ["requires-sandbox-exec-the-program-can-read-its-executable-and-system-libraries-access-to-personal-files-and-network-services-is-blocked"]],
+    ["Linux", ["requires-bubblewrap-the-program-runs-with-private-temporary-storage-without-home-files-downloads-desktop-services-or-network-access"]]
+  ]],
+  ["desktop-integration", [
+    ["keep-awake", ["screen-sleep"]],
+    ["startup-on", ["startup-immediate"]],
+    ["paused", ["storage-full", "storage-timer"]]
+  ]],
+  ["privacy", [
+    ["save-panic", ["local-only"]],
+    ["history-snapshot", ["history-scope"]],
+    ["history-layout", ["history-defaults"]]
+  ]]
+]

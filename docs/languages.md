@@ -17,9 +17,13 @@ Missing glyphs can appear as boxes. On Debian and Ubuntu, check for the system p
 3. Check the library, table, action buttons and dialogs at 100%, 150% and 200% scale. Try the expanded English test locale `en-XA` to spot narrow controls. Verify keyboard focus and reading order, especially for right-to-left languages.
 4. Report clipped labels, missing characters and confusing wording with the locale, operating system, text scale, current label and suggested wording. Use synthetic filenames in screenshots.
 
-## Offline quick starts
+## Offline help and quick starts
 
-Choose **Quick start by language** in the offline manual. The three steps for each language use the button labels from its desktop catalog. The explanations are drafts and need review by fluent readers. To correct a guide, update [the quick start text](site/quickstart.json) and rebuild the manual with `python3 tools/build_docs.py`. The builder checks that each catalog has a guide and that each referenced button exists.
+Choose **Quick start by language** in the offline manual. Select a language for three steps to start a download. Expand any of 15 topics below the steps for settings, examples and troubleshooting. To check a file, for instance, expand **Verify checksum** and compare the result with the publisher’s value.
+
+Press **F1** in the desktop library (or your assigned help key) to see the same reference under the keyboard shortcuts. This works without a network connection. Shortcut descriptions and the detailed English chapters are still in English.
+
+Both versions use [one topic index](site/topics.json). Each entry pairs a topic identifier with a list of control identifiers and their explanations. Use identifiers from the English catalog. The builder and desktop test check the references. The explanations are drafts and need review by fluent readers. To correct a guide, update [the quick start text](site/quickstart.json) and rebuild the manual with `python3 tools/build_docs.py`. The builder checks that each catalog has a guide and that each referenced button exists.
 
 
 ## Find labels that still need work

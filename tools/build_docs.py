@@ -90,9 +90,33 @@ def convert(slug):
     )
 
 
+def topic_reference(topics, labels, code):
+    """Keep translated help synchronized with the desktop's actual wording."""
+    names = {**labels, "Windows": "Windows", "Linux": "Linux", "macOS": "macOS"}
+    parts = []
+    for topic, entries in topics:
+        if not entries:
+            raise ValueError(f"Empty help topic: {topic}")
+        rows = []
+        for term, keys in entries:
+            if not keys:
+                raise ValueError(f"Missing explanation for {term}")
+            paragraphs = "".join(f"<p>{escape(labels[key])}</p>" for key in keys)
+            if term == "expand-batch":
+                paragraphs += '<code dir="ltr">[001-100]  [a-z]  {1..12}  *</code>'
+            rows.append(f"<dt>{escape(names[term])}</dt><dd>{paragraphs}</dd>")
+        parts.append(
+            f'<details class="topic" id="{code}-{topic}">'
+            f"<summary>{escape(labels[topic])}</summary>"
+            f'<dl>{"".join(rows)}</dl></details>'
+        )
+    return "".join(parts)
+
+
 def quickstart():
     """Pair native-language guidance with the actual localized desktop buttons."""
     guides = json.loads((DOCS / "site/quickstart.json").read_text(encoding="utf-8"))
+    topics = json.loads((DOCS / "site/topics.json").read_text(encoding="utf-8"))
     locales = ROOT / "crates/drift-ui/locales"
     if set(guides) != {p.stem for p in locales.glob("*.ftl")}:
         raise ValueError("Quick start guides and desktop catalogs must match")
@@ -103,7 +127,7 @@ def quickstart():
             raise ValueError("Invalid language code")
         labels = dict(
             re.findall(
-                r"^([a-z-]+) = (.+)$",
+                r"^([a-z][a-z0-9-]*) = (.+)$",
                 (locales / (code + ".ftl")).read_text(encoding="utf-8"),
                 re.M,
             )
@@ -125,14 +149,15 @@ def quickstart():
                 raise ValueError("Empty instruction for " + code)
             buttons = " · ".join(f"<bdi>{escape(labels[k])}</bdi>" for k in keys)
             steps += f"<li><strong>{buttons}</strong><br>{escape(text)}</li>"
+        reference = topic_reference(topics, labels, code)
         sections.append(
             f'<section class="guide" {attrs} aria-labelledby="guide-{code}">'
             f'<h2 id="guide-{code}">{escape(guide["title"])}</h2><ol>{steps}</ol>'
-            f'<a href="#guides" lang="en" dir="ltr">↑ Languages</a></section>'
+            f'{reference}<a href="#guides" lang="en" dir="ltr">↑ Languages</a></section>'
         )
     return (
         '<h1 id="guides">Quick start by language</h1>'
-        "<p>Choose a language for your first download. These draft guides use the labels in the desktop preview.</p>"
+        "<p>Choose your language for a first download and a reference to the desktop controls. Expand a topic below the three steps. Translations are drafts.</p>"
         '<div class="languages">' + "".join(index) + "</div>" + "".join(sections)
     )
 

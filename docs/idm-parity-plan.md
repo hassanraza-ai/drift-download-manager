@@ -8,7 +8,7 @@
 
 | Scope | Owner | Work in progress | Files or checks in use |
 |---|---|---|---|
-| U16 | Codex (parity/engine) | Expand the three-step quick starts into offline topic guides for all 31 catalogs, check navigation and layout | `tools/build_docs.py`, `tools/test_docs.py`, `docs/site/`, `docs/languages.md` |
+| U8 | Codex (parity/engine) | Test Orca speech generation and focus order on a disposable Linux session and synthetic downloads | `tools/accessibility_probe.py`, `tools/`, `src/ui/`, Linux accessibility tests |
 | Q12 | Codex (parity/engine) | Linux live sandbox passed locally. Verify hosted Ubuntu policy refusal and recheck corrected Windows and macOS launchers | `src/ui/completion.rs`, `crates/drift-platform/`, `docs/automation.md`, `.github/workflows/tests.yml` |
 
 ### Coordinating changes
@@ -235,7 +235,7 @@ the 0.4.0 code as read.
 | U5 | Themes/DPI/RTL | ✅ | Light only | ✅ dark/light/system, RTL | Done |
 | U6 | Localization | ~50 languages | English | 30+ at 1.0 | Done |
 | U7 | Keyboard shortcuts | ✅ | Partial | ✅ full + customizable | Done |
-| U8 | Accessibility | Weak | Weak | ✅ screen reader, contrast | Partial |
+| U8 | Accessibility | Weak | Weak | ✅ screen reader, contrast | Claimed |
 | U9 | Floating drop window | ✅ | ❌ | ✅ optional | Done |
 | U10 | Shell integration | ✅ IE/Explorer menus | ❌ | ✅ Explorer/Finder/Nautilus | Done |
 | U11 | Installer/updater | ✅ | DEB only | MSI/DMG/DEB/RPM/Flatpak + signed update | Partial |
@@ -243,7 +243,7 @@ the 0.4.0 code as read.
 | U13 | Command line | ✅ `idman /d ...` | `--version` only | ✅ full + IDM-compatible shim | Done |
 | U14 | Remote control | ❌ | ❌ | ✅ web UI/API (differentiator) | Done |
 | U15 | Crash reporting | ✅ | ❌ | ✅ opt-in | Done |
-| U16 | Multi-language help | ✅ | README | ✅ docs site | Claimed |
+| U16 | Multi-language help | ✅ | README | ✅ docs site | Done |
 
 ### 3.7 Settings surface (must exist, not just defaults)
 

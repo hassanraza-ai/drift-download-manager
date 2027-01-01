@@ -93,3 +93,12 @@ footer a:hover {text-decoration:underline}
 .guide h2:target {color:var(--accent)}
 .guide[dir="rtl"] {line-height:2}
 .guide[lang="ur"] {line-height:2.35}
+
+.topic {border-top:1px solid var(--rule)}
+.topic summary {padding:12px 6px; color:var(--accent); font-weight:650; cursor:pointer}
+.topic[open] summary {background:var(--wash); border-radius:6px}
+.topic dl {padding-inline:14px}
+.topic dt {font-weight:650; color:var(--ink)}
+.topic dd {margin:0 0 1.2em}
+.topic dd p {margin:.3em 0}
+.guide>a {display:inline-block; margin-top:16px}

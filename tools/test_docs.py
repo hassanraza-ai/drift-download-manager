@@ -41,12 +41,29 @@ with sync_playwright() as playwright:
                         """els => els.every(s => s.querySelectorAll("li").length === 3 &&
                         s.scrollWidth <= s.clientWidth && getComputedStyle(s).direction === s.dir)"""
                     )
+                    topics = page.locator(".guide details.topic")
+                    assert topics.count() == 31 * 15
+                    assert topics.evaluate_all(
+                        """items => {
+                            for (const d of items) d.open = true;
+                            return items.every(d => d.scrollWidth <= d.clientWidth &&
+                                d.querySelector('summary').innerText.trim() &&
+                                d.querySelectorAll('dt').length > 0 &&
+                                [...d.querySelectorAll('dd')].every(el => el.innerText.trim()));
+                        }"""
+                    )
+                    assert page.evaluate(
+                        "document.documentElement.scrollWidth <= window.innerWidth"
+                    )
+                    first = topics.first
+                    first.locator("summary").press("Enter")
+                    assert not first.evaluate("el => el.open")
                 if width == 360:
-                    page.locator("summary").click()
+                    page.locator("nav summary").click()
                 assert page.locator("nav [aria-current]:visible").count() == 1, path
                 assert page.locator("nav a:visible").count() == len(pages)
                 if width == 360:
-                    page.locator("summary").click()
+                    page.locator("nav summary").click()
                 page.keyboard.press("Control+Home")
                 assert page.locator("main").bounding_box()["width"] >= 300
     assert not errors, errors

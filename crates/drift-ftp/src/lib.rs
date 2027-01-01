@@ -121,6 +121,7 @@ fn failure(code: Option<i32>) -> Error {
         Some(51 | 60 | 90) => {
             message("Server certificate or SSH host fingerprint verification failed.")
         }
+        Some(77) => message("System curl could not read the FTP certificate bundle."),
         Some(67) => message("Remote login failed. Check the account and SSH agent."),
         Some(78) => message("Remote file not found."),
         Some(33 | 36) => message("Remote server rejected the resume offset."),
@@ -202,6 +203,24 @@ impl Remote<'_> {
             }
             "ftp" => (),
             _ => return Err(message("Unsupported file transfer protocol.")),
+        }
+        // Schannel ignores CURL_CA_BUNDLE. Allow an explicit local trust
+        // bundle only from the launch environment, never a link or job.
+        if matches!(self.url.scheme(), "ftps" | "ftpes")
+            && let Some(path) = std::env::var_os("DRIFT_FTP_CA_FILE")
+        {
+            let path = PathBuf::from(path);
+            #[cfg(windows)]
+            if !matches!(path.components().next(), Some(std::path::Component::Prefix(p)) if matches!(p.kind(), std::path::Prefix::Disk(_)))
+            {
+                return Err(message("Use a local drive for the FTP certificate bundle."));
+            }
+            if !path.is_absolute() || !path.is_file() {
+                return Err(message(
+                    "DRIFT_FTP_CA_FILE must name an existing absolute PEM file.",
+                ));
+            }
+            cmd.arg("--cacert").arg(path);
         }
         cmd.arg("--url").arg(address);
         Ok(cmd)

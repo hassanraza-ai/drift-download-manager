@@ -19,6 +19,12 @@ drift add ftp://files.example/pub/readme.txt
 
 The scheme `ftpes` requires explicit TLS on the FTP control connection, usually port 21. The scheme `ftps` starts with TLS, usually on port 990. Both require TLS 1.2 or newer and a trusted server certificate. Plain FTP is unencrypted. All three use anonymous login and binary transfers. Passive mode is the default. Drift uses system curl at `/usr/bin/curl` on Linux and macOS or `System32\curl.exe` on Windows. The executable must support the selected protocol. By default transfers run directly, with curl's user configuration disabled. Credentials in URLs, HTTP headers and mirror options are rejected. Local process inspection can show the file path, proxy endpoint and exceptions.
 
+### Private FTP certificate authorities
+
+Leave the trust settings unchanged for public servers. For a private FTPS or FTPES service, an administrator can supply a PEM certificate bundle. To use it, set `DRIFT_FTP_CA_FILE` to an absolute local file path before launching Drift. On Windows use a drive path. The file applies to every encrypted FTP connection in that Drift process, so use only a bundle from a trusted administrator. A missing bundle stops the connection. Restart Drift without the variable to restore normal trust settings.
+
+Drift passes the file to [curl’s certificate option](https://curl.se/docs/manpage.html#--cacert) without adding a root to the operating system. The endpoint still needs a certificate valid for its hostname. The setting never comes from a download link, queue or imported project.
+
 ### Proxy for passive downloads
 
 In **Connection and proxy**, enter a manual HTTP, HTTPS, SOCKS4, SOCKS4a, SOCKS5 or SOCKS5h proxy URL. Use a comma-separated list for **Exceptions**. These settings override environment proxy exceptions. HTTP and HTTPS proxies must allow CONNECT to both the control port and the server's passive data ports. Check that your system curl supports the proxy scheme. Active FTP, directory browsing and SFTP cannot use this setting. PAC files and saved proxy logins require HTTP or HTTPS downloads.
@@ -91,6 +97,6 @@ FTP, FTPS and SFTP use one data stream. Drift saves completed 64 KiB blocks and 
 
 For the Linux loopback test, build the workspace and use a Python virtual environment with `pyftpdlib==2.2.0`, `pyopenssl==26.5.1` and `asyncssh==2.25.0`. Run `python tools/file_probe.py` with curl, OpenSSL and the OpenSSH client tools installed. The script uses temporary profiles, keys and servers. It checks the resumed offset against Drift's bitmap, verifies the result bytes and rejects a wrong SFTP host key.
 
-The hosted macOS job runs the same checks with Homebrew OpenSSL. Both Linux and macOS first reject the untrusted local FTPS and FTPES certificates, then use the temporary CA bundle. The hosted Windows job checks rejection only for these two protocols to leave the system trust store unchanged. It exercises WebDAV, FTP and SFTP transfers with a unique disposable SFTP login scoped to the loopback server. The job removes that login on exit. Do not run the Windows fixture against a personal profile.
+The hosted macOS job runs the same checks with Homebrew OpenSSL. The test first rejects the untrusted local FTPS and FTPES certificates, checks that a missing bundle fails and then supplies the temporary CA file for both protocols. The system trust store stays unchanged. It exercises WebDAV, FTP and SFTP transfers with a unique disposable SFTP login scoped to the loopback server. The job removes that login on exit. Do not run the Windows fixture against a personal profile.
 
 Run `python tools/sftp_login_probe.py` in the same environment with GNOME Keyring and D-Bus to check password authentication. It uses a temporary keyring and verifies the server receives no password for an account mismatch or an incorrect host key.

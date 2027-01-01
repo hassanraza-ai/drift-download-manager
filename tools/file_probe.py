@@ -246,16 +246,20 @@ def ftp(root, env, scheme):
             # Require an attempted TLS handshake and a rejected listing before
             # trusting the disposable CA on clients with file-based bundles.
             untrusted = dict(env)
-            untrusted.pop("CURL_CA_BUNDLE", None)
+            untrusted.pop("DRIFT_FTP_CA_FILE", None)
             rejected = subprocess.run(
                 [BINARY, "ftp-list", address, "--json"],
                 env=untrusted, timeout=25, capture_output=True,
             )
             assert rejected.returncode != 0 and tls_requested.is_set() and not offsets
             print(scheme, "untrusted listing refused", flush=True)
-            if WINDOWS:
-                # Do not install a certificate into the Schannel trust store.
-                return
+            missing = subprocess.run(
+                [BINARY, "ftp-list", address, "--json"],
+                env=dict(env, DRIFT_FTP_CA_FILE=str(root / "missing.pem")),
+                timeout=25, capture_output=True,
+            )
+            assert missing.returncode and b"DRIFT_FTP_CA_FILE" in missing.stderr
+
         rows = {r["url"]: r for r in listing(address)}
         assert rows[address + "file.bin"]["size"] == len(DATA)
         assert rows[address + "nested/"]["collection"]
@@ -490,9 +494,10 @@ if __name__ == "__main__":
             USERPROFILE=tmp,
             XDG_DATA_HOME=tmp,
             LOCALAPPDATA=tmp,
-            CURL_CA_BUNDLE=str(root / "cert.pem"),
+            DRIFT_FTP_CA_FILE=str(root / "cert.pem"),
             NO_PROXY="127.0.0.1",
         )
+        env.pop("CURL_CA_BUNDLE", None)
         webdav(root, env)
         for protocol in ["ftp", "ftpes", "ftps"]:
             ftp(root, env, protocol)

@@ -12,6 +12,7 @@ from unittest.mock import patch
 
 from selenium import webdriver
 from selenium.webdriver.common.by import By
+from selenium.webdriver.common.keys import Keys
 from selenium.webdriver.firefox.service import Service
 
 import capture_probe as cap
@@ -20,10 +21,24 @@ from package import install_user, load_manifests, write_extensions
 
 class Origin(cap.Recent):
     def do_GET(self):
-        if self.path == "/":
-            body = b'<a id="save" href="/fixture.txt">Download test file</a>'
+        if self.path in ("/", "/media", "/common.js"):
+            mime = "text/html"
+            if self.path == "/common.js":
+                mime = "text/javascript"
+                body = self.server.common
+            elif self.path == "/media":
+                body = b"""<!DOCTYPE html><meta charset="utf-8">
+                    <script src="/common.js"></script>
+                    <video preload="none"><source src="/sample.webm?fixture=1"></video>
+                    <button id="panel" onclick="inspectPage('panel')">Show panel</button>
+                    <button id="check" onclick="const choice=inspectPage('reviewMedia').pick;
+                        this.textContent = choice === location.origin + '/sample.webm?fixture=1'
+                        ? 'selected' : choice === null ? 'empty' : 'wrong'">Check</button>
+                    <button id="before">Focus before picker</button>"""
+            else:
+                body = b'<a id="save" href="/fixture.txt">Download test file</a>'
             self.send_response(200)
-            self.send_header("Content-Type", "text/html")
+            self.send_header("Content-Type", mime)
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
             self.wfile.write(body)
@@ -155,6 +170,22 @@ def capture(root, server, host):
     with webdriver.Firefox(options=options, service=Service(env=env)) as driver:
         print("Firefox", driver.capabilities["browserVersion"], flush=True)
         origin = f"http://127.0.0.1:{server.server_port}"
+        # Exercise the exact serialized picker code in a synthetic Firefox
+        # document. No browser or host permissions are needed for this check.
+        with ZipFile(root / "drift-firefox.xpi") as archive:
+            server.common = archive.read("common.js")
+        driver.get(origin + "/media")
+        driver.find_element(By.ID, "panel").click()
+        driver.find_element(By.ID, "before").click()
+        webdriver.ActionChains(driver).send_keys(
+            Keys.TAB, Keys.TAB, Keys.ENTER
+        ).perform()
+        check = driver.find_element(By.ID, "check")
+        check.click()
+        assert check.text == "selected", "Firefox media keyboard selection failed"
+        check.click()
+        assert check.text == "empty", "Firefox retained a consumed media choice"
+        print("Firefox accepted a keyboard media selection once")
         observe(driver, root, origin)
         assert server.imported.wait(15), "Firefox history review failed"
         recent = firefox_folder / "recent.txt"

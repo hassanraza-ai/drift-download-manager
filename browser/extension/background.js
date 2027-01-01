@@ -126,23 +126,35 @@ driftBrowser.runtime.onMessage.addListener((message, sender, respond) => {
   return true;
 });
 
-driftBrowser.runtime.onInstalled?.addListener(() => {
-  driftBrowser.contextMenus.removeAll(() => {
+// Firefox resolves removeAll as a Promise. Use the callback form on
+// Chromium so installation also works on the oldest supported versions.
+const manualActions = [
+  { id: "drift-send", title: "Download link with Drift", contexts: ["link"], field: "linkUrl" },
+  { id: "drift-media", title: "Download media with Drift", contexts: ["image", "video", "audio"], field: "srcUrl" },
+  { id: "drift-page", title: "Download page with Drift", contexts: ["page"], field: "pageUrl" },
+];
+function installMenus() {
+  for (const {id, title, contexts} of manualActions) {
     driftBrowser.contextMenus.create({
-      id: "drift-send", title: "Download with Drift",
-      contexts: ["link", "image", "video", "audio", "page"],
-      documentUrlPatterns: ["http://*/*", "https://*/*"],
+      id, title, contexts, documentUrlPatterns: ["http://*/*", "https://*/*"],
     });
-  });
+  }
+}
+driftBrowser.runtime.onInstalled?.addListener(() => {
+  if (globalThis.browser) return driftBrowser.contextMenus.removeAll().then(installMenus);
+  driftBrowser.contextMenus.removeAll(installMenus);
 });
 
 driftBrowser.contextMenus?.onClicked.addListener(async (info, tab) => {
-  if (info.menuItemId !== "drift-send" || !tab || tab.incognito !== false) return;
-  const raw = info.linkUrl || info.srcUrl || info.pageUrl;
+  if (!tab || tab.incognito !== false) return;
+  const action = manualActions.find(row => row.id === info.menuItemId);
+  if (!action) return;
+  let text = "!";
   try {
-    await queueLinks([raw], false);
-    await driftBrowser.action.setBadgeText({ text: "✓", tabId: tab.id });
-  } catch {
-    await driftBrowser.action.setBadgeText({ text: "!", tabId: tab.id });
-  }
+    // A linked image has both linkUrl and srcUrl. Never silently substitute
+    // the enclosing link or page when the selected target is unsupported.
+    await queueLinks([info[action.field]], false);
+    text = "✓";
+  } catch { /* The badge reports that the handoff was declined. */ }
+  await driftBrowser.action.setBadgeText({text, tabId: tab.id}).catch(() => {});
 });

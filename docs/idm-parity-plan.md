@@ -8,8 +8,8 @@
 
 | Scope | Owner | Work in progress | Files or checks in use |
 |---|---|---|---|
+| G3 | Codex (parity/engine) | Add bounded, explicitly named HTTPS origins for documentation with separate policies and anonymous clients | `crates/drift-grabber`, `src/ui/grabber.rs`, `docs/grabber.md` |
 | M10 | Codex (parity/engine) | Verify poster and caption discovery with synthetic Chromium and Firefox documents | `browser/smoke.py`, `browser/firefox_probe.py` |
-| B2 | Codex (parity/engine) | Exercise browser context menu installation and link, page, image, video and audio handoff | `browser/extension/background.js`, `browser/background.test.cjs` |
 
 ### Coordinating changes
 
@@ -179,7 +179,7 @@ the 0.4.0 code as read.
 | # | Capability | IDM behavior | Drift 0.4 | Target | Work |
 |---|---|---|---|---|---|
 | B1 | Take over browser downloads | ✅ all major browsers | ✅ Chrome/Firefox (Linux) | ✅ Chrome/Edge/Brave/Opera/Firefox, Win/mac/Linux | Partial |
-| B2 | "Download with..." context menu | ✅ | Partial (YouTube button) | ✅ links, media, page | Claimed |
+| B2 | "Download with..." context menu | ✅ | Partial (YouTube button) | ✅ links, media, page | Done |
 | B3 | Media panel / floating button | ✅ | ❌ | ✅ overlay + popup list | Done |
 | B4 | Download all links | ✅ filtered dialog | ❌ | ✅ | Done |
 | B5 | Capture exclusions | Site/type/size lists | ❌ | ✅ | Done |
@@ -215,7 +215,7 @@ the 0.4.0 code as read.
 |---|---|---|---|---|---|
 | G1 | Recursive crawl | ✅ levels, max pages | ❌ | ✅ BFS with frontier | Done |
 | G2 | URL/type/size filters | ✅ | ❌ | ✅ regex + MIME | Done |
-| G3 | Same-site restriction | ✅ | ❌ | ✅ host/domain/path | Partial |
+| G3 | Same-site restriction | ✅ | ❌ | ✅ host/domain/path | Claimed |
 | G4 | robots.txt | Optional | ❌ | ✅ default respect | Done |
 | G5 | Offline rewriting | ✅ HTML/CSS links | ❌ | ✅ + srcset, CSS `url()` | Done |
 | G6 | Project resume | ✅ | ❌ | ✅ SQLite frontier | Done |

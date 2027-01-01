@@ -21,6 +21,10 @@ from package import install_user, load_manifests, write_extensions
 
 class Origin(cap.Recent):
     def do_GET(self):
+        if self.path.split("?")[0] in ("/cover.png", "/subtitle.vtt", "/chapters.txt"):
+            self.send_response(204)
+            self.end_headers()
+            return
         if self.path in ("/", "/media", "/common.js"):
             mime = "text/html"
             if self.path == "/common.js":
@@ -29,7 +33,12 @@ class Origin(cap.Recent):
             elif self.path == "/media":
                 body = b"""<!DOCTYPE html><meta charset="utf-8">
                     <script src="/common.js"></script>
-                    <video preload="none"><source src="/sample.webm?fixture=1"></video>
+                    <video preload="none" poster="/cover.png#frame">
+                    <source src="/sample.webm?fixture=1">
+                    <track kind="captions" src="/subtitle.vtt?lang=en">
+                    <track kind="chapters" src="/chapters.txt"></video>
+                    <button id="extras" onclick="this.textContent =
+                        inspectPage('extras').sort().join(' ')">Review extras</button>
                     <button id="panel" onclick="inspectPage('panel')">Show panel</button>
                     <button id="check" onclick="const choice=inspectPage('reviewMedia').pick;
                         this.textContent = choice === location.origin + '/sample.webm?fixture=1'
@@ -175,6 +184,12 @@ def capture(root, server, host):
         with ZipFile(root / "drift-firefox.xpi") as archive:
             server.common = archive.read("common.js")
         driver.get(origin + "/media")
+        extras = driver.find_element(By.ID, "extras")
+        extras.click()
+        assert (
+            extras.text == f"{origin}/cover.png {origin}/subtitle.vtt?lang=en"
+        ), extras.text
+        print("Firefox discovered the poster and caption separately from video")
         driver.find_element(By.ID, "panel").click()
         driver.find_element(By.ID, "before").click()
         webdriver.ActionChains(driver).send_keys(

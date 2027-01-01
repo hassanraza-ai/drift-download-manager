@@ -80,17 +80,28 @@ def main():
                 expect(status).to_contain_text("Opened Drift")
             # Exercise keyboard selection in the packaged panel with a
             # synthetic video source. No extra host permission is needed.
+            page.route(
+                "https://media.invalid/**", lambda route: route.fulfill(status=204)
+            )
             assert page.evaluate("""() => {
                 const video = document.createElement("video");
                 video.preload = "none";
                 const source = document.createElement("source");
                 source.src = "https://media.invalid/pick.webm?secret=test";
-                video.append(source);
+                video.poster = "https://media.invalid/art.png#frame";
+                const captions = document.createElement("track");
+                captions.kind = "subtitles";
+                captions.src = "https://media.invalid/en.vtt?fixture=1";
+                video.append(source, captions);
                 const anchor = document.createElement("button");
                 document.body.append(video, anchor);
                 anchor.focus();
                 return inspectPage("panel");
             }""") == 1
+            assert page.evaluate('inspectPage("extras").sort()') == [
+                "https://media.invalid/art.png",
+                "https://media.invalid/en.vtt?fixture=1",
+            ]
             page.keyboard.press("Tab")  # Close
             page.keyboard.press("Tab")  # Media link
             page.keyboard.press("Enter")

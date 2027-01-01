@@ -498,3 +498,60 @@ for (const browser of ["browser", "chrome"]) {
     assert.deepEqual(calls,[["inspect",42,"links"],["inspect",42,"links"],"hello","batch"]);
   });
 }
+
+for (const browser of ["browser", "chrome"]) {
+  test(browser + " menu installation and handoff keep links and media separate", async () => {
+    let install, click;
+    const menus = [], sent = [], badges = [];
+    const api = {
+      runtime: {
+        onStartup: {addListener() {}}, onMessage: {addListener() {}},
+        onInstalled: {addListener(callback) { install = callback; }},
+        async sendNativeMessage(name, message) {
+          assert.equal(name, host);
+          if (message.action === "hello") return {ok:true,proto:2,caps:["batch"]};
+          assert.equal(message.action,"batch");
+          assert.equal(message.later,false);
+          sent.push(...message.urls);
+          return {ok:true};
+        },
+      },
+      action:{async setBadgeText({text, tabId}) {assert.equal(tabId,42);badges.push(text);}},
+      downloads:{onCreated:{addListener() {}}},
+      contextMenus:{
+        removeAll(...args) {
+          menus.length = 0;
+          if (browser === "browser") {
+            assert.equal(args.length, 0);
+            return Promise.resolve();
+          }
+          args[0]();
+        },
+        create(item) {menus.push(item);},
+        onClicked:{addListener(callback) {click = callback;}},
+      },
+    };
+    const context = vm.createContext({[browser]:api,URL,TextEncoder});
+    for (const script of ["common.js","background.js"]) {
+      vm.runInContext(fs.readFileSync(path.join(sources,script),"utf8"),context);
+    }
+    await install();
+    await install();
+    assert.equal(menus.length,3);
+    const tab = {id:42,incognito:false};
+    const urls = {pageUrl:"https://docs.test/index",linkUrl:"https://docs.test/file",srcUrl:"https://cdn.test/item"};
+    for (const [type, key] of Object.entries({link:"linkUrl",page:"pageUrl",image:"srcUrl",audio:"srcUrl",video:"srcUrl"})) {
+      const menu = menus.find(m => m.contexts.includes(type));
+      assert.deepEqual([...menu.documentUrlPatterns],["http://*/*","https://*/*"]);
+      const info = {...urls,menuItemId:menu.id};
+      await click(info,{...tab,incognito:true});
+      await click(info,{id:42});
+      assert.equal(sent.length,0);
+      await click(info,tab);
+      assert.deepEqual(sent.splice(0),[urls[key]]);
+      await click({...info,[key]:"blob:https://docs.test/unsupported"},tab);
+      assert.deepEqual(sent,[]);
+      assert.deepEqual(badges.splice(0),["✓","!"]);
+    }
+  });
+}

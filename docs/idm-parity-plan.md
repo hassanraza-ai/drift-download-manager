@@ -8,6 +8,7 @@
 
 | Scope | Owner | Work in progress | Files or checks in use |
 |---|---|---|---|
+| B7 | Codex (parity/engine) | Opt-in review in a private tab with per-send consent. Keep automatic capture and history import off in private mode | `browser/extension`, browser manifests and tests, `docs/browser.md` |
 | Q5 | Codex (parity/engine) | Bind session-approved finish actions to recurring starts and verify missed, overlapping and cancelled runs | `src/ui/completion.rs`, scheduler and queue event handling, `docs/automation.md` |
 
 ### Coordinating changes
@@ -183,7 +184,7 @@ the 0.4.0 code as read.
 | B4 | Download all links | ✅ filtered dialog | ❌ | ✅ | Done |
 | B5 | Capture exclusions | Site/type/size lists | ❌ | ✅ | Done |
 | B6 | Pass cookies/referer/UA | ✅ | Headers passed | ✅ + encrypted storage | Open |
-| B7 | Private/incognito behavior | Configurable | Skipped | Configurable | Partial |
+| B7 | Private/incognito behavior | Configurable | Skipped | Configurable | Claimed |
 | B8 | Extension auto-update | Via store | Manual sideload | Store + signed self-update | External |
 | B9 | Native host install | Silent | DEB only | Per-user installer, all OSes | Partial |
 | B10 | Browser download history import | Partial | ❌ | ✅ (Chrome/Firefox APIs) | Done |

@@ -1,6 +1,6 @@
 # Capture an authorized video stream
 
-Use this feature only for media you are authorized to save. Install FFmpeg with ffprobe and put both executables on your PATH. Open **Setup and import** to check that Drift can find them. Drift refuses protected streams. It does not acquire licenses or bypass access controls.
+Use this feature only for media you are authorized to save. For a single MP4, install FFmpeg with ffprobe and put both executables on your PATH. Open **Setup and import** to check that Drift can find them. Drift refuses protected streams. It does not acquire licenses or bypass access controls.
 
 ## Check available resolutions
 
@@ -32,11 +32,19 @@ Select the active job and choose **Finish recording** to save the completed segm
 
 If the playlist moved past the saved segment, the source changed, or validation failed, Drift keeps the staged files. Old recordings without a checkpoint cannot be resumed safely. Copy any partial recording you need before choosing **Cancel**, which discards the staged files.
 
+## Save separate audio and video
+
+If a manifest supplies separate video and audio tracks and either helper is missing, Drift saves both and marks the job **Completed (unmerged)**. You can also request this explicitly with `drift add URL --keep-tracks`. This option requires two tracks and cannot be combined with a checksum for the combined file. A stream with one track still needs the helpers.
+
+For MP4 inputs look for `movie.video.mp4` and `movie.audio.m4a` in the destination folder. Other formats can have different suffixes. Unknown containers use `.bin`. Drift numbers the separate files independently on a collision, even when the final MP4 has a different collision policy. Their names appear in the job details. The CLI JSON status is `Unmerged`.
+
+Choose **Resume / Retry** after installing the helpers to create the combined movie. Drift verifies and uses private copies of the tracks so editing a public copy does not alter the merge. Removing the job discards the private copies. The separate files remain available after a merge or removal. Allow room for all three copies during the merge.
+
 ## Retry packaging
 
 When all tracks finish, Drift saves their SHA-256 checksums and uses FFmpeg to put them into one MP4. Before publishing, it uses ffprobe to read the output duration. When a duration is available from the manifest or recorded segments, the allowed difference is 0.5%, with a minimum allowance of 0.25 seconds and a maximum of 2 seconds. A missing or nonpositive output duration always fails.
 
-If a tool is missing or packaging fails, the job stays in **Failed** and keeps its source tracks. Install or fix the tools, restart Drift if you changed PATH, then select **Resume / Retry**. As long as the source, options and saved tracks still match, Drift retries locally. It does not need another request for the manifest or segments. If the saved bytes changed, the job needs repair. Choosing **Cancel** removes staged files.
+If the stream needs the helpers and one is missing, or if packaging fails, the job stays in **Failed** and keeps its source tracks. Install or fix the tools, restart Drift if you changed PATH, then select **Resume / Retry**. As long as the source, options and saved tracks still match, Drift retries locally. It does not need another request for the manifest or segments. If the saved bytes changed, the job needs repair. Choosing **Cancel** removes staged files.
 
 ## Optional video helper
 

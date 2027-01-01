@@ -71,7 +71,10 @@ impl Filter {
             Self::All => true,
             Self::Active => status.busy(),
             Self::Paused => status == Status::Paused,
-            Self::Completed => matches!(status, Status::Completed | Status::Skipped),
+            Self::Completed => matches!(
+                status,
+                Status::Completed | Status::Unmerged | Status::Skipped
+            ),
             Self::Failed => matches!(status, Status::Failed | Status::NeedsRepair),
             Self::Cancelled => status == Status::Cancelled,
         }
@@ -1282,6 +1285,7 @@ impl Drift {
                             .add_enabled(
                                 stable
                                     && (statuses(Status::Paused)
+                                        || statuses(Status::Unmerged)
                                         || statuses(Status::Failed)
                                         || statuses(Status::Cancelled)),
                                 egui::Button::new(tr("Resume / Retry")),
@@ -2234,7 +2238,7 @@ fn error_text(ui: &mut egui::Ui, error: &str) {
 fn status_color(status: Status, colors: Palette) -> Color32 {
     match status {
         Status::Downloading => colors.blue,
-        Status::Completed => colors.accent,
+        Status::Completed | Status::Unmerged => colors.accent,
         Status::Paused => colors.amber,
         Status::Failed | Status::NeedsRepair => colors.red,
         _ => colors.muted,

@@ -18,6 +18,7 @@ pub enum Status {
     NeedsRepair,
     Failed,
     Skipped,
+    Unmerged,
     Completed,
 }
 
@@ -33,6 +34,7 @@ impl Status {
             Self::NeedsRepair => "Needs repair",
             Self::Failed => "Failed",
             Self::Skipped => "Skipped",
+            Self::Unmerged => "Completed (unmerged)",
             Self::Completed => "Completed",
         }
     }
@@ -432,6 +434,8 @@ pub enum Collision {
 pub struct JobOptions {
     pub collision: Collision,
     pub stream: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub keep_tracks: bool,
     pub record_seconds: Option<u64>,
     pub record_kib: Option<u64>,
     pub max_height: Option<u64>,

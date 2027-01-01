@@ -4,6 +4,7 @@ mod dash;
 mod hls;
 mod mux;
 mod recovery;
+mod separate;
 use super::{ffmpeg, stop_child};
 use drift_core::{Error, check, filename, safe_name, validate_url};
 use drift_http::{Profile, RUNTIME};
@@ -215,6 +216,15 @@ pub fn inspect(address: &str, network: &drift_core::Network, stop: &AtomicBool) 
     Ok(choices)
 }
 
+pub enum Capture {
+    File(PathBuf),
+    Separate {
+        video: PathBuf,
+        audio: PathBuf,
+        bytes: u64,
+    },
+}
+
 pub fn capture(
     url: Url,
     stage: &Path,
@@ -223,7 +233,7 @@ pub fn capture(
     finish_recording: &AtomicBool,
     report: impl Fn(&str, Option<u64>, u64),
     advance: impl Fn(u64),
-) -> Result<PathBuf> {
+) -> Result<Capture> {
     check(stop)?;
     drift_store::prepare_stage(stage)?;
     let name = filename(&url, None);
@@ -302,10 +312,15 @@ pub fn capture(
         mux::save(stage, source, &ready, stop)?;
         ready
     };
+    if separate::requested(options, tracks.count, || {
+        ffmpeg().is_some() && crate::ffprobe().is_some()
+    })? {
+        return separate::save(stage, options.name.as_deref().unwrap_or(&name), stop);
+    }
     let output = mux::finish(stage, tracks, stop)?;
     let len = output.metadata()?.len();
     report(&name, Some(len), len);
-    Ok(output)
+    Ok(Capture::File(output))
 }
 
 /// Offline property checks shared with the generated fixture harness.

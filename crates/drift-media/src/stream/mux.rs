@@ -111,6 +111,11 @@ pub(super) fn resume(
     Ok(Some(ready.tracks))
 }
 
+pub(super) fn track_hashes(stage: &Path) -> Result<[Fingerprint; 2]> {
+    let ready: Ready = drift_store::read_json(&stage.join("mux.json"))?;
+    ready.hashes.try_into().map_err(|_| damaged())
+}
+
 fn run(
     cmd: &mut Command,
     stop: &AtomicBool,

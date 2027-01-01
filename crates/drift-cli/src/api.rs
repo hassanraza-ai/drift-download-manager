@@ -227,7 +227,7 @@ fn public(job: &Job) -> Value {
     json!({"id":job.id,"name":job.name,"status":job.status.label(),"queue":job.queue(),"single_stream":job.single_stream,"retry":job.retry,"received":job.received,"total":job.total,"bytes_per_second":job.rate,"limit_kib":job.options.network.limit/1024})
 }
 fn stats(jobs: &[Job]) -> Value {
-    json!({"schema":1,"jobs":jobs.len(),"completed":jobs.iter().filter(|j|j.status==Status::Completed).count(),
+    json!({"schema":1,"jobs":jobs.len(),"completed":jobs.iter().filter(|j|matches!(j.status,Status::Completed | Status::Unmerged)).count(),
         "active":jobs.iter().filter(|j|j.status==Status::Downloading).map(public).collect::<Vec<_>>()})
 }
 fn subscribe(events: queue::Events) -> Reply {

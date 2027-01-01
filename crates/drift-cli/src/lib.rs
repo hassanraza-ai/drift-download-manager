@@ -17,7 +17,7 @@ use std::{
 pub const HELP: &str = r#"Usage: drift [--portable] [COMMAND] [--json]
   add URL... [--queue NAME] [--category NAME] [--priority 0-10] [--folder DIR] [--later] [--name NAME] [--connections N]
       [--collision number|skip|replace] [--checksum sha256:HEX] [--mirror URL]... [--fastest-mirror] [--limit-kib N]
-      [--stream] [--max-height N] [--record-seconds N [--record-kib N]]
+      [--stream] [--keep-tracks] [--max-height N] [--record-seconds N [--record-kib N]]
       [--pac FILE | --proxy URL] [--proxy-login NAME] [--no-proxy LIST] [--referer URL] [--user-agent UA]
       [--login NAME]
       [--ftp-active] [--ftp-ascii] [--ssh-user USER --ssh-host-key SHA256:BASE64|known_hosts [--ssh-login NAME]]
@@ -191,12 +191,13 @@ fn execute(queue: &Queue, cmd: Command) -> Result<Reply> {
                     Action::Resume if j.status == Status::Queued && j.retry.is_some() => false,
                     Action::Resume => !matches!(
                         j.status,
-                        Status::Paused | Status::Failed | Status::Cancelled
+                        Status::Paused | Status::Failed | Status::Cancelled | Status::Unmerged
                     ),
                     Action::Pause => !matches!(j.status, Status::Queued | Status::Downloading),
                     Action::Cancel => matches!(
                         j.status,
                         Status::Completed
+                            | Status::Unmerged
                             | Status::Skipped
                             | Status::Cancelled
                             | Status::Cancelling
@@ -523,6 +524,10 @@ pub fn run(args: Vec<String>) -> Result<()> {
             "--category" => options.category = Some(next()?),
             "--priority" => options.priority = next()?.parse().map_err(usage)?,
             "--stream" => options.stream = true,
+            "--keep-tracks" => {
+                options.stream = true;
+                options.keep_tracks = true;
+            }
             "--record-kib" => options.record_kib = Some(next()?.parse().map_err(usage)?),
             "--record-seconds" => {
                 options.stream = true;
@@ -783,6 +788,9 @@ pub fn run(args: Vec<String>) -> Result<()> {
     } else {
         for j in reply.jobs {
             println!("{}\t{}\t{}\t{}", j.id, j.status.label(), j.received, j.name);
+            if j.status == Status::Unmerged {
+                eprintln!("{}  {}", j.id, j.error);
+            }
             if let Some(message) = j.retry_notice() {
                 eprintln!("{}  {message}", j.id);
             }

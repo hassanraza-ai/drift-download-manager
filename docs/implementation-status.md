@@ -432,3 +432,7 @@ The three generated input checks in `tools/fixture_properties.sh` each completed
 Run `python3 tools/login_probe.py` with Node and the isolated Linux keyring fixture. The temporary TLS origin served 5 MiB plus 39 bytes. The regular transfer negotiated HTTP/2 for the probe and both ranges. A protocol request for HTTP/1.1 retried the probe and both ranges on HTTP/1.1. Malformed ranges on HTTP/2 triggered one complete HTTP/1.1 download. Each output matched SHA-256 and the original bytes. HTTP 403 produced one HTTP/2 request and no file. The test also checked query redaction and the configured user agent. A production CDN and enterprise proxies still need testing.
 
 The Linux debug workspace passed 188 tests with four ignored, plus strict Clippy and 2,048 generated inputs per fuzz target. The Windows GNU target passed cross-checking.
+
+## Saving separate tracks
+
+The Linux debug workspace passed 190 tests with four ignored, strict Clippy and the Windows GNU cross-check. The local media probe exercised `--keep-tracks` with a two-track DASH fixture. ffprobe identified only video in the MP4 and only audio in the M4A. An occupied video path retained its original bytes. Drift saved distinct public copies, retained the private inputs, then merged without a network request after the manifest was removed. The public copies survived. Unit tests cover the missing-helper decision, checksum restrictions and an edited public copy during a retry. This runner had both helpers installed.

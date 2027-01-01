@@ -1,4 +1,5 @@
 use crate::transfer::{self, Source};
+use crate::video::stream::Capture;
 pub use drift_core::*;
 use std::{
     fs,
@@ -1045,6 +1046,11 @@ impl Inner {
         later: bool,
         mut options: JobOptions,
     ) -> Result<Vec<String>, Error> {
+        if options.keep_tracks && (!options.stream || options.checksum.is_some()) {
+            return Err(Error::Message(
+                "Separate tracks require a stream without a merged checksum.".into(),
+            ));
+        }
         drift_http::validate(&options.network)?;
         if options
             .record_seconds
@@ -1389,7 +1395,7 @@ impl Inner {
                 Action::Resume
                     if matches!(
                         job.status,
-                        Status::Paused | Status::Failed | Status::Cancelled
+                        Status::Paused | Status::Failed | Status::Cancelled | Status::Unmerged
                     ) =>
                 {
                     job.status = Status::Queued;
@@ -1646,7 +1652,7 @@ impl Inner {
             pending.fetch_add(bytes, Relaxed);
         };
         let stage = job.stage();
-        let transfer_one = |address: &str| -> Result<PathBuf, Error> {
+        let transfer_one = |address: &str| -> Result<Capture, Error> {
             let url = transfer::transfer_url(address)?;
             let path = if !matches!(url.scheme(), "http" | "https") {
                 drift_ftp::download(
@@ -1660,7 +1666,7 @@ impl Inner {
                     advance,
                 )?
             } else if job.options.stream {
-                crate::video::stream::capture(
+                match crate::video::stream::capture(
                     url,
                     &stage,
                     &job.options,
@@ -1668,7 +1674,10 @@ impl Inner {
                     &finish_recording,
                     report,
                     advance,
-                )?
+                )? {
+                    Capture::File(path) => path,
+                    separate => return Ok(separate),
+                }
             } else if let Some(url) = crate::video::youtube_url(&url) {
                 // Also cover old profiles, mirrors and jobs queued before a
                 // change of preference. Do not launch a helper until enabled.
@@ -1723,7 +1732,7 @@ impl Inner {
             if let Some(checksum) = &job.options.checksum {
                 crate::checksum::verify(&path, checksum, &stop)?;
             }
-            Ok(path)
+            Ok(Capture::File(path))
         };
         let result = ranking
             .and_then(|()| {
@@ -1770,7 +1779,7 @@ impl Inner {
         job: Job,
         stage: PathBuf,
         stop: Arc<AtomicBool>,
-        result: Result<PathBuf, Error>,
+        result: Result<Capture, Error>,
     ) {
         self.sample();
         let mut clean = false;
@@ -1795,7 +1804,11 @@ impl Inner {
                 current.status = Status::Paused;
             } else {
                 current.retry = retry;
-                match result.and_then(|file| {
+                current.options.keep_tracks = false;
+                match result.and_then(|capture| {
+                    let Capture::File(file) = capture else {
+                        return Ok(Some(capture));
+                    };
                     transfer::publish_with(
                         &stage,
                         &file,
@@ -1803,13 +1816,33 @@ impl Inner {
                         &current.name,
                         job.options.collision,
                     )
+                    .map(|path| path.map(Capture::File))
                 }) {
                     Ok(None) => {
                         current.status = Status::Skipped;
                         current.error = "Kept the existing file.".into();
                         clean = true;
                     }
-                    Ok(Some(path)) => {
+                    Ok(Some(Capture::Separate {
+                        video,
+                        audio,
+                        bytes,
+                    })) => {
+                        current.status = Status::Unmerged;
+                        current.received = bytes;
+                        current.total = Some(bytes);
+                        current.path = video.to_string_lossy().into_owned();
+                        current.name = video
+                            .file_name()
+                            .unwrap_or_default()
+                            .to_string_lossy()
+                            .into_owned();
+                        current.error = format!(
+                            "Audio saved as {}. Install FFmpeg and ffprobe, then resume to merge the saved tracks.",
+                            audio.file_name().unwrap_or_default().to_string_lossy()
+                        );
+                    }
+                    Ok(Some(Capture::File(path))) => {
                         current.status = Status::Completed;
                         current.total = Some(current.received);
                         current.name = path

@@ -444,6 +444,58 @@ with TemporaryDirectory() as d, TemporaryDirectory() as helpers:
                 check=True,
             )
             print(name, info["format"]["duration"], "seconds, video and audio verified")
+        # Keep both tracks even on systems that have the helpers installed.
+        # The first name is occupied and must survive a retry and a later mux.
+        (work / "tracks.mpd").write_bytes((work / "separate.mpd").read_bytes())
+        occupied = work / "tracks.video.mp4"
+        occupied.write_bytes(b"keep this")
+        url = f"http://127.0.0.1:{server.server_port}/tracks.mpd"
+        subprocess.run(
+            [binary, "add", url, "--keep-tracks", "--folder", d],
+            env=env,
+            timeout=30,
+            check=True,
+            capture_output=True,
+        )
+        jobs = json.loads(
+            subprocess.check_output([binary, "list", "--json"], env=env, timeout=5)
+        )["jobs"]
+        job = next(job for job in jobs if job["url"] == url)
+        assert job["status"] == "Unmerged", job
+        video = Path(job["path"])
+        audio = work / "tracks.audio.m4a"
+        assert video.samefile(work / "tracks (1).video.mp4") and audio.is_file()
+        assert (
+            not (work / "tracks.mp4").exists() and occupied.read_bytes() == b"keep this"
+        )
+        (saved,) = work.rglob("mux.json")
+        for index, (public, kind) in enumerate([(video, "video"), (audio, "audio")]):
+            private = saved.parent / f"track{index}.bin"
+            assert private.read_bytes() == public.read_bytes()
+            assert not public.samefile(private)
+            streams = json.loads(
+                subprocess.check_output(
+                    ["ffprobe", "-v", "error", "-show_streams", "-of", "json", public]
+                )
+            )["streams"]
+            assert [stream["codec_type"] for stream in streams] == [kind]
+        before = len(requests)
+        (work / "tracks.mpd").unlink()
+        subprocess.run(
+            [binary, "resume", job["id"]],
+            env=env,
+            timeout=20,
+            check=True,
+            capture_output=True,
+        )
+        assert len(requests) == before and not saved.exists()
+        assert (
+            occupied.read_bytes() == b"keep this" and video.exists() and audio.exists()
+        )
+        assert (work / "tracks.mp4").stat().st_size > 0
+        print(
+            "Verified separate track publication, collision handling and offline merge"
+        )
         if os.name != "nt":
             # Report a bogus duration once. Real media tools must be able to
             # finish the same job after the origin becomes unavailable.

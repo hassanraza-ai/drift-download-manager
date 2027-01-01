@@ -15,14 +15,14 @@ impl Drift {
         }
         let pending = matches!(
             job.status,
-            Status::Paused | Status::Failed | Status::Cancelled
+            Status::Paused | Status::Failed | Status::Cancelled | Status::Unmerged
         );
         let ready = !job.status.busy() && !job.awaiting_browser() && !job.storage_paused;
         let id = &job.id;
         let ids = std::slice::from_ref(id);
         if ui
             .add_enabled(
-                job.status == Status::Completed,
+                matches!(job.status, Status::Completed | Status::Unmerged),
                 egui::Button::new(tr("Open file")),
             )
             .clicked()
@@ -103,7 +103,10 @@ impl Drift {
         }
         if ui
             .add_enabled(
-                !matches!(job.status, Status::Completed | Status::Skipped),
+                !matches!(
+                    job.status,
+                    Status::Completed | Status::Unmerged | Status::Skipped
+                ),
                 egui::Button::new(tr("Limit speed")),
             )
             .clicked()

@@ -10,7 +10,7 @@ This checklist follows [section 20 of the plan](idm-parity-plan.md#20-acceptance
 | 2. Recovery within two seconds | The 12 and 20 GiB Linux repeats passed 200 kills each with worst times of 0.530 s and 0.448 s. Earlier trials exceeded two seconds. | Repeat on Windows and macOS. |
 | 3. Ignored ranges | Both an initial 200 and a later rejected range produce identical bytes. The desktop and CLI report a single stream. A restart test checks the saved notice. | Verify the notice while resuming on each desktop. |
 | 4. Changed ETag | The change between probe and range triggers one full retry. A separate case replaces the file while paused. | Include redirects and authenticated origins in the matrix. |
-| 5. Invalid ranges | Wrong bounds, short EOF and compressed ranges exercise fallback and byte comparison. | Repeat with production proxies and authenticated redirects. |
+| 5. Invalid ranges | Wrong bounds, short EOF and compressed ranges exercise fallback and byte comparison. A TLS fixture covers HTTP/2 negotiation and HTTP/1.1 recovery. | Repeat with production proxies and authenticated redirects. |
 | 6. Authentication | Basic, Digest, bearer and cookie profiles use the [system keyring](logins.md). A Linux fixture exercises 407 and a proxy-specific Basic login. | NTLM and the wider keyring matrix. |
 | 7. Proxies | 80 byte-identity cases cover HTTP, SOCKS5h, HTTPS CONNECT and SOCKS4 with manual and [local PAC](logins.md#use-a-local-pac-file) routes. Separate fixtures cover proxy exceptions. | Real proxy appliances, authenticated fault cases and wider PAC compatibility. |
 | 8. Connection caps | The rate probe observed 32 simultaneous requests. A test shares host and global permits across ten jobs. | Sustained 1 Gbps trial with contention. |

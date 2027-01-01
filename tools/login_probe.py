@@ -124,7 +124,7 @@ def verify_mirrors(root, tls, env):
             fast.shutdown()
 
 
-def probe(root):
+def certificates(root):
     def openssl(*args):
         subprocess.run(
             ["openssl", *args], cwd=root, stderr=subprocess.DEVNULL, check=True
@@ -177,6 +177,10 @@ def probe(root):
         "-extfile",
         "ext",
     )
+
+
+def probe(root):
+    certificates(root)
     key = secrets.token_hex()
     proxy_key = secrets.token_hex()
     header_key = secrets.token_hex()
@@ -364,6 +368,13 @@ def probe(root):
         server.shutdown()
         verify_mirrors(root, tls, env)
         verify_tunnels(BINARY, root, tls, env)
+        subprocess.run(
+            ["node", Path(__file__).resolve().with_name("http2_probe.cjs"), BINARY],
+            env=env,
+            cwd=root,
+            check=True,
+            timeout=115,
+        )
         print(
             "Verified isolated keyring, header profiles, HTTP 407, TLS proxy forwarding, CONNECT, exceptions, removal and queue redaction"
         )

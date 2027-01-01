@@ -4,7 +4,7 @@ pub mod pac;
 use drift_core::automation::Limits;
 use drift_core::{Error, Network, header_text, validate_url};
 use reqwest::{Client, redirect::Policy};
-pub use reqwest::{Response, Url, header};
+pub use reqwest::{Response, Url, Version, header};
 use std::{
     collections::HashMap,
     sync::{Arc, LazyLock, Mutex, Weak},
@@ -144,6 +144,7 @@ pub struct Profile {
     group: Arc<Group>,
     restrict_origin: bool,
     client: Client,
+    http1: std::cell::OnceCell<Client>,
     origin: Url,
     network: Network,
     next: std::cell::Cell<std::time::Instant>,
@@ -174,6 +175,7 @@ impl Profile {
         Ok(Self {
             login,
             client,
+            http1: Default::default(),
             group: match &network.live {
                 Some(live) => Group::shared(
                     Limits {
@@ -423,6 +425,18 @@ impl Profile {
         }
         Ok(body)
     }
+    pub fn prefer_http1(&self) -> Result<(), Error> {
+        if self.http1.get().is_none() {
+            let client = client_builder(&self.network)?
+                .http1_only()
+                .build()
+                .map_err(|_| {
+                    Error::Message("Could not initialize the HTTP/1.1 fallback.".into())
+                })?;
+            let _ = self.http1.set(client);
+        }
+        Ok(())
+    }
     pub fn same_origin_only(mut self) -> Self {
         self.restrict_origin = true;
         self
@@ -451,39 +465,49 @@ impl Profile {
         validator: Option<&str>,
         inspect: bool,
     ) -> Result<Exchange, Error> {
-        let client = &self.client;
         let mut same_origin = url.origin() == self.origin.origin();
         for _ in 0..=10 {
             if self.restrict_origin && !same_origin {
                 return Err(Error::Message("Redirect outside the media origin.".into()));
             }
             let (host, global) = self.permits(&url).await;
-            let mut req = if head {
-                client.head(url.clone())
-            } else {
-                client.get(url.clone())
-            }
-            .header(header::ACCEPT_ENCODING, "identity");
-            if same_origin {
-                if let Some(ua) = &self.network.user_agent {
-                    req = req.header(header::USER_AGENT, ua);
+            // Retry only an idempotent GET or HEAD rejected at the protocol
+            // layer, once per request. The profile keeps its TLS policy, proxy
+            // and origin restrictions. Other downloads keep negotiating h2.
+            let response = loop {
+                let negotiating = self.http1.get().is_none();
+                let client = self.http1.get().unwrap_or(&self.client);
+                let mut req = if head {
+                    client.head(url.clone())
+                } else {
+                    client.get(url.clone())
                 }
-                if let Some(referer) = &self.network.referer {
-                    req = req.header(header::REFERER, referer);
+                .header(header::ACCEPT_ENCODING, "identity");
+                if same_origin {
+                    if let Some(ua) = &self.network.user_agent {
+                        req = req.header(header::USER_AGENT, ua);
+                    }
+                    if let Some(referer) = &self.network.referer {
+                        req = req.header(header::REFERER, referer);
+                    }
                 }
-            }
-            if let Some((start, end)) = range {
-                req = req.header(header::RANGE, format!("bytes={start}-{end}"));
-            }
-            if let Some(v) = validator {
-                req = req.header(header::IF_RANGE, v);
-            }
-            let login = if same_origin {
-                self.login.as_ref()
-            } else {
-                None
+                if let Some((start, end)) = range {
+                    req = req.header(header::RANGE, format!("bytes={start}-{end}"));
+                }
+                if let Some(v) = validator {
+                    req = req.header(header::IF_RANGE, v);
+                }
+                let login = if same_origin {
+                    self.login.as_ref()
+                } else {
+                    None
+                };
+                match auth::send(req, &url, if head { "HEAD" } else { "GET" }, login).await {
+                    Ok(response) => break response,
+                    Err(e) if negotiating && e.retry_http1() => self.prefer_http1()?,
+                    Err(e) => return Err(e.into()),
+                }
             };
-            let response = auth::send(req, &url, if head { "HEAD" } else { "GET" }, login).await?;
             let code = response.status().as_u16();
             match code {
                 301 | 302 | 303 | 307 | 308 => {

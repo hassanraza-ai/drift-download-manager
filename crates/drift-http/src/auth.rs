@@ -292,7 +292,7 @@ impl SiteClient {
             .get(url.clone())
             .header(header::ACCEPT_ENCODING, "identity");
         let login = if anonymous { None } else { self.login.as_ref() };
-        send(request, url, "GET", login).await
+        send(request, url, "GET", login).await.map_err(Error::from)
     }
 }
 
@@ -305,20 +305,59 @@ pub(super) fn proxy_login(
     Login::load(name, &origin)?.with_proxy(proxy)
 }
 
+pub(super) enum SendError {
+    Request(reqwest::Error),
+    Profile(Error),
+}
+impl From<Error> for SendError {
+    fn from(value: Error) -> Self {
+        Self::Profile(value)
+    }
+}
+impl From<SendError> for Error {
+    fn from(value: SendError) -> Self {
+        match value {
+            SendError::Profile(e) => e,
+            SendError::Request(e) => {
+                let desc = e.without_url().to_string();
+                if desc.contains("certificate") {
+                    Error::Message(desc)
+                } else {
+                    Error::Transient(desc, None)
+                }
+            }
+        }
+    }
+}
+impl SendError {
+    pub fn retry_http1(&self) -> bool {
+        use std::error::Error as _;
+        let Self::Request(e) = self else { return false };
+        let mut source = e.source();
+        while let Some(cause) = source {
+            if let Some(protocol) = cause.downcast_ref::<h2::Error>() {
+                return matches!(
+                    protocol.reason(),
+                    Some(
+                        h2::Reason::HTTP_1_1_REQUIRED
+                            | h2::Reason::PROTOCOL_ERROR
+                            | h2::Reason::INTERNAL_ERROR
+                    )
+                );
+            }
+            source = cause.source();
+        }
+        false
+    }
+}
+
 pub(super) async fn send(
     req: RequestBuilder,
     url: &Url,
     method: &str,
     login: Option<&Login>,
-) -> Result<Response, Error> {
-    let transport = |e: reqwest::Error| {
-        let desc = e.without_url().to_string();
-        if desc.contains("certificate") {
-            Error::Message(desc)
-        } else {
-            Error::Transient(desc, None)
-        }
-    };
+) -> Result<Response, SendError> {
+    let transport = SendError::Request;
     let Some(login) = login else {
         return req.send().await.map_err(transport);
     };

@@ -546,6 +546,7 @@ async fn attempt(
         206 | 400 | 416 | 501 => (),
         status => return Err(Error::Message(format!("Server returned HTTP {status}."))),
     }
+    let negotiated_h2 = response.version() == drift_http::Version::HTTP_2;
     let headers = response.headers();
     if response.status() == 206
         && let Some((0, 0, size)) = bounds(headers)
@@ -581,6 +582,9 @@ async fn attempt(
         }
     } else {
         drop(probe)
+    }
+    if negotiated_h2 {
+        profile.prefer_http1()?;
     }
     interruptible(
         stop,

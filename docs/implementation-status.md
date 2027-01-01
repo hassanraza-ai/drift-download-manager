@@ -426,3 +426,9 @@ The three generated input checks in `tools/fixture_properties.sh` each completed
 ## Local automation API
 
 `python3 tools/api_probe.py` verified named queue, schedule and category edits against a fresh profile. A new binary download matched the category, started from its named queue and completed after a rate-limited response. Changing the host connection limit preserved the next hourly run. The service refused ambiguous or invalid edits, hidden folder input and deletion of referenced queues. The [local API guide](local-api.md#edit-routing-and-schedules) includes examples. Browser sessions retain the smaller dashboard action set.
+
+## HTTP protocol negotiation
+
+Run `python3 tools/login_probe.py` with Node and the isolated Linux keyring fixture. The temporary TLS origin served 5 MiB plus 39 bytes. The regular transfer negotiated HTTP/2 for the probe and both ranges. A protocol request for HTTP/1.1 retried the probe and both ranges on HTTP/1.1. Malformed ranges on HTTP/2 triggered one complete HTTP/1.1 download. Each output matched SHA-256 and the original bytes. HTTP 403 produced one HTTP/2 request and no file. The test also checked query redaction and the configured user agent. A production CDN and enterprise proxies still need testing.
+
+The Linux debug workspace passed 188 tests with four ignored, plus strict Clippy and 2,048 generated inputs per fuzz target. The Windows GNU target passed cross-checking.

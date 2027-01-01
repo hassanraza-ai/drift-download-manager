@@ -487,6 +487,7 @@ version = "0.4.0"
 dependencies = [
  "digest_auth",
  "drift-core",
+ "h2",
  "httpdate",
  "keyring",
  "reqwest",

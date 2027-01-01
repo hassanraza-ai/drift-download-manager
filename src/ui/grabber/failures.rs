@@ -60,9 +60,9 @@ impl FailureList {
                 self.offset + 1,
                 self.offset + self.rows.len()
             ));
-            ui.label(
+            ui.label(tr(
                 "Addresses omit queries and fragments. Resume the saved project to retry failures.",
-            );
+            ));
             egui::ScrollArea::vertical()
                 .id_salt("failed-pages")
                 .max_height(165.)

@@ -242,7 +242,7 @@ impl Grabber {
             }
         });
         if self.project.auth_profile.is_some() {
-            ui.label("Use a profile name only. Private pages will be saved to disk and included in exports.");
+            ui.label(tr("Use a profile name only. Private pages will be saved to disk and included in exports."));
         }
         list_editor(
             ui,
@@ -252,7 +252,7 @@ impl Grabber {
             0,
         );
         if !self.project.page_origins.is_empty() {
-            ui.label("Allow up to eight exact HTTPS sites. Each uses the same path prefix and its own robots.txt. Saved logins only apply to the first site.");
+            ui.label(tr("Allow up to eight exact HTTPS sites. Each uses the same path prefix and its own robots.txt. Saved logins only apply to the first site."));
         }
         ui.horizontal(|ui| {
             ui.label(tr("Optional CSS origin"));
@@ -288,10 +288,10 @@ impl Grabber {
                 ui.label(tr("Maximum bytes per file"));
                 ui.add(egui::DragValue::new(&mut self.project.max_file_bytes).range(1..=drift_grabber::MAX_FILE)).accessible_name(tr("Maximum bytes per file"));
             });
-            ui.label("Use regular expressions on full URLs. Include rules apply to discovered links. Exclusions also apply to start URLs and redirects.");
+            ui.label(tr("Use regular expressions on full URLs. Include rules apply to discovered links. Exclusions also apply to start URLs and redirects."));
             list_editor(ui, "include rule", r"\.(html?|css|png)$", &mut self.project.include, 0);
             list_editor(ui, "exclude rule", "/private/", &mut self.project.exclude, 0);
-            ui.label("Keep only responses matching an allowed type. Empty lists allow all. Blank filter rows are ignored.");
+            ui.label(tr("Keep only responses matching an allowed type. Empty lists allow all. Blank filter rows are ignored."));
             list_editor(ui, "MIME type", "text/html or image/*", &mut self.project.mime_allow, 0);
         });
         ui.horizontal(|ui| {
@@ -318,7 +318,7 @@ impl Grabber {
         if self.project.rewrite_links {
             ui.checkbox(
                 &mut self.project.warn_external,
-                "Warn before opening links outside the offline copy",
+                tr("Warn before opening links outside the offline copy"),
             );
         } else {
             self.project.warn_external = false;
@@ -409,11 +409,11 @@ impl Grabber {
             .default_width(550.)
             .vscroll(true)
             .show(ctx, |ui| {
-                ui.label("Save public documentation you have permission to copy.");
+                ui.label(tr("Save public documentation you have permission to copy."));
                 ui.label(
-                    egui::RichText::new(
+                    egui::RichText::new(tr(
                         "Only listed sites are allowed. Drift checks robots.txt for each site.",
-                    )
+                    ))
                     .color(colors.muted),
                 );
                 ui.add_space(8.);

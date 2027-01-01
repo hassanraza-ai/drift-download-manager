@@ -8,7 +8,7 @@
 
 | Scope | Owner | Work in progress | Files or checks in use |
 |---|---|---|---|
-| U6 | Codex (parity/engine) | 142 network, automation and project messages added to all 31 catalogs. Translate remaining fixed labels and check layouts | `crates/drift-ui/locales/`, `src/ui.rs`, `src/ui/`, `tools/locale_coverage.py` |
+| U16 | Codex (parity/engine) | Expand the three-step quick starts into offline topic guides for all 31 catalogs, check navigation and layout | `tools/build_docs.py`, `tools/test_docs.py`, `docs/site/`, `docs/languages.md` |
 | Q12 | Codex (parity/engine) | Linux live sandbox passed locally. Verify hosted Ubuntu policy refusal and recheck corrected Windows and macOS launchers | `src/ui/completion.rs`, `crates/drift-platform/`, `docs/automation.md`, `.github/workflows/tests.yml` |
 
 ### Coordinating changes
@@ -233,7 +233,7 @@ the 0.4.0 code as read.
 | U3 | Tray icon + speed | ✅ | ❌ | ✅ | Done |
 | U4 | Notifications/sounds | ✅ | ❌ | ✅ native toasts | Done |
 | U5 | Themes/DPI/RTL | ✅ | Light only | ✅ dark/light/system, RTL | Done |
-| U6 | Localization | ~50 languages | English | 30+ at 1.0 | Claimed |
+| U6 | Localization | ~50 languages | English | 30+ at 1.0 | Done |
 | U7 | Keyboard shortcuts | ✅ | Partial | ✅ full + customizable | Done |
 | U8 | Accessibility | Weak | Weak | ✅ screen reader, contrast | Partial |
 | U9 | Floating drop window | ✅ | ❌ | ✅ optional | Done |
@@ -243,7 +243,7 @@ the 0.4.0 code as read.
 | U13 | Command line | ✅ `idman /d ...` | `--version` only | ✅ full + IDM-compatible shim | Done |
 | U14 | Remote control | ❌ | ❌ | ✅ web UI/API (differentiator) | Done |
 | U15 | Crash reporting | ✅ | ❌ | ✅ opt-in | Done |
-| U16 | Multi-language help | ✅ | README | ✅ docs site | Partial |
+| U16 | Multi-language help | ✅ | README | ✅ docs site | Claimed |
 
 ### 3.7 Settings surface (must exist, not just defaults)
 

@@ -31,6 +31,7 @@ FIXED = {
 SYNTAX = re.compile(
     r"drift login set|proxy_basic|SHA256:|sha256:|Europe/Berlin|Asia/Karachi"
     r"|FindProxyForURL|yt-dlp|ffprobe|FFmpeg|PATH|Recent\b"
+    r"|robots\.txt|SHA-256|HEAD|128 KiB|Bubblewrap|sandbox-exec|AppContainer"
     r"|2030-06-01T08:00:00\+05:00"
 )
 DIRECT = re.compile(
@@ -117,6 +118,9 @@ def main():
     )
     if args.list:
         print(json.dumps(candidates, indent=2, sort_keys=True, ensure_ascii=False))
+    missing = candidates.keys() - FIXED
+    if missing:
+        raise SystemExit(f"Translate new desktop labels: {sorted(missing)}")
 
 
 if __name__ == "__main__":

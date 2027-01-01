@@ -47,7 +47,7 @@ impl Checks {
                 ui.spinner();
                 ui.ctx().request_repaint_after(Duration::from_millis(80));
             } else if self.received < total {
-                ui.label("Stopped early. Retry later if the site is busy.");
+                ui.label(tr("Stopped early. Retry later if the site is busy."));
             }
         });
         egui::ScrollArea::vertical()
@@ -115,7 +115,7 @@ impl Access {
             }
             return;
         }
-        ui.label("Optional HEAD requests use your current connection settings. Some sites reject checks but still allow downloads.");
+        ui.label(tr("Optional HEAD requests use your current connection settings. Some sites reject checks but still allow downloads."));
         if ui.button(format!("Check {count} links")).clicked() {
             let config = settings.automation.clone();
             network.limits = config.limits;

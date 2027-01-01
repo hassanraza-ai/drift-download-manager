@@ -1846,9 +1846,9 @@ impl Drift {
                     access.edit(ui,sftp,direct);
                     if direct {
                         ui.collapsing(tr("Alternate download links"),|ui|{
-                            ui.label("For one file only. Enter a trusted SHA-256 checksum above and one mirror per line. Site logins cannot be used with mirrors.");
+                            ui.label(tr("For one file only. Enter a trusted SHA-256 checksum above and one mirror per line. Site logins cannot be used with mirrors."));
                             ui.add(egui::TextEdit::multiline(&mut access.mirrors).desired_rows(2).desired_width(460.)).accessible_name(tr("Alternate download links"));
-                            ui.checkbox(&mut access.fastest_mirror,tr("Compare source speeds before downloading")).on_hover_text("Requests up to 128 KiB from the primary link and each of up to seven mirrors. All sources must offer the same file.");
+                            ui.checkbox(&mut access.fastest_mirror,tr("Compare source speeds before downloading")).on_hover_text(tr("Requests up to 128 KiB from the primary link and each of up to seven mirrors. All sources must offer the same file."));
                         });
                     }
                     ui.checkbox(later, tr("Save paused for later"));

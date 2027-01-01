@@ -234,23 +234,25 @@ impl Completion {
             });
         changed |= before != draft.choice;
         if draft.choice == Choice::Run {
-            ui.label("Allow one trusted native executable by absolute path. Never use a file from the download queue.");
+            ui.label(tr("Allow one trusted native executable by absolute path. Never use a file from the download queue."));
             #[cfg(windows)]
-            ui.label("Runs inside Windows AppContainer without added capabilities. Choose an executable accessible to packaged applications.");
+            ui.label(tr("Runs inside Windows AppContainer without added capabilities. Choose an executable accessible to packaged applications."));
             #[cfg(target_os = "macos")]
-            ui.label("Requires sandbox-exec. The program can read its executable and system libraries. Access to personal files and network services is blocked.");
+            ui.label(tr("Requires sandbox-exec. The program can read its executable and system libraries. Access to personal files and network services is blocked."));
             #[cfg(target_os = "linux")]
-            ui.label("Requires Bubblewrap. The program runs with private temporary storage, without home files, downloads, desktop services or network access.");
+            ui.label(tr("Requires Bubblewrap. The program runs with private temporary storage, without home files, downloads, desktop services or network access."));
             changed |= ui
                 .add(egui::TextEdit::singleline(&mut draft.path).desired_width(480.))
                 .changed();
-            ui.label("Optional literal arguments, one per line. No shell or URL substitution.");
+            ui.label(tr(
+                "Optional literal arguments, one per line. No shell or URL substitution.",
+            ));
             changed |= ui
                 .add(egui::TextEdit::multiline(&mut draft.arguments).desired_rows(2))
                 .changed();
         }
         if draft.choice != Choice::Notify {
-            ui.label("Drift waits for other transfers and the grabber to finish, then shows a 60-second countdown. Save your work before enabling a power action.");
+            ui.label(tr("Drift waits for other transfers and the grabber to finish, then shows a 60-second countdown. Save your work before enabling a power action."));
         }
         if changed {
             draft.confirm = false;

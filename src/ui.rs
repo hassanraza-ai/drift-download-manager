@@ -1883,14 +1883,14 @@ impl Drift {
                     ui.collapsing(tr("About and updates"), |ui| self.updates.show(ui));
                     ui.collapsing(tr("Desktop integration"),|ui|{
                         drift_ui::integration(ui,desktop);
-                        ui.checkbox(&mut desktop.prevent_sleep, "Keep the computer awake during downloads")
-                            .on_hover_text("Ask the system to delay idle sleep while the desktop app is downloading. The screen may turn off.");
+                        ui.checkbox(&mut desktop.prevent_sleep, tr("Keep the computer awake during downloads"))
+                            .on_hover_text(tr("The screen may still turn off."));
                         ui.separator();
-                        ui.label("Start at login for this user. Changes here take effect immediately.");
+                        ui.label(tr("Changes to startup apply immediately to this account."));
                         let state=startup.get_or_insert_with(||drift_platform::startup(None).map_err(|e|e.to_string()));
                         match state{
                             Ok(enabled)=>{
-                                let action=if *enabled{"Disable start at login"}else{"Enable start at login"};
+                                let action=if *enabled{tr("Disable start at login")}else{tr("Enable start at login")};
                                 if ui.button(action).clicked(){
                                     *startup=Some(drift_platform::startup(Some(!*enabled)).map_err(|e|e.to_string()));
                                 }
@@ -1898,68 +1898,70 @@ impl Drift {
                             Err(e)=>{ui.label(e.as_str());}
                         }
                     });
-                    ui.collapsing("Privacy and diagnostics",|ui|{
-                        ui.checkbox(&mut desktop.panic_reports,"Save a local report after a Rust panic");
-                        ui.label("After you save settings, the first desktop panic can create a local file. Nothing is sent. Turning this off keeps any existing file.");
-                        ui.collapsing("Example report",|ui|{
+                    ui.collapsing(tr("Privacy and diagnostics"),|ui|{
+                        ui.checkbox(&mut desktop.panic_reports,tr("Save a local report after a Rust panic"));
+                        ui.label(tr("After saving settings, only the first panic is recorded. Nothing is sent. Turning this off keeps existing reports."));
+                        ui.collapsing(tr("Example report"),|ui|{
                             ui.monospace(crate::diagnostics::example());
                         });
-                        if ui.button("Refresh saved report").clicked() {
+                        if ui.button(tr("Refresh saved report")).clicked() {
                             *report=None;
                         }
                         let body=report.get_or_insert_with(crate::diagnostics::preview);
                         ui.monospace(body.as_str());
-                        if ui.button("Clear local report now").clicked(){
+                        if ui.button(tr("Clear local report now")).clicked(){
                             *body=match crate::diagnostics::clear(){ Ok(())=>crate::diagnostics::preview(),Err(e)=>e.to_string() };
                         }
-                        ui.label("To save a reviewed copy, run drift diagnostics save FILE.");
+                        ui.label(tr("Save a reviewed copy"));
+                        ui.monospace("drift diagnostics save FILE");
                     });
                     ui.collapsing(tr("Appearance"),|ui|drift_ui::appearance(ui,desktop));
                     ui.collapsing(tr("Keyboard shortcuts"),|ui|keys::editor(ui,desktop));
                     folder.render(ui);
                     ui.add_space(9.0);
-                    ui.horizontal(|ui| {
-                        ui.label("Simultaneous downloads");
-                        ui.add(egui::DragValue::new(active).range(1..=5));
+                    ui.horizontal_wrapped(|ui| {
+                        let active_label=ui.label(tr("Simultaneous downloads"));
+                        ui.add(egui::DragValue::new(active).range(1..=5)).labelled_by(active_label.id);
                     });
-                    ui.horizontal(|ui| {
-                        ui.label(tr("Connections per file"));
-                        ui.add(egui::DragValue::new(connections).range(1..=32));
+                    ui.horizontal_wrapped(|ui| {
+                        let connections_label=ui.label(tr("Connections per file"));
+                        ui.add(egui::DragValue::new(connections).range(1..=32)).labelled_by(connections_label.id);
                     });
                     welcome::video_preference(ui, &mut desktop.video_helper);
-                    ui.checkbox(watch_clipboard, "Detect links on the clipboard");
+                    ui.checkbox(watch_clipboard, tr("Detect links on the clipboard"));
                     if *watch_clipboard {
-                        ui.collapsing("Clipboard filters", |ui|{
+                        ui.collapsing(tr("Clipboard filters"), |ui|{
                             let rules=&mut desktop.clipboard;
-                            ui.label("Only affects automatic suggestions. Paste still accepts other links.");
-                            ui.checkbox(&mut rules.https_only,"Only suggest HTTPS links");
-                            ui.checkbox(&mut rules.skip_query,"Skip links with a query or fragment");
-                            ui.horizontal(|ui|{
-                                let label=ui.label("Minimum matching links");
+                            ui.label(tr("Manual paste ignores these filters."));
+                            ui.checkbox(&mut rules.https_only,tr("Only suggest HTTPS links"));
+                            ui.checkbox(&mut rules.skip_query,tr("Skip links with a query or fragment"));
+                            ui.horizontal_wrapped(|ui|{
+                                let label=ui.label(tr("Minimum matching links"));
                                 ui.add(egui::DragValue::new(&mut rules.minimum_links).range(1..=500)).labelled_by(label.id);
                             });
-                            let sites=ui.label("Only suggest these sites and their subdomains");
-                            ui.add(egui::TextEdit::singleline(&mut rules.included_sites).desired_width(430.).hint_text("example.org or blank for all")).labelled_by(sites.id);
-                            ui.label("Only suggest these file extensions");
-                            ui.add(egui::TextEdit::singleline(&mut rules.extensions).desired_width(430.).hint_text("pdf, zip, tar.gz or blank for all"));
-                            ui.label("Ignore these sites and their subdomains");
-                            ui.add(egui::TextEdit::singleline(&mut rules.excluded_sites).desired_width(430.).hint_text("example.org, example.net"));
+                            ui.label(tr("Leave blank to allow all."));
+                            let sites=ui.label(tr("Allowed sites and subdomains"));
+                            ui.add(egui::TextEdit::singleline(&mut rules.included_sites).desired_width(430.).hint_text("example.org")).labelled_by(sites.id);
+                            let extensions=ui.label(tr("Allowed file extensions"));
+                            ui.add(egui::TextEdit::singleline(&mut rules.extensions).desired_width(430.).hint_text("pdf, zip, tar.gz")).labelled_by(extensions.id);
+                            let ignored=ui.label(tr("Ignored sites and subdomains"));
+                            ui.add(egui::TextEdit::singleline(&mut rules.excluded_sites).desired_width(430.).hint_text("example.org, example.net")).labelled_by(ignored.id);
                             if let Err(error)=rules.validate(){error_text(ui,error);}
                         });
                     }
                     ui.separator();
-                    ui.strong("Shared limits");
-                    ui.label("Pause active jobs before changing these limits. A speed of 0 is unlimited.");
+                    ui.strong(tr("Shared limits"));
+                    ui.label(tr("Pause active jobs first. A speed of 0 is unlimited."));
                     egui::Grid::new("shared-limits").spacing([20.0,6.0]).show(ui,|ui|{
                         ui.label(tr("Scope"));
                         ui.label(tr("Connections"));
-                        ui.label("Speed (KiB/s)");
+                        ui.label(format!("{} (KiB/s)",tr("Speed")));
                         ui.end_row();
                         ui.label(tr("All downloads"));
                         ui.add(egui::DragValue::new(&mut limits.global_connections).range(1..=128));
                         ui.add(egui::DragValue::new(&mut limits.global_kib).range(0..=1_048_576));
                         ui.end_row();
-                        ui.label("Per origin");
+                        ui.label(tr("Per origin"));
                         ui.add(egui::DragValue::new(&mut limits.host_connections).range(1..=32));
                         ui.add(egui::DragValue::new(&mut limits.host_kib).range(0..=1_048_576));
                         ui.end_row();
@@ -1969,8 +1971,8 @@ impl Drift {
                         let profiles=&event.settings.automation.rate_profiles;
                         if !profiles.is_empty() {
                             let active=queue::automation::scheduled_rate(profiles,queue::automation::now(),limits.global_kib);
-                            let label=if active==0 {"Unlimited".into()} else {format!("{active} KiB/s")};
-                            ui.label(format!("Global speed with schedules applied · {label}"));
+                            let label=if active==0 {tr("Unlimited").into()} else {format!("{active} KiB/s")};
+                            ui.label(format!("{} · {label}", tr("Global speed with schedules applied")));
                         }
                     }
                     error_text(ui, &self.form_error);

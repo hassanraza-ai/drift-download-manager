@@ -8,7 +8,8 @@
 
 | Scope | Owner | Work in progress | Files or checks in use |
 |---|---|---|---|
-| U6 | Codex (parity/engine) | Translate the new history controls, statistics, quality selection and desktop settings, then check all catalogs | `crates/drift-ui/locales`, `src/ui/{history,statistics,quality}.rs`, `src/ui.rs`, `tools/locale_coverage.py` |
+| U4 | Codex (parity/engine) | Exercise notifications, sound preferences and activation on a private desktop service | `tools/shell_probe.py`, `crates/drift-platform`, CI |
+| U3 | Codex (parity/engine) | Exercise tray registration, live speed label and menu actions through an isolated Linux D-Bus watcher | `tools/shell_probe.py`, `crates/drift-platform/tests`, CI |
 | M10 | Codex (parity/engine) | Verify poster and caption discovery with synthetic Chromium and Firefox documents | `browser/smoke.py`, `browser/firefox_probe.py` |
 
 ### Coordinating changes
@@ -230,10 +231,10 @@ the 0.4.0 code as read.
 |---|---|---|---|---|---|
 | U1 | Detailed list + columns | ✅ 10+ columns | ✅ basic | ✅ sortable, grouped | Done |
 | U2 | Segment/progress visualization | ✅ blocks + graph | Progress bar | ✅ per-segment + speed graph | Done |
-| U3 | Tray icon + speed | ✅ | ❌ | ✅ | Partial |
-| U4 | Notifications/sounds | ✅ | ❌ | ✅ native toasts | Partial |
+| U3 | Tray icon + speed | ✅ | ❌ | ✅ | Claimed |
+| U4 | Notifications/sounds | ✅ | ❌ | ✅ native toasts | Claimed |
 | U5 | Themes/DPI/RTL | ✅ | Light only | ✅ dark/light/system, RTL | Partial |
-| U6 | Localization | ~50 languages | English | 30+ at 1.0 | Claimed |
+| U6 | Localization | ~50 languages | English | 30+ at 1.0 | Partial |
 | U7 | Keyboard shortcuts | ✅ | Partial | ✅ full + customizable | Done |
 | U8 | Accessibility | Weak | Weak | ✅ screen reader, contrast | Partial |
 | U9 | Floating drop window | ✅ | ❌ | ✅ optional | Done |

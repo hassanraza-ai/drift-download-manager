@@ -1,6 +1,6 @@
 # Drift parity verification
 
-Development branch `parity/engine`. The [roadmap](idm-parity-plan.md#15-roadmap-and-delivery-plan) is the scope. The published 0.4.0 package does not include this development work. A passing build covers only the exercised paths. Track the [32 acceptance tests](release-gates.md) separately from release readiness.
+Development branch `parity/engine`. The [roadmap](idm-parity-plan.md#15-roadmap-and-delivery-plan) is the scope. The published 0.4.0 package does not include this development work. A passing build covers only the exercised paths. See the [84 feature checks](parity-checklist.md). Track the [32 acceptance tests](release-gates.md) separately from release readiness.
 
 | Phase | Available in source | Remaining evidence or engineering |
 |---|---|---|
@@ -178,7 +178,7 @@ The [loopback API](local-api.md) has a synthetic integration test. Build the deb
 
 ## Language verification
 
-The desktop uses 31 Fluent catalogs with 85 core messages each and an expanded English pseudo-locale. The catalog test exercises parsing, formatting, fallback and switching. A headless test changes each language through the engine settings, renders history at 1366 × 768 and 925 × 560, and opens Add download and Properties. It verifies a filename matching a translated label survives unchanged. This does not measure 95% string coverage, assess translation quality or certify correct rendering. Remaining work includes the other dialogs, regional formatting, native font and layout review, and screen-reader checks.
+The first localization trial used 31 Fluent catalogs with 85 core messages each and an expanded English pseudo-locale. The catalog test exercises parsing, formatting, fallback and switching. A headless test changes each language through the engine settings, renders history at 1366 × 768 and 925 × 560, and opens Add download and Properties. It verifies a filename matching a translated label survives unchanged. This does not measure 95% string coverage, assess translation quality or certify correct rendering. Remaining work includes the other dialogs, regional formatting, native font and layout review, and screen-reader checks.
 
 ## Early recording finish
 

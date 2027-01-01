@@ -1,0 +1,129 @@
+# Drift feature verification
+
+This is the development branch inventory for [the feature matrix](idm-parity-plan.md#3-competitive-baseline-what-idm-actually-does). Use it alongside the [32 release gates](release-gates.md), [reproduction instructions and results](implementation-status.md) and [support runbook](runbook.md). The public 0.4 release predates this work.
+Run `python3 tools/parity_coverage.py` to verify coverage, ordering and evidence paths. The script checks inventory consistency. Reproduce each test separately before relying on its results.
+
+
+**Exercised** means a focused check has run on at least one platform. **Partial** means a substantial part of the target or its verification is still outstanding. **Open** means the requested behavior is missing. **Deferred** identifies a post-1.0 option. These rows differ in effort and do not measure the percentage of work left or certify release readiness. Paths are relative to the repository root.
+
+## Transfer engine
+
+| ID | State | Implementation or remaining check | Evidence path |
+|---|---|---|---|
+| E1 | Exercised | 1–32 connections and a 32-range trial. Repeat on a controlled gigabit link. | `tools/rate_probe.py` |
+| E2 | Partial | Dynamic division, gap coalescing, feedback and backoff. Adaptive split interruption tested. Verify runtime merging under load. | `crates/drift-engine/src/transfer.rs` |
+| E3 | Exercised | Sparse payload, durable block bitmap and large-file restart trials. Physical reboot matrix outstanding. | `tools/crash_probe.py` |
+| E4 | Exercised | HTTP 200 on the probe reuses its body. Later refusal restarts once as a single stream. | `src/tests.rs` |
+| E5 | Exercised | Strong validators and size guard reuse. Changed files restart and unsafe validators fall back. | `crates/drift-engine/src/transfer.rs` |
+| E6 | Exercised | Bounded retries, jitter, HTTP 429 deadlines and queue handoff. | `crates/drift-engine/src/queue.rs` |
+| E7 | Exercised | Connect and read timeouts plus cancellation of a stalled probe. | `crates/drift-http/src/lib.rs` |
+| E8 | Exercised | Local TLS server negotiated HTTP/2, then tested HTTP/1.1 fallback on protocol rejection and invalid ranges. A 403 stayed final. | `tools/http2_probe.cjs` |
+| E9 | Exercised | Shared client pool and connection permits. Ten jobs share the configured origin cap. | `crates/drift-http/src/lib.rs` |
+| E10 | Partial | 80 synthetic manual and PAC proxy transfers. The host-rule subset excludes arbitrary scripts and proxy chains. | `tools/proxy_faults.py` |
+| E11 | Partial | Keyring profiles, Basic, Digest, bearer and HTTPS proxy login. NTLM, enterprise single sign-on and form sessions remain. | `docs/logins.md` |
+| E12 | Partial | Named header and cookie profiles, referrer and user agent. No automatic browser cookie import or general persistent cookie jar. | `crates/drift-http/src/auth.rs` |
+| E13 | Exercised | Bounded mirror comparison and failover with a mandatory SHA-256 and origin-scoped headers. | `tools/login_probe.py` |
+| E14 | Exercised | MD5, SHA-1, SHA-256 and CRC32. Completed-file verification and mismatch handling tested. | `crates/drift-engine/src/checksum.rs` |
+| E15 | Partial | Sparse allocation, sync, atomic publication, full-volume warning and recovery. Exercise more filesystems and physical power failures. | `crates/drift-store/src/sink.rs` |
+| E16 | Exercised | Queue, job, origin and global limits plus time windows. Repeat scheduled measurements on dedicated hardware. | `tools/queue_rate_probe.py` |
+| E17 | Exercised | Rename, number, skip and explicit replacement. A crash between replacement link and rename retains the old file. | `tests/cli.rs` |
+| E18 | Exercised | Bounded redirects, downgrade rejection and removal of site headers after crossing origins. | `crates/drift-http/src/lib.rs` |
+| E19 | Exercised | IPv6 loopback transfer and dual-stack address-order tests. | `src/tests.rs` |
+| E20 | Deferred | Torrent and magnet support are post-1.0 options. | `docs/idm-parity-plan.md` |
+
+## Protocols and media
+
+| ID | State | Implementation or remaining check | Evidence path |
+|---|---|---|---|
+| M1 | Exercised | HTTP ranges and TLS downloads with locally issued test certificates. | `tools/login_probe.py` |
+| M2 | Exercised | Passive and opt-in active FTP, explicit and implicit FTPS, folder listings and binary restart. | `tools/file_probe.py` |
+| M3 | Exercised | SFTP restart, pinned SSH host and isolated keyring login. | `tools/sftp_login_probe.py` |
+| M4 | Exercised | WebDAV directory listing, download and resume. | `crates/drift-ftp/src/dav.rs` |
+| M5 | Exercised | Direct media links and page resource discovery. More site coverage needed. | `browser/extension/common.js` |
+| M6 | Exercised | HLS VOD, byte ranges, supported AES-128 segments, discontinuity handling and sliding live playlists. | `tools/media_probe.py` |
+| M7 | Partial | Static and dynamic single-period DASH, templates, timelines and separate tracks. Wider MPD variants remain. | `crates/drift-media/src/stream/dash.rs` |
+| M8 | Partial | FFmpeg mux, ffprobe duration checks and offline retry from saved tracks. Independent publication without the helper remains open. | `crates/drift-media/src/stream/mux.rs` |
+| M9 | Exercised | Manifest inspection, height selection and desktop preview. | `src/ui/quality.rs` |
+| M10 | Partial | Optional DOM captions and poster discovery. Verify across sites and browser families. | `browser/extension/common.js` |
+| M11 | Partial | Explicit profile opt-in and bounded external helper. Local fixture only. Provider terms and distribution review outstanding. | `tools/provider_probe.py` |
+| M12 | Exercised | Live duration and byte limits, early finish and interrupted sliding captures. Long recordings need further trials. | `tools/media_probe.py` |
+| M13 | Exercised | Refuses protected manifests before fetching media. Six synthetic cases include Widevine, PlayReady and FairPlay signals. | `tools/media_probe.py` |
+
+## Browser integration
+
+| ID | State | Implementation or remaining check | Evidence path |
+|---|---|---|---|
+| B1 | Partial | Chromium and Firefox Linux handoffs plus cancellation race tests. Complete the browser, operating system and 100-site matrix. | `browser/smoke.py` |
+| B2 | Partial | Context menus for links, images, media and pages. Verify each menu on every supported browser. | `browser/extension/background.js` |
+| B3 | Partial | Popup results, resource timing, DOM discovery and optional video button. Generic floating media overlay and broader discovery remain. | `browser/extension/popup.js` |
+| B4 | Exercised | Page link selection, filtering, hidden selection counts and paused batch review. | `browser/background.test.cjs` |
+| B5 | Exercised | Domain, type and minimum size filters with exclusion precedence. | `browser/extension/common.js` |
+| B6 | Open | Browser session credentials are not passed. A desktop login profile is available for supported HTTPS jobs. | `docs/browser.md` |
+| B7 | Partial | Private downloads are skipped. The requested user-configurable private mode remains open. | `browser/extension/background.js` |
+| B8 | Open | Sideloaded packages only. Store signing, submission, approvals and live update checks remain. | `browser/package.py` |
+| B9 | Partial | User registration and package integration. Verify clean installs and removal in each browser and OS combination. | `browser/package_test.py` |
+| B10 | Partial | Recent lists up to 100 safe completed downloads for explicit selection. Verify the history workflow on both browser APIs. | `browser/extension/popup.js` |
+
+## Queues, automation and organization
+
+| ID | State | Implementation or remaining check | Evidence path |
+|---|---|---|---|
+| Q1 | Exercised | Built-in Main and named queues. Desktop, CLI and bearer API changes persist. | `tools/api_probe.py` |
+| Q2 | Partial | Ordered extension rules choose a queue and folder. MIME prefix routing is missing. | `crates/drift-core/src/automation.rs` |
+| Q3 | Exercised | Queue workers, folders, speed limits and FIFO options. Explicit save location takes precedence. | `src/tests.rs` |
+| Q4 | Exercised | Round-robin queue dispatch with priority and age credit within a queue. | `crates/drift-engine/src/queue.rs` |
+| Q5 | Partial | Intervals, cron, one-time schedules and one-batch actions. Recurring completion actions and real sleep/wake trials remain. | `docs/automation.md` |
+| Q6 | Exercised | Pause and resume globally or in a named queue. Pending browser reservations are excluded. | `tests/cli.rs` |
+| Q7 | Exercised | Wildcard expansion, dry run, review and optional probe. | `crates/drift-core/src/batch.rs` |
+| Q8 | Exercised | JSON, CSV, HTML and text lists. URL redaction and private export options tested. | `crates/drift-cli/src/lists.rs` |
+| Q9 | Partial | Optional clipboard monitoring with suggestion filters. Verify platform clipboard behavior and broader rule patterns. | `src/clipboard.rs` |
+| Q10 | Partial | Opt-in startup registration. Check after login and uninstall on each desktop. | `crates/drift-platform/src/startup.rs` |
+| Q11 | Partial | Session approval and countdown for exit or power actions. Real power tests pending. macOS hibernate is unavailable. | `src/ui/completion.rs` |
+| Q12 | Partial | One-time trusted executable, verified hash, literal arguments and a restricted environment. No OS sandbox for arbitrary processes. | `crates/drift-platform/src/completion.rs` |
+| Q13 | Exercised | Virtualized history search, sorting and filtering. CPU layout measurements cover 10,000 rows. Verify GPU presentation. | `src/ui/history.rs` |
+| Q14 | Exercised | Site and type summaries, activity and rate chart. | `src/ui/statistics.rs` |
+| Q15 | Exercised | Restart preserves timed retries and the active mirror index. | `tests/cli.rs` |
+
+## Site grabber
+
+| ID | State | Implementation or remaining check | Evidence path |
+|---|---|---|---|
+| G1 | Exercised | Depth-ordered frontier and resource limits. Ten bounded documentation samples are not complete mirrors. | `tools/docs_probe.py` |
+| G2 | Partial | URL, MIME and size filters. Individual responses are capped at 64 MiB pending streaming storage. | `crates/drift-grabber/src/lib.rs` |
+| G3 | Partial | Same-origin path restrictions with a separate approved stylesheet origin. Broader domain crawling remains limited. | `docs/grabber.md` |
+| G4 | Exercised | Cached robots rules, wildcards, redirects and pacing. An earlier public sample may have requested excluded stylesheets before the wildcard fix. | `crates/drift-grabber/src/robots.rs` |
+| G5 | Partial | HTML, source sets, CSS and external-link warnings. Final export resolves cycles. Check advanced CSS and larger sites. | `crates/drift-grabber/src/rewrite.rs` |
+| G6 | Exercised | SQLite frontier, process interruption, project lock and explicit start and resume. | `crates/drift-grabber/src/tests.rs` |
+| G7 | Partial | Optional saved HTTPS profiles, including fixed cookie headers. Dynamic form sessions remain open. | `crates/drift-grabber/src/network.rs` |
+| G8 | Exercised | Bounded overlap, a shared pacing clock and retry delays. Verify long crawls across hosts. | `crates/drift-grabber/src/parallel.rs` |
+| G9 | Exercised | SQLite content deduplication by SHA-256 with individual URLs retained. | `crates/drift-grabber/src/tests.rs` |
+| G10 | Exercised | WARC 1.1 request and response records plus ZIP and a report. Independent archive validation still useful. | `crates/drift-grabber/src/export.rs` |
+
+## Desktop, platform and operations
+
+| ID | State | Implementation or remaining check | Evidence path |
+|---|---|---|---|
+| U1 | Exercised | Optional history columns, grouped rows, sorting, search and narrow viewport tests. | `src/ui/tests.rs` |
+| U2 | Exercised | Active HTTP segments and bounded speed history. | `src/ui/statistics.rs` |
+| U3 | Partial | Live speed, limit choices and menu relabeling tested on Linux. Verify installed tray hosts and native menu actions elsewhere. | `crates/drift-platform/src/tray/linux.rs` |
+| U4 | Partial | Native notifications, translated actions and sound settings. Verify OS sound policy and activation on each platform. | `src/ui/shell.rs` |
+| U5 | Partial | Theme selection, high contrast, zoom and right-to-left library layout. Mixed scripts and monitor transitions need review. | `src/ui.rs` |
+| U6 | Partial | 31 draft catalogs, 30 languages and expanded English. Static label inventory excludes dynamic text. Human review and coverage remain open. | `tools/locale_coverage.py` |
+| U7 | Partial | Remappable actions with conflict checks. Complete keyboard-only walkthrough still due. | `crates/drift-ui/src/keys.rs` |
+| U8 | Partial | Linux AT-SPI add, pause, removal, storage warning and verification checks. NVDA, Orca and VoiceOver review pending. | `tools/accessibility_probe.py` |
+| U9 | Exercised | Optional floating drop target, visibility and completion behavior. | `src/ui/drop_zone.rs` |
+| U10 | Partial | File-manager review, startup links and deep links. Verify Explorer, Finder and Linux service menus after clean installs. | `crates/drift-platform/src/shortcut.rs` |
+| U11 | Partial | Development MSI, DMG and Linux formats. Disposable-key Linux portable update and rollback. Publisher signing and platform updaters remain. | `docs/updates.md` |
+| U12 | Exercised | Portable root validation, relocation, paused transfer resume and update rollback. | `tests/cli.rs` |
+| U13 | Exercised | CLI and local forwarding with JSON and a limited IDM-style argument shim. | `crates/drift-cli/src/lib.rs` |
+| U14 | Partial | Loopback bearer API and separate HTTPS web dashboard with password and TOTP. Private tunnel trials and external review pending. | `tools/web_probe.py` |
+| U15 | Partial | Opt-in local panic reports. No automatic upload. Validate broader crash coverage and consent handling before release. | `src/diagnostics.rs` |
+| U16 | Partial | Offline manual and catalog-linked quick starts. Full translated manuals and editorial review remain. | `tools/build_docs.py` |
+
+## Remaining decisions and external checks
+
+- The architecture and first-month tasks in sections 4 and 21 have working implementations in the workspace, including the SQLite importer, asynchronous transfer stack, CLI and multi-OS CI. The phase-0 public demo, stable benchmark repeatability and a numbered release remain separate work.
+- For sections 11 through 14, retain the migration fixtures, permissions tests, local recovery results and package tests. Independent security testing, a legal and privacy review, clean-system installer trials and trusted publisher keys are still required for release.
+- Sections 15 through 18 and 22 need owners for staffing, budget, pricing, platform order, the beta cohort and staged promotion. No launch approval or beta crash-free rate is inferred from CI. The six-week initial support period and monthly cadence begin after launch.
+- Section 19 requires an upgrade path that retains users’ data. Keep original queues and partials during migration. Test real prior-version profiles on all supported platforms before declaring the upgrade gate met.
+- Continue to apply the exclusions in sections 2 and 23. Refuse protected streams, retain explicit user control and avoid claiming compatibility for untested providers.

@@ -1,6 +1,6 @@
 # Release gate checklist
 
-This checklist follows [section 20 of the plan](idm-parity-plan.md#20-acceptance-test-catalog-release-gate). **Release remains blocked.** Each row records the strongest evidence available and the follow-up it still needs. A fixture pass applies to the specific scenario and platform exercised. Final sign-off also needs the supported system and connection matrix in the plan. See the [verification records](implementation-status.md) for commands, versions, exceptions and raw measurements.
+See the [feature inventory](parity-checklist.md) for individual features. This checklist follows [section 20 of the plan](idm-parity-plan.md#20-acceptance-test-catalog-release-gate). **Release remains blocked.** Each row records the strongest evidence available and the follow-up it still needs. A fixture pass applies to the specific scenario and platform exercised. Final sign-off also needs the supported system and connection matrix in the plan. See the [verification records](implementation-status.md) for commands, versions, exceptions and raw measurements.
 
 ## Engine
 

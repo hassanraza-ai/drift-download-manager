@@ -482,6 +482,45 @@ pub struct Network {
     pub referer: Option<String>,
     pub limit: u64,
 }
+/// Opt-in debug harness only. A normal debug or release build performs no
+/// environment lookup. Only disposable portable profiles can trigger an exit.
+#[inline(always)]
+pub fn fault(_point: &'static str) {
+    #[cfg(all(debug_assertions, feature = "crash-tests"))]
+    fault_injection::hit(_point);
+}
+
+#[cfg(all(debug_assertions, feature = "crash-tests"))]
+mod fault_injection {
+    use std::sync::{
+        LazyLock,
+        atomic::{AtomicU64, Ordering},
+    };
+    static RULE: LazyLock<Option<(String, u64)>> = LazyLock::new(|| {
+        if std::env::args_os().nth(1)?.to_str()? != "--portable" {
+            return None;
+        }
+        let rule = std::env::var("DRIFT_FAULT").ok()?;
+        let parts = rule.split(':').collect::<Vec<_>>();
+        match parts.as_slice() {
+            [point, "abort"] => Some((point.to_string(), 1)),
+            [point, n, "abort"] => Some((point.to_string(), n.parse().ok()?)),
+            _ => None,
+        }
+    });
+    static COUNT: AtomicU64 = AtomicU64::new(0);
+    pub(super) fn hit(point: &str) {
+        if let Some((name, at)) = RULE.as_ref()
+            && name == point
+            && COUNT.fetch_add(1, Ordering::Relaxed) + 1 == *at
+        {
+            eprintln!("Drift test stop at {point}");
+            // Terminate without running Rust destructors or writing core dumps.
+            std::process::exit(86);
+        }
+    }
+}
+
 pub mod automation;
 pub mod desktop;
 pub mod portable;

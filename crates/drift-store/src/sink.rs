@@ -151,6 +151,7 @@ impl SegmentSink {
             self.file.seek(SeekFrom::Start(offset))?;
             self.file.write_all(data)?;
         }
+        drift_core::fault("write");
         self.prefixes.remove(&first);
         if end < self.size && !end.is_multiple_of(BLOCK) {
             self.prefixes.insert(last, end);
@@ -190,6 +191,7 @@ impl SegmentSink {
             return Ok(());
         }
         self.file.sync_all()?;
+        drift_core::fault("sync");
         let dir = self.path.parent().unwrap();
         files::atomic_write(&dir.join("ranges.bin"), |f| {
             f.write_all(&self.map)?;

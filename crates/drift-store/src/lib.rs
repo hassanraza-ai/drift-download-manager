@@ -93,24 +93,26 @@ pub fn publish_with(
             // Rename another link rather than the staged payload. Recovery
             // compares the retained file identity even after an abrupt exit.
             let link = stage.join("replacement.tmp");
-            match fs::remove_file(&link) {
-                Ok(()) => (),
-                Err(e) if e.kind() == io::ErrorKind::NotFound => (),
-                Err(e) => return Err(e.into()),
-            }
             if let Ok(entry) = destination.symlink_metadata()
                 && !files::regular(&entry)
             {
                 return Err(Error::Message("Only regular files can be replaced.".into()));
             }
             fs::hard_link(file, &link)?;
-            fs::rename(&link, &destination)
+            drift_core::fault("replace-link");
+            let result = fs::rename(&link, &destination);
+            if result.is_err() {
+                let _ = files::remove_replacement(file);
+            }
+            result
         } else {
             fs::hard_link(file, &destination)
         };
         match published {
             Ok(()) => {
+                drift_core::fault("publish");
                 sync_directory(folder)?;
+                drift_core::fault("publish-sync");
                 return Ok(Some(destination));
             }
             Err(error) if error.kind() == io::ErrorKind::AlreadyExists => match policy {
@@ -149,6 +151,9 @@ pub fn recover_published(stage: &Path, folder: &Path) -> Option<PathBuf> {
     }
     let destination = folder.join(marker.name);
     let staged = stage.join(marker.staged);
+    // If the replacement rename did not happen, leave the destination alone.
+    // Before the next attempt, restore the single-link invariant on our partial.
+    let _ = files::remove_replacement(&staged);
     let left = destination.symlink_metadata().ok()?;
     let right = staged.symlink_metadata().ok()?;
     if !files::regular(&left) || !files::regular(&right) {
@@ -201,6 +206,42 @@ mod tests {
         assert!(publish(&stage, &part, root.path(), "copy").is_err());
         assert_eq!(fs::read(original).unwrap(), b"preserve");
         assert!(!root.path().join("copy").exists());
+    }
+
+    #[test]
+    fn recovery_only_removes_a_verified_second_name_for_the_staged_payload() {
+        let root = tempfile::tempdir().unwrap();
+        let stage = root.path().join("partial");
+        prepare_stage(&stage).unwrap();
+        let original = root.path().join("old");
+        fs::write(&original, b"old").unwrap();
+        let file = stage.join("file.part");
+        let link = stage.join("replacement.tmp");
+        fs::write(&file, b"new").unwrap();
+        write_json(
+            &stage.join("publish.json"),
+            &Published {
+                name: "old".into(),
+                staged: "file.part".into(),
+            },
+        )
+        .unwrap();
+        fs::hard_link(&original, &link).unwrap();
+        assert!(recover_published(&stage, root.path()).is_none());
+        assert_eq!(fs::read(&link).unwrap(), b"old");
+        fs::remove_file(&link).unwrap();
+        fs::hard_link(&file, &link).unwrap();
+        let third = root.path().join("unrelated");
+        fs::hard_link(&file, &third).unwrap();
+        assert!(recover_published(&stage, root.path()).is_none());
+        assert!(link.exists());
+        assert!(open_payload(&file).is_err());
+        fs::remove_file(third).unwrap();
+        assert!(recover_published(&stage, root.path()).is_none());
+        assert!(!link.exists());
+        assert!(open_payload(&file).is_ok());
+        assert_eq!(fs::read(original).unwrap(), b"old");
+        assert_eq!(fs::read(file).unwrap(), b"new");
     }
 
     #[test]

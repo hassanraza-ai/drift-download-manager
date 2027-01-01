@@ -6,6 +6,9 @@ edition.workspace = true
 rust-version.workspace = true
 license-file.workspace = true
 
+[features]
+crash-tests = []
+
 [dependencies]
 serde.workspace = true
 url.workspace = true

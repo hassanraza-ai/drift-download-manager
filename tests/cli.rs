@@ -711,3 +711,158 @@ fn local_pac_rules_survive_reopen_and_reject_unsupported_configs() {
     fs::write(&pac, vec![b'x'; 16 * 1024 + 1]).unwrap();
     assert_eq!(tmp.invoke(&command).status.code(), Some(2));
 }
+
+// Built only by the optional debug crash test command. Each child owns its
+// entire portable directory. Opening it again must exercise real startup.
+#[cfg(all(feature = "crash-tests", debug_assertions))]
+mod crash_points {
+    use super::*;
+    use serde_json::json;
+    fn stop(tmp: &Sandbox, command: &[&str], point: &str) {
+        let result = tmp
+            .command(command)
+            .env("DRIFT_FAULT", point)
+            .output()
+            .unwrap();
+        assert_eq!(
+            result.status.code(),
+            Some(86),
+            "Missed {point}: {}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        assert!(String::from_utf8_lossy(&result.stderr).contains("Drift test stop"));
+    }
+    fn jobs(tmp: &Sandbox) -> Vec<serde_json::Value> {
+        let list = tmp.ok(&["--portable", "list", "--json"]);
+        let snapshot: serde_json::Value = serde_json::from_str(&list).unwrap();
+        snapshot["jobs"].as_array().unwrap().clone()
+    }
+    #[test]
+    fn import_transaction_is_retried_once() {
+        for point in ["legacy-backup:abort", "db-commit:abort"] {
+            let tmp = Sandbox::new();
+            let data = tmp.0.join("data");
+            let folder = data.join("Downloads");
+            fs::create_dir_all(&folder).unwrap();
+            let id = Uuid::new_v4().simple().to_string();
+            let legacy=json!({"settings":{"folder":folder,"active":1,"connections":4},
+                "jobs":[{"id":id,"url":"https://files.invalid/a","folder":folder,"name":"a","status":"Paused","received":0,"total":null}]}).to_string();
+            fs::write(data.join("queue.json"), &legacy).unwrap();
+            stop(&tmp, &["--portable", "list"], point);
+            assert_eq!(
+                fs::read_to_string(data.join("queue.json.bak")).unwrap(),
+                legacy
+            );
+            for _ in 0..2 {
+                let rows = jobs(&tmp);
+                assert_eq!(rows.len(), 1);
+                assert_eq!(rows[0]["id"], id);
+            }
+        }
+    }
+    #[test]
+    fn stopped_adaptive_split_resumes_from_the_durable_blocks() {
+        let tmp = Sandbox::new();
+        let server = Server::new(Mode::Ranges, Duration::from_millis(180));
+        // Below 4 MiB starts with one range. Make the window long enough for
+        // the adaptive scheduler to divide the remaining work.
+        let expected = std::sync::Arc::new(payload()[..4 * 1024 * 1024 - 1].to_vec());
+        server.state.lock().unwrap().data = expected.clone();
+        let id = tmp.ok(&[
+            "--portable",
+            "add",
+            &server.url,
+            "--connections",
+            "3",
+            "--name",
+            "split.bin",
+            "--later",
+        ]);
+        let args = ["--portable", "resume", id.trim()];
+        stop(&tmp, &args, "split:abort");
+        server.state.lock().unwrap().delay = Duration::ZERO;
+        server.requests.lock().unwrap().clear();
+        tmp.ok(&args);
+        assert_eq!(
+            fs::read(tmp.0.join("data/Downloads/split.bin")).unwrap(),
+            *expected
+        );
+        assert_eq!(jobs(&tmp)[0]["status"], "Completed");
+    }
+    #[test]
+    fn replacement_link_is_recoverable() {
+        trial("replace-link:abort", true);
+    }
+    #[test]
+    fn transfer_boundaries_are_recoverable() {
+        for point in [
+            "probe:abort",
+            "plan-split:abort",
+            "write:abort",
+            "write:7:abort",
+            "sync:abort",
+            "bitmap-before:abort",
+            "bitmap-after:abort",
+            "checksum:2:abort",
+            "publish:abort",
+            "publish-sync:abort",
+        ] {
+            trial(point, false);
+        }
+        trial("publish:abort", true);
+    }
+    fn trial(point: &str, replace: bool) {
+        let tmp = Sandbox::new();
+        let server = Server::new(Mode::Ranges, Duration::ZERO);
+        let folder = tmp.0.join("data/Downloads");
+        fs::create_dir_all(&folder).unwrap();
+        let destination = folder.join("fixture.bin");
+        let collision = if replace {
+            fs::write(&destination, b"old contents").unwrap();
+            "replace"
+        } else {
+            "number"
+        };
+        let id = tmp.ok(&[
+            "--portable",
+            "add",
+            &server.url,
+            "--connections",
+            "3",
+            "--collision",
+            collision,
+            "--name",
+            "fixture.bin",
+            "--checksum",
+            "sha256:3f0bcd6079e01f724df13e77aa5e1bf636c9e5f992a648128ebdd8c2b686ec9f",
+            "--later",
+        ]);
+        let id = id.trim();
+        let args = ["--portable", "resume", id];
+        stop(&tmp, &args, point);
+        let published = point.starts_with("publish");
+        if !published && replace {
+            assert_eq!(fs::read(&destination).unwrap(), b"old contents");
+        } else if !published {
+            assert!(!destination.exists());
+        }
+        let requests = server.requests.lock().unwrap().len();
+        let rows = jobs(&tmp);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0]["id"], id);
+        if published {
+            assert_eq!(rows[0]["status"], "Completed");
+            assert_eq!(server.requests.lock().unwrap().len(), requests);
+        } else {
+            assert_eq!(rows[0]["status"], "Paused");
+            tmp.ok(&args);
+        }
+        assert_eq!(fs::read(&destination).unwrap(), *payload());
+        assert_eq!(jobs(&tmp)[0]["status"], "Completed");
+        assert_eq!(
+            fs::read_dir(&folder).unwrap().count(),
+            1,
+            "Unexpected file after {point}"
+        );
+    }
+}

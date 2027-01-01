@@ -6,6 +6,9 @@ edition.workspace = true
 rust-version.workspace = true
 license-file.workspace = true
 
+[features]
+crash-tests = ["drift-core/crash-tests"]
+
 [dependencies]
 drift-core.workspace = true
 drift-store.workspace = true

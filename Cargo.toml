@@ -8,6 +8,9 @@ description = "Desktop download manager for direct HTTP and HTTPS links"
 license-file = "LICENSE"
 repository = "https://github.com/hassanraza-ai/drift-download-manager"
 
+[features]
+crash-tests = ["drift-engine/crash-tests"]
+
 [dependencies]
 arboard = { version = "3.7", default-features = false, features = ["wayland-data-control"] }
 eframe = { version = "0.37", default-features = false, features = ["accesskit", "clipboard", "default_fonts", "glow", "links", "wayland", "x11"] }

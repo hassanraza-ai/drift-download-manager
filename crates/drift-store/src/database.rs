@@ -54,6 +54,7 @@ impl Database {
                         copy.persist_noclobber(backup).map_err(|e| e.error)?;
                         sync_directory(dir)?;
                     }
+                    drift_core::fault("legacy-backup");
                     s
                 }
                 Err(e) if e.kind() == io::ErrorKind::NotFound => State {
@@ -200,6 +201,7 @@ impl Database {
             )
             .map_err(io::Error::other)?;
         }
+        drift_core::fault("db-commit");
         tx.commit().map_err(io::Error::other)
     }
 }

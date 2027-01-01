@@ -433,6 +433,9 @@ async fn schedule(
     report(source, source.size.unwrap() - remaining);
     let initial = connections.min((remaining / (2 * MIB)).max(1) as usize);
     let mut pending = plan_ranges(pending, initial);
+    if pending.len() > 1 {
+        drift_core::fault("plan-split");
+    }
     let mut active = Vec::new();
     let mut tasks = FuturesUnordered::new();
     let mut sampled = Instant::now();
@@ -506,6 +509,7 @@ async fn schedule(
                 && policy.start(now, rate.value(), (advance.last_failure)(&source.url))
             {
                 let (a, b) = split(s.offset.get()..s.end.get());
+                drift_core::fault("split");
                 s.end.set(a.end);
                 pending.push(b);
             }
@@ -535,6 +539,7 @@ async fn attempt(
         profile.request(original.clone(), false, Some((0, 0)), None),
     )
     .await?;
+    drift_core::fault("probe");
     let response = &probe.response;
     match response.status().as_u16() {
         200 => return interruptible(stop, full(profile, probe, stage, report, advance)).await,

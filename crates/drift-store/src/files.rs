@@ -82,6 +82,10 @@ fn open(path: &Path, write: bool) -> io::Result<File> {
 }
 
 fn check_handle(file: &File) -> io::Result<()> {
+    require_links(file, 1)
+}
+
+fn require_links(file: &File, expected: u32) -> io::Result<()> {
     let meta = file.metadata()?;
     if !regular(&meta) {
         return Err(invalid());
@@ -89,7 +93,7 @@ fn check_handle(file: &File) -> io::Result<()> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt;
-        if meta.nlink() != 1 {
+        if meta.nlink() != u64::from(expected) {
             return Err(invalid());
         }
     }
@@ -104,11 +108,38 @@ fn check_handle(file: &File) -> io::Result<()> {
         if unsafe { GetFileInformationByHandle(file.as_raw_handle(), &mut info) } == 0 {
             return Err(io::Error::last_os_error());
         }
-        if info.nNumberOfLinks != 1 {
+        if info.nNumberOfLinks != expected {
             return Err(invalid());
         }
     }
     Ok(())
+}
+
+/// A stopped replacement can leave exactly two names for its private payload.
+/// Check both handles without granting write access to a linked file.
+pub(super) fn remove_replacement(staged: &Path) -> io::Result<()> {
+    let dir = parent(staged)?;
+    let link = dir.join("replacement.tmp");
+    if !link.try_exists()? {
+        return Ok(());
+    }
+    if staged
+        .file_name()
+        .and_then(|s| s.to_str())
+        .is_none_or(|s| s.eq_ignore_ascii_case("replacement.tmp"))
+    {
+        return Err(invalid());
+    }
+    let payload = open(staged, false)?;
+    let candidate = open(&link, false)?;
+    require_links(&payload, 2)?;
+    require_links(&candidate, 2)?;
+    if !same_identity(&payload, &candidate)? {
+        return Err(invalid());
+    }
+    drop(candidate);
+    fs::remove_file(link)?;
+    super::sync_directory(dir)
 }
 
 pub fn read(path: &Path) -> io::Result<File> {
@@ -162,6 +193,12 @@ pub fn atomic_write(
     let mut tmp = tempfile::NamedTempFile::new_in(dir)?;
     write(tmp.as_file_mut())?;
     tmp.as_file().sync_all()?;
+    if path.file_name().is_some_and(|name| name == "ranges.bin") {
+        drift_core::fault("bitmap-before");
+    }
     tmp.persist(path).map_err(|e| e.error)?;
+    if path.file_name().is_some_and(|name| name == "ranges.bin") {
+        drift_core::fault("bitmap-after");
+    }
     super::sync_directory(dir)
 }

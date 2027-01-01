@@ -361,3 +361,5 @@ jobs:
           cargo build --workspace --locked
           python3 browser/package_test.py
           packaging/build-dmg.sh target/debug
+      - name: Exercise disposable debug profiles at exact crash boundaries
+        run: cargo +stable test --locked --features crash-tests --test cli crash_points -j 1 -- --test-threads=1

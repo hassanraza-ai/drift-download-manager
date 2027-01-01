@@ -35,6 +35,7 @@ fn calculate(input: impl Read, kind: &str, stop: &AtomicBool) -> Result<String, 
                 break;
             }
             digest.update(&buf[..n]);
+            drift_core::fault("checksum");
         }
         Ok(digest
             .finalize()

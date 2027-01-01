@@ -8,7 +8,7 @@
 
 | Scope | Owner | Work in progress | Files or checks in use |
 |---|---|---|---|
-| B9 | Codex (parity/engine) | Safe Unix per-user install, repeat installation and removal with disposable profile tests | `browser/package.py`, `browser/package_test.py`, `docs/browser.md` |
+| U14 | Codex (parity/engine) | Verify HTTPS login, job controls and API separation over a disposable private SSH tunnel | `tools/web_probe.py`, `.github/workflows/tests.yml`, `docs/local-api.md` |
 
 ### Coordinating changes
 
@@ -185,7 +185,7 @@ the 0.4.0 code as read.
 | B6 | Pass cookies/referer/UA | ✅ | Headers passed | ✅ + encrypted storage | Open |
 | B7 | Private/incognito behavior | Configurable | Skipped | Configurable | Done |
 | B8 | Extension auto-update | Via store | Manual sideload | Store + signed self-update | External |
-| B9 | Native host install | Silent | DEB only | Per-user installer, all OSes | Claimed |
+| B9 | Native host install | Silent | DEB only | Per-user installer, all OSes | Done |
 | B10 | Browser download history import | Partial | ❌ | ✅ (Chrome/Firefox APIs) | Done |
 
 ### 3.4 Queue, automation, and organization
@@ -240,7 +240,7 @@ the 0.4.0 code as read.
 | U11 | Installer/updater | ✅ | DEB only | MSI/DMG/DEB/RPM/Flatpak + signed update | Partial |
 | U12 | Portable mode | Unofficial | ❌ | ✅ first-class | Done |
 | U13 | Command line | ✅ `idman /d ...` | `--version` only | ✅ full + IDM-compatible shim | Done |
-| U14 | Remote control | ❌ | ❌ | ✅ web UI/API (differentiator) | Partial |
+| U14 | Remote control | ❌ | ❌ | ✅ web UI/API (differentiator) | Claimed |
 | U15 | Crash reporting | ✅ | ❌ | ✅ opt-in | Done |
 | U16 | Multi-language help | ✅ | README | ✅ docs site | Partial |
 

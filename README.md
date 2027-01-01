@@ -48,7 +48,7 @@ Drift keeps a paused reservation across desktop restarts. If confirmation fails,
 
 Use the extension popup to exclude sites, file extensions, or downloads under a minimum size. Choose **Page links** or **Media** to inspect the active tab on demand. **Recent** lists completed, safe browser downloads for re-queuing. Choose up to 500 items and review the **Save paused** setting. Lists are sent to the desktop only after confirmation. The context menu sends a direct URL immediately. These commands send URLs without session cookies. Private tabs are excluded.
 
-For a per-user installation on Linux or macOS, run `python3 browser/package.py install-user /absolute/path/to/drift` from this checkout. This writes a launcher and native messaging registrations under your user profile for Chrome, Chromium, Edge, Brave, Opera and Firefox. Run it again if you move the binary. Use `python3 browser/package.py extensions dist` to generate matching extension archives.
+For a per-user installation on Linux or macOS, run `python3 browser/package.py install-user /absolute/path/to/drift` from this checkout. This writes a launcher and native messaging registrations under your user profile for Chrome, Chromium, Edge, Brave, Opera and Firefox. Before moving the binary, remove these registrations with `python3 browser/package.py uninstall-user /absolute/path/to/drift`, then register the new path. Use `python3 browser/package.py extensions dist` to generate matching extension archives.
 
 For the isolated Chromium test on Linux, install Python Playwright and its Chromium build. Run `cargo build --workspace --locked` followed by `python browser/smoke.py` where unpacked extensions are permitted.
 

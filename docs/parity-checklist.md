@@ -63,7 +63,7 @@ Run `python3 tools/parity_coverage.py` to verify coverage, ordering and evidence
 | B6 | Open | Browser session credentials are not passed. A desktop login profile is available for supported HTTPS jobs. | `docs/browser.md` |
 | B7 | Exercised | Manual private popup review needs per-selection confirmation. Both browser API mocks cover default skip, missing flags, consent reset and tab changes. Native private-window trials remain under gate 16. | `browser/extension/background.js` |
 | B8 | Open | Sideloaded packages only. Store signing, submission, approvals and live update checks remain. | `browser/package.py` |
-| B9 | Partial | User registration and package integration. Verify clean installs and removal in each browser and OS combination. | `browser/package_test.py` |
+| B9 | Exercised | Windows MSI install, native hello and removal in hosted checks. Six Linux and macOS profile registrations, hello, repeat install, conflict handling and uninstall in disposable profiles. Real browser matrix stays in gate 16. | `browser/package_test.py` |
 | B10 | Exercised | [Hosted Chromium import and Firefox history checks](https://github.com/hassanraza-ai/drift-download-manager/actions/runs/53067011407/job/164325369711) passed with synthetic downloads. Firefox checked the packaged filter and a separate attachment handoff. | `browser/extension/popup.js` |
 
 ## Queues, automation and organization

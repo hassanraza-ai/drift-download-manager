@@ -13,7 +13,15 @@ python3 browser/package.py extensions dist
 
 In Chrome or Chromium, extract the Chrome ZIP and select **Load unpacked** from the extensions page in developer mode if your administrator permits it. In Firefox, load the XPI through **This Firefox** in the debugging page. A temporary extension is removed when Firefox restarts. Development builds have no store approval.
 
-If the host moved, register the new path before testing again. A sandboxed browser may require a native messaging portal. A temporary AppImage mount cannot provide a stable path for a registered host.
+For a source install, remove the browser registrations before moving Drift. Use the original path and the same user profile. Then register the new executable.
+
+```sh
+python3 browser/package.py uninstall-user /absolute/path/to/drift
+```
+
+Both commands can be repeated. They check all six manifests and the launcher first. If any file differs, or a registration path includes a symbolic link, check the reported path before retrying. Uninstalling leaves other browser settings, directories, extensions and the Drift executable in place. For packaged installations use your package manager.
+
+A sandboxed browser may require a native messaging portal. A temporary AppImage mount cannot provide a stable path for a registered host.
 
 The extension checks host capabilities before sending a new URL. A 0.4 host with the original ping reply can still handle ordinary downloads. Update the native host to send batches or media manifests. If the versions are incompatible, automatic capture leaves the download in the browser.
 

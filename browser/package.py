@@ -3,6 +3,7 @@
 import argparse
 import tempfile
 import os
+import stat
 import sys
 import shlex
 import base64
@@ -76,15 +77,16 @@ def write_hosts(root, manifests):
         path.write_text(json.dumps(manifest, indent=2) + "\n")
 
 
-def install_user(home, binary, manifests, platform):
-    """Write a per-user launcher and native host manifests on Unix."""
+def registration(home, binary, manifests, platform, remove):
     if platform not in ("linux", "darwin"):
         raise ValueError("Per-user registration requires Linux or macOS")
-    binary = binary.resolve(strict=True)
-    if not binary.is_file() or not os.access(binary, os.X_OK):
+    binary = binary.resolve(strict=not remove)
+    if not remove and (not binary.is_file() or not os.access(binary, os.X_OK)):
         raise ValueError("Specify an executable Drift binary")
     if platform == "linux":
-        base = Path(os.environ.get("XDG_CONFIG_HOME", home / ".config"))
+        base = Path(os.environ.get("XDG_CONFIG_HOME", ""))
+        if not base.is_absolute():
+            base = home / ".config"
         names = [
             "google-chrome",
             "chromium",
@@ -104,14 +106,12 @@ def install_user(home, binary, manifests, platform):
         ]
         firefox = base / "Mozilla/NativeMessagingHosts"
     launcher = base / "Drift/native-host"
-    launcher.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     script = "#!/bin/sh\nexec " + shlex.quote(str(binary)) + " --native-messaging\n"
-    atomic_write(launcher, script, 0o700)
+    yield launcher, script.encode("utf8"), 0o700
     chrome, gecko = origins(manifests)
     for folder, allowed in [
         (base / name / "NativeMessagingHosts", chrome) for name in names
     ] + [(firefox, gecko)]:
-        folder.mkdir(mode=0o700, parents=True, exist_ok=True)
         path = folder / f"{HOST}.json"
         manifest = {
             "name": HOST,
@@ -119,27 +119,76 @@ def install_user(home, binary, manifests, platform):
             "path": str(launcher),
             "description": "Drift browser download handoff",
         } | allowed
-        atomic_write(path, json.dumps(manifest, indent=2) + "\n", 0o600)
+        yield path, (json.dumps(manifest, indent=2) + "\n").encode("utf8"), 0o600
+
+
+def matches_registration(path, data, mode):
+    """Return False for a missing file. Refuse to touch conflicting entries."""
+    if not path.is_absolute() or ".." in path.parts:
+        raise ValueError(f"Unsafe registration path: {path}")
+    for parent in reversed(path.parents):
+        # macOS provides /var and /tmp as system links under /private.
+        if sys.platform == "darwin" and parent in (Path("/var"), Path("/tmp")):
+            continue
+        if parent.is_symlink():
+            raise ValueError(f"Linked registration folder: {parent}")
+    try:
+        info = path.lstat()
+    except FileNotFoundError:
+        return False
+    if (
+        stat.S_ISREG(info.st_mode)
+        and info.st_uid == os.getuid()
+        and info.st_nlink == 1
+        and stat.S_IMODE(info.st_mode) == mode
+        and info.st_size == len(data)
+        and path.read_bytes() == data
+    ):
+        return True
+    raise ValueError(f"Conflicting registration. Check this file first: {path}")
+
+
+def install_user(home, binary, manifests, platform, *, remove=False):
+    """Check every destination before installing or removing any files."""
+    entries = list(registration(home, binary, manifests, platform, remove))
+    changes = [entry for entry in entries if matches_registration(*entry) == remove]
+    if remove:
+        # Remove browser links first and leave all profile directories intact.
+        for path, data, mode in reversed(changes):
+            if matches_registration(path, data, mode):
+                path.unlink()
+                print(path)
+        return
+    for path, data, mode in changes:
+        path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        # Publish the finished file without replacing a concurrent registration.
+        with tempfile.NamedTemporaryFile(dir=path.parent) as output:
+            output.write(data)
+            output.flush()
+            os.fchmod(output.fileno(), mode)
+            os.link(output.name, path)
         print(path)
-
-
-def atomic_write(path, data, mode):
-    with tempfile.NamedTemporaryFile(
-        dir=path.parent, mode="w", encoding="utf8", delete=False
-    ) as output:
-        output.write(data)
-        os.fchmod(output.fileno(), mode)
-    Path(output.name).replace(path)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("mode", choices=("extensions", "hosts", "install-user"))
+    parser.add_argument(
+        "mode", choices=("extensions", "hosts", "install-user", "uninstall-user")
+    )
     parser.add_argument("output", type=Path)
     arguments = parser.parse_args()
     manifests = load_manifests()
-    if arguments.mode == "install-user":
-        install_user(Path.home(), arguments.output, manifests, sys.platform)
+    if arguments.mode in ("install-user", "uninstall-user"):
+        try:
+            install_user(
+                Path.home(),
+                arguments.output,
+                manifests,
+                sys.platform,
+                remove=arguments.mode == "uninstall-user",
+            )
+        except (OSError, ValueError) as error:
+            parser.error(str(error))
     elif arguments.mode == "extensions":
         write_extensions(arguments.output, manifests)
     else:

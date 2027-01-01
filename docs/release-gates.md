@@ -47,7 +47,7 @@ See the [feature inventory](parity-checklist.md) for individual features. This c
 
 | Gate | Evidence | Outstanding |
 |---|---|---|
-| 27. Install and uninstall | Hosted MSI installation and removal, Ubuntu DEB smoke test, DMG verification and portable relocation tests. | Clean Windows 11, Ubuntu 24.04 and macOS 15 installation, removal and write audit. |
+| 27. Install and uninstall | Hosted MSI installation and removal, [disposable Unix browser registration and removal](browser.md#connect-a-browser), Ubuntu DEB smoke test, DMG verification and portable relocation tests. | Clean Windows 11, Ubuntu 24.04 and macOS 15 installation, removal and write audit. |
 | 28. Updates | A disposable [Linux portable update](updates.md) preserved queue and settings, rejected tampering and rolled back. | Real previous-version upgrades, publisher signing and platform updaters. |
 | 29. Scheduling | Simulated DST transitions, missed intervals, rate windows and persisted schedule edits. | Actual OS sleep and wake or clock jumps with a running queue. |
 | 30. History | Hosted 10,000-row CPU layout and search timings met the targets. | GPU frame presentation and scroll measurements. |

@@ -43,6 +43,74 @@ class Installer(unittest.TestCase):
                 )
                 self.assertEqual(struct.unpack("=I", reply[:4])[0], len(reply) - 4)
                 self.assertEqual(json.loads(reply[4:])["proto"], 2)
+                sibling = paths[0].with_name("other.json")
+                sibling.write_text("other")
+                registrations = paths + [launcher]
+                before = [path.stat().st_ino for path in registrations]
+                with patch.dict(os.environ, XDG_CONFIG_HOME=str(home / "config")):
+                    install_user(home, binary, manifests, system)
+                    self.assertEqual(
+                        before, [path.stat().st_ino for path in registrations]
+                    )
+                    for _ in range(2):
+                        install_user(home, binary, manifests, system, remove=True)
+                self.assertFalse(any(path.exists() for path in registrations))
+                self.assertEqual(sibling.read_text(), "other")
+
+    def test_conflicts_are_detected_before_changing_any_registration(self):
+        manifests = load_manifests()
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(
+            os.environ, XDG_CONFIG_HOME="relative"
+        ):
+            home = Path(tmp)
+            binary = home / "drift"
+            binary.touch(mode=0o700)
+
+            def update(remove=False):
+                install_user(home, binary, manifests, "linux", remove=remove)
+
+            update()
+            launcher = home / ".config/Drift/native-host"
+            manifest = home / f".mozilla/native-messaging-hosts/{HOST}.json"
+            for changed in (manifest, launcher):
+                original = changed.read_bytes()
+                changed.write_bytes(b"x" * len(original))
+                for remove in (True, False):
+                    with self.assertRaises(ValueError):
+                        update(remove)
+                    self.assertEqual(changed.read_bytes(), b"x" * len(original))
+                    self.assertTrue(launcher.is_file())
+                    self.assertEqual(len(list(home.rglob(f"{HOST}.json"))), 6)
+                changed.write_bytes(original)
+            binary.unlink()
+            update(True)
+            self.assertFalse(launcher.exists())
+            self.assertFalse(manifest.exists())
+
+    def test_linked_profiles_and_files(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(
+            os.environ, XDG_CONFIG_HOME=""
+        ):
+            home = Path(tmp)
+            binary = home / "drift"
+            binary.touch(mode=0o700)
+            other = home / "other"
+            other.mkdir()
+            config = home / ".config"
+            config.symlink_to(other, target_is_directory=True)
+            manifests = load_manifests()
+            for remove in (True, False):
+                with self.assertRaises(ValueError):
+                    install_user(home, binary, manifests, "linux", remove=remove)
+            self.assertEqual(list(other.iterdir()), [])
+            config.unlink()
+            last = home / f".mozilla/native-messaging-hosts/{HOST}.json"
+            last.parent.mkdir(parents=True)
+            last.symlink_to(other / "missing")
+            with self.assertRaises(ValueError):
+                install_user(home, binary, manifests, "linux")
+            self.assertFalse(config.exists())
+            self.assertTrue(last.is_symlink())
 
 
 if __name__ == "__main__":

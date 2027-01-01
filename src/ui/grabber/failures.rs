@@ -76,7 +76,7 @@ impl FailureList {
             ui.horizontal(|ui| {
                 let dir = self.folder.clone();
                 if ui
-                    .add_enabled(self.offset > 0, egui::Button::new("Previous failures"))
+                    .add_enabled(self.offset > 0, egui::Button::new(tr("Previous failures")))
                     .clicked()
                 {
                     self.load(&dir, self.offset.saturating_sub(PAGE_SIZE));
@@ -84,7 +84,7 @@ impl FailureList {
                 if ui
                     .add_enabled(
                         self.offset + PAGE_SIZE < total,
-                        egui::Button::new("Next failures"),
+                        egui::Button::new(tr("Next failures")),
                     )
                     .clicked()
                 {

@@ -202,7 +202,7 @@ impl Grabber {
             self.message.clear();
             self.error.clear();
         }
-        if ui.button("Load saved project from folder").clicked() {
+        if ui.button(tr("Load saved project from folder")).clicked() {
             match drift_grabber::load(Path::new(&self.folder.path)) {
                 Ok(p) => {
                     self.failures.load(&p.output_dir, 0);
@@ -255,38 +255,38 @@ impl Grabber {
             ui.label("Allow up to eight exact HTTPS sites. Each uses the same path prefix and its own robots.txt. Saved logins only apply to the first site.");
         }
         ui.horizontal(|ui| {
-            ui.label("Optional CSS origin");
+            ui.label(tr("Optional CSS origin"));
             ui.add(
                 egui::TextEdit::singleline(&mut self.project.stylesheet_origin)
                     .hint_text("https://static.example.org"),
             )
-            .accessible_name("Optional CSS origin");
+            .accessible_name(tr("Optional CSS origin"));
         });
         ui.horizontal(|ui| {
-            ui.label("Path prefix");
+            ui.label(tr("Path prefix"));
             ui.text_edit_singleline(&mut self.project.path_prefix)
-                .accessible_name("Path prefix");
+                .accessible_name(tr("Path prefix"));
             ui.label(tr("Depth"));
             ui.add(egui::DragValue::new(&mut self.project.levels).range(0..=64))
                 .accessible_name(tr("Depth"));
         });
-        if ui.button("Next to limits and filters").clicked() {
+        if ui.button(tr("Next to limits and filters")).clicked() {
             self.step = Step::Rules;
         }
     }
     fn rules(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
-            ui.label("Pages and assets");
+            ui.label(tr("Pages and assets"));
             ui.add(egui::DragValue::new(&mut self.project.max_pages).range(1..=50000))
-                .accessible_name("Pages and assets");
-            ui.label("Byte limit");
+                .accessible_name(tr("Pages and assets"));
+            ui.label(tr("Byte limit"));
             ui.add(egui::DragValue::new(&mut self.project.max_bytes).range(1..=21474836480u64))
-                .accessible_name("Byte limit");
+                .accessible_name(tr("Byte limit"));
         });
-        ui.collapsing("Filters and file size", |ui| {
+        ui.collapsing(tr("Filters and file size"), |ui| {
             ui.horizontal(|ui| {
-                ui.label("Maximum bytes per file");
-                ui.add(egui::DragValue::new(&mut self.project.max_file_bytes).range(1..=drift_grabber::MAX_FILE)).accessible_name("Maximum bytes per file");
+                ui.label(tr("Maximum bytes per file"));
+                ui.add(egui::DragValue::new(&mut self.project.max_file_bytes).range(1..=drift_grabber::MAX_FILE)).accessible_name(tr("Maximum bytes per file"));
             });
             ui.label("Use regular expressions on full URLs. Include rules apply to discovered links. Exclusions also apply to start URLs and redirects.");
             list_editor(ui, "include rule", r"\.(html?|css|png)$", &mut self.project.include, 0);
@@ -295,25 +295,25 @@ impl Grabber {
             list_editor(ui, "MIME type", "text/html or image/*", &mut self.project.mime_allow, 0);
         });
         ui.horizontal(|ui| {
-            ui.label("Request interval");
+            ui.label(tr("Request interval"));
             ui.add(
                 egui::DragValue::new(&mut self.project.delay_ms)
                     .range(200..=60000)
                     .suffix(" ms"),
             )
-            .accessible_name("Request interval in milliseconds");
-            ui.label("Concurrent requests");
+            .accessible_name(tr("Request interval in milliseconds"));
+            ui.label(tr("Concurrent requests"));
             ui.add(egui::DragValue::new(&mut self.project.concurrency).range(1..=8))
-                .accessible_name("Concurrent requests");
+                .accessible_name(tr("Concurrent requests"));
         });
         ui.horizontal(|ui| {
             ui.checkbox(&mut self.project.zip, "ZIP");
             ui.checkbox(&mut self.project.warc, "WARC");
-            ui.checkbox(&mut self.project.rewrite_links, "Offline links");
+            ui.checkbox(&mut self.project.rewrite_links, tr("Offline links"));
         });
         ui.checkbox(
             &mut self.project.preserve_paths,
-            "Keep safe website folder names",
+            tr("Keep safe website folder names"),
         );
         if self.project.rewrite_links {
             ui.checkbox(
@@ -324,10 +324,10 @@ impl Grabber {
             self.project.warn_external = false;
         }
         ui.horizontal(|ui| {
-            if ui.button("Back to sources").clicked() {
+            if ui.button(tr("Back to sources")).clicked() {
                 self.step = Step::Sources;
             }
-            if ui.button("Review project").clicked() {
+            if ui.button(tr("Review project")).clicked() {
                 self.draft();
                 self.step = Step::Review;
             }
@@ -388,13 +388,13 @@ impl Grabber {
                 ui.label("WARC");
             }
             if self.project.preserve_paths {
-                ui.label("Website folders");
+                ui.label(tr("Website folders"));
             }
             if self.project.warn_external {
-                ui.label("External link warnings");
+                ui.label(tr("External link warnings"));
             }
         });
-        if ui.button("Back to limits and filters").clicked() {
+        if ui.button(tr("Back to limits and filters")).clicked() {
             self.step = Step::Rules;
         }
     }
@@ -418,13 +418,13 @@ impl Grabber {
                 );
                 ui.add_space(8.);
                 if let Some(url) = self.pending.clone() {
-                    ui.strong("Review incoming start URL");
+                    ui.strong(tr("Review incoming start URL"));
                     ui.label(&url);
                     ui.horizontal(|ui| {
                         if ui
                             .add_enabled(
                                 !self.running(),
-                                egui::Button::new("Replace start URLs in form"),
+                                egui::Button::new(tr("Replace start URLs in form")),
                             )
                             .clicked()
                         {
@@ -499,7 +499,7 @@ impl Grabber {
                             && ui
                                 .add_enabled(
                                     self.pending.is_none() && !self.running(),
-                                    egui::Button::new("Save paused project"),
+                                    egui::Button::new(tr("Save paused project")),
                                 )
                                 .clicked()
                         {
@@ -509,7 +509,7 @@ impl Grabber {
                             show = Some(PathBuf::from(self.folder.path.trim()));
                         }
                     }
-                    if ui.button("Close project window").clicked() {
+                    if ui.button(tr("Close project window")).clicked() {
                         dismiss = true;
                     }
                 });

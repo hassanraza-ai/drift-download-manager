@@ -52,7 +52,7 @@ See the [feature inventory](parity-checklist.md) for individual features. This c
 | 29. Scheduling | Simulated DST transitions, missed intervals, rate windows and persisted schedule edits. | Actual OS sleep and wake or clock jumps with a running queue. |
 | 30. History | Hosted 10,000-row CPU layout and search timings met the targets. | GPU frame presentation and scroll measurements. |
 | 31. Screen readers | A Linux AT-SPI client located named fields, started a loopback transfer, read its status, paused it and confirmed removal. | Manual checks with Orca, NVDA and VoiceOver, including spoken output and focus order. |
-| 32. Languages | 31 draft catalogs of 239 messages and expanded English render at two widths. The trial includes all 16 history columns, statistics, recording settings, setup, scheduling, finish actions and the site wizard. | Complete translation and review, truncation checks, RTL and mixed-script input. |
+| 32. Languages | 31 draft catalogs of 263 messages and expanded English render at two widths. The trial includes all 16 history columns, statistics, recording settings, setup, scheduling, finish actions and the site wizard. | Complete translation and review, truncation checks, RTL and mixed-script input. |
 
 ## Beyond the acceptance catalog
 

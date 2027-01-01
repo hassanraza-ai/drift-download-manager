@@ -4,6 +4,8 @@ from contextlib import ExitStack, contextmanager
 import http.server
 import re
 import json
+import math
+import statistics
 import os
 from pathlib import Path
 import shlex
@@ -207,14 +209,41 @@ def fixture(sockets, index, prefix="capture"):
         thread.join()
 
 
+def report_latency(label, times):
+    if not times:
+        return
+    print(f"{label}: cold {times[0]:.3f}s")
+    warm = sorted(times[1:])
+    if warm:
+        print(
+            f"{label}: {len(warm)} warm, median {statistics.median(warm):.3f}s, "
+            f"p95 {warm[math.ceil(len(warm) * 0.95) - 1]:.3f}s, worst {warm[-1]:.3f}s, "
+            f"{sum(t < 1.5 for t in warm)}/{len(warm)} under 1.5s"
+        )
+
+
 def exercise(page, root, count):
     assert not (root / "desktop.pid").exists()
+    timings = []
+    # Time a real click in the extension page. The queue reservation is
+    # already durable by the time Chromium reports USER_CANCELED.
+    page.evaluate("""() => {
+        const button = document.createElement("button");
+        button.id = "test-download";
+        button.textContent = "Download fixture";
+        button.onclick = () => {
+            window.started = performance.now();
+            window.pending = chrome.downloads.download({url:button.dataset.url,saveAs:false});
+        };
+        document.body.prepend(button);
+    }""")
+    button = page.locator("#test-download")
     with ExitStack() as sockets:
         for index in range(count):
             with fixture(sockets, index) as (url, filename, payload):
-                item_id = page.evaluate(
-                    "url => chrome.downloads.download({url,saveAs:false})", url
-                )
+                button.evaluate("(el, url) => el.dataset.url = url", url)
+                button.click()
+                item_id = page.evaluate("window.pending")
                 deadline = time.monotonic() + 16
                 while True:
                     item = page.evaluate(
@@ -237,6 +266,9 @@ def exercise(page, root, count):
                     item.get("danger"),
                     diagnostics(root),
                 )
+                timings.append(
+                    page.evaluate("(performance.now() - window.started) / 1000")
+                )
                 while True:
                     records = jobs(root)
                     if (
@@ -256,6 +288,8 @@ def exercise(page, root, count):
                 path = Path(record["path"])
                 assert path.parent == root / "Downloads" and path.name == filename
                 assert path.read_bytes() == payload
+        button.evaluate("el => el.remove()")
+        report_latency("Chromium click to observed cancellation", timings)
         page.wait_for_function(
             """async () => !Object.keys(await chrome.storage.local.get(null))
             .some(key => key.startsWith('driftFinal.'))""",

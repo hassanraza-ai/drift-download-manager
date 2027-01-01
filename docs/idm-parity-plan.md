@@ -8,7 +8,8 @@
 
 | Scope | Owner | Work in progress | Files or checks in use |
 |---|---|---|---|
-| Gate 15 | Codex (parity/engine) | Measure reservation latency on a warm desktop and check end-to-end Chromium timing | `browser/native_probe.py`, `browser/capture_probe.py` |
+| B5 | Codex (parity/engine) | Add a global automatic capture switch for every browser using the profile, with CLI and desktop controls | `crates/drift-browser-host/`, `src/main.rs`, `src/ui.rs`, `browser/` |
+| Gate 15 | Codex (parity/engine) | Check hosted Chromium timing from click through cancellation | `browser/native_probe.py`, `browser/capture_probe.py` |
 | Gate 26 | Codex (parity/engine) | Apply Windows reparse-point checks to the project root and verify redirected output folder refusal | `crates/drift-grabber/src/`, `docs/grabber.md` |
 | Gate 1 | Codex (parity/engine) | Check 1 MiB, 4 GiB and 20 GiB payloads across release builds | `tools/crash_probe.py`, `.github/workflows/tests.yml` |
 | Gate 2 | Codex (parity/engine) | Verify cross-platform process recovery with disposable loopback payloads | `tools/crash_probe.py`, `.github/workflows/tests.yml` |
@@ -185,7 +186,7 @@ the 0.4.0 code as read.
 | B2 | "Download with..." context menu | ✅ | Partial (YouTube button) | ✅ links, media, page | Done |
 | B3 | Media panel / floating button | ✅ | ❌ | ✅ overlay + popup list | Done |
 | B4 | Download all links | ✅ filtered dialog | ❌ | ✅ | Done |
-| B5 | Capture exclusions | Site/type/size lists | ❌ | ✅ | Done |
+| B5 | Capture exclusions | Site/type/size lists | ❌ | ✅ | Claimed |
 | B6 | Pass cookies/referer/UA | ✅ | Headers passed | ✅ + encrypted storage | Partial |
 | B7 | Private/incognito behavior | Configurable | Skipped | Configurable | Done |
 | B8 | Extension auto-update | Via store | Manual sideload | Store + signed self-update | External |

@@ -1,5 +1,7 @@
 """Linux native-host isolation trial. Use xvfb-run -a python3 browser/native_probe.py."""
 
+import argparse
+import csv
 import os
 import tempfile
 import subprocess
@@ -12,9 +14,21 @@ import capture_probe as cap
 
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--release", action="store_true")
+    parser.add_argument("--csv", type=Path, help="Write check-to-reservation times")
+    args = parser.parse_args()
+    profile = "release" if args.release else "debug"
     with tempfile.TemporaryDirectory() as tmp, ExitStack() as sockets:
         root = Path(tmp)
-        binary = Path(__file__).resolve().parents[1] / "target/debug/drift-browser-host"
+        binary = (
+            Path(__file__).resolve().parents[1]
+            / "target"
+            / profile
+            / "drift-browser-host"
+        )
+        if binary.with_name("drift.portable").exists():
+            parser.error("Use a non-portable build")
         host = cap.install(root, binary)
         env = dict(os.environ, HOME=tmp, XDG_DATA_HOME=tmp)
 
@@ -42,9 +56,10 @@ def main():
             invoke({"action": "progress"}, False)
             assert not (root / "desktop.pid").exists()
             start = time.monotonic()
-            cold = None
+            timings = []
             for index in range(100):
                 with cap.fixture(sockets, index) as (url, name, payload):
+                    began = time.monotonic()
                     invoke(
                         dict(
                             action="check",
@@ -53,8 +68,7 @@ def main():
                         )
                     )
                     job = invoke(dict(action="reserve", url=url))["id"]
-                    if cold is None:
-                        cold = time.monotonic() - start
+                    timings.append(time.monotonic() - began)
                     invoke(dict(action="finish", id=job, start=True))
                     deadline = time.monotonic() + 8
                     while True:
@@ -83,9 +97,22 @@ def main():
             invoke(review)
             assert len(cap.jobs(root)) == 100
             print("Review opened without creating another job.")
+            if args.csv:
+                with args.csv.open("x", newline="") as dest:
+                    writer = csv.writer(dest, lineterminator="\n")
+                    writer.writerow(["index", "desktop", "check_to_reserve_ms"])
+                    for index, elapsed in enumerate(timings):
+                        writer.writerow(
+                            [
+                                index,
+                                "warm" if index else "cold",
+                                f"{elapsed * 1000:.3f}",
+                            ]
+                        )
+            cap.report_latency("Native check to reservation", timings)
             print(
                 "100/100 origins, check, reserve, finish, saved bytes, zero pending; cold %.3fs total %.3fs"
-                % (cold, time.monotonic() - start)
+                % (timings[0], time.monotonic() - start)
             )
         finally:
             cap.shutdown(root, binary)

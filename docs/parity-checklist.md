@@ -46,7 +46,7 @@ Run `python3 tools/parity_coverage.py` to verify coverage, ordering and evidence
 | M7 | Exercised | Static single-period templates, lists, whole files and flat SegmentBase indexes plus dynamic timelines. Local indexed MP4 playback verified 13 exact byte ranges and both tracks. Multi-period MPDs and nested indexes remain unsupported. | `crates/drift-media/src/stream/dash.rs` |
 | M8 | Exercised | FFmpeg mux, duration checks, optional separate video and audio publication and offline merge after restart. | `tools/media_probe.py` |
 | M9 | Exercised | Manifest inspection, height selection and desktop preview. | `src/ui/quality.rs` |
-| M10 | Partial | Optional DOM captions and poster discovery. Verify across sites and browser families. | `browser/extension/common.js` |
+| M10 | Exercised | [Hosted Chromium and Firefox checks](https://github.com/hassanraza-ai/drift-download-manager/actions/runs/53074948351/job/164350973131) verified synthetic poster and caption discovery separately from video and keyboard selection on Linux. The full browser and site matrix is pending. | `browser/extension/common.js` |
 | M11 | Partial | Explicit profile opt-in and bounded external helper. Local fixture only. Provider terms and distribution review outstanding. | `tools/provider_probe.py` |
 | M12 | Exercised | Live duration and byte limits, early finish and interrupted sliding captures. Long recordings need further trials. | `tools/media_probe.py` |
 | M13 | Exercised | Refuses protected manifests before fetching media. Six synthetic cases include Widevine, PlayReady and FairPlay signals. | `tools/media_probe.py` |

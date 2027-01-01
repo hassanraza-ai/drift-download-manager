@@ -8,8 +8,8 @@
 
 | Scope | Owner | Work in progress | Files or checks in use |
 |---|---|---|---|
+| E15 | Codex (parity/engine) | Update the isolated fuzz workspace for the disk-space dependency and rerun all three locked fixtures | `fuzz/Cargo.lock`, `tools/fixture_properties.sh` |
 | U5 | Codex (parity/engine) | Test light, dark, system and high contrast preferences across display scale and direction changes | `src/ui/tests.rs`, `crates/drift-ui/src/lib.rs`, desktop palette and layout |
-| M10 | Codex (parity/engine) | Verify poster and caption discovery with synthetic Chromium and Firefox documents | `browser/smoke.py`, `browser/firefox_probe.py` |
 
 ### Coordinating changes
 
@@ -149,7 +149,7 @@ the 0.4.0 code as read.
 | E12 | Cookies/headers | Cookie import, Referer, UA, custom | ❌ (browser path only) | ✅ per job/profile | Partial |
 | E13 | Mirrors | Multiple URLs per file | ❌ | ✅ probe + failover | Done |
 | E14 | Checksum | Size/integrity checks | ❌ | MD5/SHA-1/SHA-256/CRC32 | Done |
-| E15 | Disk safety | Temp folder, atomic publish | ✅ hard-link publish | ✅ + fsync, preallocate, disk-full handling | Done |
+| E15 | Disk safety | Temp folder, atomic publish | ✅ hard-link publish | ✅ + fsync, preallocate, disk-full handling | Claimed |
 | E16 | Bandwidth limit | Global + per download | ❌ | ✅ + schedules | Done |
 | E17 | File collision | Rename/number/overwrite/skip policies | ✅ numbered suffix | ✅ full policy set | Done |
 | E18 | Redirects | Follows, preserves headers safely | ✅ limited | ✅ policy + cross-origin header stripping | Done |
@@ -169,7 +169,7 @@ the 0.4.0 code as read.
 | M7 | DASH (MPD) | ✅ | ❌ | ✅ | Done |
 | M8 | Separate A/V mux | ✅ | ❌ | ✅ ffmpeg optional | Done |
 | M9 | Quality/resolution picker | ✅ media panel | ❌ | ✅ | Done |
-| M10 | Subtitles/thumbnails | Partial | ❌ | ✅ optional | Claimed |
+| M10 | Subtitles/thumbnails | Partial | ❌ | ✅ optional | Done |
 | M11 | YouTube and similar | Removed/unreliable | ✅ via yt-dlp | Optional sidecar, clear legal notice | Partial |
 | M12 | Live stream record | Partial | ❌ | ✅ with duration cap | Done |
 | M13 | DRM content | Refuses/fails | ❌ | Detect and refuse explicitly | Done |

@@ -803,6 +803,7 @@ fn departure_warning_escapes_query_strings_without_redirecting_assets() {
         <area href="https://docs.test/?a=1&amp;b=2#x">
         <a href="#top">Home</a><img src="https://docs.test/logo.png">"##,
         &HashMap::new(),
+        "index.html",
         Some(&mut warn),
     );
     let page = String::from_utf8(body).unwrap();
@@ -856,13 +857,14 @@ impl Fetch for BinaryFixture<'_> {
     }
 }
 
-fn check_binary_export(bytes: usize) -> Result<()> {
+fn check_binary_export(bytes: usize, preserve: bool) -> Result<()> {
     use std::io::{Read, Seek, SeekFrom};
     let temp = tempfile::tempdir()?;
     let dir = temp.path();
     let fixture = BinaryFixture { dir, bytes };
     let mut p = project(dir);
     p.max_file_bytes = MAX_FILE;
+    p.preserve_paths = preserve;
     p.start_urls.push("https://example.test/docs/copy".into());
     p.max_bytes = 2 * bytes as u64;
     assert_eq!(crawl(&p, &fixture, true)?.done, 1);
@@ -874,7 +876,13 @@ fn check_binary_export(bytes: usize) -> Result<()> {
         r.get(0)
     })?;
     assert_eq!(stored, bytes as i64);
-    let filename = rewrite::filename(&p.start_urls[1], "application/octet-stream", false);
+    let filename = layout::Layout::default().filename(
+        &p.start_urls[1],
+        "application/octet-stream",
+        false,
+        preserve,
+    );
+    assert_eq!(filename.starts_with("docs/copy_"), preserve);
     let check = |file: &mut dyn Read| -> Result<()> {
         let mut buffer = vec![0; 65537];
         for offset in (0..bytes).step_by(buffer.len()) {
@@ -911,13 +919,13 @@ fn check_binary_export(bytes: usize) -> Result<()> {
 
 #[test]
 fn chunked_assets_resume_deduplicate_and_verify_before_export() -> Result<()> {
-    check_binary_export(4 * 1024 * 1024 + 73)
+    check_binary_export(4 * 1024 * 1024 + 73, true)
 }
 
 #[test]
 #[ignore = "writes over 400 MiB of test archives"]
 fn binary_asset_above_the_former_64_mib_limit() -> Result<()> {
-    check_binary_export(65 * 1024 * 1024 + 71)
+    check_binary_export(65 * 1024 * 1024 + 71, false)
 }
 
 #[test]
@@ -981,5 +989,146 @@ fn interrupted_chunk_transactions_and_exports_preserve_originals() -> Result<()>
     assert!(!complete && seen > 0 && seen < fixture.bytes);
     stop.store(false, Ordering::Relaxed);
     assert!(assets::stream(&db, &sha, fixture.bytes, &stop, |_| Ok(()))?);
+    Ok(())
+}
+
+#[test]
+fn nested_site_and_zip_resolve_links_across_folders_after_resume() -> Result<()> {
+    struct Pages;
+    impl Fetch for Pages {
+        fn get(&self, url: &Url, _: usize) -> Result<Response> {
+            let (mime, body) = match url.path() {
+                "/robots.txt" => ("text/plain", ""),
+                "/docs/" => (
+                    "text/html",
+                    r#"<a href="Guides/Setup?mode=one#hello">One</a><a href="Guides/Setup?mode=two">Two</a>"#,
+                ),
+                "/docs/Guides/Setup" => (
+                    "text/html",
+                    r#"<base href="/docs/"><a href="/docs/">Home</a><link rel="stylesheet" href="Styles/Main.css"><a href="https://outside.test/">Outside</a><img srcset="img/logo.png 2x">"#,
+                ),
+                "/docs/Styles/Main.css" => (
+                    "text/css",
+                    r#"@import "more.css"; p{background:image-set("../img/logo.png" 2x)}"#,
+                ),
+                "/docs/Styles/more.css" => ("text/css", "body{color:blue}"),
+                "/docs/img/logo.png" => ("image/png", "pixels"),
+                _ => panic!("Unexpected request: {url}"),
+            };
+            Ok(Response {
+                spool: None,
+                code: 200,
+                location: None,
+                retry: None,
+                mime: mime.into(),
+                bytes: body.as_bytes().to_vec(),
+            })
+        }
+    }
+    let root = tempfile::tempdir()?;
+    let mut p = project(root.path());
+    assert!(!serde_json::to_string(&p)?.contains("preserve_paths"));
+    p.preserve_paths = true;
+    p.warn_external = true;
+    assert_eq!(crawl(&p, &Pages, true)?.done, 1);
+    assert_eq!(crawl(&p, &Pages, false)?.done, 6);
+    let site = root.path().join("site");
+    let report: serde_json::Value =
+        serde_json::from_slice(&fs::read(root.path().join("report.json"))?)?;
+    let path = |suffix: &str| {
+        let url = format!("https://example.test/docs/{suffix}");
+        report["pages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["url"] == url)
+            .unwrap()["file"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    let one = path("Guides/Setup?mode=one");
+    let two = path("Guides/Setup?mode=two");
+    assert!(one.starts_with("docs/Guides/Setup_q_") && !one.contains("mode"));
+    assert_ne!(one, two);
+    let index = fs::read_to_string(site.join("index.html"))?;
+    assert!(index.contains(&format!("{one}#hello")) && index.contains(&two));
+    let page = fs::read_to_string(site.join(&one))?;
+    let logo = path("img/logo.png");
+    let css = path("Styles/Main.css");
+    let more = path("Styles/more.css");
+    let warn = rewrite::Warnings::for_page(&one);
+    assert!(page.contains("../../index.html") && !page.contains("<base"));
+    assert!(page.contains(&format!("../{} 2x", &logo[5..])));
+    assert!(page.contains(&format!("../{}", &css[5..])));
+    assert!(page.contains(&format!(
+        "{}#link-0",
+        warn.filename.rsplit('/').next().unwrap()
+    )));
+    assert!(fs::read_to_string(site.join(&warn.filename))?.contains("https://outside.test/"));
+    let style = fs::read_to_string(site.join(&css))?;
+    assert!(style.contains(&format!("../{}", &logo[5..])));
+    assert!(style.contains(more.rsplit('/').next().unwrap()));
+    let mut zip = zip::ZipArchive::new(File::open(root.path().join("site.zip"))?)?;
+    assert_eq!(zip.len(), 8);
+    for i in 0..zip.len() {
+        let entry = zip.by_index(i)?;
+        let file = site.join(entry.enclosed_name().unwrap());
+        assert_eq!(fs::read(file)?, std::io::read_to_string(entry)?.as_bytes());
+    }
+    Ok(())
+}
+
+#[test]
+fn nested_site_falls_back_for_device_names_case_collisions_and_encoded_paths() {
+    let mut names = layout::Layout::default();
+    let url = "https://example.test/Manual/Install.pdf";
+    assert!(
+        names
+            .filename(url, "application/pdf", false, true)
+            .starts_with("Manual/Install_")
+    );
+    for path in [
+        "manual/logo",
+        "CON/a",
+        "PRN/a",
+        "nUl/a",
+        "LPT8/dir/other",
+        "COM1",
+        "abc%2Fdef/note",
+        "a%5Cb/note",
+        "x/../..%2fsecret/a",
+        "source%3Adata/a",
+        "%2Egit/config",
+        "%C3%A9/logo",
+        "one//two",
+        "a/b/c/d/e/f/g/h/i/page",
+        &"z".repeat(200),
+    ] {
+        let url = format!("https://example.test/{path}");
+        assert_eq!(
+            names.filename(&url, "text/plain", false, true),
+            rewrite::filename(&url, "text/plain", false),
+            "{path}"
+        );
+    }
+    assert_eq!(layout::relative("docs/a.html", "docs/a.html"), "a.html");
+    assert_eq!(layout::relative("docs/a.html", "img/b.png"), "../img/b.png");
+}
+
+#[cfg(unix)]
+#[test]
+fn nested_site_rejects_symlinks_within_the_output_folder() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let outside = tempfile::tempdir()?;
+    let mut p = project(root.path());
+    p.preserve_paths = true;
+    drop(project_db(&p)?);
+    let site = root.path().join("site");
+    fs::create_dir(&site)?;
+    std::os::unix::fs::symlink(outside.path(), site.join("docs"))?;
+    assert!(crawl(&p, &Fixture::default(), false).is_err());
+    assert!(outside.path().read_dir()?.next().is_none());
+    assert!(!root.path().join("site.zip").exists());
     Ok(())
 }

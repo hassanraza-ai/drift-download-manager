@@ -27,3 +27,9 @@ tempfile = "3"
 url.workspace = true
 uuid.workspace = true
 zip = { version = "9.10.1", default-features = false }
+
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1", features = ["fs"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Storage_FileSystem"] }

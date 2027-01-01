@@ -39,6 +39,7 @@ struct Links<'a> {
     base: Url,
     warnings: Option<&'a mut Warnings>,
     paths: &'a HashMap<String, String>,
+    source: &'a str,
     discovered: Vec<Url>,
 }
 impl Links<'_> {
@@ -66,7 +67,7 @@ impl Links<'_> {
         let local = self
             .paths
             .get(url.as_str())
-            .map(|p| format!("{p}{fragment}"));
+            .map(|p| super::layout::relative(self.source, p) + &fragment);
         if self.discovered.len() < 10000 {
             self.discovered.push(url);
         }
@@ -281,7 +282,7 @@ pub fn rewrite(
     body: &[u8],
     paths: &HashMap<String, String>,
 ) -> (Vec<u8>, Vec<Url>) {
-    rewrite_with_warnings(base, mime, body, paths, None)
+    rewrite_with_warnings(base, mime, body, paths, "", None)
 }
 
 pub fn rewrite_with_warnings(
@@ -289,10 +290,12 @@ pub fn rewrite_with_warnings(
     mime: &str,
     body: &[u8],
     paths: &HashMap<String, String>,
+    source: &str,
     warnings: Option<&mut Warnings>,
 ) -> (Vec<u8>, Vec<Url>) {
     let mut links = Links {
         base,
+        source,
         warnings,
         paths,
         discovered: Vec::new(),
@@ -315,18 +318,22 @@ pub struct Warnings {
 impl Warnings {
     pub fn for_page(path: &str) -> Self {
         Self {
-            filename: format!("external-{path}"),
+            filename: match path.rsplit_once('/') {
+                Some((dir, leaf)) => format!("{dir}/external-{leaf}"),
+                None => format!("external-{path}"),
+            },
             links: Default::default(),
         }
     }
 
     fn add(&mut self, target: String) -> String {
+        let file = self.filename.rsplit('/').next().unwrap();
         let next = self.links.len();
         if next >= 10000 && !self.links.contains_key(&target) {
-            return format!("{}#limit", self.filename);
+            return format!("{file}#limit");
         }
         let number = self.links.entry(target).or_insert(next);
-        format!("{}#link-{number}", self.filename)
+        format!("{file}#link-{number}")
     }
 
     pub fn render(&self) -> Option<String> {

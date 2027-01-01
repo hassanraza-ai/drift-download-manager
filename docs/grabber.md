@@ -10,6 +10,12 @@ Set the maximum depth, resource count, byte budget and time between requests. Ch
 
 You can close the project window and keep working in Drift. Reopen it from the sidebar to see progress or pause. Drift checks for pauses while receiving files, storing large assets and rebuilding archives. DNS lookup, parsing and disk operations can delay a pause. An interrupted response starts again from its beginning. Previously committed URLs remain available.
 
+### Keep website folders
+
+Turn on **Keep safe website folder names** before starting a project, or set `preserve_paths = true` in TOML or `"preserve_paths": true` in JSON. The first HTML page stays at `site/index.html`. For example, the page at `/Guides/Setup?mode=one` becomes `Guides/Setup_q_<hash>.html`. The hash includes the query so variants stay separate. Both the site and ZIP use the same relative links, including links back to the index, style sheets, pictures and optional warning pages.
+
+Folder names use ASCII letters, numbers, hyphens and underscores. Long, encoded or reserved names and conflicting folder capitalization fall back to a flat hash. A file extension comes from the downloaded content type. Directory links are refused. Keep the output directory private and avoid changing its contents during export. Leave this option off to keep filenames and directories from revealing parts of the source path. The report and database still contain full URLs.
+
 ### Review failures and resume
 
 Choose the original directory in **1. Sources and scope**, then **Load saved project from folder**. Review the saved counts and any failed pages. The list shows 20 failures at a time. Use **Next failures** and **Previous failures** to page through them. The displayed addresses omit queries and fragments. The project database and report may contain complete private addresses.
@@ -74,7 +80,7 @@ delay_ms = 500
 
 ## Files
 
-- Open `site/index.html` for an HTML starting page. Assets get a fixed-length hash of the URL and a MIME-based extension. Different queries have different names. The first start URL must return HTML to create an index.
+- Open `site/index.html` for an HTML starting page. By default, assets get a fixed-length hash of the URL and a MIME-based extension. Different queries have different names. The first start URL must return HTML to create an index.
 - `project.sqlite` contains original response bodies, digests, settings, robots rules and the queue. New responses with identical bytes share a single stored body. The project budget counts each URL separately. Drift checks the original bytes against their SHA-256 before export. Resuming skips successful fetches. Use a new directory to refresh saved content.
 - `report.json` lists URLs, filenames, original digests, sizes, failures and policy exclusions. `site.zip` contains the offline copies. `site.warc` contains WARC 1.1 request and response records for successful resources, with normalized HTTP headers and original bodies. It omits cookies, redirect hops and raw session headers.
 - Keep projects private. URLs can contain sensitive query strings. The database, site and each optional archive take separate disk space. Allow additional space for SQLite transactions and temporary files. Rebuilding replaces generated outputs.

@@ -94,7 +94,7 @@ Run `python3 tools/parity_coverage.py` to verify coverage, ordering and evidence
 | G2 | Exercised | URL, MIME and size filters. Binary storage and offline, ZIP and WARC export use checksum-verified chunks above 4 MiB. | `crates/drift-grabber/src/lib.rs` |
 | G3 | Partial | Same-origin path restrictions with a separate approved stylesheet origin. Broader domain crawling remains limited. | `docs/grabber.md` |
 | G4 | Exercised | Cached robots rules, wildcards, redirects and pacing. An earlier public sample may have requested excluded stylesheets before the wildcard fix. | `crates/drift-grabber/src/robots.rs` |
-| G5 | Partial | HTML, source sets, CSS and external-link warnings. Final export resolves cycles. Check advanced CSS and larger sites. | `crates/drift-grabber/src/rewrite.rs` |
+| G5 | Exercised | Offline HTML, source sets, CSS imports and image sets, optional folder preservation and external warnings. Resumed nested site and ZIP matched. Links resolve at final export. | `crates/drift-grabber/src/rewrite.rs` |
 | G6 | Exercised | SQLite frontier, process interruption, project lock and explicit start and resume. | `crates/drift-grabber/src/tests.rs` |
 | G7 | Partial | Optional saved HTTPS profiles, including fixed cookie headers. Dynamic form sessions remain open. | `crates/drift-grabber/src/network.rs` |
 | G8 | Exercised | Bounded overlap, a shared pacing clock and retry delays. Verify long crawls across hosts. | `crates/drift-grabber/src/parallel.rs` |

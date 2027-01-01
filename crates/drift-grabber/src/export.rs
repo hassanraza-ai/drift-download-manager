@@ -1,4 +1,4 @@
-use super::{Progress, Project, regular_or_absent, rewrite};
+use super::{Progress, Project, layout, regular_or_absent, rewrite};
 use anyhow::{Result, ensure};
 use rusqlite::Connection;
 use serde_json::json;
@@ -7,7 +7,7 @@ use tempfile::NamedTempFile;
 use url::Url;
 use zip::{ZipWriter, write::SimpleFileOptions};
 
-fn save(file: NamedTempFile, path: &Path) -> Result<()> {
+pub(super) fn save(file: NamedTempFile, path: &Path) -> Result<()> {
     regular_or_absent(path)?;
     file.as_file().sync_all()?;
     file.persist(path)?;
@@ -64,7 +64,8 @@ pub(super) fn write(
     if !site.try_exists()? {
         fs::create_dir(&site)?;
     }
-    ensure!(site.symlink_metadata()?.is_dir(), "Invalid output folder");
+    layout::check_directory(&site)?;
+    let mut layout = layout::Layout::default();
     let mut paths = HashMap::new();
     let mut report = vec![];
     let mut stmt = db.prepare(
@@ -76,8 +77,12 @@ pub(super) fn write(
         let url: String = row.get(1)?;
         let status: String = row.get(2)?;
         if status == "done" {
-            let path =
-                rewrite::filename(&url, &row.get::<_, String>(3)?, row.get::<_, i64>(0)? == 1);
+            let path = layout.filename(
+                &url,
+                &row.get::<_, String>(3)?,
+                row.get::<_, i64>(0)? == 1,
+                p.preserve_paths,
+            );
             paths
                 .entry(row.get::<_, String>(7)?)
                 .or_insert_with(|| path.clone());
@@ -138,7 +143,7 @@ pub(super) fn write(
             if let Some(warc) = &mut warc {
                 warc.write_all(b"\r\n\r\n")?;
             }
-            save(file, &site.join(path))?;
+            layout::publish(&site, path, file)?;
             continue;
         };
         ensure!(
@@ -151,12 +156,14 @@ pub(super) fn write(
         }
         let mut warnings = p.warn_external.then(|| rewrite::Warnings::for_page(path));
         let local = if p.rewrite_links {
-            rewrite::rewrite_with_warnings(base, &mime, &body, &paths, warnings.as_mut()).0
+            rewrite::rewrite_with_warnings(base, &mime, &body, &paths, path, warnings.as_mut()).0
         } else {
             body
         };
         let mut save_page = |path: &str, data: &[u8]| -> Result<()> {
-            write_file(&site, path, data)?;
+            let mut file = NamedTempFile::new_in(&site)?;
+            file.write_all(data)?;
+            layout::publish(&site, path, file)?;
             if let Some(zip) = &mut archive {
                 zip.start_file(
                     path,

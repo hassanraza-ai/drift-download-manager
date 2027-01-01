@@ -2,6 +2,7 @@
 mod assets;
 pub use assets::MAX_FILE;
 mod export;
+mod layout;
 mod network;
 mod parallel;
 pub mod review;
@@ -45,6 +46,8 @@ pub struct Project {
     pub rewrite_links: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub warn_external: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub preserve_paths: bool,
     pub respect_robots: bool,
     pub same_host: bool,
     pub zip: bool,
@@ -73,6 +76,7 @@ impl Default for Project {
             concurrency: 1,
             rewrite_links: true,
             warn_external: false,
+            preserve_paths: false,
             respect_robots: true,
             same_host: true,
             zip: false,

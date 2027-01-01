@@ -8,7 +8,7 @@
 
 | Scope | Owner | Work in progress | Files or checks in use |
 |---|---|---|---|
-| G5 | Codex (parity/engine) | Preserve safe site directories and rewrite relative links in site and ZIP exports | `crates/drift-grabber/src`, `src/ui/grabber.rs`, `docs/grabber.md` |
+| E2 | Codex (parity/engine) | Merge short interrupted tails with adjacent pending ranges, verify request count and saved bytes | `crates/drift-engine/src/transfer.rs`, engine tests |
 | B3 | Codex (parity/engine) | Verify the media picker across browser fixtures and fix any failures | `browser/extension/common.js`, `browser/smoke.py` |
 | G2 | Codex (parity/engine) | Verify the corrected project startup order in the interrupted chunk test on Windows | `crates/drift-grabber/src/tests.rs` |
 | Gate 13 | Codex (parity/engine) | Confirm the portable import crash fixture on macOS after resolving its temporary path | `tests/cli.rs` crash tests and the macOS CI job |
@@ -138,7 +138,7 @@ the 0.4.0 code as read.
 | # | Capability | IDM behavior | Drift 0.4 | Target | Work |
 |---|---|---|---|---|---|
 | E1 | Segmented download | Splits into parts, default 8, configurable 1–32 | ✅ up to 8, fixed at start | 1–32, configurable | Done |
-| E2 | Dynamic segmentation | Splits busy parts mid-transfer to add connections | ❌ | Split/merge at runtime | Partial |
+| E2 | Dynamic segmentation | Splits busy parts mid-transfer to add connections | ❌ | Split/merge at runtime | Claimed |
 | E3 | Resume | Resume after pause/reboot/crash from temp data | ✅ validated ranges | ✅ + sparse file, crash-safe | Done |
 | E4 | Resume when server ignores Range | Restarts cleanly, warns | Partial (RangeMismatch → fail) | Auto-restart with preserved metadata | Done |
 | E5 | Resume when file changed | Detects via ETag/Last-Modified/size | ✅ strong validators | ✅ + weak validator policy | Done |
@@ -219,7 +219,7 @@ the 0.4.0 code as read.
 | G2 | URL/type/size filters | ✅ | ❌ | ✅ regex + MIME | Claimed |
 | G3 | Same-site restriction | ✅ | ❌ | ✅ host/domain/path | Partial |
 | G4 | robots.txt | Optional | ❌ | ✅ default respect | Done |
-| G5 | Offline rewriting | ✅ HTML/CSS links | ❌ | ✅ + srcset, CSS `url()` | Claimed |
+| G5 | Offline rewriting | ✅ HTML/CSS links | ❌ | ✅ + srcset, CSS `url()` | Done |
 | G6 | Project resume | ✅ | ❌ | ✅ SQLite frontier | Done |
 | G7 | Auth/cookies for crawl | ✅ | ❌ | ✅ | Partial |
 | G8 | Politeness/delay/concurrency | Partial | ❌ | ✅ per-host token bucket | Done |

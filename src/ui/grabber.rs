@@ -299,6 +299,10 @@ impl Grabber {
             ui.checkbox(&mut self.project.warc, "WARC");
             ui.checkbox(&mut self.project.rewrite_links, "Offline links");
         });
+        ui.checkbox(
+            &mut self.project.preserve_paths,
+            "Keep safe website folder names",
+        );
         if self.project.rewrite_links {
             ui.checkbox(
                 &mut self.project.warn_external,
@@ -367,6 +371,9 @@ impl Grabber {
             }
             if self.project.warc {
                 ui.label("WARC");
+            }
+            if self.project.preserve_paths {
+                ui.label("Website folders");
             }
             if self.project.warn_external {
                 ui.label("External link warnings");

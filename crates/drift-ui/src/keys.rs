@@ -14,9 +14,25 @@ pub enum Command {
     All,
     Quit,
     Help,
+    Previous,
+    Next,
+    First,
+    Last,
+    PageBack,
+    PageForward,
+    ExtendUp,
+    ExtendDown,
+}
+impl Command {
+    pub fn navigation(self) -> bool {
+        matches!(
+            self,
+            Previous | Next | First | Last | PageBack | PageForward | ExtendUp | ExtendDown
+        )
+    }
 }
 use Command::*;
-const DEFAULTS: [(Command, &str, &str); 10] = [
+const DEFAULTS: [(Command, &str, &str); 18] = [
     (New, "New download", "Ctrl+N"),
     (Paste, "Paste links", "Ctrl+V"),
     (Batch, "Batch links", "Ctrl+Shift+V"),
@@ -27,6 +43,14 @@ const DEFAULTS: [(Command, &str, &str); 10] = [
     (All, "Select all visible", "Ctrl+A"),
     (Quit, "Quit", "Ctrl+Q"),
     (Help, "Keyboard help", "F1"),
+    (Previous, "Previous download", "Up"),
+    (Next, "Next download", "Down"),
+    (First, "First download", "Home"),
+    (Last, "Last download", "End"),
+    (PageBack, "Previous page", "PageUp"),
+    (PageForward, "Next page", "PageDown"),
+    (ExtendUp, "Extend selection up", "Shift+Up"),
+    (ExtendDown, "Extend selection down", "Shift+Down"),
 ];
 
 fn parse(raw: &str) -> Option<(Modifiers, Key)> {
@@ -81,16 +105,20 @@ pub fn validate(d: &Desktop) -> Result<(), String> {
     Ok(())
 }
 
-pub fn command(ctx: &Context, d: &Desktop) -> Option<Command> {
+pub fn command(ctx: &Context, d: &Desktop, list_focused: bool) -> Option<Command> {
     ctx.input_mut(|input| {
         let m = input.modifiers;
         for (action, label, default) in DEFAULTS {
+            // Keep Space available to activate a focused button.
+            if !list_focused && (action.navigation() || matches!(action, Toggle | Rename | Remove)) {
+                continue;
+            }
             let Some((mods, key)) = parse(binding(d, label, default)) else {
                 continue;
             };
             if (m.command, m.alt, m.shift) == (mods.command, mods.alt, mods.shift)
                 && input.events.iter().any(
-                    |e| matches!(e,egui::Event::Key{key:k,pressed:true,repeat:false,..} if *k==key),
+                    |e| matches!(e,egui::Event::Key{key:k,pressed:true,repeat,..} if *k==key && (!repeat || action.navigation())),
                 )
                 && input.consume_key(mods, key)
             {
@@ -113,6 +141,7 @@ pub fn editor(ui: &mut Ui, d: &mut Desktop) {
                         .desired_width(145.0)
                         .char_limit(40),
                 )
+                .accessible_name(format!("Shortcut for {label}"))
                 .changed()
             {
                 d.shortcuts.insert(label.into(), value);
@@ -142,4 +171,41 @@ fn defaults_are_distinct_and_invalid_edits_do_not_pass() {
     validate(&settings).unwrap();
     assert!(parse("Control+Foo").is_none());
     assert!(parse("Shift+Shift+V").is_none());
+}
+
+#[test]
+fn each_command_dispatches_once_with_default_and_custom_bindings() {
+    use egui::{Event, RawInput};
+    for (action, label, default) in DEFAULTS {
+        for shortcut in [default, "Alt+Shift+F9"] {
+            let ctx = Context::default();
+            let mut desktop = Desktop::default();
+            desktop.shortcuts.insert(label.into(), shortcut.to_owned());
+            validate(&desktop).unwrap();
+            let (modifiers, key) = parse(shortcut).unwrap();
+            let mut output = ctx.run_ui(
+                RawInput {
+                    events: vec![
+                        Event::ModifiersChanged(modifiers),
+                        Event::Key {
+                            key,
+                            physical_key: None,
+                            modifiers,
+                            pressed: true,
+                            repeat: false,
+                        },
+                    ],
+                    ..Default::default()
+                },
+                |_| {
+                    if action.navigation() || matches!(action, Toggle | Rename | Remove) {
+                        assert!(command(&ctx, &desktop, false).is_none());
+                    }
+                    assert_eq!(command(&ctx, &desktop, true), Some(action), "{shortcut}");
+                    assert!(command(&ctx, &desktop, true).is_none());
+                },
+            );
+            output.textures_delta.clear();
+        }
+    }
 }

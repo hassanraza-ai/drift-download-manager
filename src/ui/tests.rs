@@ -567,3 +567,118 @@ fn stored_history_layout_with_invalid_indices_resets_safely() {
     output.textures_delta.clear();
     assert_eq!(desktop.history.sort, None);
 }
+
+#[test]
+fn keyboard_traverses_virtual_rows_and_only_extends_visible_selection() {
+    with_desktop(|app, ctx, dir| {
+        let queue = app.queue.as_ref().unwrap().clone();
+        let urls = (0..100)
+            .map(|n| format!("https://example.org/file-{n:02}.zip"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let ids = queue.enqueue(&urls, dir, true, Default::default()).unwrap();
+        let size = [925., 560.];
+        frame(app, ctx, vec![], size);
+        let press = |app: &mut Drift, key, modifiers| {
+            frame(
+                app,
+                ctx,
+                vec![Event::Key {
+                    key,
+                    modifiers,
+                    pressed: true,
+                    repeat: false,
+                    physical_key: None,
+                }],
+                size,
+            );
+        };
+        press(app, Key::ArrowDown, Modifiers::NONE);
+        assert_eq!(app.selection, HashSet::from([ids[99].clone()]));
+        press(app, Key::ArrowDown, Modifiers::SHIFT);
+        press(app, Key::ArrowDown, Modifiers::SHIFT);
+        assert_eq!(app.selection.len(), 3);
+        press(app, Key::ArrowUp, Modifiers::SHIFT);
+        assert_eq!(
+            app.selection,
+            HashSet::from([ids[99].clone(), ids[98].clone()])
+        );
+        press(app, Key::End, Modifiers::NONE);
+        assert_eq!(app.selection, HashSet::from([ids[0].clone()]));
+        assert!(app.navigation.offset > 0.);
+        press(app, Key::PageUp, Modifiers::NONE);
+        assert!(!app.selection.contains(&ids[0]));
+        press(app, Key::PageDown, Modifiers::NONE);
+        assert!(app.selection.contains(&ids[0]));
+        press(app, Key::Home, Modifiers::NONE);
+        assert_eq!(app.first_row.as_deref(), Some("file-99.zip"));
+        assert_eq!(app.selection, HashSet::from([ids[99].clone()]));
+        app.search = "file-1".into();
+        press(app, Key::ArrowDown, Modifiers::SHIFT);
+        assert_eq!(app.selection, HashSet::from([ids[19].clone()]));
+        press(app, Key::F2, Modifiers::NONE);
+        assert!(
+            matches!(&app.dialog,Some(Dialog::Rename(id,name)) if id==&ids[19] && name=="file-19.zip")
+        );
+    });
+}
+
+#[test]
+fn keyboard_add_batch_toggle_and_confirm_removal() {
+    let size = [925., 560.];
+    let key = |key, modifiers| Event::Key {
+        key,
+        modifiers,
+        pressed: true,
+        repeat: false,
+        physical_key: None,
+    };
+    let links = "https://example.org/a.zip\nhttps://example.org/b.zip";
+    for events in [
+        vec![key(Key::N, Modifiers::COMMAND)],
+        vec![key(Key::V, Modifiers::COMMAND | Modifiers::SHIFT)],
+        vec![Event::Paste(links.into())],
+    ] {
+        with_desktop(|app, ctx, _| {
+            frame(app, ctx, vec![], size);
+            frame(app, ctx, events, size);
+            assert!(matches!(app.dialog, Some(Dialog::Add { .. })));
+            if matches!(&app.dialog,Some(Dialog::Add{links,..}) if links.is_empty()) {
+                frame(app, ctx, vec![Event::Paste(links.into())], size);
+            }
+            assert!(matches!(&app.dialog,Some(Dialog::Add{links: text,..}) if text == links));
+        });
+    }
+    with_desktop(|app, ctx, dir| {
+        let queue = app.queue.as_ref().unwrap().clone();
+        let ids = queue
+            .enqueue("https://example.org/a.zip", dir, true, Default::default())
+            .unwrap();
+        frame(app, ctx, vec![], size);
+        frame(app, ctx, vec![key(Key::ArrowDown, Modifiers::NONE)], size);
+        for expected in [Status::Queued, Status::Paused] {
+            frame(app, ctx, vec![key(Key::Space, Modifiers::NONE)], size);
+            frame(
+                app,
+                ctx,
+                vec![Event::Key {
+                    key: Key::Space,
+                    modifiers: Modifiers::NONE,
+                    physical_key: None,
+                    pressed: false,
+                    repeat: false,
+                }],
+                size,
+            );
+            let start = Instant::now();
+            while app.pending.is_some() {
+                assert!(start.elapsed().as_secs() < 5);
+                frame(app, ctx, vec![], size);
+            }
+            assert_eq!(queue.snapshot().0[0].status, expected);
+        }
+        frame(app, ctx, vec![key(Key::Delete, Modifiers::NONE)], size);
+        assert!(matches!(&app.dialog,Some(Dialog::Remove(list)) if *list == ids));
+        assert_eq!(queue.snapshot().0.len(), 1);
+    });
+}

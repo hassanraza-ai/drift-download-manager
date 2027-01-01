@@ -64,7 +64,7 @@ Run `python3 tools/parity_coverage.py` to verify coverage, ordering and evidence
 | B7 | Partial | Private downloads are skipped. The requested user-configurable private mode remains open. | `browser/extension/background.js` |
 | B8 | Open | Sideloaded packages only. Store signing, submission, approvals and live update checks remain. | `browser/package.py` |
 | B9 | Partial | User registration and package integration. Verify clean installs and removal in each browser and OS combination. | `browser/package_test.py` |
-| B10 | Partial | Recent lists up to 100 safe completed downloads for explicit selection. Chromium reached the send action. Recheck the updated confirmation step and Firefox history filter. | `browser/extension/popup.js` |
+| B10 | Exercised | [Hosted Chromium import and Firefox history checks](https://github.com/hassanraza-ai/drift-download-manager/actions/runs/53067011407/job/164325369711) passed with synthetic downloads. Firefox checked the packaged filter and a separate attachment handoff. | `browser/extension/popup.js` |
 
 ## Queues, automation and organization
 
@@ -111,7 +111,7 @@ Run `python3 tools/parity_coverage.py` to verify coverage, ordering and evidence
 | U4 | Partial | Native notifications, translated actions and sound settings. Verify OS sound policy and activation on each platform. | `src/ui/shell.rs` |
 | U5 | Partial | Theme selection, high contrast, zoom and right-to-left library layout. Mixed scripts and monitor transitions need review. | `src/ui.rs` |
 | U6 | Partial | 31 draft catalogs, 30 languages and expanded English. Static label inventory excludes dynamic text. Human review and coverage remain open. | `tools/locale_coverage.py` |
-| U7 | Partial | Remappable actions with conflict checks. Complete keyboard-only walkthrough still due. | `crates/drift-ui/src/keys.rs` |
+| U7 | Exercised | All 18 defaults and remaps dispatched once. Desktop tests exercised 100-row scrolling, range selection, search, rename, paste, pause, resume and removal confirmation. | `crates/drift-ui/src/keys.rs` |
 | U8 | Partial | Linux AT-SPI add, pause, removal, storage warning and verification checks. NVDA, Orca and VoiceOver review pending. | `tools/accessibility_probe.py` |
 | U9 | Exercised | Optional floating drop target, visibility and completion behavior. | `src/ui/drop_zone.rs` |
 | U10 | Partial | File-manager review, startup links and deep links. Verify Explorer, Finder and Linux service menus after clean installs. | `crates/drift-platform/src/shortcut.rs` |

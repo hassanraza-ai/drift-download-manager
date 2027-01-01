@@ -5,6 +5,7 @@ mod drop_zone;
 mod grabber;
 mod history;
 mod job_menu;
+mod navigation;
 mod quality;
 mod remote;
 mod shell;
@@ -408,6 +409,7 @@ pub struct Drift {
     drop_zone: drop_zone::DropZone,
     shell: shell::Shell,
     history: history::History,
+    navigation: navigation::Navigation,
     #[cfg(test)]
     first_row: Option<String>,
     appearance: Option<(Palette, u16)>,
@@ -547,6 +549,7 @@ impl Drift {
             shell: Default::default(),
             drop_zone: Default::default(),
             history: Default::default(),
+            navigation: Default::default(),
             graph: Default::default(),
             appearance: None,
             language: None,
@@ -818,12 +821,17 @@ impl Drift {
             .frame(egui::Frame::new().fill(colors.bg).inner_margin(22))
             .show(ui, |ui| {
                 let headers = history::headers();
-                let layout = settings.desktop.history_views.get(self.filter.key()).copied().unwrap_or(settings.desktop.history);
+                let layout = settings
+                    .desktop
+                    .history_views
+                    .get(self.filter.key())
+                    .copied()
+                    .unwrap_or(settings.desktop.history);
                 if self.active_view != Some((self.filter, layout)) {
                     if self.active_view.is_some() || self.sort.is_none() {
                         self.sort = layout.sort;
                     }
-                    self.active_view = Some((self.filter,layout));
+                    self.active_view = Some((self.filter, layout));
                 }
                 self.history.set_group(layout.group);
                 let order = layout.order.indices();
@@ -848,7 +856,10 @@ impl Drift {
                 ] {
                     widths[1] = widths[1].max(measure(ui, tr(label), 14.) + 10.);
                 }
-                if self.sort.is_some_and(|(column, _)| widths.get(column).is_none_or(|w|*w==0.)) {
+                if self
+                    .sort
+                    .is_some_and(|(column, _)| widths.get(column).is_none_or(|w| *w == 0.))
+                {
                     self.sort = None;
                 }
                 let fixed = widths[1..].iter().sum::<f32>()
@@ -1009,226 +1020,237 @@ impl Drift {
                                     }
                                 });
                             } else {
-                                egui::ScrollArea::vertical()
+                                let row_height = if settings.desktop.compact { 29.0 } else { 35.0 };
+                                let stride = row_height + ui.spacing().item_spacing.y;
+                                let viewport = (height - 40.).max(stride);
+                                let target = self.navigation.navigate(
+                                    self.shortcut,
+                                    jobs,
+                                    &visible,
+                                    &mut self.selection,
+                                    (viewport / stride).floor() as usize,
+                                );
+                                let mut scroll = egui::ScrollArea::vertical()
                                     .auto_shrink([false, false])
-                                    .max_height(height - 40.0)
-                                    .show_rows(
-                                        ui,
-                                        if settings.desktop.compact { 29.0 } else { 35.0 },
-                                        visible.len(),
-                                        |ui, rows| {
-                                            #[cfg(test)]
-                                            {
-                                                self.first_row = visible
-                                                    .get(rows.start)
-                                                    .map(|&i| jobs[i].name.clone());
-                                            }
-                                            for row_index in rows {
-                                                let job = &jobs[visible[row_index]];
-                                                let group = self.history.group;
-                                                let boundary = row_index > 0
-                                                    && group != queue::desktop::HistoryGroup::None
-                                                    && history::group_key(job, group)
-                                                        != history::group_key(
-                                                            &jobs[visible[row_index - 1]],
-                                                            group,
-                                                        );
-                                                if boundary {
-                                                    let rect = ui.available_rect_before_wrap();
-                                                    ui.painter().hline(
-                                                        rect.x_range(),
-                                                        rect.top() - 1.,
-                                                        egui::Stroke::new(1., colors.accent),
+                                    .max_height(viewport);
+                                if let Some(offset) =
+                                    target.and_then(|i| self.navigation.reveal(i, viewport, stride))
+                                {
+                                    scroll = scroll.vertical_scroll_offset(offset);
+                                }
+                                let output =
+                                    scroll.show_rows(ui, row_height, visible.len(), |ui, rows| {
+                                        #[cfg(test)]
+                                        {
+                                            self.first_row = visible
+                                                .get(rows.start)
+                                                .map(|&i| jobs[i].name.clone());
+                                        }
+                                        for row_index in rows {
+                                            let job = &jobs[visible[row_index]];
+                                            let group = self.history.group;
+                                            let boundary = row_index > 0
+                                                && group != queue::desktop::HistoryGroup::None
+                                                && history::group_key(job, group)
+                                                    != history::group_key(
+                                                        &jobs[visible[row_index - 1]],
+                                                        group,
                                                     );
-                                                }
-                                                let selected = self.selection.contains(&job.id);
-                                                let fill = if selected {
-                                                    colors.hover
-                                                } else {
-                                                    colors.panel
-                                                };
-                                                egui::Frame::new()
-                                                    .fill(fill)
-                                                    .inner_margin(egui::Margin::symmetric(
-                                                        8,
-                                                        if settings.desktop.compact {
-                                                            1
-                                                        } else {
-                                                            4
-                                                        },
-                                                    ))
-                                                    .show(ui, |ui| {
-                                                        row(ui, &columns, &order, |ui, index, size| {
-                                                            if index == 0 {
-                                                                let response = ui
-                                                                    .add_sized(
-                                                                        size,
-                                                                        egui::Button::selectable(
-                                                                            selected, &job.name,
-                                                                        )
-                                                                        .truncate(),
+                                            if boundary {
+                                                let rect = ui.available_rect_before_wrap();
+                                                ui.painter().hline(
+                                                    rect.x_range(),
+                                                    rect.top() - 1.,
+                                                    egui::Stroke::new(1., colors.accent),
+                                                );
+                                            }
+                                            let selected = self.selection.contains(&job.id);
+                                            let fill =
+                                                if selected { colors.hover } else { colors.panel };
+                                            egui::Frame::new()
+                                                .fill(fill)
+                                                .inner_margin(egui::Margin::symmetric(
+                                                    8,
+                                                    if settings.desktop.compact { 1 } else { 4 },
+                                                ))
+                                                .show(ui, |ui| {
+                                                    row(ui, &columns, &order, |ui, index, size| {
+                                                        if index == 0 {
+                                                            let response = ui
+                                                                .add_sized(
+                                                                    size,
+                                                                    egui::Button::selectable(
+                                                                        selected, &job.name,
                                                                     )
-                                                                    .accessible_name(format!(
-                                                                        "{}, {}",
-                                                                        job.name,
-                                                                        tr(job.status.label())
-                                                                    ));
-                                                                if response.double_clicked()
-                                                                    && job.status
-                                                                        == Status::Completed
-                                                                {
-                                                                    self.open_path(Path::new(
-                                                                        &job.path,
-                                                                    ));
-                                                                } else if response.clicked() {
-                                                                    if ui.input(|input| {
-                                                                        input.modifiers.command
-                                                                    }) {
-                                                                        if !self
-                                                                            .selection
-                                                                            .remove(&job.id)
-                                                                        {
-                                                                            self.selection.insert(
-                                                                                job.id.clone(),
-                                                                            );
-                                                                        }
-                                                                    } else {
-                                                                        self.selection.clear();
+                                                                    .truncate(),
+                                                                )
+                                                                .accessible_name(format!(
+                                                                    "{}, {}",
+                                                                    job.name,
+                                                                    tr(job.status.label())
+                                                                ));
+                                                            self.navigation.row(
+                                                                &response,
+                                                                job,
+                                                                target == Some(row_index),
+                                                            );
+                                                            if response.double_clicked()
+                                                                && job.status == Status::Completed
+                                                            {
+                                                                self.open_path(Path::new(
+                                                                    &job.path,
+                                                                ));
+                                                            } else if response.clicked() {
+                                                                if ui.input(|input| {
+                                                                    input.modifiers.command
+                                                                }) {
+                                                                    if !self
+                                                                        .selection
+                                                                        .remove(&job.id)
+                                                                    {
                                                                         self.selection
                                                                             .insert(job.id.clone());
                                                                     }
-                                                                }
-                                                                response.context_menu(|ui| {
-                                                                    self.job_menu(
-                                                                        ui, job, settings, queue,
-                                                                    )
-                                                                });
-                                                                response.on_hover_text(&job.name);
-                                                                return;
-                                                            }
-                                                            if index == 2 {
-                                                                if let Some(total) = job
-                                                                    .total
-                                                                    .filter(|total| *total != 0)
-                                                                {
-                                                                    ui.add_sized(
-                                                                        size,
-                                                                        egui::ProgressBar::new(
-                                                                            (job.received as f64
-                                                                                / total as f64)
-                                                                                .min(1.0)
-                                                                                as f32,
-                                                                        )
-                                                                        .show_percentage()
-                                                                        .fill(colors.accent),
-                                                                    );
                                                                 } else {
-                                                                    let text = if job.status
-                                                                        == Status::Completed
-                                                                    {
-                                                                        "100%".into()
-                                                                    } else {
-                                                                        bytes(job.received as f64)
-                                                                    };
-                                                                    ui.add_sized(
-                                                                        size,
-                                                                        egui::Label::new(text)
-                                                                            .truncate(),
-                                                                    );
+                                                                    self.selection.clear();
+                                                                    self.selection
+                                                                        .insert(job.id.clone());
                                                                 }
-                                                                return;
                                                             }
-                                                            let (value, color) = match index {
-                                                                1 => (
-                                                                    tr(job.status.label())
-                                                                        .to_owned(),
-                                                                    status_color(
-                                                                        job.status, colors,
-                                                                    ),
+                                                            response.context_menu(|ui| {
+                                                                self.job_menu(
+                                                                    ui, job, settings, queue,
+                                                                )
+                                                            });
+                                                            response.on_hover_text(&job.name);
+                                                            return;
+                                                        }
+                                                        if index == 2 {
+                                                            if let Some(total) = job
+                                                                .total
+                                                                .filter(|total| *total != 0)
+                                                            {
+                                                                ui.add_sized(
+                                                                    size,
+                                                                    egui::ProgressBar::new(
+                                                                        (job.received as f64
+                                                                            / total as f64)
+                                                                            .min(1.0)
+                                                                            as f32,
+                                                                    )
+                                                                    .show_percentage()
+                                                                    .fill(colors.accent),
+                                                                );
+                                                            } else {
+                                                                let text = if job.status
+                                                                    == Status::Completed
+                                                                {
+                                                                    "100%".into()
+                                                                } else {
+                                                                    bytes(job.received as f64)
+                                                                };
+                                                                ui.add_sized(
+                                                                    size,
+                                                                    egui::Label::new(text)
+                                                                        .truncate(),
+                                                                );
+                                                            }
+                                                            return;
+                                                        }
+                                                        let (value, color) = match index {
+                                                            1 => (
+                                                                tr(job.status.label()).to_owned(),
+                                                                status_color(job.status, colors),
+                                                            ),
+                                                            3 => (
+                                                                job.total.map_or_else(
+                                                                    || "—".into(),
+                                                                    |size| bytes(size as f64),
                                                                 ),
-                                                                3 => (
-                                                                    job.total.map_or_else(
-                                                                        || "—".into(),
-                                                                        |size| bytes(size as f64),
-                                                                    ),
-                                                                    colors.muted,
-                                                                ),
-                                                                4 if job.rate > 0.0 => (
+                                                                colors.muted,
+                                                            ),
+                                                            4 if job.rate > 0.0 => (
+                                                                format!("{}/s", bytes(job.rate)),
+                                                                colors.text,
+                                                            ),
+                                                            5 => (eta(job), colors.muted),
+                                                            6 => (
+                                                                job.queue().to_owned(),
+                                                                colors.text,
+                                                            ),
+                                                            7 => (
+                                                                job.options
+                                                                    .category
+                                                                    .clone()
+                                                                    .unwrap_or_else(|| "—".into()),
+                                                                colors.text,
+                                                            ),
+                                                            8 => (
+                                                                job.options.priority.to_string(),
+                                                                colors.muted,
+                                                            ),
+                                                            9 => (
+                                                                bytes(job.received as f64),
+                                                                colors.muted,
+                                                            ),
+                                                            10 if job.options.network.limit > 0 => {
+                                                                (
                                                                     format!(
                                                                         "{}/s",
-                                                                        bytes(job.rate)
+                                                                        bytes(
+                                                                            job.options
+                                                                                .network
+                                                                                .limit
+                                                                                as f64
+                                                                        )
                                                                     ),
-                                                                    colors.text,
-                                                                ),
-                                                                5 => (eta(job), colors.muted),
-                                                                6 => (
-                                                                    job.queue().to_owned(),
-                                                                    colors.text,
-                                                                ),
-                                                                7 => (
-                                                                    job.options
-                                                                        .category
-                                                                        .clone()
-                                                                        .unwrap_or_else(|| {
-                                                                            "—".into()
-                                                                        }),
-                                                                    colors.text,
-                                                                ),
-                                                                8 => (
-                                                                    job.options
-                                                                        .priority
-                                                                        .to_string(),
                                                                     colors.muted,
-                                                                ),
-                                                                9 => (
-                                                                    bytes(job.received as f64),
-                                                                    colors.muted,
-                                                                ),
-                                                                10 if job.options.network.limit
-                                                                    > 0 =>
-                                                                {
-                                                                    (
-                                                                        format!(
-                                                                            "{}/s",
-                                                                            bytes(
-                                                                                job.options
-                                                                                    .network
-                                                                                    .limit
-                                                                                    as f64
-                                                                            )
-                                                                        ),
-                                                                        colors.muted,
-                                                                    )
-                                                                }
-                                                                11 => (
-                                                                    job.folder
-                                                                        .display()
-                                                                        .to_string(),
-                                                                    colors.muted,
-                                                                ),
-                                                                12 => (history::site(job).to_string(), colors.text),
-                                                                13 => (job.options.description.clone(), colors.muted),
-                                                                14 | 15 => (
-                                                                    (if index == 14 {job.added_at} else {job.completed_at})
-                                                                    .map_or_else(|| "—".into(),|t|t.strftime("%Y-%m-%d %H:%M").to_string()), colors.muted
-                                                                ),
-                                                                _ => ("—".into(), colors.muted),
-                                                            };
-                                                            ui.add_sized(
-                                                                size,
-                                                                egui::Label::new(
-                                                                    RichText::new(&value)
-                                                                        .size(12.0)
-                                                                        .color(color),
                                                                 )
-                                                                .truncate(),
+                                                            }
+                                                            11 => (
+                                                                job.folder.display().to_string(),
+                                                                colors.muted,
+                                                            ),
+                                                            12 => (
+                                                                history::site(job).to_string(),
+                                                                colors.text,
+                                                            ),
+                                                            13 => (
+                                                                job.options.description.clone(),
+                                                                colors.muted,
+                                                            ),
+                                                            14 | 15 => (
+                                                                (if index == 14 {
+                                                                    job.added_at
+                                                                } else {
+                                                                    job.completed_at
+                                                                })
+                                                                .map_or_else(
+                                                                    || "—".into(),
+                                                                    |t| {
+                                                                        t.strftime("%Y-%m-%d %H:%M")
+                                                                            .to_string()
+                                                                    },
+                                                                ),
+                                                                colors.muted,
+                                                            ),
+                                                            _ => ("—".into(), colors.muted),
+                                                        };
+                                                        ui.add_sized(
+                                                            size,
+                                                            egui::Label::new(
+                                                                RichText::new(&value)
+                                                                    .size(12.0)
+                                                                    .color(color),
                                                             )
-                                                            .on_hover_text(value);
-                                                        });
+                                                            .truncate(),
+                                                        )
+                                                        .on_hover_text(value);
                                                     });
-                                            }
-                                        },
-                                    );
+                                                });
+                                        }
+                                    });
+                                self.navigation.offset = output.state.clamped_offset().y;
                             }
                         });
                     ui.add_space(8.0);
@@ -2110,7 +2132,8 @@ impl Drift {
             } else if !self.closing && !self.grabber.open {
                 let editing = ctx.memory(|m| m.has_focus(egui::Id::unique("history-search")));
                 if !editing {
-                    self.shortcut = keys::command(&ctx, &settings.desktop);
+                    self.shortcut =
+                        keys::command(&ctx, &settings.desktop, self.navigation.focused(&ctx));
                 }
                 let paste = (!editing)
                     .then(|| {

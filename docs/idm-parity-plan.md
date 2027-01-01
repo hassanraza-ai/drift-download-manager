@@ -8,10 +8,9 @@
 
 | Scope | Owner | Work in progress | Files or checks in use |
 |---|---|---|---|
+| G5 | Codex (parity/engine) | Preserve safe site directories and rewrite relative links in site and ZIP exports | `crates/drift-grabber/src`, `src/ui/grabber.rs`, `docs/grabber.md` |
 | B3 | Codex (parity/engine) | Verify the media picker across browser fixtures and fix any failures | `browser/extension/common.js`, `browser/smoke.py` |
-| B10 | Codex (parity/engine) | Verify recent-download review and import after the Chromium test fix | `browser/capture_probe.py`, `browser/firefox_probe.py` |
 | G2 | Codex (parity/engine) | Verify the corrected project startup order in the interrupted chunk test on Windows | `crates/drift-grabber/src/tests.rs` |
-| U7 | Codex (parity/engine) | Check all eighteen customizable shortcuts, improve keyboard row selection and focus handling | `crates/drift-ui/src/keys.rs`, keyboard handling in `src/ui.rs`, `src/ui/tests.rs` |
 | Gate 13 | Codex (parity/engine) | Confirm the portable import crash fixture on macOS after resolving its temporary path | `tests/cli.rs` crash tests and the macOS CI job |
 
 ### Coordinating changes
@@ -190,7 +189,7 @@ the 0.4.0 code as read.
 | B7 | Private/incognito behavior | Configurable | Skipped | Configurable | Partial |
 | B8 | Extension auto-update | Via store | Manual sideload | Store + signed self-update | External |
 | B9 | Native host install | Silent | DEB only | Per-user installer, all OSes | Partial |
-| B10 | Browser download history import | Partial | ❌ | ✅ (Chrome/Firefox APIs) | Claimed |
+| B10 | Browser download history import | Partial | ❌ | ✅ (Chrome/Firefox APIs) | Done |
 
 ### 3.4 Queue, automation, and organization
 
@@ -220,7 +219,7 @@ the 0.4.0 code as read.
 | G2 | URL/type/size filters | ✅ | ❌ | ✅ regex + MIME | Claimed |
 | G3 | Same-site restriction | ✅ | ❌ | ✅ host/domain/path | Partial |
 | G4 | robots.txt | Optional | ❌ | ✅ default respect | Done |
-| G5 | Offline rewriting | ✅ HTML/CSS links | ❌ | ✅ + srcset, CSS `url()` | Partial |
+| G5 | Offline rewriting | ✅ HTML/CSS links | ❌ | ✅ + srcset, CSS `url()` | Claimed |
 | G6 | Project resume | ✅ | ❌ | ✅ SQLite frontier | Done |
 | G7 | Auth/cookies for crawl | ✅ | ❌ | ✅ | Partial |
 | G8 | Politeness/delay/concurrency | Partial | ❌ | ✅ per-host token bucket | Done |
@@ -237,7 +236,7 @@ the 0.4.0 code as read.
 | U4 | Notifications/sounds | ✅ | ❌ | ✅ native toasts | Partial |
 | U5 | Themes/DPI/RTL | ✅ | Light only | ✅ dark/light/system, RTL | Partial |
 | U6 | Localization | ~50 languages | English | 30+ at 1.0 | Partial |
-| U7 | Keyboard shortcuts | ✅ | Partial | ✅ full + customizable | Claimed |
+| U7 | Keyboard shortcuts | ✅ | Partial | ✅ full + customizable | Done |
 | U8 | Accessibility | Weak | Weak | ✅ screen reader, contrast | Partial |
 | U9 | Floating drop window | ✅ | ❌ | ✅ optional | Done |
 | U10 | Shell integration | ✅ IE/Explorer menus | ❌ | ✅ Explorer/Finder/Nautilus | Partial |

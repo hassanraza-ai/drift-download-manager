@@ -71,7 +71,13 @@ Filter by queue or status in the sidebar. Use Ctrl+F or Command+F to search file
 
 Under **Settings → History columns and grouping**, group downloads by status, site, queue or category. To keep a layout just for the selected status view, enable **Customize only**. Otherwise changes apply to all views that share the default layout. Click a column heading to sort within each group, reverse the order, then restore the original order. Choose **Default sort** to save an ordering. Under **Column order**, use the arrows to move visible columns. **Restore column order** restores the original sequence.
 
-The six default columns can be expanded with queue, category, priority, bytes received, job speed limit, folder, site, description and added and completed times in UTC. Older jobs with unknown timestamps show a dash. Add a single-line description of up to 256 characters in the Add dialog or pass `--description "January report"` on the command line. The grouping column stays visible. Scroll sideways in a narrow window to see the additional columns. F1 displays keyboard shortcuts. Change the shortcuts, interface scale and theme in Settings.
+The six default columns can be expanded with queue, category, priority, bytes received, job speed limit, folder, site, description and added and completed times in UTC. Older jobs with unknown timestamps show a dash. Add a single-line description of up to 256 characters in the Add dialog or pass `--description "January report"` on the command line. The grouping column stays visible. Scroll sideways in a narrow window to see the additional columns. Press **F1** to see the current keyboard shortcuts. Change them under **Settings → Keyboard shortcuts**.
+
+## Use the keyboard in the download list
+
+Use **Up** and **Down** to choose a download. Hold **Shift** and press an arrow to extend or shrink the selection. **Home** and **End** jump to the first and last visible matches. **Page Up** and **Page Down** move one screen at a time. **Ctrl+A** selects all matches. Use **Command** in place of Ctrl on macOS.
+
+Press **Space** to pause or resume the selection, **F2** to rename a single pending file, or **Delete** to review removal. **Ctrl+F** moves focus to search. While editing the search field, arrow keys and Delete edit the query. Press **Escape** to leave the field.
 
 Right-click the filename to view properties, change its speed limit, rename a pending file or [refresh an expired address](troubleshooting.md#a-signed-link-expired). Pause a transfer before moving it to another queue. The destination and staged data stay in their original folder. **Copy URL** includes the full query, which may contain private data.
 

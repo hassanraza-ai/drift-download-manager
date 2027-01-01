@@ -15,6 +15,8 @@ import subprocess
 import tempfile
 import threading
 
+from proxy_faults import verify_tunnels
+
 BINARY = Path("target/debug/drift").resolve()
 
 
@@ -361,6 +363,7 @@ def probe(root):
                 assert all(secret not in contents for secret in secrets_to_check)
         server.shutdown()
         verify_mirrors(root, tls, env)
+        verify_tunnels(BINARY, root, tls, env)
         print(
             "Verified isolated keyring, header profiles, HTTP 407, TLS proxy forwarding, CONNECT, exceptions, removal and queue redaction"
         )

@@ -1212,3 +1212,70 @@ fn pause_during_mirror_comparison_discards_samples_and_untrusted_order() {
     assert_eq!(paused.received, 0);
     assert!(!paused.stage().exists());
 }
+
+#[test]
+fn proxy_faults_keep_byte_identity_with_manual_and_pac_routes() {
+    use drift_testkit::Transport::{HttpProxy, Socks5};
+    for (transport, policy) in [
+        (HttpProxy, false),
+        (Socks5, false),
+        (HttpProxy, true),
+        (Socks5, true),
+    ] {
+        for mode in [
+            Mode::Ranges,
+            Mode::Ignore,
+            Mode::Broken,
+            Mode::ResetOnce,
+            Mode::LimitedOnce,
+            Mode::BusyOnce,
+            Mode::GzipRange,
+            Mode::ShortRange,
+            Mode::RangeIgnored,
+            Mode::Changed,
+        ] {
+            let tmp = Scratch::new();
+            let server = Server::proxy(mode, transport);
+            let addr = server.url.trim_start_matches("http://");
+            let mut network = crate::queue::Network::default();
+            if policy {
+                let route = if transport == Socks5 {
+                    "SOCKS5"
+                } else {
+                    "PROXY"
+                };
+                network.pac = Some(format!(
+                    r#"function FindProxyForURL(url,host){{
+                    if (dnsDomainIs(host, ".invalid")) return "{route} {addr}";
+                    return "DIRECT";
+                }}"#
+                ));
+            } else {
+                let scheme = if transport == Socks5 {
+                    "socks5h"
+                } else {
+                    "http"
+                };
+                network.proxy = Some(format!("{scheme}://{addr}"));
+            }
+            let path = transfer::download_with(
+                "http://files.invalid/file",
+                &tmp.0,
+                1,
+                &AtomicBool::new(false),
+                |_, _| {},
+                |_| {},
+                &network,
+            )
+            .unwrap_or_else(|e| {
+                panic!(
+                    "SOCKS {} PAC {policy} mode {}: {e}",
+                    transport == Socks5,
+                    mode as u8
+                )
+            });
+            assert_eq!(fs::read(path).unwrap(), *payload());
+            assert!(!server.requests.lock().unwrap().is_empty());
+        }
+    }
+}

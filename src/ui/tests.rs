@@ -365,9 +365,13 @@ fn edit_http_settings_keeps_live_rate_and_rejects_invalid_or_running_changes() {
             (3, Some(6))
         );
         network.proxy = None;
+        network.pac = Some("function FindProxyForURL(url,host){ return 'DIRECT'; }".into());
         edit(7, Some(16), network.clone()).unwrap();
         let saved = queue.snapshot().0.remove(0);
         assert_eq!(saved.status, Status::Paused);
+        let saved_access = Access::from_job(&saved);
+        assert_eq!(saved_access.network(false, 0).pac, network.pac);
+        assert!(saved_access.network(true, 0).pac.is_none());
         assert_eq!(
             (saved.options.priority, saved.options.connections),
             (7, Some(16))

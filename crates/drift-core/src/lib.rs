@@ -472,6 +472,8 @@ pub struct Network {
     pub ssh_login: Option<String>,
     pub ssh_host_key: Option<String>,
     pub proxy: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pac: Option<String>,
     pub proxy_login: Option<String>,
     pub no_proxy: Option<String>,
     pub connect_seconds: Option<u64>,

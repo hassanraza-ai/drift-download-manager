@@ -50,7 +50,7 @@ In **Add download**, expand **Connection and proxy**. Enter the HTTPS proxy URL 
 drift add https://files.example/report.pdf --proxy https://proxy.example:8443 --proxy-login office --no-proxy localhost,internal.example
 ```
 
-Use an HTTPS proxy with a trusted certificate. Drift supplies Basic proxy authorization when connecting to that proxy. HTTP 407 means the proxy needs a valid login. Proxy profiles are separate from site login profiles even at the same origin. Use `--login` as well if the destination needs its own credentials. The automatic Basic credentials are restricted to HTTPS proxies. Unauthenticated HTTP and SOCKS proxies support the same URL and exception fields without a login. Integrated enterprise authentication and PAC scripts remain unsupported.
+Use an HTTPS proxy with a trusted certificate. Drift supplies Basic proxy authorization when connecting to that proxy. HTTP 407 means the proxy needs a valid login. Proxy profiles are separate from site login profiles even at the same origin. Use `--login` as well if the destination needs its own credentials. The automatic Basic credentials are restricted to HTTPS proxies. Unauthenticated HTTP and SOCKS proxies support the same URL and exception fields without a login. Integrated enterprise authentication remains unsupported.
 
 ## Use or remove a login
 
@@ -63,3 +63,30 @@ drift login forget reports
 ```
 
 Credentials are dropped on a cross-origin redirect. Digest retries a challenge once and keeps the challenge in memory for that transfer. Login profiles are unavailable for mirrors, external video tools and non-HTTPS requests. Forgetting a profile affects future transfers. Pause active transfers first if you want to stop use immediately. Forgetting a login does not revoke a token on the server or remove history. URLs with query parameters may contain other private data, including in private exports. Default exports omit queries and fragments.
+
+
+## Use a local PAC file
+
+For HTTP and HTTPS downloads, Drift can read a small subset of proxy auto-configuration (PAC) rules. Use only a policy you trust. It controls which server receives requests. Drift saves the policy text in the job, including internal host names. Do not put secrets in the file. Changes to the original file do not change queued jobs.
+
+```js
+function FindProxyForURL(url, host) {
+    if (isPlainHostName(host)) return "DIRECT";
+    if (host === "intranet.example.org") return "DIRECT";
+    if (dnsDomainIs(host, ".example.org")) return "HTTPS proxy.example.org:8443";
+    if (shExpMatch(host, "*.example.net")) return "SOCKS5 relay.example.net:1080";
+    return "PROXY proxy.example.org:8080";
+}
+```
+
+Save your policy as `office.pac`. In **Add download**, expand **Connection and proxy**, then **Proxy auto-configuration (PAC)** and paste the rules. To change a saved policy, pause an ordinary HTTP download and open its transfer settings. For the CLI, use the following form.
+
+```sh
+drift add https://files.example.org/manual.pdf --pac office.pac --later
+```
+
+The first matching condition wins. End with one unconditional return. Use up to 64 separate `if` statements and 16 KiB of ASCII. Write host names in lowercase. Use single or double quotes and a semicolon after each return. Host equality accepts `==` and `===`. The domain test matches a literal suffix. Include the leading dot for subdomains. The shell expression test accepts a literal host or a leading `*.` followed by a literal domain.
+
+Each return selects one route. Use `DIRECT` or one of `PROXY`, `HTTPS`, `SOCKS4` and `SOCKS5` with a DNS name or IPv4 address and an explicit port. SOCKS5 uses proxy-side name resolution. Leave the manual proxy, proxy login and exception fields blank.
+
+Drift parses the rules as data. It never runs JavaScript or fetches remote scripts. Unsupported policies are rejected, including comments, proxy chains, URL tests, arbitrary wildcards, DNS lookups, variables and compound conditions. A failed proxy connection does not trigger a direct connection. The external video helper cannot use these policies.

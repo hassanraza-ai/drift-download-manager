@@ -651,3 +651,63 @@ fn grab_toml_and_json_share_the_saved_project_and_guard_explicit_modes() {
     assert_eq!(invalid.status.code(), Some(2));
     assert!(!String::from_utf8_lossy(&invalid.stderr).contains("private-seed-token"));
 }
+
+#[test]
+fn local_pac_rules_survive_reopen_and_reject_unsupported_configs() {
+    let tmp = Sandbox::new();
+    let origin = Server::new(Mode::Ranges, Duration::ZERO);
+    let proxy = Server::proxy(Mode::Ranges, drift_testkit::Transport::HttpProxy);
+    let pac = tmp.0.join("office.pac");
+    fs::write(
+        &pac,
+        format!(
+            r#"function FindProxyForURL(url, host) {{
+        if (host == "127.0.0.1") return "DIRECT";
+        return "PROXY {}";
+    }}"#,
+            proxy.url.trim_start_matches("http://")
+        ),
+    )
+    .unwrap();
+    let command = [
+        "add",
+        "http://files.invalid/file",
+        "--name",
+        "cached.bin",
+        "--folder",
+        ".",
+        "--pac",
+        "office.pac",
+        "--later",
+    ];
+    let mut conflicting = command.to_vec();
+    conflicting.extend(["--proxy", "http://127.0.0.1:1"]);
+    assert!(!tmp.invoke(&conflicting).status.success());
+    tmp.ok(&[
+        "add",
+        &origin.url,
+        "--name",
+        "direct.bin",
+        "--folder",
+        ".",
+        "--pac",
+        "office.pac",
+    ]);
+    assert_eq!(fs::read(tmp.0.join("direct.bin")).unwrap(), *payload());
+    assert!(proxy.requests.lock().unwrap().is_empty());
+    let id = tmp.ok(&command);
+    fs::remove_file(&pac).unwrap();
+    tmp.ok(&["resume", id.trim()]);
+    assert_eq!(fs::read(tmp.0.join("cached.bin")).unwrap(), *payload());
+    assert!(!proxy.requests.lock().unwrap().is_empty());
+    fs::write(
+        &pac,
+        "function FindProxyForURL(url, host) { return 'PROXY test:private-marker@invalid:123'; }",
+    )
+    .unwrap();
+    let invalid = tmp.invoke(&command);
+    assert!(!invalid.status.success());
+    assert!(!String::from_utf8_lossy(&invalid.stderr).contains("private-marker"));
+    fs::write(&pac, vec![b'x'; 16 * 1024 + 1]).unwrap();
+    assert_eq!(tmp.invoke(&command).status.code(), Some(2));
+}

@@ -89,6 +89,7 @@ struct Access {
     mirrors: String,
     fastest_mirror: bool,
     proxy: String,
+    pac: String,
     proxy_login: String,
     no_proxy: String,
     user_agent: String,
@@ -108,6 +109,7 @@ impl Access {
         Self {
             connections: job.options.connections.unwrap_or_default(),
             proxy: net.proxy.clone().unwrap_or_default(),
+            pac: net.pac.clone().unwrap_or_default(),
             proxy_login: net.proxy_login.clone().unwrap_or_default(),
             no_proxy: net.no_proxy.clone().unwrap_or_default(),
             user_agent: net.user_agent.clone().unwrap_or_default(),
@@ -206,6 +208,14 @@ impl Access {
                             ui.end_row();
                         }
                     });
+                ui.collapsing("Proxy auto-configuration (PAC)", |ui| {
+                    ui.label("Paste simple FindProxyForURL host rules. Leave manual proxy fields blank. Saved with this job.");
+                    ui.add(egui::TextEdit::multiline(&mut self.pac)
+                        .font(egui::TextStyle::Monospace)
+                        .desired_width(485.).desired_rows(4)
+                        .hint_text("function FindProxyForURL(url, host) { return \"DIRECT\"; }"))
+                        .accessible_name("PAC policy");
+                });
             });
             ui.horizontal(|ui| {
                 ui.label("Referrer");
@@ -225,6 +235,7 @@ impl Access {
             ftp_active: self.ftp_active && !sftp,
             ftp_ascii: self.ftp_ascii && !sftp,
             proxy: field(&self.proxy),
+            pac: field(&self.pac),
             proxy_login: field(&self.proxy_login),
             no_proxy: field(&self.no_proxy),
             user_agent: field(&self.user_agent),

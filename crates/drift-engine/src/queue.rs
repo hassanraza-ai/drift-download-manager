@@ -1898,7 +1898,9 @@ pub fn can_edit_http(job: &Job) -> bool {
 
 fn validate_access(url: &Url, options: &JobOptions) -> Result<(), Error> {
     drift_ftp::validate(url, options)?;
-    if options.network.proxy.is_some() && crate::video::youtube_host(url) {
+    if (options.network.proxy.is_some() || options.network.pac.is_some())
+        && crate::video::youtube_host(url)
+    {
         return Err(Error::Message(
             "This external video tool cannot use Drift proxy settings.".into(),
         ));

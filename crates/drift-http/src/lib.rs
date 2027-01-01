@@ -1,5 +1,6 @@
 //! One Tokio reactor and connection pool shared by the desktop and CLI.
 pub mod auth;
+pub mod pac;
 use drift_core::automation::Limits;
 use drift_core::{Error, Network, header_text, validate_url};
 use reqwest::{Client, redirect::Policy};
@@ -36,7 +37,9 @@ fn client_builder(network: &Network) -> Result<reqwest::ClientBuilder, Error> {
         .pool_idle_timeout(Duration::from_secs(90))
         .user_agent(concat!("Drift/", env!("CARGO_PKG_VERSION")))
         .redirect(Policy::none());
-    if let Some(proxy) = &network.proxy {
+    if let Some(policy) = &network.pac {
+        builder = builder.no_proxy().proxy(pac::proxy(policy)?);
+    } else if let Some(proxy) = &network.proxy {
         let mut transport = reqwest::Proxy::all(proxy)
             .map_err(|_| Error::Message("Invalid proxy URL.".into()))?
             .no_proxy(
@@ -62,6 +65,14 @@ fn build_client(network: &Network) -> Result<Client, Error> {
 static CLIENT: LazyLock<Result<Client, Error>> =
     LazyLock::new(|| build_client(&Network::default()));
 pub fn validate(network: &Network) -> Result<(), Error> {
+    if let Some(policy) = &network.pac {
+        if network.proxy.is_some() || network.proxy_login.is_some() || network.no_proxy.is_some() {
+            return Err(Error::Message(
+                "Choose either a PAC policy or manual proxy settings.".into(),
+            ));
+        }
+        pac::validate(policy)?;
+    }
     if let Some(name) = &network.login {
         auth::validate_name(name)?;
     }
@@ -144,6 +155,7 @@ impl Profile {
         validate(network)?;
         network.limits.validate().map_err(Error::Message)?;
         let client = if network.proxy.is_none()
+            && network.pac.is_none()
             && network.connect_seconds.is_none()
             && network.stall_seconds.is_none()
         {

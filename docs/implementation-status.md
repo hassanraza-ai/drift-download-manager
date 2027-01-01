@@ -399,3 +399,13 @@ A Linux test delayed the primary, served a malformed range from mirror 1 and a v
 ## Opt-in HTTPS web controls
 
 The [web preview](local-api.md#optional-web-controls) uses a separate, loopback-only TLS listener. Run `python3 tools/web_probe.py` after a debug build. Linux verified enrollment, owner-only Unix files, rejection of an unprotected TLS key, password and TOTP checks, rejection of reused codes across restart, request tokens, restricted operations, throttling and logout. A loopback transfer moved from paused to downloading, received bytes and paused again. The original API probe still passed. Unit tests cover expiry and three SHA-256 authenticator vectors. The hosted Ubuntu check adds Playwright sign-in, filtering and logout at two widths using an isolated self-signed test origin. Private tunnel interoperability, external review, production certificate deployment and non-Linux browser checks remain open.
+
+## Proxy route and fault matrix
+
+The Linux debug workspace passed 185 tests with four ignored. The CLI saved local PAC rules, resumed after the file was removed, used a direct host exception and refused unsupported policies and mixed manual settings. See [the PAC subset](logins.md#use-a-local-pac-file) for limits.
+
+Each of the four transports exercised ten scenarios with both explicit proxy settings and a PAC policy. All 80 files matched the source bytes. The Rust test `proxy_faults_keep_byte_identity_with_manual_and_pac_routes` serves HTTP absolute requests and SOCKS5h domain requests directly from a synthetic server. The Linux keyring test `python3 tools/login_probe.py` adds HTTPS CONNECT and SOCKS4 tunnels to an isolated TLS origin, using a disposable certificate. The tunnel tests also verify SHA-256 and count connections. No mock proxy can forward to an arbitrary destination.
+
+Scenarios include regular ranges, ignored ranges, malformed bounds, a reset after a partial response, HTTP 429 and 503, gzip on a range, short body, later range refusal and changed ETag. The no-range server can complete on the first request by returning the entire body. Production proxy interoperability and enterprise authentication remain separate checks.
+
+[Hosted validation of the web preview](https://github.com/hassanraza-ai/drift-download-manager/actions/runs/53015219907) passed all scheduled jobs, including the Ubuntu Chromium session, native Windows and macOS checks, dependency review and Linux packaging. The later desktop translation change includes a Linux menu callback test in two languages and an expanded layout trial in all catalogs at both widths. These checks do not measure truncation or replace manual accessibility review.

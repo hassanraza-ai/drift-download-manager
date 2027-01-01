@@ -1,6 +1,6 @@
 //! Loopback fault server. Raw TCP permits malformed and deliberately truncated HTTP responses.
 use std::{
-    io::{BufRead, BufReader, Write},
+    io::{BufRead, BufReader, Read, Write},
     net::{TcpListener, TcpStream},
     sync::{
         Arc, Mutex, OnceLock,
@@ -55,6 +55,14 @@ pub struct Source {
 
 pub type Requests = Arc<Mutex<Vec<(Option<(usize, usize)>, Option<String>)>>>;
 
+/// Mock proxy modes only serve a fixed synthetic target. No traffic is forwarded.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Transport {
+    Direct,
+    HttpProxy,
+    Socks5,
+}
+
 pub struct Server {
     pub url: String,
     pub state: Arc<Mutex<Source>>,
@@ -71,6 +79,23 @@ impl Server {
     }
 
     pub fn listen(listener: TcpListener, mode: Mode, delay: Duration) -> Self {
+        Self::with_transport(listener, mode, delay, Transport::Direct)
+    }
+    pub fn proxy(mode: Mode, transport: Transport) -> Self {
+        Self::with_transport(
+            TcpListener::bind("127.0.0.1:0").unwrap(),
+            mode,
+            Duration::ZERO,
+            transport,
+        )
+    }
+
+    fn with_transport(
+        listener: TcpListener,
+        mode: Mode,
+        delay: Duration,
+        transport: Transport,
+    ) -> Self {
         let url = format!("http://{}", listener.local_addr().unwrap());
         listener.set_nonblocking(true).unwrap();
         let state = Arc::new(Mutex::new(Source {
@@ -94,7 +119,7 @@ impl Server {
                         let requests = requests_clone.clone();
                         let marker = marker.clone();
                         thread::spawn(move || {
-                            let _ = respond(stream, &state, &requests, &marker);
+                            let _ = respond(stream, &state, &requests, &marker, transport);
                         });
                     }
                     Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
@@ -122,18 +147,49 @@ impl Drop for Server {
     }
 }
 
+fn socks5(stream: &mut TcpStream) -> std::io::Result<()> {
+    let mut hello = [0; 3];
+    stream.read_exact(&mut hello)?;
+    if hello != [5, 1, 0] {
+        return Err(std::io::ErrorKind::InvalidData.into());
+    }
+    stream.write_all(&[5, 0])?;
+    let mut prefix = [0; 5];
+    stream.read_exact(&mut prefix)?;
+    let host = b"files.invalid";
+    if prefix != [5, 1, 0, 3, host.len() as u8] {
+        return Err(std::io::ErrorKind::InvalidData.into());
+    }
+    let mut target = [0; 15];
+    stream.read_exact(&mut target)?;
+    if target[..13] != *host || target[13..] != [0, 80] {
+        return Err(std::io::ErrorKind::InvalidData.into());
+    }
+    stream.write_all(&[5, 0, 0, 1, 127, 0, 0, 1, 0, 80])
+}
+
 fn respond(
     mut stream: TcpStream,
     state: &Mutex<Source>,
     requests: &Requests,
     marker: &AtomicBool,
+    transport: Transport,
 ) -> std::io::Result<()> {
     stream.set_nonblocking(false)?;
     stream.set_read_timeout(Some(Duration::from_secs(3)))?;
     stream.set_write_timeout(Some(Duration::from_secs(3)))?;
+    if transport == Transport::Socks5 {
+        socks5(&mut stream)?;
+    }
     let mut reader = BufReader::new(&stream);
     let mut first = String::new();
     reader.read_line(&mut first)?;
+    let target = first.split_whitespace().nth(1);
+    if (transport == Transport::HttpProxy && target != Some("http://files.invalid/file"))
+        || (transport == Transport::Socks5 && target != Some("/file"))
+    {
+        return Err(std::io::ErrorKind::InvalidData.into());
+    }
     let mut range: Option<(usize, usize)> = None;
     let mut validator = None;
     loop {

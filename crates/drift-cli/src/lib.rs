@@ -18,7 +18,7 @@ pub const HELP: &str = r#"Usage: drift [--portable] [COMMAND] [--json]
   add URL... [--queue NAME] [--category NAME] [--priority 0-10] [--folder DIR] [--later] [--name NAME] [--connections N]
       [--collision number|skip|replace] [--checksum sha256:HEX] [--mirror URL]... [--fastest-mirror] [--limit-kib N]
       [--stream] [--max-height N] [--record-seconds N [--record-kib N]]
-      [--proxy URL] [--proxy-login NAME] [--no-proxy LIST] [--referer URL] [--user-agent UA]
+      [--pac FILE | --proxy URL] [--proxy-login NAME] [--no-proxy LIST] [--referer URL] [--user-agent UA]
       [--login NAME]
       [--ftp-active] [--ftp-ascii] [--ssh-user USER --ssh-host-key SHA256:BASE64|known_hosts [--ssh-login NAME]]
       [--connect-timeout SECONDS] [--stall-timeout SECONDS]
@@ -539,6 +539,26 @@ pub fn run(args: Vec<String>) -> Result<()> {
             "--ssh-user" => options.network.ssh_user = Some(next()?),
             "--ssh-host-key" => options.network.ssh_host_key = Some(next()?),
             "--proxy-login" => options.network.proxy_login = Some(next()?),
+            "--pac" => {
+                use std::io::Read;
+                if options.network.pac.is_some() {
+                    return Err(usage("Use one PAC file per job."));
+                }
+                let path = next()?;
+                let max = drift_engine::pac::MAX_BYTES;
+                let meta = std::fs::metadata(&path).map_err(usage)?;
+                if !meta.is_file() || meta.len() > max as u64 {
+                    return Err(usage("Use a local PAC file up to 16 KiB."));
+                }
+                let mut policy = String::new();
+                std::fs::File::open(path)
+                    .map_err(usage)?
+                    .take(max as u64 + 1)
+                    .read_to_string(&mut policy)
+                    .map_err(usage)?;
+                drift_engine::pac::validate(&policy).map_err(usage)?;
+                options.network.pac = Some(policy);
+            }
             "--proxy" => options.network.proxy = Some(next()?),
             "--no-proxy" => options.network.no_proxy = Some(next()?),
             "--referer" => options.network.referer = Some(next()?),

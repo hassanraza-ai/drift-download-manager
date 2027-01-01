@@ -57,7 +57,7 @@ Run `python3 tools/parity_coverage.py` to verify coverage, ordering and evidence
 |---|---|---|---|
 | B1 | Partial | Chromium and Firefox Linux handoffs plus cancellation race tests. Complete the browser, operating system and 100-site matrix. | `browser/smoke.py` |
 | B2 | Partial | Context menus for links, images, media and pages. Verify each menu on every supported browser. | `browser/extension/background.js` |
-| B3 | Partial | On-demand floating panel, popup review, resource timing and DOM discovery. Chromium keyboard selection passed in a synthetic panel. Firefox and live-tab checks remain. | `browser/extension/popup.js` |
+| B3 | Exercised | [Chromium panel and Firefox keyboard checks](https://github.com/hassanraza-ai/drift-download-manager/actions/runs/53067676993/job/164327549083) exercised synthetic media selection and one-time review. Broader site coverage belongs to gate 16. | `browser/extension/popup.js` |
 | B4 | Exercised | Page link selection, filtering, hidden selection counts and paused batch review. | `browser/background.test.cjs` |
 | B5 | Exercised | Domain, type and minimum size filters with exclusion precedence. | `browser/extension/common.js` |
 | B6 | Open | Browser session credentials are not passed. A desktop login profile is available for supported HTTPS jobs. | `docs/browser.md` |
@@ -91,7 +91,7 @@ Run `python3 tools/parity_coverage.py` to verify coverage, ordering and evidence
 | ID | State | Implementation or remaining check | Evidence path |
 |---|---|---|---|
 | G1 | Exercised | Depth-ordered frontier and resource limits. Ten bounded documentation samples are not complete mirrors. | `tools/docs_probe.py` |
-| G2 | Exercised | URL, MIME and size filters. Binary storage and offline, ZIP and WARC export use checksum-verified chunks above 4 MiB. | `crates/drift-grabber/src/lib.rs` |
+| G2 | Exercised | URL, MIME and size filters, checksum-verified chunks and archive export. The [Windows interruption test](https://github.com/hassanraza-ai/drift-download-manager/actions/runs/53068303027/job/164329595795) passed after the fixture followed project startup order. | `crates/drift-grabber/src/lib.rs` |
 | G3 | Partial | Same-origin path restrictions with a separate approved stylesheet origin. Broader domain crawling remains limited. | `docs/grabber.md` |
 | G4 | Exercised | Cached robots rules, wildcards, redirects and pacing. An earlier public sample may have requested excluded stylesheets before the wildcard fix. | `crates/drift-grabber/src/robots.rs` |
 | G5 | Exercised | Offline HTML, source sets, CSS imports and image sets, optional folder preservation and external warnings. Resumed nested site and ZIP matched. Links resolve at final export. | `crates/drift-grabber/src/rewrite.rs` |

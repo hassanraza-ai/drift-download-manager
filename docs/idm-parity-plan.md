@@ -9,8 +9,6 @@
 | Scope | Owner | Work in progress | Files or checks in use |
 |---|---|---|---|
 | U13 | Codex (parity/engine) | Check IDM-style flags and add repeatable public HTTP header options with redirect tests | `crates/drift-cli`, HTTP network settings and `tests/cli.rs` |
-| B3 | Codex (parity/engine) | Verify the media picker across browser fixtures and fix any failures | `browser/extension/common.js`, `browser/smoke.py` |
-| G2 | Codex (parity/engine) | Verify the corrected project startup order in the interrupted chunk test on Windows | `crates/drift-grabber/src/tests.rs` |
 
 ### Coordinating changes
 
@@ -181,7 +179,7 @@ the 0.4.0 code as read.
 |---|---|---|---|---|---|
 | B1 | Take over browser downloads | ✅ all major browsers | ✅ Chrome/Firefox (Linux) | ✅ Chrome/Edge/Brave/Opera/Firefox, Win/mac/Linux | Partial |
 | B2 | "Download with..." context menu | ✅ | Partial (YouTube button) | ✅ links, media, page | Partial |
-| B3 | Media panel / floating button | ✅ | ❌ | ✅ overlay + popup list | Claimed |
+| B3 | Media panel / floating button | ✅ | ❌ | ✅ overlay + popup list | Done |
 | B4 | Download all links | ✅ filtered dialog | ❌ | ✅ | Done |
 | B5 | Capture exclusions | Site/type/size lists | ❌ | ✅ | Done |
 | B6 | Pass cookies/referer/UA | ✅ | Headers passed | ✅ + encrypted storage | Open |
@@ -215,7 +213,7 @@ the 0.4.0 code as read.
 | # | Capability | IDM behavior | Drift 0.4 | Target | Work |
 |---|---|---|---|---|---|
 | G1 | Recursive crawl | ✅ levels, max pages | ❌ | ✅ BFS with frontier | Done |
-| G2 | URL/type/size filters | ✅ | ❌ | ✅ regex + MIME | Claimed |
+| G2 | URL/type/size filters | ✅ | ❌ | ✅ regex + MIME | Done |
 | G3 | Same-site restriction | ✅ | ❌ | ✅ host/domain/path | Partial |
 | G4 | robots.txt | Optional | ❌ | ✅ default respect | Done |
 | G5 | Offline rewriting | ✅ HTML/CSS links | ❌ | ✅ + srcset, CSS `url()` | Done |

@@ -92,7 +92,7 @@ Run `python3 tools/parity_coverage.py` to verify coverage, ordering and evidence
 |---|---|---|---|
 | G1 | Exercised | Depth-ordered frontier and resource limits. Ten bounded documentation samples are not complete mirrors. | `tools/docs_probe.py` |
 | G2 | Exercised | URL, MIME and size filters, checksum-verified chunks and archive export. The [Windows interruption test](https://github.com/hassanraza-ai/drift-download-manager/actions/runs/53068303027/job/164329595795) passed after the fixture followed project startup order. | `crates/drift-grabber/src/lib.rs` |
-| G3 | Partial | Same-origin path restrictions with a separate approved stylesheet origin. Broader domain crawling remains limited. | `docs/grabber.md` |
+| G3 | Exercised | Same-origin default with explicit HTTPS page origins and an optional CSS-only site. A resumed fixture verified exact hosts, path rules, separate robots policies and same-origin redirects. | `docs/grabber.md` |
 | G4 | Exercised | Cached robots rules, wildcards, redirects and pacing. An earlier public sample may have requested excluded stylesheets before the wildcard fix. | `crates/drift-grabber/src/robots.rs` |
 | G5 | Exercised | Offline HTML, source sets, CSS imports and image sets, optional folder preservation and external warnings. Resumed nested site and ZIP matched. Links resolve at final export. | `crates/drift-grabber/src/rewrite.rs` |
 | G6 | Exercised | SQLite frontier, process interruption, project lock and explicit start and resume. | `crates/drift-grabber/src/tests.rs` |

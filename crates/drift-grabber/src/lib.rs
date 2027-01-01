@@ -35,6 +35,8 @@ pub struct Project {
     pub path_prefix: String,
     #[serde(skip_serializing_if = "String::is_empty")]
     pub stylesheet_origin: String,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub page_origins: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub auth_profile: Option<String>,
     pub include: Vec<String>,
@@ -68,6 +70,7 @@ impl Default for Project {
             max_file_bytes: 32 * 1024 * 1024,
             path_prefix: "/".into(),
             stylesheet_origin: String::new(),
+            page_origins: vec![],
             auth_profile: None,
             include: vec![],
             exclude: vec![],
@@ -98,14 +101,16 @@ pub struct Progress {
 struct Rules {
     root: Url,
     styles: Option<Url>,
+    pages: Vec<Url>,
     include: RegexSet,
     exclude: RegexSet,
 }
 impl Rules {
     fn new(p: &Project) -> Result<Self> {
+        ensure!(p.respect_robots, "Public projects must respect robots.txt");
         ensure!(
-            p.same_host && p.respect_robots,
-            "Public projects must respect robots.txt and stay on one origin"
+            p.page_origins.is_empty() == p.same_host && p.page_origins.len() <= 8,
+            "For multiple sites, turn off same_host and specify 1–8 extra HTTPS page origins"
         );
         ensure!(
             !p.output_dir.as_os_str().is_empty(),
@@ -139,22 +144,37 @@ impl Rules {
             ensure!(root.scheme() == "https", "A saved login requires HTTPS.");
             drift_http::auth::validate_name(name)?;
         }
-        let styles = if p.stylesheet_origin.is_empty() {
-            None
-        } else {
-            let url = drift_core::validate_url(&p.stylesheet_origin)?;
+        let additional = |raw: &str| -> Result<Url> {
+            let url = drift_core::validate_url(raw)?;
             ensure!(
                 url.scheme() == "https"
                     && url.port().is_none()
                     && url.path() == "/"
                     && url.query().is_none()
                     && url.fragment().is_none()
-                    && url.origin() != root.origin(),
-                "Use a separate HTTPS origin without a path, query, fragment or custom port for stylesheets"
+                    && url.origin() != root.origin()
+                    && !raw.contains('*'),
+                "Use a separate exact HTTPS origin without a path, query, fragment or custom port"
             );
-            Some(url)
+            Ok(url)
         };
+        let styles = (!p.stylesheet_origin.is_empty())
+            .then(|| additional(&p.stylesheet_origin))
+            .transpose()?;
+        let mut pages = Vec::<Url>::new();
+        for raw in &p.page_origins {
+            let page = additional(raw)?;
+            ensure!(
+                !pages
+                    .iter()
+                    .chain(styles.iter())
+                    .any(|other| other.origin() == page.origin()),
+                "Page and stylesheet origins must be distinct"
+            );
+            pages.push(page);
+        }
         let rules = Self {
+            pages,
             styles,
             root,
             include: RegexSet::new(&p.include)?,
@@ -169,10 +189,14 @@ impl Rules {
         Ok(rules)
     }
     fn page(&self, p: &Project, url: &Url) -> bool {
-        url.origin() == self.root.origin() && self.scope(p, url)
+        self.page_origin(url) && self.scope(p, url)
+    }
+    fn page_origin(&self, url: &Url) -> bool {
+        let origin = url.origin();
+        origin == self.root.origin() || self.pages.iter().any(|page| page.origin() == origin)
     }
     fn scope(&self, p: &Project, url: &Url) -> bool {
-        let permitted = if url.origin() == self.root.origin() {
+        let permitted = if self.page_origin(url) {
             url.path().starts_with(&p.path_prefix)
         } else {
             self.styles
@@ -504,7 +528,7 @@ impl Session<'_> {
                     url.set_fragment(None);
                 }
                 200 => {
-                    if origin != self.rules.root.origin() && response.mime != "text/css" {
+                    if !self.rules.page_origin(&url) && response.mime != "text/css" {
                         return Ok(None);
                     }
                     if !self.p.mime_allow.is_empty()
@@ -661,8 +685,8 @@ pub fn run_with_mode(
         return Ok(result);
     }
     let mut client = Public::new(&rules.root, p.auth_profile.as_deref(), &p.output_dir, stop)?;
-    if let Some(styles) = &rules.styles {
-        client.add_origin(styles, None)?;
+    for extra in rules.pages.iter().chain(rules.styles.iter()) {
+        client.add_origin(extra, None)?;
     }
     Session {
         p,

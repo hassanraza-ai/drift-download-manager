@@ -116,12 +116,14 @@ impl Grabber {
     fn draft(&mut self) {
         self.project.output_dir = PathBuf::from(self.folder.path.trim());
         for list in [
+            &mut self.project.page_origins,
             &mut self.project.include,
             &mut self.project.exclude,
             &mut self.project.mime_allow,
         ] {
             list.retain(|v| !v.trim().is_empty());
         }
+        self.project.same_host = self.project.page_origins.is_empty();
     }
 
     fn start(&mut self, preparing: bool) {
@@ -242,6 +244,16 @@ impl Grabber {
         if self.project.auth_profile.is_some() {
             ui.label("Use a profile name only. Private pages will be saved to disk and included in exports.");
         }
+        list_editor(
+            ui,
+            "additional page origin",
+            "https://reference.example.org",
+            &mut self.project.page_origins,
+            0,
+        );
+        if !self.project.page_origins.is_empty() {
+            ui.label("Allow up to eight exact HTTPS sites. Each uses the same path prefix and its own robots.txt. Saved logins only apply to the first site.");
+        }
         ui.horizontal(|ui| {
             ui.label("Optional CSS origin");
             ui.add(
@@ -357,6 +369,9 @@ impl Grabber {
                 "Saved login {name}. Files and exports may contain private data."
             ));
         }
+        for site in &self.project.page_origins {
+            ui.label(format!("Also allow pages from {site} without a login"));
+        }
         if !self.project.stylesheet_origin.is_empty() {
             ui.label(format!(
                 "Stylesheets from {}",
@@ -397,7 +412,7 @@ impl Grabber {
                 ui.label("Save public documentation you have permission to copy.");
                 ui.label(
                     egui::RichText::new(
-                        "Pages stay on one origin. Drift checks robots.txt for each allowed host.",
+                        "Only listed sites are allowed. Drift checks robots.txt for each site.",
                     )
                     .color(colors.muted),
                 );

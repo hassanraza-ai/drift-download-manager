@@ -9,7 +9,6 @@
 | Scope | Owner | Work in progress | Files or checks in use |
 |---|---|---|---|
 | Q9 | Codex (parity/engine) | Add clipboard host and count filters, ignore own copies, and test notifications in an isolated desktop | `src/clipboard.rs`, `src/ui.rs`, clipboard rules, Windows event listener |
-| G3 | Codex (parity/engine) | Add bounded, explicitly named HTTPS origins for documentation with separate policies and anonymous clients | `crates/drift-grabber`, `src/ui/grabber.rs`, `docs/grabber.md` |
 | M10 | Codex (parity/engine) | Verify poster and caption discovery with synthetic Chromium and Firefox documents | `browser/smoke.py`, `browser/firefox_probe.py` |
 
 ### Coordinating changes
@@ -216,7 +215,7 @@ the 0.4.0 code as read.
 |---|---|---|---|---|---|
 | G1 | Recursive crawl | ✅ levels, max pages | ❌ | ✅ BFS with frontier | Done |
 | G2 | URL/type/size filters | ✅ | ❌ | ✅ regex + MIME | Done |
-| G3 | Same-site restriction | ✅ | ❌ | ✅ host/domain/path | Claimed |
+| G3 | Same-site restriction | ✅ | ❌ | ✅ host/domain/path | Done |
 | G4 | robots.txt | Optional | ❌ | ✅ default respect | Done |
 | G5 | Offline rewriting | ✅ HTML/CSS links | ❌ | ✅ + srcset, CSS `url()` | Done |
 | G6 | Project resume | ✅ | ❌ | ✅ SQLite frontier | Done |

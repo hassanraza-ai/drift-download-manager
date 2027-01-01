@@ -2,9 +2,18 @@
 
 Choose **Site grabber** in the desktop sidebar. In **1. Sources and scope**, enter an HTTP or HTTPS start address and choose an empty folder dedicated to this project. The path prefix restricts which pages and assets Drift can request. For example, `/manual/` includes its subdirectories but excludes stylesheets at `/assets/`. Choose `/` if the site needs assets from other directories. Only copy content you have permission to save.
 
-If the site serves stylesheets from another host, enter its exact HTTPS origin in **Optional CSS origin**, such as `https://static.example.org`. The CLI project field is `stylesheet_origin`. Leave it empty to keep every request on the main origin. This option permits stylesheet URLs ending in `.css` on one additional public HTTPS origin. Drift accepts only `text/css` responses there. It checks that origin's robots rules separately. Page links and redirects cannot switch between the two origins.
+If the site serves stylesheets from another host, enter its exact HTTPS origin in **Optional CSS origin**, such as `https://static.example.org`. The CLI project field is `stylesheet_origin`. Leave it empty if you do not need a separate CSS host. This option permits stylesheet URLs ending in `.css` on one additional public HTTPS origin. Drift accepts only `text/css` responses there. It checks that origin's robots rules separately. Other pages on that host stay outside the project. Redirects stay on the resource’s original site.
 
-Use **Add start URL** to include multiple starting pages on the same origin. In **2. Limits and filters**, open **Filters and file size**. Then set the maximum size of one response and optionally add one rule per row. For example, the include rule `[.](html|css)$` follows links ending in those extensions. An exclusion like `/private/` takes precedence. To keep only HTML and CSS, add two MIME rows with `text/html` and `text/css`. MIME filters discard unmatched responses after fetching them. Empty filter lists allow all types and URLs within the scope. Use **Remove** to delete a row.
+For documentation split between sites, choose **Add additional page origin**. List up to eight exact HTTPS origins. A host entry does not include sibling hosts or subdomains. Use **Add start URL** to include multiple starting pages on the main site or a listed site. All page sites use the same path prefix, filters and total project limits. Each gets its own robots rules. Only add hosts you trust and have permission to copy.
+
+To allow a second site in a TOML project, include both fields below. Omit both to stay on the initial page site.
+
+```toml
+same_host = false
+page_origins = ["https://reference.example.org"]
+```
+
+In **2. Limits and filters**, open **Filters and file size**. Then set the maximum size of one response and optionally add one rule per row. For example, the include rule `[.](html|css)$` follows links ending in those extensions. An exclusion like `/private/` takes precedence. To keep only HTML and CSS, add two MIME rows with `text/html` and `text/css`. MIME filters discard unmatched responses after fetching them. Empty filter lists allow all types and URLs within the scope. Use **Remove** to delete a row.
 
 Set the maximum depth, resource count, byte budget and time between requests. Choose **Review project** to check the addresses, output, filters and request limits. In **3. Review and save**, choose **Save paused project** to initialize a new project without making network requests, or **Start or resume** to begin. Saving a paused project requires a new or empty folder.
 
@@ -30,7 +39,7 @@ The option starts off. Saved links and assets keep their local paths. The ZIP in
 
 ## Use a saved site login
 
-For content you have permission to archive, enter the name of a [saved login](logins.md) in **HTTPS login** or add `"auth_profile": "private-docs"` to the project JSON. A profile matches the exact main HTTPS origin including the port. Drift fetches robots rules and resources from the optional stylesheet host anonymously. It never imports a browser session or stores cookies sent back by the server. An empty login field uses anonymous requests throughout.
+For content you have permission to archive, enter the name of a [saved login](logins.md) in **HTTPS login** or add `"auth_profile": "private-docs"` to the project JSON. A profile matches the exact main HTTPS origin including the port. Drift fetches robots rules and resources from additional page and stylesheet hosts anonymously. It never imports a browser session or stores cookies sent back by the server. An empty login field uses anonymous requests throughout.
 
 Keep authenticated projects private. Their database, files and archives can include personal content and signed links. The project records the profile name so the next crawl can request credentials from the keyring. Review the origin, scope and profile name before starting a project supplied by someone else.
 
@@ -93,7 +102,7 @@ Each request has a 60-second read timeout. When the remaining per-file allowance
 
 ## Limits
 
-Pages use one public origin on port 80 or 443. An optional separate CSS origin must use port 443. Drift pins public DNS answers, ignores proxy settings and rechecks scope and robots rules at each redirect. It follows up to ten redirects per resource. Drift follows up to five same-origin redirects to retrieve robots rules and caches them for 24 hours. A missing robots file (404 or 410) allows crawling. Other errors stop the project. By default Drift sends one request at a time. Set **Concurrent requests** (`concurrency`) from one to eight to overlap slow responses at the same depth and origin. All requests still use the project delay of at least 200 ms between starts. Drift reserves one full file allowance for each concurrent request, up to 128 MiB of combined payload or the remaining project budget. When the remaining budget is small, Drift returns to one request at a time. A 429 or 503 during a batch saves the retry time and drops outstanding requests. Resuming can repeat uncommitted work. Results are committed in crawl order. No cookie jar is maintained.
+The main public site uses port 80 or 443. Additional page sites and the optional separate CSS site use HTTPS on port 443. Drift pins public DNS answers, ignores proxy settings and rechecks scope and robots rules at each redirect. It follows up to ten redirects per resource. Drift follows up to five same-origin redirects to retrieve robots rules and caches them for 24 hours. A missing robots file (404 or 410) allows crawling. Other errors stop the project. By default Drift sends one request at a time. Set **Concurrent requests** (`concurrency`) from one to eight to overlap slow responses at the same depth and origin. All requests still use the project delay of at least 200 ms between starts. Drift reserves one full file allowance for each concurrent request, up to 128 MiB of combined payload or the remaining project budget. When the remaining budget is small, Drift returns to one request at a time. A 429 or 503 during a batch saves the retry time and drops outstanding requests. Resuming can repeat uncommitted work. Results are committed in crawl order. No cookie jar is maintained.
 
 The page limit includes assets, failures and skipped entries. Depth starts at zero and applies to assets too. The byte budget counts stored original bodies, excluding headers and robots. The default file limit is 32 MiB. For larger binary files raise both the file and project limits. A file can be up to 2 GiB and a project up to 20 GiB. HTML, XHTML and CSS must fit in 64 MiB for parsing. Filters use Rust regular expressions against normalized URLs. `include` applies to discovered links. `exclude` applies to all project URLs.
 

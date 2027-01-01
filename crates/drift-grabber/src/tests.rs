@@ -1132,3 +1132,117 @@ fn nested_site_rejects_symlinks_within_the_output_folder() -> Result<()> {
     assert!(!root.path().join("site.zip").exists());
     Ok(())
 }
+
+#[test]
+fn extra_page_origins_are_explicit_bounded_and_distinct_from_css() -> Result<()> {
+    let mut p = project(Path::new("unused"));
+    assert!(!serde_json::to_string(&p)?.contains("page_origins"));
+    p.page_origins = vec!["https://guide.test".into()];
+    assert!(Rules::new(&p).is_err());
+    p.same_host = false;
+    p.start_urls.push("https://guide.test/docs/start".into());
+    let rules = Rules::new(&p)?;
+    for url in [
+        "https://sibling.guide.test/docs/a",
+        "https://guide.test.invalid/docs/",
+        "http://guide.test/docs/",
+        "https://guide.test:8000/docs/",
+        "https://guide.test/other",
+        "https://guide.test/docs/../other",
+    ] {
+        assert!(!rules.scope(&p, &Url::parse(url)?));
+    }
+    p.start_urls.pop();
+    for invalid in [
+        "http://guide.test",
+        "https://*.test",
+        "https://u:p@guide.test",
+        "https://guide.test/path",
+        "https://example.test",
+        "https://guide.test:8443",
+        "https://guide.test/?q=1",
+    ] {
+        p.page_origins = vec![invalid.into()];
+        assert!(Rules::new(&p).is_err(), "{invalid}");
+    }
+    p.page_origins = vec![];
+    assert!(Rules::new(&p).is_err());
+    p.page_origins = (0..9).map(|n| format!("https://docs{n}.test")).collect();
+    assert!(Rules::new(&p).is_err());
+    p.page_origins.pop();
+    Rules::new(&p)?;
+    p.page_origins = vec![
+        "https://guide.test".into(),
+        "https://GUIDE.test:443/".into(),
+    ];
+    assert!(Rules::new(&p).is_err());
+    p.page_origins.pop();
+    p.stylesheet_origin = "https://guide.test/".into();
+    assert!(Rules::new(&p).is_err());
+    Ok(())
+}
+
+#[test]
+fn extra_page_origins_keep_robots_redirects_and_queues_separate() -> Result<()> {
+    #[derive(Default)]
+    struct Manuals(RefCell<Vec<String>>);
+    impl Fetch for Manuals {
+        fn get(&self, url: &Url, _: usize) -> Result<Response> {
+            self.0.borrow_mut().push(url.to_string());
+            let mut data = Response {
+                spool: None,
+                code: 200,
+                mime: "text/html".into(),
+                bytes: vec![],
+                location: None,
+                retry: None,
+            };
+            let text = match (url.host_str().unwrap(), url.path()) {
+                ("example.test", "/robots.txt") => "User-agent: *\nDisallow: /docs/page",
+                ("guide.test", "/robots.txt") => "User-agent: Drift\nDisallow: /docs/blocked",
+                ("example.test", "/docs/") => {
+                    r#"<a href="https://guide.test/docs/page">Guide</a>
+                <a href="https://guide.test/docs/blocked">Blocked</a>
+                <a href="https://not.guide.test/docs/page">Other</a>
+                <a href="https://guide.test/public">Outside</a>
+                <a href="https://guide.test/docs/redirect">Redirect</a>"#
+                }
+                ("guide.test", "/docs/page") => r#"<a href="https://example.test/docs/">Back</a>"#,
+                ("guide.test", "/docs/redirect") => {
+                    data.code = 302;
+                    data.location = Some("https://example.test/docs/other".into());
+                    ""
+                }
+                _ => panic!("Unexpected request {url}"),
+            };
+            data.bytes = text.as_bytes().to_vec();
+            Ok(data)
+        }
+    }
+    let root = tempfile::tempdir()?;
+    let mut p = project(root.path());
+    p.same_host = false;
+    p.page_origins = vec!["https://guide.test".into()];
+    p.concurrency = 3;
+    let fixture = Manuals::default();
+    let first = crawl(&p, &fixture, true)?;
+    assert_eq!((first.done, first.pending), (1, 3));
+    let saved = load(root.path())?;
+    let done = crawl(&saved, &fixture, false)?;
+    assert_eq!((done.done, done.skipped, done.failed), (2, 2, 0));
+    assert_eq!(
+        fixture.0.borrow().as_slice(),
+        [
+            "https://example.test/robots.txt",
+            "https://example.test/docs/",
+            "https://guide.test/robots.txt",
+            "https://guide.test/docs/page",
+            "https://guide.test/docs/redirect"
+        ]
+    );
+    let site = root.path().join("site");
+    let name = rewrite::filename("https://guide.test/docs/page", "text/html", false);
+    assert!(fs::read_to_string(site.join("index.html"))?.contains(&name));
+    assert!(fs::read_to_string(site.join(name))?.contains("index.html"));
+    Ok(())
+}

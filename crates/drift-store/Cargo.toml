@@ -13,10 +13,11 @@ serde_json.workspace = true
 rusqlite.workspace = true
 crc32fast.workspace = true
 tempfile = "3"
+fs2 = "0.4"
 
 [target.'cfg(unix)'.dependencies]
 rustix = { version = "1", features = ["fs"] }
 
 [target.'cfg(windows)'.dependencies]
 same-file = "1"
-windows-sys = { version = "0.61", features = ["Win32_Storage_FileSystem", "Win32_Foundation"] }
+windows-sys = { version = "0.61", features = ["Win32_Storage_FileSystem", "Win32_Foundation", "Win32_System_IO", "Win32_System_Ioctl"] }

@@ -399,7 +399,7 @@ impl Destination<'_> {
             }
             write_json(&state, &meta)?;
         }
-        let mut sink = SegmentSink::open(stage, meta.size)?;
+        let mut sink = SegmentSink::open_interruptible(stage, meta.size, stop)?;
         let offset = sink.missing().first().map_or(meta.size, |r| r.start);
         report(&filename(url, None), Some(meta.size), offset);
         if offset < meta.size {

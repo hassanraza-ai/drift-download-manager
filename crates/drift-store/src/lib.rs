@@ -185,6 +185,8 @@ pub fn sync_directory(path: &Path) -> io::Result<()> {
     let _ = path;
     Ok(())
 }
+mod allocation;
+pub use allocation::{ALLOCATION_MESSAGE, take_allocation_notice};
 mod sink;
 pub use sink::{BLOCK, SegmentSink};
 

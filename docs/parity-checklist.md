@@ -26,7 +26,7 @@ Run `python3 tools/parity_coverage.py` to verify coverage, ordering and evidence
 | E12 | Partial | Named header and cookie profiles, referrer and user agent. No automatic browser cookie import or general persistent cookie jar. | `crates/drift-http/src/auth.rs` |
 | E13 | Exercised | Bounded mirror comparison and failover with a mandatory SHA-256 and origin-scoped headers. | `tools/login_probe.py` |
 | E14 | Exercised | MD5, SHA-1, SHA-256 and CRC32. Completed-file verification and mismatch handling tested. | `crates/drift-engine/src/checksum.rs` |
-| E15 | Partial | Sparse allocation, sync, atomic publication, full-volume warning and recovery. Exercise more filesystems and physical power failures. | `crates/drift-store/src/sink.rs` |
+| E15 | Exercised | Linux volume and tmpfs tests confirmed sparse growth, sequential pause and resume and preflight refusal without overwriting a prefix. Windows sparse control cross-compiled. Full-volume warning and recovery passed on hosted Linux. Physical exFAT, network volumes and desktop quotas remain release checks. | `crates/drift-store/src/sink.rs` |
 | E16 | Exercised | Queue, job, origin and global limits plus time windows. Repeat scheduled measurements on dedicated hardware. | `tools/queue_rate_probe.py` |
 | E17 | Exercised | Rename, number, skip and explicit replacement. A crash between replacement link and rename retains the old file. | `tests/cli.rs` |
 | E18 | Exercised | Bounded redirects, downgrade rejection and removal of site headers after crossing origins. | `crates/drift-http/src/lib.rs` |

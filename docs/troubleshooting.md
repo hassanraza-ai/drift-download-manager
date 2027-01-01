@@ -1,5 +1,9 @@
 # Troubleshooting
 
+## Drift is reserving space before a download
+
+Drift uses a sparse partial file on supported volumes. The file can appear to be the final size before the data arrives. Use the progress display to check the bytes received. On volumes without sparse support, Drift shows a notice and reserves space in 1 MiB steps. You can pause and resume during this step. If free space is known and cannot accommodate the remaining reservation, free enough room for the full file.
+
 ## A transfer stopped with a disk warning
 
 Check free space and the user's storage quota on the download volume and on the volume containing the Drift profile. Leave the app open. It checks for at least 16 MiB of free space on each affected destination every 30 seconds. A large download can need considerably more. Free enough space for the remaining bytes before resuming. Manually paused jobs stay paused.

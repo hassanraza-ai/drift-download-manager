@@ -442,6 +442,7 @@ pub struct Drift {
     form_error: String,
     focus_links: bool,
     closing: bool,
+    allocation_notice: bool,
     ready_to_close: bool,
 }
 
@@ -583,6 +584,7 @@ impl Drift {
             form_error: String::new(),
             focus_links: false,
             closing: false,
+            allocation_notice: false,
             ready_to_close: false,
         }
     }
@@ -2243,6 +2245,7 @@ impl Drift {
             self.closing = true;
             ctx.request_repaint();
         }
+        self.allocation_notice |= crate::transfer::take_allocation_notice();
         if self.history.storage_warning.is_some() {
             egui::Area::new(egui::Id::unique("storage-warning"))
                 .anchor(egui::Align2::RIGHT_BOTTOM, [-20.0, -36.0])
@@ -2251,6 +2254,18 @@ impl Drift {
                         ui.set_max_width(420.0);
                         ui.colored_label(theme.red, storage_message());
                         ui.label(tr("Drift checks for space every 30 seconds."));
+                    });
+                });
+        } else if self.allocation_notice && !blocked {
+            egui::Area::new(egui::Id::unique("allocation-notice"))
+                .anchor(egui::Align2::RIGHT_BOTTOM, [-20.0, -36.0])
+                .show(&ctx, |ui| {
+                    egui::Frame::popup(ui.style()).show(ui, |ui| {
+                        ui.set_max_width(420.0);
+                        ui.label(crate::transfer::ALLOCATION_MESSAGE);
+                        if ui.button(tr("Close")).clicked() {
+                            self.allocation_notice = false;
+                        }
                     });
                 });
         }

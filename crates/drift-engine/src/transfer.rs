@@ -202,7 +202,7 @@ impl Source {
     pub fn single_stream(&self) -> bool {
         self.validator.is_none()
     }
-    fn sink(&self, stage: &Path) -> Result<SegmentSink> {
+    fn sink(&self, stage: &Path, stop: &AtomicBool) -> Result<SegmentSink> {
         let size = self.size.unwrap();
         let identity = (self.url.to_string(), size, self.validator.clone().unwrap());
         let manifest = stage.join("manifest.json");
@@ -238,7 +238,7 @@ impl Source {
                 },
             )?;
         }
-        let mut sink = SegmentSink::open(stage, size)?;
+        let mut sink = SegmentSink::open_interruptible(stage, size, stop)?;
         if !stage.join("ranges.bin").try_exists()?
             && let Ok(old) = read_json::<Manifest>(&stage.join("parts.json"))
             && (1..=8).contains(&old.count)
@@ -606,7 +606,7 @@ async fn attempt(
         };
         let modified = modified_time(headers);
         drop(probe);
-        let sink = RefCell::new(source.sink(stage)?);
+        let sink = RefCell::new(source.sink(stage, stop)?);
         let result = tokio::select! {
             result=schedule(profile,&source,&sink,connections,report,advance)=>result,
             _=cancelled(stop)=>Err(Error::Paused)

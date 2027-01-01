@@ -8,6 +8,7 @@ use std::{
     io::{self, Read, Seek, SeekFrom, Write},
     ops::Range,
     path::{Path, PathBuf},
+    sync::atomic::AtomicBool,
     time::{Duration, Instant},
 };
 
@@ -26,6 +27,9 @@ pub struct SegmentSink {
 
 impl SegmentSink {
     pub fn open(dir: &Path, size: u64) -> Result<Self, Error> {
+        Self::open_interruptible(dir, size, &AtomicBool::new(false))
+    }
+    pub fn open_interruptible(dir: &Path, size: u64, stop: &AtomicBool) -> Result<Self, Error> {
         let path = dir.join("file.part");
         let map_path = dir.join("ranges.bin");
         let bytes = size.div_ceil(BLOCK).div_ceil(8);
@@ -56,10 +60,8 @@ impl SegmentSink {
         } else {
             vec![0; bytes as usize]
         };
-        let file = super::open_payload(&path)?;
-        if file.metadata()?.len() != size {
-            file.set_len(size)?;
-        }
+        let mut file = super::open_payload(&path)?;
+        super::allocation::prepare(dir, &mut file, size, stop)?;
         Ok(Self {
             path,
             file,

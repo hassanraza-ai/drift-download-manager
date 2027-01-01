@@ -9,7 +9,6 @@
 | Scope | Owner | Work in progress | Files or checks in use |
 |---|---|---|---|
 | U6 | Codex (parity/engine) | Translate the new history controls, statistics, quality selection and desktop settings, then check all catalogs | `crates/drift-ui/locales`, `src/ui/{history,statistics,quality}.rs`, `src/ui.rs`, `tools/locale_coverage.py` |
-| E15 | Codex (parity/engine) | Detect sparse allocation, add a cancellable fallback with a visible notice and test safe resume | `crates/drift-store`, transfer startup and progress reporting, disk tests |
 | M10 | Codex (parity/engine) | Verify poster and caption discovery with synthetic Chromium and Firefox documents | `browser/smoke.py`, `browser/firefox_probe.py` |
 
 ### Coordinating changes
@@ -150,7 +149,7 @@ the 0.4.0 code as read.
 | E12 | Cookies/headers | Cookie import, Referer, UA, custom | ❌ (browser path only) | ✅ per job/profile | Partial |
 | E13 | Mirrors | Multiple URLs per file | ❌ | ✅ probe + failover | Done |
 | E14 | Checksum | Size/integrity checks | ❌ | MD5/SHA-1/SHA-256/CRC32 | Done |
-| E15 | Disk safety | Temp folder, atomic publish | ✅ hard-link publish | ✅ + fsync, preallocate, disk-full handling | Claimed |
+| E15 | Disk safety | Temp folder, atomic publish | ✅ hard-link publish | ✅ + fsync, preallocate, disk-full handling | Done |
 | E16 | Bandwidth limit | Global + per download | ❌ | ✅ + schedules | Done |
 | E17 | File collision | Rename/number/overwrite/skip policies | ✅ numbered suffix | ✅ full policy set | Done |
 | E18 | Redirects | Follows, preserves headers safely | ✅ limited | ✅ policy + cross-origin header stripping | Done |

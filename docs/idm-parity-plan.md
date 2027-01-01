@@ -8,6 +8,7 @@
 
 | Scope | Owner | Work in progress | Files or checks in use |
 |---|---|---|---|
+| U6 | Codex (parity/engine) | Translate the new history controls, statistics, quality selection and desktop settings, then check all catalogs | `crates/drift-ui/locales`, `src/ui/{history,statistics,quality}.rs`, `src/ui.rs`, `tools/locale_coverage.py` |
 | E15 | Codex (parity/engine) | Detect sparse allocation, add a cancellable fallback with a visible notice and test safe resume | `crates/drift-store`, transfer startup and progress reporting, disk tests |
 | M10 | Codex (parity/engine) | Verify poster and caption discovery with synthetic Chromium and Firefox documents | `browser/smoke.py`, `browser/firefox_probe.py` |
 
@@ -233,7 +234,7 @@ the 0.4.0 code as read.
 | U3 | Tray icon + speed | ✅ | ❌ | ✅ | Partial |
 | U4 | Notifications/sounds | ✅ | ❌ | ✅ native toasts | Partial |
 | U5 | Themes/DPI/RTL | ✅ | Light only | ✅ dark/light/system, RTL | Partial |
-| U6 | Localization | ~50 languages | English | 30+ at 1.0 | Partial |
+| U6 | Localization | ~50 languages | English | 30+ at 1.0 | Claimed |
 | U7 | Keyboard shortcuts | ✅ | Partial | ✅ full + customizable | Done |
 | U8 | Accessibility | Weak | Weak | ✅ screen reader, contrast | Partial |
 | U9 | Floating drop window | ✅ | ❌ | ✅ optional | Done |

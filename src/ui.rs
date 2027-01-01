@@ -1973,7 +1973,7 @@ impl Drift {
                 }
                 Dialog::Completion(draft)=>{
                     let event=self.events.as_ref().unwrap().borrow().clone();
-                    keep=self.completion.editor(ui,draft,&event.jobs,self.queue_filter.as_deref());
+                    keep=self.completion.editor(ui,draft,&event,self.queue_filter.as_deref(),queue);
                 }
                 Dialog::Properties(id,review)=>{
                     let event=self.events.as_ref().unwrap().borrow().clone();

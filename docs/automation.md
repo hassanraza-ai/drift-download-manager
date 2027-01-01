@@ -81,7 +81,7 @@ The first match overrides the global rate. Host and individual job caps still ap
 
 Up to 64 profiles are supported, with 1 to 1,048,576 KiB/s or zero for unlimited. Pause active jobs before replacing the profile definitions. Existing profiles take effect during transfers without a restart. The external video provider and site projects have separate controls.
 
-## One-time completion actions
+## Completion actions
 
 Choose a queue in the desktop and open **When finished…**. The action covers the current queued and downloading jobs in that queue, independent of search or status filters. With **All queues** it covers every queue. Include paused jobs to wait for a scheduled start. Unconfirmed browser requests are excluded. Review the job count, choose one action, check the permission box and select **Enable once**.
 
@@ -90,7 +90,13 @@ Choose a queue in the desktop and open **When finished…**. The action covers t
 - Apart from notifications, Drift waits for other transfers and the site grabber, brings the desktop forward and shows a 60-second countdown. Interruptions can restart the countdown. Use **Cancel finish action** while waiting or **Cancel action** during the countdown. Save other work before authorizing any power request.
 - For a program, enter an absolute path and optional literal arguments, one per line. Approve only a trusted executable in a directory you control. Drift records the executable hash in memory and verifies it again before launch. It starts the program in its own directory with a cleared environment except for SystemRoot on Windows. Scripts, shell expansion, URL substitution and interactive terminal input are unsupported. The desktop shows the path and outcome. No arguments are written to a log.
 
-Permissions last for one batch in the current session. Closing Drift cancels pending actions. An automation import cannot authorize a program or a power action.
+### Repeat after a schedule
+
+Save and enable a recurring **Start queue** or **Resume all** schedule. In **When finished… → Apply after**, choose the saved schedule instead of **Current jobs**. Review the timing, queue and action. Confirm the permission and choose **Enable for this session**. You can approve one finish action at a time.
+
+Only jobs actually resumed by the chosen schedule count. A skipped occurrence, a schedule that finds no paused jobs or a manual start does nothing. Overlapping starts join the current batch and reset any countdown to 60 seconds. After a successful batch the permission stays active for the next start, unless Drift exits. A program is checked again before every launch. An action error, failed job, rule change, disabling or deleting the schedule, closing Drift or cancelling the action ends the permission. Use **Cancel finish action** even while waiting for the next run.
+
+Approvals stay in memory. An automation import cannot authorize a program or a power action. After restarting Drift, review and approve any recurring action again.
 
 ## Edit one schedule
 

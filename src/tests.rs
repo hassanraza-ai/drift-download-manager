@@ -1279,3 +1279,80 @@ fn proxy_faults_keep_byte_identity_with_manual_and_pac_routes() {
         }
     }
 }
+
+#[test]
+fn recurring_starts_only_publish_committed_resumes_and_disarm_on_edit() {
+    use std::sync::mpsc::TryRecvError;
+    let tmp = Scratch::new();
+    let q = Queue::open_idle(&tmp.0.join("state")).unwrap();
+    let config = json!({
+        "queues":{"Media":{"active":1}},
+        "categories":[{"name":"Movies","extensions":["mp4"],"queue":"Media"}],
+        "schedules":{"Morning":{"trigger":{"every":1},"action":"start_queue","queue":"Media"}}
+    });
+    q.automation(serde_json::from_value(config).unwrap())
+        .unwrap();
+    let schedule = || q.snapshot().1.automation.schedules["Morning"].clone();
+    let initial = schedule();
+    let mut invalid = initial.clone();
+    invalid.queue = None;
+    assert!(q.watch_starts("Morning".into(), invalid).is_none());
+    let rx = q.watch_starts("Morning".into(), initial.clone()).unwrap();
+    let wait = || {
+        let start = Instant::now();
+        while !q.tick().unwrap() {
+            assert!(start.elapsed() < Duration::from_secs(10));
+            thread::sleep(Duration::from_millis(25));
+        }
+    };
+    let skipped = q
+        .enqueue(
+            "https://example.org/skip.zip",
+            &tmp.0,
+            true,
+            Default::default(),
+        )
+        .unwrap();
+    wait();
+    assert_eq!(rx.try_recv(), Err(TryRecvError::Empty));
+    for path in ["a.mp4", "b.mp4"] {
+        let id = q
+            .enqueue(
+                &format!("https://example.org/{path}"),
+                &tmp.0,
+                true,
+                Default::default(),
+            )
+            .unwrap();
+        wait();
+        assert_eq!(rx.try_recv().unwrap(), id);
+        assert_eq!(rx.try_recv(), Err(TryRecvError::Empty));
+    }
+    let mut jobs = q.snapshot().0;
+    assert_eq!(
+        jobs.iter().find(|job| job.id == skipped[0]).unwrap().status,
+        Status::Paused
+    );
+    let mut config = q.snapshot().1.automation;
+    let rule = config.schedules.get_mut("Morning").unwrap();
+    rule.next = Some("2020-01-01T00:00:00Z".parse().unwrap());
+    rule.max_late_seconds = Some(5);
+    for job in &mut jobs {
+        job.status = Status::Paused;
+    }
+    let mut started = vec![];
+    config
+        .evaluate_with_starts(
+            &mut jobs,
+            "2020-01-01T00:00:30Z".parse().unwrap(),
+            |_, id| started.push(id.to_owned()),
+        )
+        .unwrap();
+    assert!(started.is_empty() && jobs.iter().all(|j| j.status == Status::Paused));
+    q.automation(config).unwrap();
+    assert_eq!(rx.try_recv(), Err(TryRecvError::Disconnected));
+    assert!(q.watch_starts("Morning".into(), initial).is_none());
+    let replacement = q.watch_starts("Morning".into(), schedule()).unwrap();
+    q.schedule("Morning".into(), None).unwrap();
+    assert_eq!(replacement.try_recv(), Err(TryRecvError::Disconnected));
+}

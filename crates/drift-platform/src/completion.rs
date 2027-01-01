@@ -1,4 +1,4 @@
-//! One-shot, interactive completion actions. No downloaded data is interpreted as a command.
+//! Session-approved completion actions. No downloaded data is interpreted as a command.
 use sha2::{Digest, Sha256};
 use std::{
     fs::{self, File},
@@ -66,6 +66,7 @@ pub fn request_power(action: Power) -> io::Result<()> {
     success(Command::new(path).args(["/s", "/t", "0"]))
 }
 
+#[derive(Clone)]
 pub struct Program {
     path: PathBuf,
     hash: [u8; 32],
@@ -103,7 +104,7 @@ fn hash(path: &Path) -> io::Result<[u8; 32]> {
     Ok(hash.finalize().into())
 }
 impl Program {
-    /// The UI authorizes this exact executable and argument list only once.
+    /// The UI authorizes this exact executable and argument list for the selected scope.
     pub fn allow(path: &Path, args: &str) -> io::Result<Self> {
         if args.len() > 8192 || args.contains('\0') {
             return Err(io::Error::other("Invalid program arguments."));

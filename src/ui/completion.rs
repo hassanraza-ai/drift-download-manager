@@ -1,5 +1,6 @@
-//! A confirmation is scoped to a fixed batch in this desktop session only.
+//! Scope confirmation to a fixed batch or a recurring start in this desktop session.
 use super::*;
+use crate::queue::automation::{Operation, Schedule, Trigger};
 use drift_platform::completion::{Power, Program, request_power};
 use std::{sync::mpsc, time::Instant};
 
@@ -26,6 +27,7 @@ impl Choice {
 
 #[derive(Default)]
 pub(super) struct Draft {
+    schedule: Option<(String, Schedule)>,
     choice: Choice,
     path: String,
     arguments: String,
@@ -34,6 +36,7 @@ pub(super) struct Draft {
     error: String,
     preparing: Option<mpsc::Receiver<std::io::Result<Batch>>>,
 }
+#[derive(Clone)]
 struct Batch {
     ids: HashSet<String>,
     choice: Choice,
@@ -42,8 +45,14 @@ struct Batch {
     timer: Option<(Instant, Instant)>,
     revealed: bool,
 }
+struct Recurring {
+    name: String,
+    starts: mpsc::Receiver<Vec<String>>,
+    template: Batch,
+}
 #[derive(Default)]
 pub(super) struct Completion {
+    recurring: Option<Recurring>,
     batch: Option<Batch>,
     result: Option<mpsc::Receiver<std::io::Result<()>>>,
     message: String,
@@ -95,7 +104,7 @@ impl Batch {
 
 impl Completion {
     pub fn button(&mut self, ui: &mut egui::Ui) -> bool {
-        if self.batch.is_some() {
+        if self.batch.is_some() || self.recurring.is_some() {
             if ui.button("Cancel finish action").clicked() {
                 self.cancel();
             }
@@ -107,21 +116,22 @@ impl Completion {
     }
     fn cancel(&mut self) {
         self.batch = None;
+        self.recurring = None;
         self.message = "Completion action cancelled.".into();
     }
     pub fn editor(
         &mut self,
         ui: &mut egui::Ui,
         draft: &mut Draft,
-        jobs: &[Job],
+        event: &queue::EngineEvent,
         queue: Option<&str>,
+        engine: &Queue,
     ) -> bool {
         ui.heading("When downloads finish");
         if let Some(rx) = &draft.preparing {
             match rx.try_recv() {
                 Ok(Ok(batch)) => {
-                    self.arm(batch);
-                    return false;
+                    return self.approve(engine, draft, batch);
                 }
                 Ok(Err(e)) => draft.error = e.to_string(),
                 Err(mpsc::TryRecvError::Disconnected) => {
@@ -136,23 +146,71 @@ impl Completion {
             draft.preparing = None;
             draft.confirm = false;
         }
-        let mut changed = ui
-            .checkbox(
-                &mut draft.paused,
-                "Include paused jobs, including scheduled starts",
-            )
-            .changed();
-        let ids: HashSet<_> = jobs
-            .iter()
-            .filter(|j| {
-                queue.is_none_or(|name| name == j.queue())
-                    && !j.awaiting_browser()
-                    && (matches!(j.status, Status::Queued | Status::Downloading)
-                        || draft.paused && j.status == Status::Paused)
-            })
-            .map(|j| j.id.clone())
-            .collect();
-        ui.label(format!("{} jobs in {}. This runs once after every included job succeeds. Removing, cancelling or skipping a job, a failure, or closing Drift cancels the action.",ids.len(),queue.unwrap_or("all queues")));
+        let rules = &event.settings.automation.schedules;
+        if let Some((name, rule)) = &mut draft.schedule {
+            rule.next = rules.get(name).and_then(|current| current.next);
+            if rules.get(name) != Some(rule) {
+                draft.schedule = None;
+                draft.confirm = false;
+                draft.error = "The schedule changed. Review the current rule.".into();
+            }
+        }
+        let before = draft.schedule.clone();
+        if rules.values().any(Schedule::recurring_start) {
+            egui::ComboBox::from_label("Apply after")
+                .selected_text(
+                    draft
+                        .schedule
+                        .as_ref()
+                        .map_or("Current jobs", |(name, _)| name.as_str()),
+                )
+                .show_ui(ui, |ui| {
+                    ui.selectable_value(&mut draft.schedule, None, "Current jobs");
+                    for (name, rule) in rules.iter().filter(|(_, r)| r.recurring_start()) {
+                        ui.selectable_value(
+                            &mut draft.schedule,
+                            Some((name.clone(), rule.clone())),
+                            name,
+                        );
+                    }
+                });
+        }
+        let mut changed = before != draft.schedule;
+        let ids = if let Some((name, rule)) = &draft.schedule {
+            let scope = if rule.action == Operation::ResumeAll {
+                "all queues"
+            } else {
+                rule.queue.as_deref().unwrap_or("Main")
+            };
+            let timing = match &rule.trigger {
+                Trigger::Every(seconds) => format!("Every {seconds} seconds"),
+                Trigger::Cron(pattern) => format!("{pattern} ({})", rule.timezone),
+                Trigger::Once(_) => unreachable!(),
+            };
+            ui.label(timing);
+            ui.label(format!("After each start by “{name}” in {scope}, wait for the jobs it resumed. Overlapping runs finish together. A failed or removed job, changing the rule or closing Drift cancels this permission."));
+            HashSet::new()
+        } else {
+            changed |= ui
+                .checkbox(
+                    &mut draft.paused,
+                    "Include paused jobs, including scheduled starts",
+                )
+                .changed();
+            let ids: HashSet<_> = event
+                .jobs
+                .iter()
+                .filter(|j| {
+                    queue.is_none_or(|name| name == j.queue())
+                        && !j.awaiting_browser()
+                        && (matches!(j.status, Status::Queued | Status::Downloading)
+                            || draft.paused && j.status == Status::Paused)
+                })
+                .map(|j| j.id.clone())
+                .collect();
+            ui.label(format!("{} jobs in {}. This runs once after every included job succeeds. Removing, cancelling or skipping a job, a failure, or closing Drift cancels the action.",ids.len(),queue.unwrap_or("all queues")));
+            ids
+        };
         let before = draft.choice;
         egui::ComboBox::from_id_salt("completion")
             .selected_text(before.label())
@@ -191,7 +249,14 @@ impl Completion {
         }
         ui.checkbox(
             &mut draft.confirm,
-            format!("Allow “{}” once in this session", draft.choice.label()),
+            if let Some((name, _)) = &draft.schedule {
+                format!(
+                    "Allow “{}” after each run of “{name}” until Drift closes",
+                    draft.choice.label()
+                )
+            } else {
+                format!("Allow “{}” once in this session", draft.choice.label())
+            },
         );
         if !draft.error.is_empty() {
             ui.colored_label(palette(ui.ctx()).red, &draft.error);
@@ -199,8 +264,12 @@ impl Completion {
         ui.horizontal(|ui| {
             if ui
                 .add_enabled(
-                    draft.confirm && !ids.is_empty(),
-                    egui::Button::new("Enable once"),
+                    draft.confirm && (!ids.is_empty() || draft.schedule.is_some()),
+                    egui::Button::new(if draft.schedule.is_some() {
+                        "Enable for this session"
+                    } else {
+                        "Enable once"
+                    }),
                 )
                 .clicked()
             {
@@ -229,12 +298,61 @@ impl Completion {
                     });
                     return true;
                 }
-                self.arm(batch);
-                return false;
+                return self.approve(engine, draft, batch);
             }
             !ui.button(tr("Cancel")).clicked()
         })
         .inner
+    }
+    fn approve(&mut self, engine: &Queue, draft: &mut Draft, batch: Batch) -> bool {
+        if let Some((name, rule)) = &draft.schedule {
+            let Some(starts) = engine.watch_starts(name.clone(), rule.clone()) else {
+                draft.error = "The schedule changed. Review the current rule.".into();
+                draft.confirm = false;
+                draft.preparing = None;
+                return true;
+            };
+            self.message = format!("After each start by {name} · {}", batch.name);
+            self.recurring = Some(Recurring {
+                name: name.clone(),
+                starts,
+                template: batch,
+            });
+        } else {
+            self.arm(batch);
+        }
+        false
+    }
+
+    // Drain again before dispatching. A later start invalidates any countdown
+    // and a disconnected subscription invalidates the entire permission.
+    fn collect_starts(&mut self) -> bool {
+        let Some(rule) = &self.recurring else {
+            return false;
+        };
+        let mut changed = false;
+        loop {
+            match rule.starts.try_recv() {
+                Ok(ids) => {
+                    let batch = self.batch.get_or_insert_with(|| rule.template.clone());
+                    batch.ids.extend(ids);
+                    batch.timer = None;
+                    batch.revealed = false;
+                    self.message = format!(
+                        "{} · After {} downloads · {}",
+                        rule.name,
+                        batch.ids.len(),
+                        batch.name
+                    );
+                    changed = true;
+                }
+                Err(mpsc::TryRecvError::Empty) => return changed,
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    self.cancel();
+                    return true;
+                }
+            }
+        }
     }
     fn arm(&mut self, batch: Batch) {
         self.message = format!("After {} downloads · {}", batch.ids.len(), batch.name);
@@ -248,6 +366,7 @@ impl Completion {
             ui.add(egui::Label::new(&self.message).truncate())
                 .on_hover_text(&self.message);
             if self.batch.is_none()
+                && self.recurring.is_none()
                 && self.result.is_none()
                 && ui.small_button(tr("Dismiss")).clicked()
             {
@@ -256,6 +375,7 @@ impl Completion {
         });
     }
     pub fn wake(&mut self, ctx: &egui::Context, jobs: &[Job]) {
+        self.collect_starts();
         if let Some(batch) = &mut self.batch
             && !batch.revealed
             && batch.progress(jobs) != Progress::Wait
@@ -280,6 +400,9 @@ impl Completion {
                 Err(mpsc::TryRecvError::Empty) => return false,
             };
             self.result = None;
+            if result.is_err() && self.recurring.is_some() {
+                self.cancel();
+            }
             self.message.push_str(&match result {
                 Ok(()) => " · Finished".into(),
                 Err(e) => format!(" · {e}"),
@@ -328,7 +451,12 @@ impl Completion {
             }
         }
         let (latest, settings, error) = queue.snapshot();
-        if !error.is_empty() || batch.progress(&latest) != Progress::Ready {
+        let ready = batch.progress(&latest) == Progress::Ready;
+        if self.collect_starts() {
+            ctx.request_repaint();
+            return false;
+        }
+        if !error.is_empty() || !ready {
             self.cancel();
             return false;
         }
@@ -343,7 +471,11 @@ impl Completion {
                     false,
                     move |_| shell::show(&ctx),
                 );
-                self.message = "Requested a completion notification.".into();
+                self.message = if let Some(rule) = &self.recurring {
+                    format!("Notification requested · Waiting for {}", rule.name)
+                } else {
+                    "Requested a completion notification.".into()
+                };
             }
             Choice::Quit => return true,
             Choice::Power(_) | Choice::Run => {
@@ -379,6 +511,39 @@ mod tests {
             revealed: false,
         }
     }
+    #[test]
+    fn recurring_starts_combine_reset_countdowns_and_revoke_on_disconnect() {
+        let mut completion = Completion::default();
+        let (tx, starts) = mpsc::sync_channel(4);
+        let mut template = batch();
+        template.ids.clear();
+        completion.recurring = Some(Recurring {
+            name: "Morning".into(),
+            starts,
+            template,
+        });
+        assert!(!completion.collect_starts());
+        tx.send(vec!["one".into()]).unwrap();
+        assert!(completion.collect_starts());
+        completion.batch.as_mut().unwrap().remaining(Instant::now());
+        tx.send(vec!["two".into(), "one".into()]).unwrap();
+        assert!(completion.collect_starts());
+        let current = completion.batch.take().unwrap();
+        assert!(current.timer.is_none());
+        let mut countdown = current.clone();
+        assert_eq!(countdown.remaining(Instant::now()), Duration::from_secs(60));
+        assert_eq!(current.ids, HashSet::from(["one".into(), "two".into()]));
+        tx.send(vec!["three".into()]).unwrap();
+        assert!(completion.collect_starts());
+        assert_eq!(
+            completion.batch.as_ref().unwrap().ids,
+            HashSet::from(["three".into()])
+        );
+        drop(tx);
+        assert!(completion.collect_starts());
+        assert!(completion.batch.is_none() && completion.recurring.is_none());
+    }
+
     #[test]
     fn a_countdown_requires_sixty_seconds_of_responsive_ui() {
         let mut action = batch();

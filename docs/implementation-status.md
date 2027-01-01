@@ -141,7 +141,7 @@ The Linux debug test `full_volume_pauses_all_and_resumes_without_user_action` us
 
 The offline Linux probe built both 0.4.0 and a temporary 0.4.1 from the same checkout with an ephemeral Ed25519 key. The CLI upgraded and rolled back the executable, preserving a paused job and an automation cap of 711 KiB/s in both versions. It refused a locked profile, an altered manifest, a short artifact, a repeat installation and a damaged backup. The binary hashes matched their expected versions after recovery. This exercises executable replacement across a version change with the same schema. The [update guide](updates.md) lists outstanding distribution work.
 
-Completion tests cover waiting, failed and removed jobs, a reset after interrupted countdown, program hash changes and literal argument handling. No power request or user program is executed during tests. Real desktop power transitions, permissions and notification delivery remain manual checks.
+Recurring start tests verify queue scope, empty and late runs, overlapping batches, countdown reset and cancellation after editing or removing the rule. Completion tests cover waiting, failed and removed jobs, a reset after interrupted countdown, program hash changes and literal argument handling. No power request or user program is executed during tests. Real desktop power transitions, permissions and notification delivery remain manual checks.
 
 ## Package validation
 

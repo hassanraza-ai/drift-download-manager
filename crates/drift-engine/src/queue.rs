@@ -34,7 +34,16 @@ struct Completion {
     tx: mpsc::Sender<Result<(), String>>,
 }
 
+// Only the desktop subscribes. No program, permission or power action enters
+// persisted automation settings or the CLI/API command stream.
+struct StartWatch {
+    name: String,
+    rule: automation::Schedule,
+    tx: mpsc::SyncSender<Vec<String>>,
+}
+
 struct Inner {
+    start_watch: Option<StartWatch>,
     global_kib: Arc<AtomicU64>,
     tx: Sender,
     quit: bool,
@@ -397,6 +406,7 @@ impl EngineHandle {
                 inner.state.settings.automation.schedules = previous;
                 return Err(e);
             }
+            inner.check_watch();
             inner.dirty = true;
             Ok(())
         })
@@ -513,6 +523,24 @@ impl EngineHandle {
         })
     }
 
+    /// Bind an in-memory listener to the exact recurring start the user reviewed.
+    /// Replacement, edits, removal or a backed-up receiver close the channel.
+    pub fn watch_starts(
+        &self,
+        name: String,
+        rule: automation::Schedule,
+    ) -> Option<mpsc::Receiver<Vec<String>>> {
+        self.call(move |inner| {
+            if !rule.recurring_start()
+                || inner.state.settings.automation.schedules.get(&name) != Some(&rule)
+            {
+                return None;
+            }
+            let (tx, rx) = mpsc::sync_channel(8);
+            inner.start_watch = Some(StartWatch { name, rule, tx });
+            Some(rx)
+        })
+    }
     pub fn tick(&self) -> io::Result<bool> {
         self.call(Inner::tick)
     }
@@ -732,6 +760,7 @@ impl EngineHandle {
         }
         let (tx, rx) = mpsc::channel();
         let mut inner = Inner {
+            start_watch: None,
             global_kib: Arc::new(AtomicU64::new(state.settings.automation.limits.global_kib)),
             database,
             lock,
@@ -952,9 +981,18 @@ impl Inner {
             self.state.settings.automation = previous;
             return Err(e);
         }
+        self.check_watch();
         self.dirty = true;
         self.dispatch();
         Ok(())
+    }
+
+    fn check_watch(&mut self) {
+        if let Some(watch) = &self.start_watch
+            && self.state.settings.automation.schedules.get(&watch.name) != Some(&watch.rule)
+        {
+            self.start_watch = None;
+        }
     }
 
     fn tick(&mut self) -> io::Result<bool> {
@@ -973,13 +1011,27 @@ impl Inner {
             return Ok(false);
         }
         let mut state = self.state.clone();
+        let mut started = Vec::new();
         state
             .settings
             .automation
-            .evaluate(&mut state.jobs, now)
+            .evaluate_with_starts(&mut state.jobs, now, |name, id| {
+                if self.start_watch.as_ref().is_some_and(|w| w.name == name) {
+                    started.push(id.to_owned());
+                }
+            })
             .map_err(io::Error::other)?;
         self.database.save(&state)?;
         self.state = state;
+        if let Some(watch) = &mut self.start_watch {
+            let schedule = &self.state.settings.automation.schedules[&watch.name];
+            watch.rule.next = schedule.next;
+            if !schedule.recurring_start()
+                || (!started.is_empty() && watch.tx.try_send(started).is_err())
+            {
+                self.start_watch = None;
+            }
+        }
         for w in &self.workers {
             if self
                 .state

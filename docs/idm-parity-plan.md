@@ -9,7 +9,6 @@
 | Scope | Owner | Work in progress | Files or checks in use |
 |---|---|---|---|
 | B7 | Codex (parity/engine) | Opt-in review in a private tab with per-send consent. Keep automatic capture and history import off in private mode | `browser/extension`, browser manifests and tests, `docs/browser.md` |
-| Q5 | Codex (parity/engine) | Bind session-approved finish actions to recurring starts and verify missed, overlapping and cancelled runs | `src/ui/completion.rs`, scheduler and queue event handling, `docs/automation.md` |
 
 ### Coordinating changes
 
@@ -197,7 +196,7 @@ the 0.4.0 code as read.
 | Q2 | Categories by file type | ✅ auto-folder | ❌ | ✅ rules engine | Done |
 | Q3 | Per-queue concurrency/folder | ✅ | Global only | ✅ | Done |
 | Q4 | Priorities | ✅ | ❌ | ✅ + fairness | Done |
-| Q5 | Scheduler | ✅ time/queue/action | ❌ | ✅ recurring + completion actions | Claimed |
+| Q5 | Scheduler | ✅ time/queue/action | ❌ | ✅ recurring + completion actions | Done |
 | Q6 | Start/stop all | ✅ | Per item | ✅ | Done |
 | Q7 | Batch/wildcards | ✅ `*` + numeric ranges | ❌ | ✅ + preview/probe | Done |
 | Q8 | Import/export | ✅ text/HTML | ❌ | ✅ JSON/CSV/HTML/text | Done |

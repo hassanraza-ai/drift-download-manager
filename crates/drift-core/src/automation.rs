@@ -74,6 +74,12 @@ fn utc_zone() -> String {
 }
 
 impl Schedule {
+    pub fn recurring_start(&self) -> bool {
+        !self.disabled
+            && self.next.is_some()
+            && !matches!(self.trigger, Trigger::Once(_))
+            && matches!(self.action, Operation::ResumeAll | Operation::StartQueue)
+    }
     pub fn after(&self, now: Timestamp) -> Result<Option<Timestamp>, String> {
         match &self.trigger {
             Trigger::Once(time) => Ok((*time > now).then_some(*time)),
@@ -338,8 +344,19 @@ impl Automation {
 
     /// Advance the trigger and change job state in the same transaction.
     pub fn evaluate(&mut self, jobs: &mut [Job], now: Timestamp) -> Result<bool, String> {
+        self.evaluate_with_starts(jobs, now, |_, _| {})
+    }
+
+    /// Report the transition made by this rule, excluding no-ops and skipped runs.
+    /// The caller must commit the whole change before publishing the IDs.
+    pub fn evaluate_with_starts(
+        &mut self,
+        jobs: &mut [Job],
+        now: Timestamp,
+        mut started: impl FnMut(&str, &str),
+    ) -> Result<bool, String> {
         let mut changed = false;
-        for s in self.schedules.values_mut() {
+        for (name, s) in &mut self.schedules {
             let Some(next) = s.next else { continue };
             if s.disabled || next > now {
                 continue;
@@ -364,7 +381,8 @@ impl Automation {
                             && !job.storage_paused
                             && !job.awaiting_browser() =>
                     {
-                        job.status = Status::Queued
+                        job.status = Status::Queued;
+                        started(name, &job.id);
                     }
                     Operation::PauseAll | Operation::PauseQueue if job.storage_paused => {
                         job.storage_paused = false;

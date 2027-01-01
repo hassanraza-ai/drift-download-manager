@@ -197,7 +197,7 @@ impl Completion {
             changed |= ui
                 .checkbox(
                     &mut draft.paused,
-                    "Include paused jobs, including scheduled starts",
+                    tr("Include paused jobs, including scheduled starts"),
                 )
                 .changed();
             let ids: HashSet<_> = event

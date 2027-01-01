@@ -41,7 +41,7 @@ fn folder(ui: &mut egui::Ui, target: &mut Option<PathBuf>) {
             .add(
                 egui::TextEdit::singleline(&mut path)
                     .desired_width(300.)
-                    .hint_text("Absolute folder or leave blank to inherit"),
+                    .hint_text(tr("Absolute folder or leave blank to inherit")),
             )
             .changed()
         {
@@ -164,7 +164,7 @@ impl Editor {
     }
 
     fn queues(&mut self, ui: &mut egui::Ui) {
-        ui.label("Main follows the global concurrency limit. A named queue can use up to five of those slots.");
+        ui.label(tr("Main follows the global concurrency limit. A named queue can use up to five of those slots."));
         ui.horizontal_wrapped(|ui| {
             field(ui, tr("New queue"), &mut self.queue_name);
             let name = self.queue_name.trim();
@@ -215,7 +215,9 @@ impl Editor {
     }
 
     fn categories(&mut self, ui: &mut egui::Ui, names: &[String]) {
-        ui.label("First matching extension or MIME prefix wins. Separate extensions with commas.");
+        ui.label(tr(
+            "First matching extension or MIME prefix wins. Separate extensions with commas.",
+        ));
         if ui.button(tr("Add category")).clicked() {
             self.draft.categories.push(Category {
                 name: String::new(),
@@ -260,7 +262,7 @@ impl Editor {
     }
 
     fn profiles(&mut self, ui: &mut egui::Ui) {
-        ui.label("First matching window wins. Times use a 24-hour clock. Pause active jobs before changing profiles.");
+        ui.label(tr("First matching window wins. Times use a 24-hour clock. Pause active jobs before changing profiles."));
         if ui.button(tr("Add speed profile")).clicked() {
             self.draft.rate_profiles.push(RateProfile {
                 name: String::new(),
@@ -319,7 +321,7 @@ impl Editor {
     }
 
     fn schedules(&mut self, ui: &mut egui::Ui, names: &[String]) {
-        ui.label("Keep Drift running. A start action also resumes manually paused jobs. New schedules start disabled.");
+        ui.label(tr("Keep Drift running. A start action also resumes manually paused jobs. New schedules start disabled."));
         ui.horizontal_wrapped(|ui| {
             field(ui, tr("New schedule"), &mut self.schedule_name);
             let name = self.schedule_name.trim();
@@ -394,7 +396,7 @@ impl Editor {
                     Trigger::Cron(pattern) => {
                         field(ui, tr("Cron with seconds"), pattern);
                         field(ui, tr("Time zone"), &mut entry.timezone);
-                        ui.label("Use a zone such as Europe/Berlin or Asia/Karachi.");
+                        ui.label(tr("Use a zone such as Europe/Berlin or Asia/Karachi."));
                     }
                     Trigger::Once(when) => {
                         field(
@@ -404,7 +406,9 @@ impl Editor {
                                 .entry(name.clone())
                                 .or_insert_with(|| when.to_string()),
                         );
-                        ui.label("Include the UTC offset, for example 2030-06-01T08:00:00+05:00.");
+                        ui.label(tr(
+                            "Include the UTC offset, for example 2030-06-01T08:00:00+05:00.",
+                        ));
                     }
                 }
                 ui.horizontal_wrapped(|ui| {

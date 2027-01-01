@@ -61,10 +61,10 @@ impl Updates {
     pub fn show(&mut self, ui: &mut egui::Ui) {
         ui.label(concat!("Drift ", env!("CARGO_PKG_VERSION")));
         if self.next.is_none() {
-            ui.label("This installation has no built-in update feed. Use your original installation source.");
+            ui.label(tr("This installation has no built-in update feed. Use your original installation source."));
             return;
         }
-        ui.label("Stable channel · Checks daily while Drift is open.");
+        ui.label(tr("Stable channel · Checks daily while Drift is open."));
         if self.pending.is_some() {
             ui.spinner();
         } else if ui.button(tr("Check now")).clicked() {

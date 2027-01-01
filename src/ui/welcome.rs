@@ -105,15 +105,17 @@ impl Setup {
         } else {
             "Setup and import"
         });
-        ui.label("Choose where to save new downloads. You can change this later in Settings.");
+        ui.label(tr(
+            "Choose where to save new downloads. You can change this later in Settings.",
+        ));
         self.folder.render(ui);
         ui.checkbox(
             &mut self.watch,
-            "Offer to review links copied to the clipboard",
+            tr("Offer to review links copied to the clipboard"),
         );
         ui.separator();
         ui.strong(tr("Browser capture"));
-        ui.label("Install the matching extension to capture downloads. Use Recent in its popup to review browser history.");
+        ui.label(tr("Install the matching extension to capture downloads. Use Recent in its popup to review browser history."));
         ui.hyperlink_to("Open browser installation guide","https://github.com/hassanraza-ai/drift-download-manager/blob/parity/engine/docs/browser.md");
         ui.separator();
         ui.strong(tr("Optional video tools"));
@@ -137,16 +139,18 @@ impl Setup {
                 state(ffprobe),
                 state(provider)
             ));
-            ui.label("Drift checks local paths without running these programs.");
+            ui.label(tr(
+                "Drift checks local paths without running these programs.",
+            ));
             if !ffmpeg || !ffprobe {
-                ui.label("For stream capture, install FFmpeg with ffprobe and add both tools to PATH. You can retry packaging after installation.");
+                ui.label(tr("For stream capture, install FFmpeg with ffprobe and add both tools to PATH. You can retry packaging after installation."));
             }
         }
         ui.separator();
         video_preference(ui, &mut self.video_helper);
         ui.separator();
         ui.strong(tr("Import links"));
-        ui.label("Drop a text, Drift JSON, CSV, HTML or IDM export here, or paste its full path. You will review the links before anything is added.");
+        ui.label(tr("Drop a text, Drift JSON, CSV, HTML or IDM export here, or paste its full path. You will review the links before anything is added."));
         ui.horizontal(|ui| {
             if ui
                 .add_enabled(
@@ -245,6 +249,6 @@ fn list_review_rejects_invalid_links_and_understands_drift_and_idm() {
 }
 
 pub(super) fn video_preference(ui: &mut egui::Ui, enabled: &mut bool) {
-    ui.checkbox(enabled, "Enable YouTube downloads with yt-dlp");
-    ui.label("This external tool receives the video link. Only save videos you have permission to download under the site’s terms.");
+    ui.checkbox(enabled, tr("Enable YouTube downloads with yt-dlp"));
+    ui.label(tr("This external tool receives the video link. Only save videos you have permission to download under the site’s terms."));
 }

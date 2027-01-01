@@ -36,7 +36,9 @@ impl Drift {
         }
         if ui
             .button(tr("Copy URL"))
-            .on_hover_text("Includes the full query. Treat signed links as private.")
+            .on_hover_text(tr(
+                "Includes the full query. Treat signed links as private.",
+            ))
             .clicked()
         {
             ui.ctx().copy_text(job.url.clone());

@@ -108,7 +108,7 @@ impl Browser {
     }
 
     fn show(&mut self, ui: &mut egui::Ui, login: &str, links: &mut String) {
-        ui.label("Enter a folder URL ending in /. FTP is anonymous. WebDAV can use the HTTPS login below.");
+        ui.label(tr("Enter a folder URL ending in /. FTP is anonymous. WebDAV can use the HTTPS login below."));
         if let Some(rx) = &self.pending {
             match rx.try_recv() {
                 Err(mpsc::TryRecvError::Empty) => {

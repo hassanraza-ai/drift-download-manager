@@ -233,7 +233,7 @@ impl Access {
                         }
                     });
                 ui.collapsing(tr("Proxy auto-configuration (PAC)"), |ui| {
-                    ui.label("Paste simple FindProxyForURL host rules. Leave manual proxy fields blank. Saved with this job.");
+                    ui.label(tr("Paste simple FindProxyForURL host rules. Leave manual proxy fields blank. Saved with this job."));
                     ui.add(egui::TextEdit::multiline(&mut self.pac)
                         .font(egui::TextStyle::Monospace)
                         .desired_width(485.).desired_rows(4)
@@ -723,7 +723,7 @@ impl Drift {
                         |ui| {
                             ui.menu_button("Queue actions", |ui| {
                                 ui.strong(self.queue_filter.as_deref().unwrap_or("All queues"));
-                                ui.label("Includes jobs hidden by search or status.");
+                                ui.label(tr("Includes jobs hidden by search or status."));
                                 for (start, label) in
                                     [(false, "Pause all"), (true, "Resume all paused")]
                                 {
@@ -939,7 +939,7 @@ impl Drift {
                             };
                             ui.label(RichText::new(caption).color(colors.accent));
                             if let Some(host)=crate::clipboard::single_site(&links)
-                                && ui.button(format!("Ignore {host}")).on_hover_text("Stop suggestions for this site and its subdomains. Undo in Settings.").clicked(){
+                                && ui.button(format!("Ignore {host}")).on_hover_text(tr("Stop suggestions for this site and its subdomains. Undo in Settings.")).clicked(){
                                     self.pending=Some(queue.ignore_clipboard_site(host));
                                     self.clipboard.dismiss();
                                 }
@@ -1684,10 +1684,10 @@ impl Drift {
                 } => {
                     let links_label = ui.heading(tr("Download links"));
                     if access.browser_target.is_some() {
-                        ui.label("Browser review · Check the site referrer and user agent below. Choose a saved HTTPS login if needed. Changing the link clears these fields.");
+                        ui.label(tr("Browser review · Check the site referrer and user agent below. Choose a saved HTTPS login if needed. Changing the link clears these fields."));
                     }
                     ui.label(
-                        RichText::new("Paste one file or YouTube video link per line.")
+                        RichText::new(tr("Paste one file or YouTube video link per line."))
                             .color(colors.muted),
                     );
                     let entry = ui.add(
@@ -1717,9 +1717,10 @@ impl Drift {
                         }
                         if ui
                             .button(tr("Expand batch"))
-                            .on_hover_text(
-                                "Preview [001-100], [a-z], {1..12} or * in the link list",
-                            )
+                            .on_hover_ui(|ui| {
+                                ui.label(tr("Preview patterns in the link list"));
+                                ui.monospace("[001-100]  [a-z]  {1..12}  *");
+                            })
                             .clicked()
                         {
                             match queue::batch::expand(
@@ -2043,7 +2044,7 @@ impl Drift {
                 }
                 Dialog::HttpSettings(id,priority,access)=>{
                     ui.heading(tr("Transfer settings"));
-                    ui.label("Changes apply when you resume. Existing partial data stays in place.");
+                    ui.label(tr("Changes apply when you resume. Existing partial data stays in place."));
                     ui.horizontal(|ui|{
                         ui.label(tr("Priority"));
                         ui.add(egui::DragValue::new(priority).range(0..=10));
@@ -2059,7 +2060,7 @@ impl Drift {
                 }
                 Dialog::Speed(id,limit)=>{
                     ui.heading(tr("Limit speed"));
-                    ui.label("Use 0 for no job limit. Global and site limits still apply.");
+                    ui.label(tr("Use 0 for no job limit. Global and site limits still apply."));
                     ui.add(egui::DragValue::new(limit).range(0..=1048576).suffix(" KiB/s"));
                     error_text(ui,&self.form_error);
                     ui.horizontal(|ui|{
@@ -2069,7 +2070,7 @@ impl Drift {
                 }
                 Dialog::Refresh(id,address)=>{
                     ui.heading(tr("Refresh download address"));
-                    ui.label("Paste a new link for the same site and file path. Drift checks the size and validator before saving it. The job stays paused.");
+                    ui.label(tr("Paste a new link for the same site and file path. Drift checks the size and validator before saving it. The job stays paused."));
                     ui.add(egui::TextEdit::singleline(address).password(true).desired_width(490.).hint_text(tr("New signed URL")));
                     error_text(ui,&self.form_error);
                     ui.horizontal(|ui|{
@@ -2081,7 +2082,7 @@ impl Drift {
                 }
                 Dialog::Rename(id,name)=>{
                     ui.heading(tr("Rename pending download"));
-                    ui.label("The new name will be numbered if a file already exists.");
+                    ui.label(tr("The new name will be numbered if a file already exists."));
                     ui.text_edit_singleline(name);
                     error_text(ui,&self.form_error);
                     ui.horizontal(|ui|{
@@ -2093,7 +2094,7 @@ impl Drift {
                 }
                 Dialog::Remove(ids)=>{
                     ui.heading(format!("Remove {} entries?",ids.len()));
-                    ui.label("Drift will delete partial data and keep completed files.");
+                    ui.label(tr("Drift will delete partial data and keep completed files."));
                     ui.horizontal(|ui|{
                         if ui.button(tr("Remove")).clicked(){
                             self.act(queue,ids,Action::Remove);
@@ -2104,7 +2105,7 @@ impl Drift {
                 }
                 Dialog::Cancel(ids) => {
                     ui.heading(tr("Cancel downloads?"));
-                    ui.label("Drift will delete partial data for the selected downloads.");
+                    ui.label(tr("Drift will delete partial data for the selected downloads."));
                     ui.horizontal(|ui| {
                         if ui.add(primary(ui, tr("Cancel downloads"))).clicked() {
                             self.act(queue, ids, Action::Cancel);

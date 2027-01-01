@@ -27,6 +27,12 @@ FIXED = {
     "pdf, zip, tar.gz",
     r"function FindProxyForURL(url, host) { return \"DIRECT\"; }",
 }
+# Examples are copied into settings and terminals. Keep their exact syntax.
+SYNTAX = re.compile(
+    r"drift login set|proxy_basic|SHA256:|sha256:|Europe/Berlin|Asia/Karachi"
+    r"|FindProxyForURL|yt-dlp|ffprobe|FFmpeg|PATH|Recent\b"
+    r"|2030-06-01T08:00:00\+05:00"
+)
 DIRECT = re.compile(
     r"(?:\.(?:label|heading|button|small_button|strong|accessible_name|hint_text|on_hover_text|collapsing|link)"
     r"|(?:Button|RichText|Label)::new|ComboBox::from_label)\(\s*"
@@ -70,6 +76,9 @@ def check_catalogs():
         if messages.keys() != source.keys():
             diff = sorted(messages.keys() ^ source.keys())
             raise SystemExit(f"{path.name}: missing or unexpected identifiers: {diff}")
+        for key, original in source.items():
+            if sorted(SYNTAX.findall(original)) != sorted(SYNTAX.findall(messages[key])):
+                raise SystemExit(f"{path.name}:{key}: example syntax changed")
     return set(source.values())
 
 

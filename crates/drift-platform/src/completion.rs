@@ -22,35 +22,71 @@ fn success(command: &mut Command) -> io::Result<()> {
     }
 }
 
-#[cfg(target_os = "linux")]
-pub fn request_power(action: Power) -> io::Result<()> {
+// Describe each request separately from dispatch. Tests exercise the exact
+// native arguments without ever starting a system utility or suspending a host.
+#[cfg(any(target_os = "linux", test))]
+fn linux_command(action: Power) -> Command {
     let verb = match action {
         Power::Sleep => "suspend",
         Power::Hibernate => "hibernate",
         Power::Shutdown => "poweroff",
     };
-    success(Command::new("/usr/bin/systemctl").args(["--no-ask-password", verb]))
+    let mut command = Command::new("/usr/bin/systemctl");
+    command.args(["--no-ask-password", verb]);
+    command
+}
+
+#[cfg(target_os = "linux")]
+pub fn request_power(action: Power) -> io::Result<()> {
+    success(&mut linux_command(action))
+}
+
+#[cfg(any(target_os = "macos", test))]
+fn mac_command(action: Power) -> io::Result<Command> {
+    match action {
+        Power::Sleep => {
+            let mut command = Command::new("/usr/bin/pmset");
+            command.arg("sleepnow");
+            Ok(command)
+        }
+        Power::Hibernate => Err(io::Error::other("Hibernation is unavailable on macOS.")),
+        Power::Shutdown => {
+            let mut command = Command::new("/usr/bin/osascript");
+            command.args(["-e", r#"tell application "System Events" to shut down"#]);
+            Ok(command)
+        }
+    }
 }
 #[cfg(target_os = "macos")]
 pub fn request_power(action: Power) -> io::Result<()> {
+    success(&mut mac_command(action)?)
+}
+
+#[cfg(any(windows, test))]
+fn windows_shutdown(system: &Path) -> Command {
+    let mut command = Command::new(system.join("shutdown.exe"));
+    command.args(["/s", "/t", "0"]);
+    command
+}
+
+#[cfg(any(windows, test))]
+fn suspend_args(action: Power) -> Option<(bool, bool, bool)> {
     match action {
-        Power::Sleep => success(Command::new("/usr/bin/pmset").arg("sleepnow")),
-        Power::Hibernate => Err(io::Error::other("Hibernation is unavailable on macOS.")),
-        Power::Shutdown => success(
-            Command::new("/usr/bin/osascript")
-                .args(["-e", r#"tell application "System Events" to shut down"#]),
-        ),
+        Power::Sleep => Some((false, false, false)),
+        Power::Hibernate => Some((true, false, false)),
+        Power::Shutdown => None,
     }
 }
+
 #[cfg(windows)]
 pub fn request_power(action: Power) -> io::Result<()> {
     use std::os::windows::ffi::OsStringExt;
     use windows_sys::Win32::System::{
         Power::SetSuspendState, SystemInformation::GetSystemDirectoryW,
     };
-    if action != Power::Shutdown {
+    if let Some((hibernate, force, disable_wake)) = suspend_args(action) {
         // The API accepts three booleans. Never force suspension or disable wake events.
-        return if unsafe { SetSuspendState(action == Power::Hibernate, false, false) } {
+        return if unsafe { SetSuspendState(hibernate, force, disable_wake) } {
             Ok(())
         } else {
             Err(io::Error::last_os_error())
@@ -62,8 +98,8 @@ pub fn request_power(action: Power) -> io::Result<()> {
     if len == 0 || len >= buffer.len() {
         return Err(io::Error::last_os_error());
     }
-    let path = PathBuf::from(std::ffi::OsString::from_wide(&buffer[..len])).join("shutdown.exe");
-    success(Command::new(path).args(["/s", "/t", "0"]))
+    let system = PathBuf::from(std::ffi::OsString::from_wide(&buffer[..len]));
+    success(&mut windows_shutdown(&system))
 }
 
 #[derive(Clone)]
@@ -147,6 +183,42 @@ impl Program {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn native_power_requests_do_not_force_or_run_a_shell() {
+        for (action, verb) in [
+            (Power::Sleep, "suspend"),
+            (Power::Hibernate, "hibernate"),
+            (Power::Shutdown, "poweroff"),
+        ] {
+            let command = linux_command(action);
+            assert_eq!(command.get_program(), "/usr/bin/systemctl");
+            assert_eq!(
+                command.get_args().collect::<Vec<_>>(),
+                ["--no-ask-password", verb]
+            );
+        }
+        let sleep = mac_command(Power::Sleep).unwrap();
+        assert_eq!(sleep.get_program(), "/usr/bin/pmset");
+        assert_eq!(sleep.get_args().collect::<Vec<_>>(), ["sleepnow"]);
+        assert!(mac_command(Power::Hibernate).is_err());
+        let shutdown = mac_command(Power::Shutdown).unwrap();
+        assert_eq!(shutdown.get_program(), "/usr/bin/osascript");
+        assert_eq!(
+            shutdown.get_args().collect::<Vec<_>>(),
+            ["-e", r#"tell application "System Events" to shut down"#]
+        );
+        let folder = Path::new("fixture");
+        let shutdown = windows_shutdown(folder);
+        assert_eq!(
+            Path::new(shutdown.get_program()),
+            folder.join("shutdown.exe")
+        );
+        assert_eq!(shutdown.get_args().collect::<Vec<_>>(), ["/s", "/t", "0"]);
+        assert_eq!(suspend_args(Power::Sleep), Some((false, false, false)));
+        assert_eq!(suspend_args(Power::Hibernate), Some((true, false, false)));
+        assert_eq!(suspend_args(Power::Shutdown), None);
+    }
+
     #[test]
     fn only_absolute_native_paths_and_literal_arguments() {
         assert!(Program::allow(Path::new("drift"), "").is_err());

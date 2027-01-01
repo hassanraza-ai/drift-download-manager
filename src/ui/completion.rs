@@ -391,6 +391,25 @@ impl Completion {
         blocked: bool,
         queue: &Queue,
     ) -> bool {
+        self.tick_with(
+            ctx,
+            jobs,
+            blocked,
+            Instant::now(),
+            || queue.snapshot(),
+            request_power,
+        )
+    }
+
+    fn tick_with(
+        &mut self,
+        ctx: &egui::Context,
+        jobs: &[Job],
+        blocked: bool,
+        now: Instant,
+        snapshot: impl FnOnce() -> (Vec<Job>, Settings, String),
+        dispatch_power: impl FnOnce(Power) -> std::io::Result<()> + Send + 'static,
+    ) -> bool {
         if let Some(rx) = &self.result {
             let result = match rx.try_recv() {
                 Ok(result) => result,
@@ -428,7 +447,7 @@ impl Completion {
             return false;
         }
         if batch.choice != Choice::Notify {
-            let left = batch.remaining(Instant::now());
+            let left = batch.remaining(now);
             let mut cancel = false;
             let modal =
                 egui::Modal::new(egui::Id::unique("completion-countdown")).show(ctx, |ui| {
@@ -450,7 +469,7 @@ impl Completion {
                 return false;
             }
         }
-        let (latest, settings, error) = queue.snapshot();
+        let (latest, settings, error) = snapshot();
         let ready = batch.progress(&latest) == Progress::Ready;
         if self.collect_starts() {
             ctx.request_repaint();
@@ -485,7 +504,7 @@ impl Completion {
                 self.message = format!("Requested {}", batch.name);
                 std::thread::spawn(move || {
                     let result = match (batch.choice, batch.program) {
-                        (Choice::Power(power), _) => request_power(power),
+                        (Choice::Power(power), _) => dispatch_power(power),
                         (Choice::Run, Some(program)) => program.run(),
                         _ => Err(std::io::Error::other("Action not confirmed.")),
                     };
@@ -560,6 +579,80 @@ mod tests {
             Duration::from_secs(60)
         );
     }
+    #[test]
+    fn countdown_rechecks_scope_and_dispatches_only_once() {
+        let dir = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        let queue = Queue::open_idle(&dir).unwrap();
+        queue.add("https://example.org/a", &dir).unwrap();
+        let (mut jobs, settings, _) = queue.snapshot();
+        jobs[0].id = "a".into();
+        jobs[0].status = Status::Completed;
+        let start = Instant::now();
+        for choice in [
+            Choice::Quit,
+            Choice::Power(Power::Sleep),
+            Choice::Power(Power::Hibernate),
+            Choice::Power(Power::Shutdown),
+        ] {
+            for stale in [true, false] {
+                let ctx = egui::Context::default();
+                let mut completion = Completion::default();
+                completion.arm(Batch {
+                    choice,
+                    name: choice.label().into(),
+                    ..batch()
+                });
+                let (tx, rx) = mpsc::channel();
+                let mut quits = 0;
+                // The dialog is blocked for a frame halfway through. Require
+                // a fresh uninterrupted minute before the final snapshot.
+                for second in 0..=92 {
+                    let mut output = ctx.run_ui(egui::RawInput::default(), |_| {
+                        let tx = tx.clone();
+                        if completion.tick_with(
+                            &ctx,
+                            &jobs,
+                            second == 30,
+                            start + Duration::from_secs(second),
+                            || {
+                                assert_eq!(second, 91);
+                                let mut latest = jobs.clone();
+                                if stale {
+                                    latest[0].status = Status::Failed;
+                                }
+                                (latest, settings.clone(), String::new())
+                            },
+                            move |power| {
+                                tx.send(power).unwrap();
+                                Ok(())
+                            },
+                        ) {
+                            quits += 1;
+                        }
+                    });
+                    output.textures_delta.clear();
+                    if second < 91 {
+                        assert!(completion.batch.is_some());
+                    }
+                }
+                assert!(completion.batch.is_none());
+                assert_eq!(quits, usize::from(!stale && choice == Choice::Quit));
+                drop(tx);
+                if let Choice::Power(power) = choice
+                    && !stale
+                {
+                    assert_eq!(rx.recv_timeout(Duration::from_secs(5)).unwrap(), power);
+                }
+                assert_eq!(
+                    rx.recv_timeout(Duration::from_secs(5)),
+                    Err(mpsc::RecvTimeoutError::Disconnected)
+                );
+            }
+        }
+        drop(queue);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
     #[test]
     fn only_successful_approved_jobs_allow_completion() {
         let dir = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());

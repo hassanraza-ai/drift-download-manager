@@ -8,7 +8,7 @@
 
 | Scope | Owner | Work in progress | Files or checks in use |
 |---|---|---|---|
-| Q11 | Codex (parity/engine) | Verify completion countdown and platform requests with simulated dispatch, without changing machine power | `src/ui/completion.rs`, `crates/drift-platform/src/completion.rs`, `docs/automation.md` |
+| Q12 | Codex (parity/engine) | Restrict completion programs with Linux sandbox isolation and verify safe failure on unsupported hosts | `src/ui/completion.rs`, `crates/drift-platform/src/completion.rs`, `docs/automation.md`, `.github/workflows/tests.yml` |
 
 ### Coordinating changes
 
@@ -202,8 +202,8 @@ the 0.4.0 code as read.
 | Q8 | Import/export | ✅ text/HTML | ❌ | ✅ JSON/CSV/HTML/text | Done |
 | Q9 | Clipboard monitoring | ✅ prompt | ✅ prompt | ✅ patterns + rules | Done |
 | Q10 | "Start on startup" | ✅ | ❌ | ✅ | Done |
-| Q11 | Exit/hibernate/shutdown when done | ✅ | ❌ | ✅ | Claimed |
-| Q12 | Run program after download | ✅ | ❌ | ✅ sandboxed | Partial |
+| Q11 | Exit/hibernate/shutdown when done | ✅ | ❌ | ✅ | Done |
+| Q12 | Run program after download | ✅ | ❌ | ✅ sandboxed | Claimed |
 | Q13 | History/search/filter | ✅ | Filter only | ✅ full-text + filters | Done |
 | Q14 | Statistics | ✅ per site/type | ❌ | ✅ dashboard | Done |
 | Q15 | Persistent retry across restarts | ✅ | ❌ | ✅ | Done |

@@ -80,7 +80,7 @@ Run `python3 tools/parity_coverage.py` to verify coverage, ordering and evidence
 | Q8 | Exercised | JSON, CSV, HTML and text lists. URL redaction and private export options tested. | `crates/drift-cli/src/lists.rs` |
 | Q9 | Exercised | Host allow and ignore lists, minimum qualifying count and suppression of Drift copies passed an isolated X11 test. Windows listener cross-compiled. Native runner checks still pending. | `src/clipboard.rs` |
 | Q10 | Exercised | Linux GIO launched a temporary login entry under a path containing spaces, ampersand and percent. Both legacy and current entry removal passed. Actual sign-in and package removal still need platform checks. | `crates/drift-platform/src/startup.rs` |
-| Q11 | Partial | Session approval and countdown for exit or power actions. Real power tests pending. macOS hibernate is unavailable. | `src/ui/completion.rs` |
+| Q11 | Exercised | Eight simulated countdowns cover quit, sleep, hibernate and shutdown after a blocked frame, with fresh and stale queue snapshots. Native command arguments checked without changing power. Real-device trials remain. No hibernate on macOS. | `src/ui/completion.rs` |
 | Q12 | Partial | One-time trusted executable, verified hash, literal arguments and a restricted environment. No OS sandbox for arbitrary processes. | `crates/drift-platform/src/completion.rs` |
 | Q13 | Exercised | Virtualized history search, sorting and filtering. CPU layout measurements cover 10,000 rows. Verify GPU presentation. | `src/ui/history.rs` |
 | Q14 | Exercised | Site and type summaries, activity and rate chart. | `src/ui/statistics.rs` |

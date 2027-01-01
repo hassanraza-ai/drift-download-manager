@@ -744,6 +744,10 @@ mod crash_points {
             let data = tmp.0.join("data");
             let folder = data.join("Downloads");
             fs::create_dir_all(&folder).unwrap();
+            // On macOS TMPDIR may start at /var while the child sees
+            // /private/var as its working directory. Persist the resolved
+            // download directory just as a real portable queue does.
+            let folder = folder.canonicalize().unwrap();
             let id = Uuid::new_v4().simple().to_string();
             let legacy=json!({"settings":{"folder":folder,"active":1,"connections":4},
                 "jobs":[{"id":id,"url":"https://files.invalid/a","folder":folder,"name":"a","status":"Paused","received":0,"total":null}]}).to_string();

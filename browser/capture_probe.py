@@ -221,9 +221,8 @@ def history(page, root):
             item.locator("input").check()
             assert page.locator("#later").is_checked()
             page.locator("#send").click()
-            page.wait_for_function(
-                "document.querySelector('#status').textContent.includes('sent to Drift')",
-                timeout=10000,
+            page.locator("#status").filter(has_text="sent to Drift").wait_for(
+                timeout=10000
             )
             records = jobs(root)
             assert len(records) == before + 1 and records[-1]["url"] == url

@@ -326,13 +326,18 @@ impl Segment {
     }
 }
 
+enum SegmentEnd {
+    Complete(Rc<Segment>),
+    Interrupted(Rc<Segment>),
+}
+
 async fn fetch(
     profile: &Profile,
     segment: Rc<Segment>,
     source: &Source,
     sink: &RefCell<SegmentSink>,
     advance: &Observer<'_>,
-) -> Result<Rc<Segment>> {
+) -> Result<SegmentEnd> {
     let validator = source.validator.as_ref().unwrap();
     let end = segment.end.get() - 1;
     let start = segment.start;
@@ -356,12 +361,10 @@ async fn fetch(
         return Err(Error::RangeMismatch);
     }
     while segment.left() != 0 {
-        let Some(chunk) = response
-            .chunk()
-            .await
-            .map_err(|_| Error::Transient("Interrupted segment".into(), None))?
-        else {
-            return Err(Error::RangeMismatch);
+        let chunk = match response.chunk().await {
+            Ok(Some(chunk)) => chunk,
+            Ok(None) => return Err(Error::RangeMismatch),
+            Err(_) => return Ok(SegmentEnd::Interrupted(segment)),
         };
         profile
             .pace(response.url(), segment.left().min(chunk.len() as u64))
@@ -372,7 +375,32 @@ async fn fetch(
         segment.offset.set(offset + n);
         (advance.bytes)(n);
     }
-    Ok(segment)
+    Ok(SegmentEnd::Complete(segment))
+}
+
+// An interrupted response has already passed the URL, validator and range
+// checks. Only lend its unwritten suffix to an unstarted right neighbor.
+// Never extend an in-flight request or cross a recovered block.
+fn merge_tail(pending: &mut [Range<u64>], tail: Range<u64>) -> bool {
+    if tail.is_empty() || tail.end - tail.start >= MIB {
+        return false;
+    }
+    let Some(index) = pending
+        .iter()
+        .position(|next| next.start == tail.end && next.end - tail.start <= 256 * MIB)
+    else {
+        return false;
+    };
+    pending[index].start = tail.start;
+    // Pending work is sorted shortest first. The merged span can only grow.
+    let mut at = index;
+    while at + 1 < pending.len()
+        && pending[at + 1].end - pending[at + 1].start < pending[at].end - pending[at].start
+    {
+        pending.swap(at, at + 1);
+        at += 1;
+    }
+    true
 }
 
 fn split(span: Range<u64>) -> (Range<u64>, Range<u64>) {
@@ -432,7 +460,18 @@ async fn schedule(
     let remaining = pending.iter().map(|s| s.end - s.start).sum::<u64>();
     report(source, source.size.unwrap() - remaining);
     let initial = connections.min((remaining / (2 * MIB)).max(1) as usize);
-    let mut pending = plan_ranges(pending, initial);
+    let pending = plan_ranges(pending, initial);
+    run_ranges(profile, source, sink, connections, advance, pending).await
+}
+
+async fn run_ranges(
+    profile: &Profile,
+    source: &Source,
+    sink: &RefCell<SegmentSink>,
+    connections: usize,
+    advance: &Observer<'_>,
+    mut pending: Vec<Range<u64>>,
+) -> Result<()> {
     if pending.len() > 1 {
         drift_core::fault("plan-split");
     }
@@ -472,7 +511,12 @@ async fn schedule(
         let wake = sink.borrow().checkpoint_due().map_or(due, |t| t.min(due));
         tokio::select! {
             result=tasks.next()=>{
-                let done=result.unwrap()?;
+                let done = match result.unwrap()? {
+                    SegmentEnd::Complete(seg) => seg,
+                    SegmentEnd::Interrupted(seg) if seg.offset.get() > seg.start
+                        && merge_tail(&mut pending, seg.offset.get()..seg.end.get()) => seg,
+                    SegmentEnd::Interrupted(_) => return Err(Error::Transient("Interrupted segment".into(), None)),
+                };
                 completed+=done.offset.get()-done.start;
                 active.retain(|s|!Rc::ptr_eq(s,&done));
             }
@@ -748,4 +792,67 @@ mod timestamp_tests {
         assert!(modified_time(&headers).is_none());
         assert!(strong_validator(&headers).is_none());
     }
+}
+
+#[test]
+fn interrupted_tail_only_joins_an_adjacent_pending_range() {
+    let mut pending = vec![MIB..2 * MIB, 4 * MIB..(5 * MIB + 1)];
+    assert!(!merge_tail(&mut pending, 0..MIB));
+    assert!(!merge_tail(&mut pending, 47..(MIB - BLOCK)));
+    assert!(!merge_tail(&mut pending, 2 * MIB..2 * MIB));
+    assert!(merge_tail(&mut pending, 137..MIB));
+    assert_eq!(pending, [4 * MIB..(5 * MIB + 1), 137..2 * MIB]);
+    assert!(!merge_tail(
+        std::slice::from_mut(&mut (MIB..257 * MIB)),
+        BLOCK..MIB
+    ));
+}
+
+#[test]
+fn interrupted_response_shares_the_next_request_without_losing_bytes() {
+    use drift_testkit::{Mode, Server};
+    let server = Server::new(Mode::ResetOnce, Duration::from_millis(1));
+    let expected = drift_testkit::payload()[..2 * MIB as usize].to_vec();
+    server.state.lock().unwrap().data = std::sync::Arc::new(expected.clone());
+    let source = Source {
+        name: "fixture.bin".into(),
+        validator: Some(Validator("etag".into(), "\"a\"".into())),
+        url: Url::parse(&server.url).unwrap(),
+        size: Some(2 * MIB),
+    };
+    let temp = tempfile::tempdir().unwrap();
+    let sink = RefCell::new(SegmentSink::open(temp.path(), 2 * MIB).unwrap());
+    let bytes = Cell::new(0);
+    let advance = Observer {
+        bytes: &|n| bytes.set(bytes.get() + n),
+        last_failure: &|_| None,
+        split_failed: &|_| panic!("unexpected split"),
+        segments: &|_| {},
+    };
+    RUNTIME.block_on(async {
+        let profile = Profile::new(source.url.clone(), &Network::default()).unwrap();
+        // Use smaller adjacent pieces than the production 256 MiB ceiling.
+        run_ranges(
+            &profile,
+            &source,
+            &sink,
+            1,
+            &advance,
+            vec![MIB..2 * MIB, 0..MIB],
+        )
+        .await
+        .unwrap();
+    });
+    let requests = server.requests.lock().unwrap();
+    assert_eq!(requests.len(), 2);
+    assert_eq!(requests[0].0, Some((0, MIB as usize - 1)));
+    assert_eq!(requests[1].0, Some((131072, 2 * MIB as usize - 1)));
+    assert!(
+        requests
+            .iter()
+            .all(|(_, tag)| tag.as_deref() == Some("\"a\""))
+    );
+    assert_eq!(bytes.get(), 2 * MIB);
+    assert!(sink.borrow().missing().is_empty());
+    assert_eq!(fs::read(&sink.borrow().path).unwrap(), expected);
 }

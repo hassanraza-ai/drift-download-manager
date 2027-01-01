@@ -9,7 +9,6 @@
 | Scope | Owner | Work in progress | Files or checks in use |
 |---|---|---|---|
 | U13 | Codex (parity/engine) | Check IDM-style flags and add repeatable public HTTP header options with redirect tests | `crates/drift-cli`, HTTP network settings and `tests/cli.rs` |
-| E2 | Codex (parity/engine) | Merge short interrupted tails with adjacent pending ranges, verify request count and saved bytes | `crates/drift-engine/src/transfer.rs`, engine tests |
 | B3 | Codex (parity/engine) | Verify the media picker across browser fixtures and fix any failures | `browser/extension/common.js`, `browser/smoke.py` |
 | G2 | Codex (parity/engine) | Verify the corrected project startup order in the interrupted chunk test on Windows | `crates/drift-grabber/src/tests.rs` |
 
@@ -138,7 +137,7 @@ the 0.4.0 code as read.
 | # | Capability | IDM behavior | Drift 0.4 | Target | Work |
 |---|---|---|---|---|---|
 | E1 | Segmented download | Splits into parts, default 8, configurable 1–32 | ✅ up to 8, fixed at start | 1–32, configurable | Done |
-| E2 | Dynamic segmentation | Splits busy parts mid-transfer to add connections | ❌ | Split/merge at runtime | Claimed |
+| E2 | Dynamic segmentation | Splits busy parts mid-transfer to add connections | ❌ | Split/merge at runtime | Done |
 | E3 | Resume | Resume after pause/reboot/crash from temp data | ✅ validated ranges | ✅ + sparse file, crash-safe | Done |
 | E4 | Resume when server ignores Range | Restarts cleanly, warns | Partial (RangeMismatch → fail) | Auto-restart with preserved metadata | Done |
 | E5 | Resume when file changed | Detects via ETag/Last-Modified/size | ✅ strong validators | ✅ + weak validator policy | Done |

@@ -26,3 +26,7 @@ md5 = { package = "md-5", version = "0.10" }
 sha1 = "0.10"
 crc32fast.workspace = true
 fs2 = "0.4"
+
+[dev-dependencies]
+drift-testkit = { path = "../drift-testkit" }
+tempfile = "3"

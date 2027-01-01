@@ -13,7 +13,7 @@ Run `python3 tools/parity_coverage.py` to verify coverage, ordering and evidence
 | ID | State | Implementation or remaining check | Evidence path |
 |---|---|---|---|
 | E1 | Exercised | 1–32 connections and a 32-range trial. Repeat on a controlled gigabit link. | `tools/rate_probe.py` |
-| E2 | Partial | Dynamic division, gap coalescing, feedback and backoff. Adaptive split interruption tested. Verify runtime merging under load. | `crates/drift-engine/src/transfer.rs` |
+| E2 | Exercised | Adaptive split and backoff, plus interrupted tail merging. The 269,549,639-byte loopback transfer resumed at the first missing byte with two body requests. See `tools/split_probe.py`. | `crates/drift-engine/src/transfer.rs` |
 | E3 | Exercised | Sparse payload, durable block bitmap and large-file restart trials. Physical reboot matrix outstanding. | `tools/crash_probe.py` |
 | E4 | Exercised | HTTP 200 on the probe reuses its body. Later refusal restarts once as a single stream. | `src/tests.rs` |
 | E5 | Exercised | Strong validators and size guard reuse. Changed files restart and unsafe validators fall back. | `crates/drift-engine/src/transfer.rs` |

@@ -17,7 +17,15 @@ drift add ftps://files.example/pub/archive.zip --later
 drift add ftp://files.example/pub/readme.txt
 ```
 
-The scheme `ftpes` requires explicit TLS on the FTP control connection, usually port 21. The scheme `ftps` starts with TLS, usually on port 990. Both require TLS 1.2 or newer and a trusted server certificate. Plain FTP is unencrypted. All three use anonymous login and binary transfers. Passive mode is the default. Drift uses system curl at `/usr/bin/curl` on Linux and macOS or `System32\curl.exe` on Windows. The executable must support the selected protocol. These transfers run directly, with curl's user configuration disabled. Credentials in URLs, HTTP headers, proxies and mirror options are rejected. The file path is visible to local process inspection.
+The scheme `ftpes` requires explicit TLS on the FTP control connection, usually port 21. The scheme `ftps` starts with TLS, usually on port 990. Both require TLS 1.2 or newer and a trusted server certificate. Plain FTP is unencrypted. All three use anonymous login and binary transfers. Passive mode is the default. Drift uses system curl at `/usr/bin/curl` on Linux and macOS or `System32\curl.exe` on Windows. The executable must support the selected protocol. By default transfers run directly, with curl's user configuration disabled. Credentials in URLs, HTTP headers and mirror options are rejected. Local process inspection can show the file path, proxy endpoint and exceptions.
+
+### Proxy for passive downloads
+
+In **Connection and proxy**, enter a manual HTTP, HTTPS, SOCKS4, SOCKS4a, SOCKS5 or SOCKS5h proxy URL. Use a comma-separated list for **Exceptions**. These settings override environment proxy exceptions. HTTP and HTTPS proxies must allow CONNECT to both the control port and the server's passive data ports. Check that your system curl supports the proxy scheme. Active FTP, directory browsing and SFTP cannot use this setting. PAC files and saved proxy logins require HTTP or HTTPS downloads.
+
+```sh
+drift add ftpes://files.example/pub/report.csv --proxy https://relay.example:8443 --no-proxy local.example
+```
 
 Use `ftp-list` with a directory URL ending in a slash. The server must support MLSD and return UTF-8 names. Drift lists one level and accepts at most 4 MiB or 10,000 child entries. Use the displayed URL with `add` for a file or with `ftp-list` for another directory. The JSON format also reports collection status, size and the server's modification time when available. Directory traversal entries and links reported as special file types are skipped.
 

@@ -8,7 +8,7 @@
 
 | Scope | Owner | Work in progress | Files or checks in use |
 |---|---|---|---|
-| E10 | Codex (parity/engine) | Completed 110 HTTP proxy cases. Add and test manual proxy routing for passive FTP, FTPES and FTPS | `crates/drift-ftp/`, `tools/file_probe.py`, `docs/remote-files.md`, `src/ui.rs` |
+| B9 | Codex (parity/engine) | Safe Unix per-user install, repeat installation and removal with disposable profile tests | `browser/package.py`, `browser/package_test.py`, `docs/browser.md` |
 
 ### Coordinating changes
 
@@ -143,7 +143,7 @@ the 0.4.0 code as read.
 | E7 | Timeouts | Connect/read timeouts, configurable | ✅ fixed 10 s | Configurable + stall detection | Done |
 | E8 | HTTP/2 | Not used (HTTP/1.1) | ❌ | ✅ with fallback | Done |
 | E9 | Connection reuse | Keeps connections alive per host | Per-request agent | ✅ pooled, per-host caps | Done |
-| E10 | Proxy support | HTTP/FTP/SOCKS, auth, exceptions | ❌ | ✅ all schemes | Claimed |
+| E10 | Proxy support | HTTP/FTP/SOCKS, auth, exceptions | ❌ | ✅ all schemes | Done |
 | E11 | Auth | Basic/Digest/NTLM/Kerberos, site logins | URL userinfo only | ✅ + OS keychain | Partial |
 | E12 | Cookies/headers | Cookie import, Referer, UA, custom | ❌ (browser path only) | ✅ per job/profile | Partial |
 | E13 | Mirrors | Multiple URLs per file | ❌ | ✅ probe + failover | Done |
@@ -185,7 +185,7 @@ the 0.4.0 code as read.
 | B6 | Pass cookies/referer/UA | ✅ | Headers passed | ✅ + encrypted storage | Open |
 | B7 | Private/incognito behavior | Configurable | Skipped | Configurable | Done |
 | B8 | Extension auto-update | Via store | Manual sideload | Store + signed self-update | External |
-| B9 | Native host install | Silent | DEB only | Per-user installer, all OSes | Partial |
+| B9 | Native host install | Silent | DEB only | Per-user installer, all OSes | Claimed |
 | B10 | Browser download history import | Partial | ❌ | ✅ (Chrome/Firefox APIs) | Done |
 
 ### 3.4 Queue, automation, and organization

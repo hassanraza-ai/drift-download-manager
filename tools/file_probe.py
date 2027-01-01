@@ -6,6 +6,8 @@ import http.server
 import json
 import logging
 import os
+import select
+import socket
 from pathlib import Path
 import subprocess
 import tempfile
@@ -23,7 +25,10 @@ DATA = hashlib.shake_128(b"test fixture").digest(5 * 1024**2 + 11)
 
 
 def transfer(root, env, scheme, port, offsets, *args):
-    folder = root / (scheme + "-active" if "--ftp-active" in args else scheme)
+    suffix = (
+        "-active" if "--ftp-active" in args else "-proxy" if "--proxy" in args else ""
+    )
+    folder = root / (scheme + suffix)
     folder.mkdir()
     address = f"{scheme}://{HOST}:{port}/file.bin"
     check = "sha256:" + hashlib.sha256(DATA).hexdigest()
@@ -133,7 +138,54 @@ def ftp(root, env, scheme):
     active_commands = []
     transfer_types = []
 
-    class Handler(FTPHandler if scheme == "ftp" else TLS_FTPHandler):
+    base = FTPHandler if scheme == "ftp" else TLS_FTPHandler
+    passive = {}
+    tunnels = []
+
+    class Passive(base.passive_dtp):
+        def listen(self, *args, **kwargs):
+            super().listen(*args, **kwargs)
+            passive[self.socket.getsockname()[1]] = self.socket
+
+    class Tunnel(http.server.BaseHTTPRequestHandler):
+        def log_message(self, *_):
+            pass
+
+        def do_CONNECT(self):
+            # Only connect to the live synthetic control and data listeners.
+            listener = server.socket if self.path == f"{HOST}:{port}" else None
+            for number, sock in list(passive.items()):
+                if self.path == f"{HOST}:{number}" and sock.fileno() >= 0:
+                    listener = sock
+                    break
+            if listener is None:
+                return self.send_error(403)
+            try:
+                with socket.create_connection(
+                    listener.getsockname(), timeout=10
+                ) as other:
+                    tunnels.append("control" if listener is server.socket else "data")
+                    self.send_response_only(200, "Connection established")
+                    self.end_headers()
+                    while True:
+                        ready, _, _ = select.select(
+                            [other, self.connection], [], [], 10
+                        )
+                        if not ready:
+                            break
+                        for src in ready:
+                            block = src.recv(65536)
+                            if not block:
+                                return
+                            (
+                                other if src is self.connection else self.connection
+                            ).sendall(block)
+            except OSError:
+                pass
+
+    class Handler(base):
+        passive_dtp = Passive
+
         def ftp_TYPE(self, line):
             transfer_types.append(line)
             return super().ftp_TYPE(line)
@@ -191,6 +243,49 @@ def ftp(root, env, scheme):
         )
         print(scheme, "MLSD sizes and escaped nested file verified", flush=True)
         transfer(root, env, scheme, port, offsets)
+        with http.server.ThreadingHTTPServer((HOST, 0), Tunnel) as proxy:
+            threading.Thread(target=proxy.serve_forever, daemon=True).start()
+            try:
+                endpoint = f"http://{HOST}:{proxy.server_port}"
+                transfer(
+                    root,
+                    dict(env, no_proxy="*", NO_PROXY="*"),
+                    scheme,
+                    port,
+                    offsets,
+                    "--proxy",
+                    endpoint,
+                )
+                assert (
+                    tunnels.count("control") >= 2 and tunnels.count("data") >= 2
+                ), tunnels
+                print(scheme, "CONNECT control and data resume verified", flush=True)
+                tunnels.clear()
+                bypass = root / (scheme + "-bypass")
+                bypass.mkdir()
+                subprocess.run(
+                    [
+                        BINARY,
+                        "add",
+                        address + "data.csv",
+                        "--folder",
+                        bypass,
+                        "--proxy",
+                        endpoint,
+                        "--no-proxy",
+                        HOST,
+                    ],
+                    env=env,
+                    timeout=20,
+                    check=True,
+                )
+                assert (
+                    not tunnels
+                    and (bypass / "data.csv").read_bytes()
+                    == (root / "public/data.csv").read_bytes()
+                )
+            finally:
+                proxy.shutdown()
         assert not active_commands
         entries = json.loads(
             subprocess.check_output(

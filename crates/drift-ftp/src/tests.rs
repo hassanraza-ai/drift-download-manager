@@ -126,3 +126,36 @@ fn identity_changes_reset_partial_and_prevent_publication() {
     let file = run(0, 3, false, false).unwrap();
     assert_eq!(std::fs::read(file).unwrap(), vec![3; BLOCK as usize + 7]);
 }
+
+#[test]
+fn passive_ftp_proxy_routes_are_explicit() {
+    let url = Url::parse("ftpes://files.example/file").unwrap();
+    let mut job = JobOptions::default();
+    for (proxy, endpoint, tunnel) in [
+        ("http://proxy", "http://proxy:80", true),
+        ("https://[::1]", "https://[::1]:443", true),
+        ("socks4://relay", "socks4://relay:1080", false),
+        ("socks4a://relay:2080", "socks4a://relay:2080", false),
+        ("socks5://relay", "socks5://relay:1080", false),
+        ("socks5h://relay", "socks5h://relay:1080", false),
+    ] {
+        job.network.proxy = Some(proxy.into());
+        validate(&url, &job).unwrap();
+        assert_eq!(file_proxy(&job.network).unwrap(), (endpoint.into(), tunnel));
+    }
+    for bad in [
+        "http://a:b@relay",
+        "ftp://relay",
+        "socks5://relay%2Fdata",
+        "http://relay:0",
+    ] {
+        job.network.proxy = Some(bad.into());
+        assert!(validate(&url, &job).is_err());
+    }
+    job.network.proxy = Some("https://relay".into());
+    job.network.ftp_active = true;
+    assert!(validate(&url, &job).is_err());
+    job.network.ftp_active = false;
+    job.network.proxy_login = Some("work".into());
+    assert!(validate(&url, &job).is_err());
+}

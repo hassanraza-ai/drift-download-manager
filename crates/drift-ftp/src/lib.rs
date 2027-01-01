@@ -41,6 +41,19 @@ pub fn validate(url: &Url, job: &JobOptions) -> Result<()> {
     if network.ftp_active && !matches!(url.scheme(), "ftp" | "ftpes" | "ftps") {
         return Err(message("Active FTP requires an FTP, FTPES or FTPS URL."));
     }
+    if !matches!(url.scheme(), "http" | "https") {
+        if network.proxy_login.is_some() || network.pac.is_some() {
+            return Err(message(
+                "PAC and proxy login profiles require HTTP or HTTPS.",
+            ));
+        }
+        if network.proxy.is_some() || network.no_proxy.is_some() {
+            if !matches!(url.scheme(), "ftp" | "ftpes" | "ftps") || network.ftp_active {
+                return Err(message("A file proxy requires passive FTP, FTPES or FTPS."));
+            }
+            file_proxy(network)?;
+        }
+    }
     if url.scheme() == "sftp" {
         drift_http::auth::ssh::Scope::new(url, network)?;
         if let Some(name) = &network.ssh_login {
@@ -60,8 +73,6 @@ pub fn validate(url: &Url, job: &JobOptions) -> Result<()> {
     if !matches!(url.scheme(), "http" | "https")
         && (job.stream
             || !job.mirrors.is_empty()
-            || network.proxy.is_some()
-            || network.pac.is_some()
             || network.user_agent.is_some()
             || network.accept.is_some()
             || network.accept_language.is_some()
@@ -120,6 +131,30 @@ fn failure(code: Option<i32>) -> Error {
     }
 }
 
+// Pass only a canonical endpoint to curl. Its default proxy port is 1080
+// even for HTTP and its URL parser need not agree with the queue's parser.
+fn file_proxy(network: &Network) -> Result<(String, bool)> {
+    drift_http::validate(network)?;
+    let proxy = network
+        .proxy
+        .as_deref()
+        .and_then(|v| Url::parse(v).ok())
+        .ok_or_else(|| message("Missing FTP proxy endpoint."))?;
+    let host = proxy
+        .host_str()
+        .filter(|host| {
+            host.bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b".-_:[]".contains(&b))
+        })
+        .ok_or_else(|| message("Invalid FTP proxy hostname."))?;
+    let port = proxy.port_or_known_default().unwrap_or(1080);
+    let scheme = proxy.scheme();
+    Ok((
+        format!("{scheme}://{host}:{port}"),
+        matches!(scheme, "http" | "https"),
+    ))
+}
+
 impl Remote<'_> {
     fn command(&self) -> Result<Command> {
         let mut cmd = Command::new(curl_path()?);
@@ -131,8 +166,6 @@ impl Remote<'_> {
                 "--disable",
                 "--silent",
                 "--globoff",
-                "--noproxy",
-                "*",
                 "--proto",
                 "=ftp,ftps",
                 "--ftp-skip-pasv-ip",
@@ -141,6 +174,18 @@ impl Remote<'_> {
             .arg(self.network.connect_seconds.unwrap_or(15).to_string())
             .args(["--speed-limit", "1", "--speed-time"])
             .arg(self.network.stall_seconds.unwrap_or(30).to_string());
+        if self.network.proxy.is_some() {
+            let (proxy, tunnel) = file_proxy(self.network)?;
+            cmd.arg("--proxy")
+                .arg(proxy)
+                .arg("--noproxy")
+                .arg(self.network.no_proxy.as_deref().unwrap_or(""));
+            if tunnel {
+                cmd.args(["--proxytunnel", "--suppress-connect-headers"]);
+            }
+        } else {
+            cmd.args(["--noproxy", "*"]);
+        }
         if self.network.ftp_active {
             // Let curl choose the local address of the control connection.
             // Never accept an address or port supplied in the link.

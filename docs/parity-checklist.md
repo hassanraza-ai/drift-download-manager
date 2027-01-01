@@ -21,7 +21,7 @@ Run `python3 tools/parity_coverage.py` to verify coverage, ordering and evidence
 | E7 | Exercised | Connect and read timeouts plus cancellation of a stalled probe. | `crates/drift-http/src/lib.rs` |
 | E8 | Exercised | Local TLS server negotiated HTTP/2, then tested HTTP/1.1 fallback on protocol rejection and invalid ranges. A 403 stayed final. | `tools/http2_probe.cjs` |
 | E9 | Exercised | Shared client pool and connection permits. Ten jobs share the configured origin cap. | `crates/drift-http/src/lib.rs` |
-| E10 | Partial | 80 synthetic manual and PAC proxy transfers. The host-rule subset excludes arbitrary scripts and proxy chains. | `tools/proxy_faults.py` |
+| E10 | Exercised | 110 manual and PAC byte checks plus proxy login and exception trials. Passive FTP, FTPES and FTPS resumed through CONNECT with matching SHA-256 in `tools/file_probe.py`. PAC supports simple host policies. | `tools/proxy_faults.py` |
 | E11 | Partial | Keyring profiles, Basic, Digest, bearer and HTTPS proxy login. NTLM, enterprise single sign-on and form sessions remain. | `docs/logins.md` |
 | E12 | Partial | Named header and cookie profiles, referrer and user agent. No automatic browser cookie import or general persistent cookie jar. | `crates/drift-http/src/auth.rs` |
 | E13 | Exercised | Bounded mirror comparison and failover with a mandatory SHA-256 and origin-scoped headers. | `tools/login_probe.py` |

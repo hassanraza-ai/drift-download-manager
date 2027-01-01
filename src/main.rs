@@ -119,6 +119,10 @@ fn main() -> eframe::Result {
     let Some(queue) = open_or_forward(&queue::data_dir(), external.as_deref()) else {
         return Ok(());
     };
+    // Apply the saved choice before eframe starts a window or render thread.
+    if let Ok(queue) = &queue {
+        diagnostics::install_desktop(&queue::data_dir(), queue);
+    }
     let options = eframe::NativeOptions {
         viewport: eframe::egui::ViewportBuilder::default()
             .with_inner_size([1100.0, 700.0])

@@ -16,11 +16,11 @@ Requests go to the download source, redirects, configured mirrors and any proxie
 
 ## Review a crash report
 
-Local panic reporting is off by default. Choose **Settings → Privacy and diagnostics**, enable local reports and save. After the desktop loads its settings, the first Rust panic can write a small `last-panic.json` in the profile. A caught panic can also create a record. Power loss, forced termination and native crashes may leave no report.
+Local panic reporting is off by default. Choose **Settings → Privacy and diagnostics**, enable local reports and save. Expand **Example report** to inspect the fields even before opting in. The desktop applies the saved preference before starting its window. From then on, the first Rust panic in the desktop or a worker thread can write a small `last-panic.json` in the profile. A caught panic can also create a record. Power loss, forced termination and native crashes may leave no report.
 
 The report contains a schema number, event type, component category, Drift version, operating system and CPU architecture. It omits the panic message, stack trace, source path, usernames, file names, URLs and request headers. Drift never submits this file automatically.
 
-Review the report in Settings or use these commands. Saving creates a new file. In portable mode choose an output under `data`.
+Use **Refresh saved report** to see a new report while Settings is open, or use these commands. Saving creates a new file. In portable mode choose an output under `data`.
 
 ```sh
 drift diagnostics preview

@@ -119,7 +119,7 @@ Run `python3 tools/parity_coverage.py` to verify coverage, ordering and evidence
 | U12 | Exercised | Portable root validation, relocation, paused transfer resume and update rollback. | `tests/cli.rs` |
 | U13 | Exercised | Standalone and forwarded commands, schema 1 JSON, queue controls and repeatable public headers. The migration example `/d URL /p DIR /f NAME /q /n` saves a paused job. See README for supported switches. | `crates/drift-cli/src/lib.rs` |
 | U14 | Partial | Loopback bearer API and separate HTTPS web dashboard with password and TOTP. Private tunnel trials and external review pending. | `tools/web_probe.py` |
-| U15 | Partial | Opt-in local panic reports. No automatic upload. Validate broader crash coverage and consent handling before release. | `src/diagnostics.rs` |
+| U15 | Exercised | Opt-in desktop Rust panic reports with local example, review, export and deletion. Four isolated restarts checked saved consent, worker panics, failed saves and revocation. No automatic upload or native crash dump. | `src/diagnostics.rs` |
 | U16 | Partial | Offline manual and catalog-linked quick starts. Full translated manuals and editorial review remain. | `tools/build_docs.py` |
 
 ## Remaining decisions and external checks

@@ -8,7 +8,7 @@
 
 | Scope | Owner | Work in progress | Files or checks in use |
 |---|---|---|---|
-| U15 | Codex (parity/engine) | Verify opt-in reporting before the desktop window opens, consent revocation, worker panics and local preview and export | `src/diagnostics.rs`, `src/main.rs`, `src/ui.rs`, `docs/privacy.md` |
+| E15 | Codex (parity/engine) | Detect sparse allocation, add a cancellable fallback with a visible notice and test safe resume | `crates/drift-store`, transfer startup and progress reporting, disk tests |
 | M10 | Codex (parity/engine) | Verify poster and caption discovery with synthetic Chromium and Firefox documents | `browser/smoke.py`, `browser/firefox_probe.py` |
 
 ### Coordinating changes
@@ -149,7 +149,7 @@ the 0.4.0 code as read.
 | E12 | Cookies/headers | Cookie import, Referer, UA, custom | ❌ (browser path only) | ✅ per job/profile | Partial |
 | E13 | Mirrors | Multiple URLs per file | ❌ | ✅ probe + failover | Done |
 | E14 | Checksum | Size/integrity checks | ❌ | MD5/SHA-1/SHA-256/CRC32 | Done |
-| E15 | Disk safety | Temp folder, atomic publish | ✅ hard-link publish | ✅ + fsync, preallocate, disk-full handling | Partial |
+| E15 | Disk safety | Temp folder, atomic publish | ✅ hard-link publish | ✅ + fsync, preallocate, disk-full handling | Claimed |
 | E16 | Bandwidth limit | Global + per download | ❌ | ✅ + schedules | Done |
 | E17 | File collision | Rename/number/overwrite/skip policies | ✅ numbered suffix | ✅ full policy set | Done |
 | E18 | Redirects | Follows, preserves headers safely | ✅ limited | ✅ policy + cross-origin header stripping | Done |
@@ -242,7 +242,7 @@ the 0.4.0 code as read.
 | U12 | Portable mode | Unofficial | ❌ | ✅ first-class | Done |
 | U13 | Command line | ✅ `idman /d ...` | `--version` only | ✅ full + IDM-compatible shim | Done |
 | U14 | Remote control | ❌ | ❌ | ✅ web UI/API (differentiator) | Partial |
-| U15 | Crash reporting | ✅ | ❌ | ✅ opt-in | Claimed |
+| U15 | Crash reporting | ✅ | ❌ | ✅ opt-in | Done |
 | U16 | Multi-language help | ✅ | README | ✅ docs site | Partial |
 
 ### 3.7 Settings surface (must exist, not just defaults)

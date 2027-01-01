@@ -450,7 +450,6 @@ impl Drift {
         Palette::new(&Desktop::default(), false).apply(ctx);
         let directory = queue::data_dir();
         if let Ok(queue) = &queue {
-            crate::diagnostics::install(&directory, queue.snapshot().1.desktop.panic_reports);
             queue.start();
         }
         let events = queue.as_ref().ok().map(|queue| {
@@ -1899,7 +1898,13 @@ impl Drift {
                     });
                     ui.collapsing("Privacy and diagnostics",|ui|{
                         ui.checkbox(&mut desktop.panic_reports,"Save a local report after a Rust panic");
-                        ui.label("Saves only the event type, component, version, OS and architecture. Nothing is sent. Clear the stored report to record another.");
+                        ui.label("After you save settings, the first desktop panic can create a local file. Nothing is sent. Turning this off keeps any existing file.");
+                        ui.collapsing("Example report",|ui|{
+                            ui.monospace(crate::diagnostics::example());
+                        });
+                        if ui.button("Refresh saved report").clicked() {
+                            *report=None;
+                        }
                         let body=report.get_or_insert_with(crate::diagnostics::preview);
                         ui.monospace(body.as_str());
                         if ui.button("Clear local report now").clicked(){

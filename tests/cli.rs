@@ -136,6 +136,88 @@ fn forwards_to_running_engine() {
     assert_eq!(q.snapshot().0[0].id, id.trim());
     tmp.ok(&["remove", id.trim()]);
     assert!(q.snapshot().0.is_empty());
+    let folder = tmp.0.join("New Folder");
+    fs::create_dir(&folder).unwrap();
+    let id = tmp.ok(&[
+        "/d",
+        "https://example.org/package?key=secret",
+        "/p",
+        folder.to_str().unwrap(),
+        "/f",
+        "Example.zip",
+        "/q",
+        "/n",
+        "--header",
+        "Accept: application/zip",
+        "--header",
+        "Accept-Language: en-GB",
+    ]);
+    let jobs = q.snapshot().0;
+    assert_eq!(jobs.len(), 1);
+    let added = &jobs[0];
+    assert_eq!(added.id, id.trim());
+    assert_eq!(added.status, drift_engine::queue::Status::Paused);
+    assert_eq!(added.name, "Example.zip");
+    assert_eq!(
+        added.folder.canonicalize().unwrap(),
+        folder.canonicalize().unwrap()
+    );
+    assert!(added.path.is_empty());
+    assert_eq!(
+        added.options.network.accept.as_deref(),
+        Some("application/zip")
+    );
+    assert_eq!(
+        added.options.network.accept_language.as_deref(),
+        Some("en-GB")
+    );
+    let shown = tmp.ok(&["show", id.trim(), "--json"]);
+    assert!(!shown.contains("en-GB") && !shown.contains("key=secret"));
+    tmp.ok(&["remove", id.trim()]);
+}
+
+#[test]
+fn cli_header_allowlist_and_compatibility_switches() {
+    let tmp = Sandbox::new();
+    let url = "https://example.org/archive";
+    for rejected in [
+        "Authorization: synthetic",
+        "Cookie: synthetic",
+        "Range: bytes=0-1",
+        "Accept-Encoding: gzip",
+        "Host: alternate.test",
+        "Proxy-Authorization: synthetic",
+        "Accept: abc\r\nInjected: c",
+        "Accept-Language: ",
+        "missing-colon",
+        "Referer: https://example.org/path?private=1",
+    ] {
+        let output = tmp.invoke(&["add", url, "--header", rejected, "--dry-run"]);
+        assert_eq!(output.status.code(), Some(2), "{rejected}");
+        assert!(!String::from_utf8_lossy(&output.stderr).contains("synthetic"));
+    }
+    assert_eq!(
+        tmp.invoke(&[
+            "add",
+            url,
+            "--header",
+            "Accept: a",
+            "--header",
+            "accept: b",
+            "--later"
+        ])
+        .status
+        .code(),
+        Some(2)
+    );
+    assert_eq!(tmp.invoke(&["/d", url, url, "/a"]).status.code(), Some(2));
+    assert!(tmp.ok(&["list"]).is_empty());
+    let id = tmp.ok(&["/D", url, "/A", "/N", "/F", "Capitalized.zip", "/P", "."]);
+    let shown = tmp.ok(&["show", id.trim(), "--json"]);
+    let job: serde_json::Value = serde_json::from_str(&shown).unwrap();
+    assert_eq!(job["schema"], 1);
+    assert_eq!(job["jobs"][0]["name"], "Capitalized.zip");
+    assert_eq!(job["jobs"][0]["status"], "Paused");
 }
 
 #[cfg(unix)]

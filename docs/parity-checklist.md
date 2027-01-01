@@ -117,7 +117,7 @@ Run `python3 tools/parity_coverage.py` to verify coverage, ordering and evidence
 | U10 | Partial | File-manager review, startup links and deep links. Verify Explorer, Finder and Linux service menus after clean installs. | `crates/drift-platform/src/shortcut.rs` |
 | U11 | Partial | Development MSI, DMG and Linux formats. Disposable-key Linux portable update and rollback. Publisher signing and platform updaters remain. | `docs/updates.md` |
 | U12 | Exercised | Portable root validation, relocation, paused transfer resume and update rollback. | `tests/cli.rs` |
-| U13 | Partial | CLI and local forwarding with JSON and a limited IDM-style argument shim. | `crates/drift-cli/src/lib.rs` |
+| U13 | Exercised | Standalone and forwarded commands, schema 1 JSON, queue controls and repeatable public headers. The migration example `/d URL /p DIR /f NAME /q /n` saves a paused job. See README for supported switches. | `crates/drift-cli/src/lib.rs` |
 | U14 | Partial | Loopback bearer API and separate HTTPS web dashboard with password and TOTP. Private tunnel trials and external review pending. | `tools/web_probe.py` |
 | U15 | Partial | Opt-in local panic reports. No automatic upload. Validate broader crash coverage and consent handling before release. | `src/diagnostics.rs` |
 | U16 | Partial | Offline manual and catalog-linked quick starts. Full translated manuals and editorial review remain. | `tools/build_docs.py` |

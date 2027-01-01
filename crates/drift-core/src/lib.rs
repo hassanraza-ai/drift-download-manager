@@ -490,6 +490,10 @@ pub struct Network {
     pub no_proxy: Option<String>,
     pub connect_seconds: Option<u64>,
     pub stall_seconds: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub accept: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub accept_language: Option<String>,
     pub user_agent: Option<String>,
     pub referer: Option<String>,
     pub limit: u64,

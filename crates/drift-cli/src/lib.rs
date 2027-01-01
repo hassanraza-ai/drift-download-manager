@@ -19,7 +19,8 @@ pub const HELP: &str = r#"Usage: drift [--portable] [COMMAND] [--json]
       [--collision number|skip|replace] [--checksum sha256:HEX] [--mirror URL]... [--fastest-mirror] [--limit-kib N]
       [--stream] [--keep-tracks] [--mime TYPE] [--description TEXT] [--max-height N] [--record-seconds N [--record-kib N]]
       [--pac FILE | --proxy URL] [--proxy-login NAME] [--no-proxy LIST] [--referer URL] [--user-agent UA]
-      [--login NAME]
+      [--header 'Accept: TYPE'] [--header 'Accept-Language: LANG'] [--login NAME]
+  /d URL [/p DIR] [/f NAME] [/a | /q] [/n]    /a and /q save paused, /n is accepted
       [--ftp-active] [--ftp-ascii] [--ssh-user USER --ssh-host-key SHA256:BASE64|known_hosts [--ssh-login NAME]]
       [--connect-timeout SECONDS] [--stall-timeout SECONDS]
   batch PATTERN [--from N --to N] [--dry-run]
@@ -323,6 +324,29 @@ fn manage(args: &[String]) -> Result<()> {
     Ok(())
 }
 
+// Job arguments are persisted. Credentials belong in a named keyring profile.
+fn public_header(network: &mut queue::Network, field: &str) -> Result<()> {
+    let (key, value) = field
+        .split_once(':')
+        .ok_or_else(|| usage("Expected a header name and value"))?;
+    let slot = match key.to_ascii_lowercase().as_str() {
+        "accept" => &mut network.accept,
+        "accept-language" => &mut network.accept_language,
+        "referer" => &mut network.referer,
+        "user-agent" => &mut network.user_agent,
+        _ => {
+            return Err(usage(
+                "Use Accept, Accept-Language, Referer or User-Agent. For credentials use --login.",
+            ));
+        }
+    };
+    if slot.is_some() || value.trim().is_empty() || value.chars().any(char::is_control) {
+        return Err(usage("Duplicate or invalid HTTP header"));
+    }
+    *slot = Some(value.trim().to_owned());
+    Ok(())
+}
+
 pub fn run(args: Vec<String>) -> Result<()> {
     if args.first().is_some_and(|s| s == "ssh-check") {
         let (file, trust) = match &args[1..] {
@@ -488,27 +512,38 @@ pub fn run(args: Vec<String>) -> Result<()> {
         return Ok(());
     }
     let mut args = args.into_iter();
-    let verb = args.next().ok_or_else(|| usage(HELP))?;
+    let mut verb = args.next().ok_or_else(|| usage(HELP))?;
+    if verb.eq_ignore_ascii_case("/d") {
+        verb = "/d".into();
+    }
     let mut items = Vec::new();
     let (mut folder, mut status, mut format, mut from, mut to) = (None, None, None, None, None);
     let (mut later, mut dry, mut json) = (false, false, false);
     let mut private_urls = false;
     let mut options = JobOptions::default();
-    while let Some(arg) = args.next() {
+    while let Some(mut arg) = args.next() {
+        if verb == "/d" && arg.starts_with('/') {
+            arg.make_ascii_lowercase();
+        }
         let mut next = || {
             args.next()
                 .ok_or_else(|| usage(format!("Missing value for {arg}")))
         };
         match arg.as_str() {
             "--json" => json = true,
-            "--later" | "/q" => later = true,
+            "--later" => later = true,
+            "/a" | "/q" if verb == "/d" => later = true,
+            "--header" if matches!(verb.as_str(), "add" | "/d" | "batch" | "import") => {
+                public_header(&mut options.network, &next()?)?
+            }
             "--dry-run" => dry = true,
             "--include-private-urls" => private_urls = true,
             "--status" => status = Some(next()?),
             "--format" => format = Some(next()?),
             "--from" => from = Some(next()?),
             "--to" => to = Some(next()?),
-            "--folder" | "/p" => folder = Some(std::path::absolute(next()?).map_err(usage)?),
+            "--folder" => folder = Some(std::path::absolute(next()?).map_err(usage)?),
+            "/p" if verb == "/d" => folder = Some(std::path::absolute(next()?).map_err(usage)?),
             "--collision" => {
                 options.collision = match next()?.as_str() {
                     "skip" => queue::Collision::Skip,
@@ -517,7 +552,8 @@ pub fn run(args: Vec<String>) -> Result<()> {
                     _ => return Err(usage("Choose number, skip or replace")),
                 }
             }
-            "--name" | "/f" => options.name = Some(next()?),
+            "--name" => options.name = Some(next()?),
+            "/f" if verb == "/d" => options.name = Some(next()?),
             "--connections" => options.connections = Some(next()?.parse().map_err(usage)?),
             "--checksum" => options.checksum = Some(next()?.to_ascii_lowercase()),
             "--queue" => options.queue = Some(next()?),
@@ -568,8 +604,10 @@ pub fn run(args: Vec<String>) -> Result<()> {
             }
             "--proxy" => options.network.proxy = Some(next()?),
             "--no-proxy" => options.network.no_proxy = Some(next()?),
-            "--referer" => options.network.referer = Some(next()?),
-            "--user-agent" => options.network.user_agent = Some(next()?),
+            "--referer" => public_header(&mut options.network, &format!("Referer: {}", next()?))?,
+            "--user-agent" => {
+                public_header(&mut options.network, &format!("User-Agent: {}", next()?))?
+            }
             "--limit-kib" => {
                 options.network.limit = next()?
                     .parse::<u64>()
@@ -669,6 +707,10 @@ pub fn run(args: Vec<String>) -> Result<()> {
                 "import" => lists::import(Path::new(&one()?), format.as_deref()).map_err(usage)?,
                 _ => items,
             };
+            if verb == "/d" && urls.len() != 1 {
+                return Err(usage("Use /d with one URL"));
+            }
+            drift_engine::validate_network(&options.network).map_err(usage)?;
             if urls.is_empty() {
                 return Err(usage("No URLs"));
             }

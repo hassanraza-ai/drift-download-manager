@@ -107,6 +107,7 @@ Run `drift --help` for options. When the desktop is open, commands use a same-us
 ```sh
 drift batch 'https://example.org/file[01-10].zip' --dry-run
 drift add https://example.org/file.zip --folder ./downloads --later
+drift add https://example.org/guide --header 'Accept: application/pdf' --header 'Accept-Language: en-GB' --later
 drift list --json
 drift resume JOB_ID
 drift pause-all
@@ -115,6 +116,16 @@ drift import jobs.csv --dry-run
 ```
 
 Exports and CLI dry runs omit all query strings and fragments by default. Links that need these fields may stop working. Use `--include-private-urls` with `export` or `--dry-run` only for a private copy. Signed links can grant access to files, and even redacted URLs can contain secrets in their paths. Exports use a new file and support plain text, JSON arrays, CSV and HTML links. Import also reads plain URL tokens from IDM text lists.
+
+Use `--header` once per public header with `add`, `batch` or `import`. Drift accepts `Accept`, `Accept-Language`, `Referer` and `User-Agent`. These values are stored with the job. Drift strips them when changing origins on a redirect or switching to a mirror on another origin. Use a [named login profile](docs/logins.md) for credentials. Command arguments may be visible in shell history and process listings.
+
+For scripts migrating from IDM, Drift accepts a limited set of switches. This example saves a paused job without contacting the server.
+
+```sh
+drift /d https://example.org/file.zip /p ./downloads /f Example.zip /q /n
+```
+
+Use `/d` with one URL. The folder follows `/p` and the filename follows `/f`. Drift treats `/a` and `/q` as aliases for `--later`. Neither closes the desktop. The `/n` switch is accepted and has no extra effect. Switches are case-insensitive. Use Drift's native commands for other operations. Queue commands with `--json` return schema version 1. Their exit codes are 0 for success, 2 for invalid input, 3 for missing jobs, 4 for conflicts and 5 for an unavailable engine or failed operation.
 
 ### Portable profiles
 

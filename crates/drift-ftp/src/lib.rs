@@ -63,6 +63,8 @@ pub fn validate(url: &Url, job: &JobOptions) -> Result<()> {
             || network.proxy.is_some()
             || network.pac.is_some()
             || network.user_agent.is_some()
+            || network.accept.is_some()
+            || network.accept_language.is_some()
             || network.referer.is_some())
     {
         return Err(message(

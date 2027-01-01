@@ -9,7 +9,6 @@
 | Scope | Owner | Work in progress | Files or checks in use |
 |---|---|---|---|
 | Q5 | Codex (parity/engine) | Bind session-approved finish actions to recurring starts and verify missed, overlapping and cancelled runs | `src/ui/completion.rs`, scheduler and queue event handling, `docs/automation.md` |
-| U13 | Codex (parity/engine) | Check IDM-style flags and add repeatable public HTTP header options with redirect tests | `crates/drift-cli`, HTTP network settings and `tests/cli.rs` |
 
 ### Coordinating changes
 
@@ -240,7 +239,7 @@ the 0.4.0 code as read.
 | U10 | Shell integration | ✅ IE/Explorer menus | ❌ | ✅ Explorer/Finder/Nautilus | Partial |
 | U11 | Installer/updater | ✅ | DEB only | MSI/DMG/DEB/RPM/Flatpak + signed update | Partial |
 | U12 | Portable mode | Unofficial | ❌ | ✅ first-class | Done |
-| U13 | Command line | ✅ `idman /d ...` | `--version` only | ✅ full + IDM-compatible shim | Claimed |
+| U13 | Command line | ✅ `idman /d ...` | `--version` only | ✅ full + IDM-compatible shim | Done |
 | U14 | Remote control | ❌ | ❌ | ✅ web UI/API (differentiator) | Partial |
 | U15 | Crash reporting | ✅ | ❌ | ✅ opt-in | Partial |
 | U16 | Multi-language help | ✅ | README | ✅ docs site | Partial |

@@ -123,6 +123,21 @@ pub fn validate(network: &Network) -> Result<(), Error> {
             "Use a rate of 1 KiB/s to 1 GiB/s or zero.".into(),
         ));
     }
+    for value in [&network.accept, &network.accept_language]
+        .into_iter()
+        .flatten()
+    {
+        if value.trim().is_empty()
+            || value.len() > 512
+            || !value.is_ascii()
+            || value.chars().any(char::is_control)
+            || header::HeaderValue::from_str(value).is_err()
+        {
+            return Err(Error::Message(
+                "Invalid Accept or Accept-Language header.".into(),
+            ));
+        }
+    }
     if let Some(s) = &network.referer {
         let url = validate_url(s)?;
         if url.query().is_some() || url.fragment().is_some() {
@@ -484,6 +499,12 @@ impl Profile {
                 }
                 .header(header::ACCEPT_ENCODING, "identity");
                 if same_origin {
+                    if let Some(accept) = &self.network.accept {
+                        req = req.header(header::ACCEPT, accept);
+                    }
+                    if let Some(language) = &self.network.accept_language {
+                        req = req.header(header::ACCEPT_LANGUAGE, language);
+                    }
                     if let Some(ua) = &self.network.user_agent {
                         req = req.header(header::USER_AGENT, ua);
                     }
@@ -700,6 +721,8 @@ mod tests {
         let network = Network {
             referer: Some("https://private.test/page".into()),
             user_agent: Some("my-agent".into()),
+            accept: Some("application/zip".into()),
+            accept_language: Some("en-GB".into()),
             ..Default::default()
         };
         RUNTIME.block_on(async {
@@ -713,9 +736,12 @@ mod tests {
         assert!(
             req.contains("referer: https://private.test/page")
                 && req.contains("user-agent: my-agent")
+                && req.contains("accept: application/zip")
+                && req.contains("accept-language: en-gb")
         );
         let req = second.join().unwrap();
         assert!(!req.contains("referer:") && !req.contains("my-agent"));
+        assert!(!req.contains("application/zip") && !req.contains("accept-language:"));
     }
 
     #[test]

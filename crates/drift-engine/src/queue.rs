@@ -1713,6 +1713,8 @@ impl Inner {
                     network.login = None;
                     network.referer = None;
                     network.user_agent = None;
+                    network.accept = None;
+                    network.accept_language = None;
                 }
                 transfer::download_once(
                     address,

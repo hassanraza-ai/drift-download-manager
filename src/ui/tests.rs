@@ -343,6 +343,8 @@ fn edit_http_settings_keeps_live_rate_and_rejects_invalid_or_running_changes() {
         access.connections = 16;
         access.stall_seconds = 77;
         let mut network = access.network(false, 0);
+        network.accept = Some("application/pdf".into());
+        network.accept_language = Some("en-GB".into());
         app.dialog = Some(Dialog::HttpSettings(id.clone(), 7, Box::new(access)));
         frame(app, ctx, vec![], [925., 560.]);
         queue.speed(Some(id.clone()), 128).unwrap();
@@ -371,6 +373,12 @@ fn edit_http_settings_keeps_live_rate_and_rejects_invalid_or_running_changes() {
         assert_eq!(saved.status, Status::Paused);
         let saved_access = Access::from_job(&saved);
         assert_eq!(saved_access.network(false, 0).pac, network.pac);
+        assert_eq!(saved_access.network(false, 0).accept, network.accept);
+        assert_eq!(
+            saved_access.network(false, 0).accept_language,
+            network.accept_language
+        );
+        assert!(saved_access.network(true, 0).accept.is_none());
         assert!(saved_access.network(true, 0).pac.is_none());
         assert_eq!(
             (saved.options.priority, saved.options.connections),

@@ -8,7 +8,7 @@
 
 | Scope | Owner | Work in progress | Files or checks in use |
 |---|---|---|---|
-| E10 | Codex (parity/engine) | Exercise proxy-side SOCKS4a and local SOCKS5 against loopback fixtures and support IPv6 relay addresses in PAC policies | `crates/drift-http/src/pac.rs`, `tools/proxy_faults.py`, `tools/login_probe.py` |
+| E10 | Codex (parity/engine) | Completed 110 HTTP proxy cases. Add and test manual proxy routing for passive FTP, FTPES and FTPS | `crates/drift-ftp/`, `tools/file_probe.py`, `docs/remote-files.md`, `src/ui.rs` |
 
 ### Coordinating changes
 

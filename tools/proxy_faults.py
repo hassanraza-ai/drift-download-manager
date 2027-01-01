@@ -89,13 +89,45 @@ def verify_tunnels(binary, root, tls, env):
     class Socks(socketserver.StreamRequestHandler):
         def handle(self):
             self.connection.settimeout(5)
-            expected = struct.pack(
-                "!BBH4s", 4, 1, origin.server_port, socket.inet_aton("127.0.0.1")
-            )
-            if self.rfile.read(8) != expected or self.rfile.read(1) != b"\0":
+            version = self.rfile.read(1)
+            if version == b"\x04":
+                expected = struct.pack("!BH", 1, origin.server_port)
+                if self.rfile.read(3) != expected:
+                    return
+                address = self.rfile.read(4)
+                if self.rfile.read(1) != b"\x00":
+                    return
+                if address == socket.inet_aton("127.0.0.1"):
+                    kind = "SOCKS4"
+                elif address[:3] == bytes(3) and address[3:] not in (b"", b"\x00"):
+                    domain = b"files.invalid\0"
+                    if self.rfile.read(len(domain)) != domain:
+                        return
+                    kind = "SOCKS4A"
+                else:
+                    return
+                self.wfile.write(b"\0\x5a" + expected[1:] + address)
+            elif version == b"\x05":
+                if self.rfile.read(2) != b"\x01\x00":
+                    return
+                self.wfile.write(b"\x05\x00")
+                header = self.rfile.read(4)
+                if len(header) != 4 or header[:3] != b"\x05\x01\x00":
+                    return
+                address = {
+                    1: socket.inet_aton("127.0.0.1"),
+                    4: socket.inet_pton(socket.AF_INET6, "::1"),
+                }.get(header[3])
+                if address is None:
+                    return
+                expected = address + struct.pack("!H", origin.server_port)
+                if self.rfile.read(len(expected)) != expected:
+                    return
+                kind = "SOCKS5"
+                self.wfile.write(b"\x05\x00\x00" + header[3:] + expected)
+            else:
                 return
-            self.wfile.write(b"\0\x5a" + expected[2:])
-            relay(self.connection, "SOCKS4")
+            relay(self.connection, kind)
 
     modes = [
         "ok",
@@ -121,7 +153,12 @@ def verify_tunnels(binary, root, tls, env):
                 server.socket = tls.wrap_socket(server.socket, server_side=True)
             threading.Thread(target=server.serve_forever, daemon=True).start()
         try:
-            for kind, server in [("HTTPS", proxy), ("SOCKS4", socks)]:
+            for kind, server in [
+                ("HTTPS", proxy),
+                ("SOCKS4", socks),
+                ("SOCKS4A", socks),
+                ("SOCKS5", socks),
+            ]:
                 addr = f"127.0.0.1:{server.server_address[1]}"
                 pac = root / "fixture.pac"
                 pac.write_text(
@@ -135,11 +172,17 @@ def verify_tunnels(binary, root, tls, env):
                     ("--proxy", kind.lower() + "://" + addr),
                     ("--pac", str(pac)),
                 ]:
+                    if kind == "SOCKS5" and flag == "--pac":
+                        # PAC SOCKS5 uses remote resolution, tested by drift-testkit.
+                        continue
                     for mode in modes:
                         visits.clear()
                         tunnels.clear()
                         name = f"{kind}-{flag[2:]}-{mode}.bin"
-                        url = f"https://127.0.0.1:{origin.server_port}/{mode}"
+                        host = {"SOCKS4A": "files.invalid", "SOCKS5": "localhost"}.get(
+                            kind, "127.0.0.1"
+                        )
+                        url = f"https://{host}:{origin.server_port}/{mode}"
                         result = subprocess.run(
                             [
                                 binary,

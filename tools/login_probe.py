@@ -158,7 +158,7 @@ def certificates(root):
         "server.csr",
     )
     (root / "ext").write_text(
-        "subjectAltName=IP:127.0.0.1\nbasicConstraints=CA:FALSE\n"
+        "subjectAltName=IP:127.0.0.1,DNS:localhost,DNS:files.invalid\nbasicConstraints=CA:FALSE\n"
     )
     openssl(
         "x509",

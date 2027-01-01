@@ -14,7 +14,7 @@ enum Condition {
 impl Condition {
     fn matches(&self, host: &str) -> bool {
         match self {
-            Self::Plain => !host.contains('.'),
+            Self::Plain => !host.contains(['.', ':']),
             Self::Equal(value) => host == value,
             Self::Suffix(value) => host.ends_with(value),
         }
@@ -121,11 +121,16 @@ impl<'a> Parser<'a> {
             "PROXY" => "http",
             "HTTPS" => "https",
             "SOCKS4" => "socks4",
+            "SOCKS4A" => "socks4a",
             "SOCKS5" => "socks5h",
             _ => return None,
         };
         let (host, port) = addr.rsplit_once(':')?;
-        if !valid_name(host)
+        let ipv6 = host
+            .strip_prefix('[')
+            .and_then(|s| s.strip_suffix(']'))
+            .and_then(|s| s.parse::<std::net::Ipv6Addr>().ok());
+        if (!valid_name(host) && ipv6.is_none())
             || !port.bytes().all(|c| c.is_ascii_digit())
             || port.parse::<u16>().ok()? == 0
         {
@@ -133,7 +138,7 @@ impl<'a> Parser<'a> {
         }
         let target = Url::parse(&format!("{scheme}://{addr}")).ok()?;
         // Refuse URL normalization of non-canonical numeric addresses.
-        if target.host_str() != Some(host) {
+        if ipv6.is_none() && target.host_str() != Some(host) {
             return None;
         }
         Some(Some(target))
@@ -226,11 +231,36 @@ mod tests {
         );
     }
     #[test]
+    fn ipv6_proxy_literals_and_remote_socks4_names() {
+        let rules = parse(
+            r#"function FindProxyForURL(url,host){
+          if(isPlainHostName(host)) return "DIRECT";
+          if(host=="files.example") return "SOCKS4A [2001:db8:0:0::5]:1080";
+          return "HTTPS [::1]:8443";
+        }"#,
+        )
+        .unwrap();
+        assert!(rules.select("single").is_none());
+        assert_eq!(
+            rules.select("files.example").unwrap().as_str(),
+            "socks4a://[2001:db8::5]:1080"
+        );
+        assert_eq!(
+            rules.select("[::1]").unwrap().as_str(),
+            "https://[::1]:8443/"
+        );
+    }
+
+    #[test]
     fn unsupported_rules_are_never_skipped_or_evaluated() {
         for body in [
             "return 'PROXY user:pass@host:443';",
             "return 'PROXY 127.1:443';",
             "return 'PROXY host:0';",
+            "return 'SOCKS4A ::1:1080';",
+            "return 'SOCKS4A [::1]:0';",
+            "return 'HTTPS [::1]@example.org:443';",
+            "return 'HTTPS [::1%25eth0]:443';",
             "return 'PROXY host:80; DIRECT';",
             "return 'SOCKS5 host/path:90';",
             "return 'DIRECT'; return 'DIRECT';",

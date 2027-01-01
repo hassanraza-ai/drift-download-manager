@@ -19,3 +19,9 @@ keyring = {version="3.6.3", features=["windows-native","apple-native","sync-secr
 url.workspace = true
 h2 = "0.4"
 cookie_store = { version = "0.22.1", default-features = false }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Networking_WinHttp"] }
+http.workspace = true
+http-body = "1"
+bytes = "1"

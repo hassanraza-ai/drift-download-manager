@@ -1,6 +1,8 @@
 //! Only the opaque profile name is part of the queue. Secrets never implement Debug.
 mod session;
 pub mod ssh;
+#[cfg(windows)]
+mod winhttp;
 use super::{Error, Url, header};
 use digest_auth::{AuthContext, HttpMethod, WwwAuthenticateHeader};
 use keyring::Entry;
@@ -59,6 +61,14 @@ enum Credential {
     },
     #[serde(rename = "proxy_basic")]
     ProxyBasic {
+        username: String,
+        password: String,
+    },
+    Ntlm {
+        username: String,
+        password: String,
+    },
+    Negotiate {
         username: String,
         password: String,
     },
@@ -127,6 +137,16 @@ struct Saved {
     credential: Credential,
 }
 
+// Never substitute the interactive user's account for a missing profile.
+fn enterprise_user(username: &str, password: &str) -> bool {
+    !username.trim().is_empty()
+        && !password.is_empty()
+        && !username
+            .chars()
+            .chain(password.chars())
+            .any(char::is_control)
+}
+
 fn store(entry: &Entry, origin: &Url, reader: impl Read) -> Result<(), Error> {
     if origin.scheme() != "https"
         || origin.path() != "/"
@@ -149,6 +169,15 @@ fn store(entry: &Entry, origin: &Url, reader: impl Read) -> Result<(), Error> {
     }
     let credential: Credential = serde_json::from_slice(&bytes).map_err(|_| invalid())?;
     let valid = match &credential {
+        Credential::Ntlm { username, password } | Credential::Negotiate { username, password } => {
+            if !cfg!(windows) {
+                return Err(error("NTLM and Negotiate site logins require Windows."));
+            }
+            if !enterprise_user(username, password) {
+                return Err(invalid());
+            }
+            true
+        }
         Credential::Headers { fields } => fields_for_request(fields).is_ok(),
         Credential::ProxyBasic { username, password }
         | Credential::Basic { username, password }
@@ -193,6 +222,8 @@ pub fn forget(name: &str) -> Result<(), Error> {
 }
 
 pub(super) struct Login {
+    #[cfg(windows)]
+    origin: url::Origin,
     session: Option<Session>,
     credential: Credential,
     prompt: RefCell<Option<WwwAuthenticateHeader>>,
@@ -208,6 +239,8 @@ impl Login {
             return Err(error("The site login belongs to a different HTTPS origin."));
         }
         Ok(Self {
+            #[cfg(windows)]
+            origin: origin.origin(),
             session: match &saved.credential {
                 Credential::Cookie { value, renew: true } => Some(Session::new(origin, value)?),
                 _ => None,
@@ -231,6 +264,9 @@ impl Login {
         method: &str,
     ) -> Result<RequestBuilder, Error> {
         let (name, value) = match &self.credential {
+            Credential::Ntlm { .. } | Credential::Negotiate { .. } => {
+                return Err(error("This action cannot use a Windows site login."));
+            }
             Credential::Headers { fields } => {
                 return Ok(request.headers(fields_for_request(fields)?));
             }
@@ -313,7 +349,9 @@ impl SiteClient {
             .get(url.clone())
             .header(header::ACCEPT_ENCODING, "identity");
         let login = if anonymous { None } else { self.login.as_ref() };
-        send(request, url, "GET", login).await.map_err(Error::from)
+        send(request, url, "GET", login, None)
+            .await
+            .map_err(Error::from)
     }
 }
 
@@ -377,11 +415,24 @@ pub(super) async fn send(
     url: &Url,
     method: &str,
     login: Option<&Login>,
+    _network: Option<&drift_core::Network>,
 ) -> Result<Response, SendError> {
     let transport = SendError::Request;
     let Some(login) = login else {
         return req.send().await.map_err(transport);
     };
+    #[cfg(windows)]
+    if matches!(
+        login.credential,
+        Credential::Ntlm { .. } | Credential::Negotiate { .. }
+    ) {
+        let network =
+            _network.ok_or_else(|| error("Windows logins are unavailable for offline sites."))?;
+        let request = req.build().map_err(transport)?;
+        return winhttp::send(request, login, network)
+            .await
+            .map_err(Into::into);
+    }
     let retry = req.try_clone();
     let response = login
         .authorize(req, url, method)?
@@ -422,6 +473,43 @@ mod tests {
     use drift_core::Network;
     use keyring::mock::MockCredential;
     use std::net::TcpListener;
+
+    #[test]
+    fn enterprise_login_never_uses_ambient_identity() {
+        assert!(enterprise_user(r"EXAMPLE\name", "test"));
+        assert!(enterprise_user("name@domain.test", "test"));
+        for (user, password) in [
+            ("", "test"),
+            (" ", "test"),
+            ("name", ""),
+            ("x\0y", "p"),
+            ("x", "p\n"),
+        ] {
+            assert!(!enterprise_user(user, password));
+        }
+        for method in ["negotiate", "ntlm"] {
+            let input = format!(
+                r#"{{"method":"{method}","username":"example@test.invalid","password":"dummy"}}"#
+            );
+            let entry = mock_entry();
+            let origin = Url::parse("https://test.invalid/").unwrap();
+            let result = store(&entry, &origin, input.as_bytes());
+            if cfg!(windows) {
+                result.unwrap();
+                let other = Url::parse("https://other.invalid/").unwrap();
+                assert!(Login::read(&entry, &other).is_err());
+                let client = reqwest::Client::new();
+                assert!(
+                    Login::read(&entry, &origin)
+                        .unwrap()
+                        .authorize(client.get(origin.clone()), &origin, "GET")
+                        .is_err()
+                );
+            } else {
+                assert!(result.is_err());
+            }
+        }
+    }
 
     fn mock_entry() -> Entry {
         Entry::new_with_credential(Box::new(MockCredential::default()))

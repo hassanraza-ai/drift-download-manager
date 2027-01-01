@@ -26,6 +26,22 @@ The following are dummy examples of the accepted JSON formats.
 
 Avoid placing actual passwords or cookies in command arguments, the clipboard or URLs. By default a cookie profile sends its supplied Cookie header to the entire origin, including other paths on that origin. It ignores Set-Cookie responses. The input limit is 16 KiB. Operating systems may impose smaller limits.
 
+### Windows enterprise sites
+
+For a Windows HTTPS download or a WebDAV folder, choose the authentication method your administrator specifies. Use one of these synthetic records with the same keyring command. A username and password are both required.
+
+```json
+{"method":"negotiate","username":"user@example.invalid","password":"example-only"}
+```
+
+```json
+{"method":"ntlm","username":"EXAMPLE\\user","password":"example-only"}
+```
+
+Drift asks [Windows WinHTTP](https://learn.microsoft.com/en-us/windows/win32/winhttp/authentication-in-winhttp) to handle the selected server challenge. Negotiate can use Kerberos where the domain and server support it. It does not guarantee Kerberos. Use this only where the site's authentication policy permits it. Drift disables automatic logon, cookie handling and automatic redirects on these requests. It supplies the named profile only for the exact HTTPS origin after an appropriate server challenge.
+
+This path uses Windows proxy settings. Custom proxy and PAC overrides, proxy credentials and offline site projects are unsupported with these profiles. Other platforms reject the records. Verify with a test account on your own domain before using this preview for work.
+
 ### Renew cookies for one run
 
 Use the following format for a service that updates its cookie during a transfer or crawl.

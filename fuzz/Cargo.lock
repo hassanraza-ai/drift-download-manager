@@ -525,10 +525,13 @@ dependencies = [
 name = "drift-http"
 version = "0.4.0"
 dependencies = [
+ "bytes",
  "cookie_store",
  "digest_auth",
  "drift-core",
  "h2",
+ "http",
+ "http-body",
  "httpdate",
  "keyring",
  "reqwest",
@@ -536,6 +539,7 @@ dependencies = [
  "serde_json",
  "tokio",
  "url",
+ "windows-sys 0.61.2",
  "zeroize",
 ]
 

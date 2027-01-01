@@ -420,7 +420,14 @@ impl Profile {
             .header(header::CONTENT_TYPE,"application/xml; charset=utf-8")
             .body(r#"<?xml version="1.0" encoding="utf-8"?><propfind xmlns="DAV:"><prop><resourcetype/><getcontentlength/><getlastmodified/><getetag/></prop></propfind>"#)
             ;
-        let mut response = auth::send(req, &self.origin, "PROPFIND", self.login.as_ref()).await?;
+        let mut response = auth::send(
+            req,
+            &self.origin,
+            "PROPFIND",
+            self.login.as_ref(),
+            Some(&self.network),
+        )
+        .await?;
         if response.status().as_u16() != 207 {
             return Err(Error::Message(format!(
                 "WebDAV returned status {}.",
@@ -523,7 +530,15 @@ impl Profile {
                 } else {
                     None
                 };
-                match auth::send(req, &url, if head { "HEAD" } else { "GET" }, login).await {
+                match auth::send(
+                    req,
+                    &url,
+                    if head { "HEAD" } else { "GET" },
+                    login,
+                    Some(&self.network),
+                )
+                .await
+                {
                     Ok(response) => break response,
                     Err(e) if negotiating && e.retry_http1() => self.prefer_http1()?,
                     Err(e) => return Err(e.into()),

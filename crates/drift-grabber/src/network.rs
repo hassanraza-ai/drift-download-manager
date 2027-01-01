@@ -19,6 +19,7 @@ pub struct Response {
     pub location: Option<String>,
     pub retry: Option<u64>,
     pub bytes: Vec<u8>,
+    pub(super) spool: Option<super::assets::Spool>,
 }
 pub type Pending<'a> = std::pin::Pin<Box<dyn std::future::Future<Output = Result<Response>> + 'a>>;
 pub trait Fetch {
@@ -30,7 +31,9 @@ pub trait Fetch {
         self.get(url, limit)
     }
 }
-pub struct Public {
+pub struct Public<'a> {
+    dir: &'a std::path::Path,
+    stop: &'a std::sync::atomic::AtomicBool,
     clients: std::collections::HashMap<url::Origin, SiteClient>,
 }
 
@@ -88,9 +91,16 @@ impl Resolve for Pinned {
     }
 }
 
-impl Public {
-    pub fn new(seed: &Url, profile: Option<&str>) -> Result<Self> {
+impl<'a> Public<'a> {
+    pub fn new(
+        seed: &Url,
+        profile: Option<&str>,
+        dir: &'a std::path::Path,
+        stop: &'a std::sync::atomic::AtomicBool,
+    ) -> Result<Self> {
         let mut public = Self {
+            dir,
+            stop,
             clients: Default::default(),
         };
         public.add_origin(seed, profile)?;
@@ -114,13 +124,13 @@ impl Public {
             .dns_resolver(Arc::new(resolver))
             .user_agent("Drift/0.4 (+https://github.com/hassanraza-ai/drift-download-manager)")
             .connect_timeout(Duration::from_secs(10))
-            .timeout(Duration::from_secs(60));
+            .read_timeout(Duration::from_secs(60));
         self.clients
             .insert(seed.origin(), SiteClient::new(seed, client, profile)?);
         Ok(())
     }
 }
-impl Fetch for Public {
+impl Fetch for Public<'_> {
     fn pending<'a>(&'a self, url: &'a Url, limit: usize) -> Pending<'a> {
         Box::pin(self.fetch(url, limit, false))
     }
@@ -131,8 +141,21 @@ impl Fetch for Public {
         RUNTIME.block_on(self.fetch(url, limit, true))
     }
 }
-impl Public {
+impl Public<'_> {
     async fn fetch(&self, url: &Url, limit: usize, anonymous: bool) -> Result<Response> {
+        let deadline = if limit > 64 * 1024 * 1024 { 3600 } else { 60 };
+        let cancelled = async {
+            while !self.stop.load(std::sync::atomic::Ordering::Relaxed) {
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+        };
+        tokio::select! {
+            result = tokio::time::timeout(Duration::from_secs(deadline),self.download(url,limit,anonymous)) => result?,
+            _ = cancelled => anyhow::bail!("Paused"),
+        }
+    }
+
+    async fn download(&self, url: &Url, limit: usize, anonymous: bool) -> Result<Response> {
         ensure!(
             url.username().is_empty() && url.password().is_none(),
             "Out-of-scope request"
@@ -162,31 +185,30 @@ impl Public {
             })
         });
         let code = response.status().as_u16();
-        let mut bytes = Vec::new();
+        let mut data = Response {
+            code,
+            mime,
+            location,
+            retry,
+            bytes: Vec::new(),
+            spool: None,
+        };
         if code == 200 {
             ensure!(
                 header("content-encoding").is_none_or(|v| v.eq_ignore_ascii_case("identity")),
                 "Encoded content is not supported"
             );
             ensure!(
-                response.content_length().is_none_or(|n| n <= limit as u64),
+                response
+                    .content_length()
+                    .is_none_or(|n| n <= data.budget(limit) as u64),
                 "File exceeds budget"
             );
             while let Some(chunk) = response.chunk().await.map_err(|e| e.without_url())? {
-                ensure!(
-                    chunk.len() <= limit.saturating_sub(bytes.len()),
-                    "File exceeds budget"
-                );
-                bytes.extend_from_slice(&chunk);
+                data.append(self.dir, limit, &chunk)?;
             }
         }
-        Ok(Response {
-            code,
-            mime,
-            location,
-            retry,
-            bytes,
-        })
+        Ok(data)
     }
 }
 
@@ -215,7 +237,15 @@ fn private_and_transition_addresses_are_refused() {
         "http://169.254.169.254/",
         "http://0x7f000001/",
     ] {
-        assert!(Public::new(&Url::parse(url).unwrap(), None).is_err());
+        assert!(
+            Public::new(
+                &Url::parse(url).unwrap(),
+                None,
+                std::path::Path::new("."),
+                &std::sync::atomic::AtomicBool::new(false)
+            )
+            .is_err()
+        );
     }
     assert!(allowed("1.1.1.1".parse().unwrap()));
 }

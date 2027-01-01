@@ -19,7 +19,13 @@ fn write_file(dir: &Path, name: &str, body: &[u8]) -> Result<()> {
     save(file, &dir.join(name))
 }
 
-fn record(out: &mut NamedTempFile, url: &Url, stamp: &str, mime: &str, bytes: &[u8]) -> Result<()> {
+fn record_header(
+    out: &mut NamedTempFile,
+    url: &Url,
+    stamp: &str,
+    mime: &str,
+    len: usize,
+) -> Result<()> {
     let id = uuid::Uuid::new_v4();
     let host = &url[url::Position::BeforeHost..url::Position::AfterPort];
     let target = &url[url::Position::BeforePath..url::Position::AfterQuery];
@@ -36,20 +42,23 @@ fn record(out: &mut NamedTempFile, url: &Url, stamp: &str, mime: &str, bytes: &[
     );
     let response = format!(
         "HTTP/1.1 200 OK\r\nContent-Type: {mime}\r\nContent-Length: {}\r\n\r\n",
-        bytes.len()
+        len
     );
     write!(
         out,
         "WARC/1.1\r\nWARC-Type: response\r\nWARC-Record-ID: <urn:uuid:{}>\r\nWARC-Concurrent-To: <urn:uuid:{id}>\r\nWARC-Date: {stamp}\r\nWARC-Target-URI: {url}\r\nContent-Type: application/http; msgtype=response\r\nContent-Length: {}\r\n\r\n{response}",
         uuid::Uuid::new_v4(),
-        response.len() + bytes.len()
+        response.len() + len
     )?;
-    out.write_all(bytes)?;
-    out.write_all(b"\r\n\r\n")?;
     Ok(())
 }
 
-pub(super) fn write(p: &Project, db: &Connection, state: &Progress) -> Result<()> {
+pub(super) fn write(
+    p: &Project,
+    db: &Connection,
+    state: &Progress,
+    stop: &super::AtomicBool,
+) -> Result<()> {
     let root = &p.output_dir;
     let site = root.join("site");
     if !site.try_exists()? {
@@ -59,8 +68,8 @@ pub(super) fn write(p: &Project, db: &Connection, state: &Progress) -> Result<()
     let mut paths = HashMap::new();
     let mut report = vec![];
     let mut stmt = db.prepare(
-        "SELECT pages.rowid,url,state,mime,sha,reason,coalesce(length(body),length(contents.payload)),base
-        FROM pages LEFT JOIN contents USING (sha) ORDER BY pages.rowid",
+        "SELECT pages.rowid,url,state,mime,sha,reason,coalesce(length(body),length(contents.payload),assets.size),base
+        FROM pages LEFT JOIN contents USING (sha) LEFT JOIN assets USING (sha) ORDER BY pages.rowid",
     )?;
     let mut rows = stmt.query([])?;
     while let Some(row) = rows.next()? {
@@ -84,23 +93,62 @@ pub(super) fn write(p: &Project, db: &Connection, state: &Progress) -> Result<()
         .map(ZipWriter::new);
     let mut warc = p.warc.then(|| NamedTempFile::new_in(root)).transpose()?;
     let mut stmt = db.prepare(
-        "SELECT url,base,mime,coalesce(body,contents.payload),sha,stamp
-        FROM pages LEFT JOIN contents USING (sha) WHERE state='done' ORDER BY pages.rowid",
+        "SELECT url,base,mime,coalesce(body,contents.payload),sha,stamp,assets.size
+        FROM pages LEFT JOIN contents USING (sha) LEFT JOIN assets USING (sha) WHERE state='done' ORDER BY pages.rowid",
     )?;
     let mut rows = stmt.query([])?;
     while let Some(row) = rows.next()? {
         let url: String = row.get(0)?;
         let base = Url::parse(&row.get::<_, String>(1)?)?;
         let mime: String = row.get(2)?;
-        let body: Vec<u8> = row.get(3)?;
+        if stop.load(super::Ordering::Relaxed) {
+            return Ok(());
+        }
+        let sha = row.get::<_, String>(4)?;
+        let path = &paths[&url];
+        let body: Option<Vec<u8>> = row.get(3)?;
+        let size = match &body {
+            Some(bytes) => bytes.len(),
+            None => usize::try_from(row.get::<_, i64>(6)?)?,
+        };
+        if let Some(file) = &mut warc {
+            record_header(file, &base, &row.get::<_, String>(5)?, &mime, size)?;
+        }
+        let Some(body) = body else {
+            ensure!(!super::assets::document(&mime), "Invalid chunked document");
+            let mut file = NamedTempFile::new_in(&site)?;
+            if let Some(zip) = &mut archive {
+                zip.start_file(
+                    path,
+                    SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored),
+                )?;
+            }
+            if !super::assets::stream(db, &sha, size, stop, |chunk| {
+                file.write_all(chunk)?;
+                if let Some(zip) = &mut archive {
+                    zip.write_all(chunk)?;
+                }
+                if let Some(warc) = &mut warc {
+                    warc.write_all(chunk)?;
+                }
+                Ok(())
+            })? {
+                return Ok(());
+            }
+            if let Some(warc) = &mut warc {
+                warc.write_all(b"\r\n\r\n")?;
+            }
+            save(file, &site.join(path))?;
+            continue;
+        };
         ensure!(
-            rewrite::digest(&body) == row.get::<_, String>(4)?,
+            rewrite::digest(&body) == sha,
             "Stored content checksum mismatch"
         );
         if let Some(file) = &mut warc {
-            record(file, &base, &row.get::<_, String>(5)?, &mime, &body)?;
+            file.write_all(&body)?;
+            file.write_all(b"\r\n\r\n")?;
         }
-        let path = &paths[&url];
         let mut warnings = p.warn_external.then(|| rewrite::Warnings::for_page(path));
         let local = if p.rewrite_links {
             rewrite::rewrite_with_warnings(base, &mime, &body, &paths, warnings.as_mut()).0

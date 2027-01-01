@@ -12,6 +12,7 @@ impl Fetch for Fixture {
         assert_eq!(url.host_str(), Some("example.test"));
         self.0.borrow_mut().push(url.to_string());
         let mut res = Response {
+            spool: None,
             code: 200,
             location: None,
             mime: "text/html".to_owned(),
@@ -346,8 +347,9 @@ fn shared_source_bodies_preserve_urls_and_legacy_projects() -> Result<()> {
     assert!(initial.bytes > logical as u64);
     let snapshots = fs::read(root.path().join("report.json"))?;
     // Simulate the first schema, where each successful URL stored inline bytes.
-    db.execute_batch("UPDATE pages SET body=(SELECT payload FROM contents WHERE contents.sha=pages.sha);DROP TABLE contents;")?;
+    db.execute_batch("UPDATE pages SET body=(SELECT payload FROM contents WHERE contents.sha=pages.sha);DROP TABLE contents;DROP TABLE assets;DROP TABLE asset_chunks;")?;
     drop(db);
+    assert_eq!(read_progress(root.path())?.bytes, initial.bytes);
     let again = Fixture::default();
     assert_eq!(crawl(&p, &again, false)?.bytes, initial.bytes);
     assert_eq!(fs::read(root.path().join("report.json"))?, snapshots);
@@ -368,6 +370,7 @@ fn optional_stylesheets_require_their_own_policy_and_never_expand_page_scope() -
         fn get(&self, url: &Url, _: usize) -> Result<Response> {
             self.0.borrow_mut().push(url.to_string());
             let mut response = Response {
+                spool: None,
                 code: 200,
                 location: None,
                 mime: "text/html".into(),
@@ -498,6 +501,7 @@ fn unicode_and_colliding_urls_export_to_distinct_contained_files() -> Result<()>
     impl Fetch for Echo {
         fn get(&self, url: &Url, _: usize) -> Result<Response> {
             Ok(Response {
+                spool: None,
                 code: 200,
                 location: None,
                 retry: None,
@@ -568,6 +572,7 @@ fn parallel_budget_robots_and_busy_responses() -> Result<()> {
                 self.concurrent.borrow_mut().push(url.path().to_owned());
                 if self.busy && url.path().ends_with("two") {
                     return Ok(Response {
+                        spool: None,
                         code: 429,
                         retry: Some(600),
                         bytes: vec![],
@@ -599,6 +604,7 @@ fn parallel_budget_robots_and_busy_responses() -> Result<()> {
     }
     fn body() -> Response {
         Response {
+            spool: None,
             code: 200,
             retry: None,
             location: None,
@@ -663,6 +669,7 @@ fn concurrent_requests_use_one_pacing_clock_and_refresh_expiring_rules() -> Resu
         fn get(&self, url: &Url, _: usize) -> Result<Response> {
             self.0.borrow_mut().push(Instant::now());
             Ok(Response {
+                spool: None,
                 code: 200,
                 mime: "text/plain".into(),
                 location: None,
@@ -812,4 +819,166 @@ fn departure_warning_escapes_query_strings_without_redirecting_assets() {
         1
     );
     assert!(!warning.contains("logo.png"));
+}
+
+struct BinaryFixture<'a> {
+    dir: &'a Path,
+    bytes: usize,
+}
+
+impl Fetch for BinaryFixture<'_> {
+    fn get(&self, url: &Url, limit: usize) -> Result<Response> {
+        let mut data = Response {
+            spool: None,
+            code: 200,
+            mime: "application/octet-stream".into(),
+            bytes: Vec::new(),
+            location: None,
+            retry: None,
+        };
+        if url.path() == "/robots.txt" {
+            data.code = 404;
+            return Ok(data);
+        }
+        let mut block = vec![0; 65537];
+        for offset in (0..self.bytes).step_by(block.len()) {
+            block.fill((offset / 65537 % 253) as u8);
+            data.append(
+                self.dir,
+                limit,
+                &block[..block.len().min(self.bytes - offset)],
+            )?;
+        }
+        assert_eq!(data.size(), self.bytes);
+        assert!(data.spool.is_some() && data.bytes.is_empty());
+        assert!(data.append(self.dir, self.bytes, b"x").is_err());
+        Ok(data)
+    }
+}
+
+fn check_binary_export(bytes: usize) -> Result<()> {
+    use std::io::{Read, Seek, SeekFrom};
+    let temp = tempfile::tempdir()?;
+    let dir = temp.path();
+    let fixture = BinaryFixture { dir, bytes };
+    let mut p = project(dir);
+    p.max_file_bytes = MAX_FILE;
+    p.start_urls.push("https://example.test/docs/copy".into());
+    p.max_bytes = 2 * bytes as u64;
+    assert_eq!(crawl(&p, &fixture, true)?.done, 1);
+    let done = crawl(&p, &fixture, false)?;
+    assert_eq!((done.done, done.bytes), (2, p.max_bytes));
+    assert_eq!(read_progress(dir)?.bytes, done.bytes);
+    let db = Connection::open(dir.join("project.sqlite"))?;
+    let stored: i64 = db.query_row("SELECT sum(length(payload)) FROM asset_chunks", [], |r| {
+        r.get(0)
+    })?;
+    assert_eq!(stored, bytes as i64);
+    let filename = rewrite::filename(&p.start_urls[1], "application/octet-stream", false);
+    let check = |file: &mut dyn Read| -> Result<()> {
+        let mut buffer = vec![0; 65537];
+        for offset in (0..bytes).step_by(buffer.len()) {
+            let n = buffer.len().min(bytes - offset);
+            file.read_exact(&mut buffer[..n])?;
+            assert!(
+                buffer[..n]
+                    .iter()
+                    .all(|&v| v == (offset / 65537 % 253) as u8)
+            );
+        }
+        Ok(())
+    };
+    let local = dir.join("site").join(&filename);
+    check(&mut File::open(&local)?)?;
+    let mut archive = zip::ZipArchive::new(File::open(dir.join("site.zip"))?)?;
+    assert_eq!(archive.len(), 2);
+    check(&mut archive.by_name(&filename)?)?;
+    drop(archive);
+    let mut warc = File::open(dir.join("site.warc"))?;
+    warc.seek(SeekFrom::End(-(bytes as i64) - 4))?;
+    check(&mut warc)?;
+    drop(warc);
+    // Completed exports may be repeated without a network client.
+    db.execute(
+        "UPDATE asset_chunks SET payload=zeroblob(length(payload)) WHERE part=1",
+        [],
+    )?;
+    let error = run(&p, &AtomicBool::new(false), |_| {}).unwrap_err();
+    assert!(error.to_string().contains("checksum mismatch"), "{error}");
+    check(&mut File::open(&local)?)?;
+    Ok(())
+}
+
+#[test]
+fn chunked_assets_resume_deduplicate_and_verify_before_export() -> Result<()> {
+    check_binary_export(4 * 1024 * 1024 + 73)
+}
+
+#[test]
+#[ignore = "writes over 400 MiB of test archives"]
+fn binary_asset_above_the_former_64_mib_limit() -> Result<()> {
+    check_binary_export(65 * 1024 * 1024 + 71)
+}
+
+#[test]
+#[ignore = "requires 5 GiB of free disk space"]
+fn two_gib_asset_preserves_size_and_digest() -> Result<()> {
+    use sha2::{Digest, Sha256};
+    let temp = tempfile::tempdir()?;
+    let dir = temp.path();
+    let fixture = BinaryFixture {
+        dir,
+        bytes: MAX_FILE,
+    };
+    let mut p = project(dir);
+    p.max_bytes = MAX_FILE as u64;
+    p.max_file_bytes = MAX_FILE;
+    p.zip = false;
+    p.warc = false;
+    let done = crawl(&p, &fixture, false)?;
+    assert_eq!((done.done, done.bytes), (1, MAX_FILE as u64));
+    let name = rewrite::filename(&p.start_urls[0], "application/octet-stream", true);
+    let mut file = File::open(dir.join("site").join(name))?;
+    let mut hash = Sha256::new();
+    assert_eq!(std::io::copy(&mut file, &mut hash)?, MAX_FILE as u64);
+    let report: serde_json::Value = serde_json::from_reader(File::open(dir.join("report.json"))?)?;
+    assert_eq!(
+        report["pages"][0]["sha256"],
+        format!("{:x}", hash.finalize())
+    );
+    Ok(())
+}
+
+#[test]
+fn interrupted_chunk_transactions_and_exports_preserve_originals() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let dir = root.path();
+    let p = project(dir);
+    let fixture = BinaryFixture {
+        dir,
+        bytes: 5 * 1024 * 1024 + 100,
+    };
+    let mut response = fixture.get(&Url::parse(&p.start_urls[0])?, MAX_FILE)?;
+    let (_lock, mut db) = project_db(&p)?;
+    let stop = AtomicBool::new(true);
+    {
+        let tx = db.transaction()?;
+        assert!(response.store(&tx, &stop)?.is_none());
+    }
+    let count: i64 = db.query_row("SELECT count(*) FROM assets", [], |r| r.get(0))?;
+    assert_eq!(count, 0);
+    stop.store(false, Ordering::Relaxed);
+    let tx = db.transaction()?;
+    let sha = response.store(&tx, &stop)?.unwrap();
+    tx.commit()?;
+    let mut seen = 0;
+    let complete = assets::stream(&db, &sha, fixture.bytes, &stop, |chunk| {
+        seen += chunk.len();
+        stop.store(true, Ordering::Relaxed);
+        Ok(())
+    })?;
+    assert!(!complete && seen > 0 && seen < fixture.bytes);
+    stop.store(false, Ordering::Relaxed);
+    assert!(assets::stream(&db, &sha, fixture.bytes, &stop, |_| Ok(()))?);
+    Ok(())
 }

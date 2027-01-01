@@ -274,7 +274,7 @@ impl Grabber {
         ui.collapsing("Filters and file size", |ui| {
             ui.horizontal(|ui| {
                 ui.label("Maximum bytes per file");
-                ui.add(egui::DragValue::new(&mut self.project.max_file_bytes).range(1..=64*1024*1024)).accessible_name("Maximum bytes per file");
+                ui.add(egui::DragValue::new(&mut self.project.max_file_bytes).range(1..=drift_grabber::MAX_FILE)).accessible_name("Maximum bytes per file");
             });
             ui.label("Use regular expressions on full URLs. Include rules apply to discovered links. Exclusions also apply to start URLs and redirects.");
             list_editor(ui, "include rule", r"\.(html?|css|png)$", &mut self.project.include, 0);

@@ -89,7 +89,7 @@ Run `python3 tools/parity_coverage.py` to verify coverage, ordering and evidence
 | ID | State | Implementation or remaining check | Evidence path |
 |---|---|---|---|
 | G1 | Exercised | Depth-ordered frontier and resource limits. Ten bounded documentation samples are not complete mirrors. | `tools/docs_probe.py` |
-| G2 | Partial | URL, MIME and size filters. Individual responses are capped at 64 MiB pending streaming storage. | `crates/drift-grabber/src/lib.rs` |
+| G2 | Exercised | URL, MIME and size filters. Binary storage and offline, ZIP and WARC export use checksum-verified chunks above 4 MiB. | `crates/drift-grabber/src/lib.rs` |
 | G3 | Partial | Same-origin path restrictions with a separate approved stylesheet origin. Broader domain crawling remains limited. | `docs/grabber.md` |
 | G4 | Exercised | Cached robots rules, wildcards, redirects and pacing. An earlier public sample may have requested excluded stylesheets before the wildcard fix. | `crates/drift-grabber/src/robots.rs` |
 | G5 | Partial | HTML, source sets, CSS and external-link warnings. Final export resolves cycles. Check advanced CSS and larger sites. | `crates/drift-grabber/src/rewrite.rs` |

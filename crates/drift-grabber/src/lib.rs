@@ -1,4 +1,6 @@
 //! Resumable, offline documentation projects.
+mod assets;
+pub use assets::MAX_FILE;
 mod export;
 mod network;
 mod parallel;
@@ -113,7 +115,7 @@ impl Rules {
         );
         ensure!(
             (1..=20 * 1024 * 1024 * 1024).contains(&p.max_bytes)
-                && (1..=64 * 1024 * 1024).contains(&p.max_file_bytes),
+                && (1..=MAX_FILE).contains(&p.max_file_bytes),
             "Invalid byte budget"
         );
         ensure!(
@@ -264,7 +266,10 @@ fn open_project(p: &Project, mode: OpenMode) -> Result<(File, Connection)> {
         base TEXT,mime TEXT,body BLOB,sha TEXT,stamp TEXT,reason TEXT);
         CREATE INDEX IF NOT EXISTS frontier ON pages(state,depth);
         CREATE TABLE IF NOT EXISTS robot_policies(origin TEXT PRIMARY KEY, rules TEXT NOT NULL, expires INTEGER NOT NULL);
-        CREATE TABLE IF NOT EXISTS contents(sha TEXT PRIMARY KEY, payload BLOB NOT NULL);")?;
+        CREATE TABLE IF NOT EXISTS contents(sha TEXT PRIMARY KEY, payload BLOB NOT NULL);
+        CREATE TABLE IF NOT EXISTS assets(sha TEXT PRIMARY KEY, size INTEGER NOT NULL);
+        CREATE TABLE IF NOT EXISTS asset_chunks(sha TEXT NOT NULL,part INTEGER NOT NULL,payload BLOB NOT NULL,
+            PRIMARY KEY(sha,part)) WITHOUT ROWID;")?;
     let config = serde_json::to_string(p)?;
     if let Some(old) = tx
         .query_row("SELECT project FROM config", [], |r| r.get::<_, String>(0))
@@ -298,12 +303,39 @@ fn open_project(p: &Project, mode: OpenMode) -> Result<(File, Connection)> {
 }
 
 fn progress(db: &Connection) -> Result<Progress> {
-    Ok(db.query_row("SELECT count(*) FILTER (WHERE state='done'),count(*) FILTER (WHERE state='failed'),
+    // Read-only progress can be requested before opening an older project.
+    let exists = |table| {
+        db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name=?)",
+            [table],
+            |r| r.get::<_, bool>(0),
+        )
+    };
+    let mut sizes = String::from("length(body)");
+    let mut join = String::new();
+    if exists("contents")? {
+        sizes.push_str(",length(contents.payload)");
+        join.push_str(" LEFT JOIN contents USING (sha)");
+    }
+    if exists("assets")? {
+        sizes.push_str(",assets.size");
+        join.push_str(" LEFT JOIN assets USING (sha)");
+    }
+    let sql = format!("SELECT count(*) FILTER (WHERE state='done'),count(*) FILTER (WHERE state='failed'),
         count(*) FILTER (WHERE state='skipped'),count(*) FILTER (WHERE state IN ('pending','fetching')),
-        coalesce(sum(coalesce(length(body), length(contents.payload))),0),
+        coalesce(sum(coalesce({sizes},0)),0),
         (SELECT reason FROM pages WHERE state='failed' ORDER BY rowid DESC LIMIT 1)
-        FROM pages LEFT JOIN contents USING (sha)",
-        [],|r|Ok(Progress{done:r.get(0)?,failed:r.get(1)?,skipped:r.get(2)?,pending:r.get(3)?,bytes:r.get::<_,i64>(4)?.unsigned_abs(),last_error:r.get(5)?}))?)
+        FROM pages{join}");
+    Ok(db.query_row(&sql, [], |r| {
+        Ok(Progress {
+            done: r.get(0)?,
+            failed: r.get(1)?,
+            skipped: r.get(2)?,
+            pending: r.get(3)?,
+            bytes: r.get::<_, i64>(4)?.unsigned_abs(),
+            last_error: r.get(5)?,
+        })
+    })?)
 }
 fn now() -> i64 {
     jiff::Timestamp::now().as_second()
@@ -480,7 +512,7 @@ impl Session<'_> {
                     {
                         return Ok(None);
                     }
-                    ensure!(response.bytes.len() <= limit, "File exceeds budget");
+                    ensure!(response.size() <= limit, "File exceeds budget");
                     return Ok(Some((url, response)));
                 }
                 code => bail!("HTTP {code}"),
@@ -527,19 +559,25 @@ impl Session<'_> {
             }
             let tx = db.transaction()?;
             match result {
-                Ok(Some((base, response))) => {
-                    let body = &response.bytes;
-                    // Share immutable source bodies. Keep a row per URL for the
-                    // frontier, link base, capture date and archive records.
-                    let digest = rewrite::digest(body);
-                    tx.execute("INSERT INTO contents(sha,payload) VALUES (?,?) ON CONFLICT(sha) DO NOTHING",params![digest,body])?;
+                Ok(Some((base, mut response))) => {
+                    let Some(digest) = response.store(&tx, self.stop)? else {
+                        // Dropping the transaction discards partial chunks.
+                        break;
+                    };
                     tx.execute("UPDATE pages SET state='done',base=?,mime=?,body=NULL,sha=?,stamp=? WHERE url=?",
                         params![base.as_str(),response.mime,digest,format!("{:.0}", jiff::Timestamp::now()),url])?;
                     let before = state.done + state.failed + state.skipped + state.pending;
                     let mut count = before;
-                    if depth < self.p.levels && count < self.p.max_pages {
-                        let (_, links) =
-                            rewrite::rewrite(base, &response.mime, body, &HashMap::new());
+                    if depth < self.p.levels
+                        && count < self.p.max_pages
+                        && assets::document(&response.mime)
+                    {
+                        let (_, links) = rewrite::rewrite(
+                            base,
+                            &response.mime,
+                            &response.bytes,
+                            &HashMap::new(),
+                        );
                         for child in links {
                             if self.rules.follows(self.p, &child) {
                                 count+=tx.execute("INSERT OR IGNORE INTO pages(url,depth,state) VALUES(?,?,'pending')",params![child.as_str(),depth+1])? as u32;
@@ -551,7 +589,7 @@ impl Session<'_> {
                     }
                     state.done += 1;
                     state.pending += count - before;
-                    state.bytes += body.len() as u64;
+                    state.bytes += response.size() as u64;
                 }
                 Ok(None) => {
                     state.skipped += 1;
@@ -580,7 +618,7 @@ impl Session<'_> {
         }
         let state = progress(db)?;
         if !self.stop.load(Ordering::Relaxed) {
-            export::write(self.p, db, &state)?;
+            export::write(self.p, db, &state, self.stop)?;
         }
         Ok(state)
     }
@@ -615,10 +653,10 @@ pub fn run_with_mode(
     let (_lock, mut db) = open_project(p, mode)?;
     if progress(&db)?.pending == 0 {
         let result = progress(&db)?;
-        export::write(p, &db, &result)?;
+        export::write(p, &db, &result, stop)?;
         return Ok(result);
     }
-    let mut client = Public::new(&rules.root, p.auth_profile.as_deref())?;
+    let mut client = Public::new(&rules.root, p.auth_profile.as_deref(), &p.output_dir, stop)?;
     if let Some(styles) = &rules.styles {
         client.add_origin(styles, None)?;
     }

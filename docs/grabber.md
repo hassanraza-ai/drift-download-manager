@@ -8,7 +8,7 @@ Use **Add start URL** to include multiple starting pages on the same origin. In 
 
 Set the maximum depth, resource count, byte budget and time between requests. Choose **Review project** to check the addresses, output, filters and request limits. In **3. Review and save**, choose **Save paused project** to initialize a new project without making network requests, or **Start or resume** to begin. Saving a paused project requires a new or empty folder.
 
-You can close the project window and keep working in Drift. Reopen it from the sidebar to see progress or pause. Pause takes effect between requests. A request may take up to 60 seconds, and DNS lookup or an export can take longer.
+You can close the project window and keep working in Drift. Reopen it from the sidebar to see progress or pause. Drift checks for pauses while receiving files, storing large assets and rebuilding archives. DNS lookup, parsing and disk operations can delay a pause. An interrupted response starts again from its beginning. Previously committed URLs remain available.
 
 ### Review failures and resume
 
@@ -79,11 +79,17 @@ delay_ms = 500
 - `report.json` lists URLs, filenames, original digests, sizes, failures and policy exclusions. `site.zip` contains the offline copies. `site.warc` contains WARC 1.1 request and response records for successful resources, with normalized HTTP headers and original bodies. It omits cookies, redirect hops and raw session headers.
 - Keep projects private. URLs can contain sensitive query strings. The database, site and each optional archive take separate disk space. Allow additional space for SQLite transactions and temporary files. Rebuilding replaces generated outputs.
 
+## Large files
+
+After 4 MiB, binary responses switch from memory to a temporary file in the project folder. Drift stores the finished body in 1 MiB database chunks and verifies the SHA-256 digest as it writes. Site, ZIP and WARC exports read one chunk at a time and verify each body before replacing the file. Older projects with inline bodies remain readable. Use the new version to reopen projects containing chunked files.
+
+Each request has a 60-second read timeout. When the remaining per-file allowance exceeds 64 MiB, the total request deadline increases from one minute to one hour. Higher file allowances reduce the number of concurrent requests. Disk usage can temporarily exceed the project budget because it includes staged files, database transactions and each selected output.
+
 ## Limits
 
 Pages use one public origin on port 80 or 443. An optional separate CSS origin must use port 443. Drift pins public DNS answers, ignores proxy settings and rechecks scope and robots rules at each redirect. It follows up to ten redirects per resource. Drift follows up to five same-origin redirects to retrieve robots rules and caches them for 24 hours. A missing robots file (404 or 410) allows crawling. Other errors stop the project. By default Drift sends one request at a time. Set **Concurrent requests** (`concurrency`) from one to eight to overlap slow responses at the same depth and origin. All requests still use the project delay of at least 200 ms between starts. Drift reserves one full file allowance for each concurrent request, up to 128 MiB of combined payload or the remaining project budget. When the remaining budget is small, Drift returns to one request at a time. A 429 or 503 during a batch saves the retry time and drops outstanding requests. Resuming can repeat uncommitted work. Results are committed in crawl order. No cookie jar is maintained.
 
-The page limit includes assets, failures and skipped entries. Depth starts at zero and applies to assets too. The byte budget counts stored original bodies, excluding headers and robots. Files are buffered in memory with a default 32 MiB cap and 64 MiB maximum. Filters use Rust regular expressions against normalized URLs. `include` applies to discovered links. `exclude` applies to all project URLs.
+The page limit includes assets, failures and skipped entries. Depth starts at zero and applies to assets too. The byte budget counts stored original bodies, excluding headers and robots. The default file limit is 32 MiB. For larger binary files raise both the file and project limits. A file can be up to 2 GiB and a project up to 20 GiB. HTML, XHTML and CSS must fit in 64 MiB for parsing. Filters use Rust regular expressions against normalized URLs. `include` applies to discovered links. `exclude` applies to all project URLs.
 
 The exporter resolves links after crawling, so cycles can be resolved against the complete set of saved files. It targets UTF-8 static pages. It handles common HTML links, source sets with embedded data URLs, CSS imports, escaped URLs and image sets. Script-generated pages and cross-origin assets may need the original website. External links can open a network connection. Treat archived files as untrusted. The grabber does not run JavaScript.
 

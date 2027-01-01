@@ -23,7 +23,11 @@ def block(index):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--binary", type=Path, default=Path("target/debug/drift"))
+    parser.add_argument(
+        "--binary",
+        type=Path,
+        default=Path("target/debug", "drift.exe" if os.name == "nt" else "drift"),
+    )
     parser.add_argument("--mib", type=int, default=4096)
     parser.add_argument("--kills", type=int, default=3)
     parser.add_argument("--connections", type=int, default=8)
@@ -136,7 +140,7 @@ def main():
                     time.sleep(max(delay, 0))
                 try:
                     self.wfile.write(chunk)
-                except (ConnectionResetError, BrokenPipeError):
+                except (ConnectionResetError, ConnectionAbortedError, BrokenPipeError):
                     return
                 if len(chunk) > 1:
                     with lock:
@@ -163,6 +167,8 @@ def main():
             return [str(binary), *args]
 
         binary = args.binary.resolve()
+        if not binary.is_file():
+            raise SystemExit(f"Build the test binary first: {binary}")
         if binary.with_name("drift.portable").exists():
             raise SystemExit("Use a non-portable build to isolate test data")
         url = f"http://127.0.0.1:{server.server_port}/file"
@@ -287,8 +293,10 @@ def main():
         expected = hashlib.sha256()
         for i in range(args.mib):
             expected.update(payload(i))
+        actual = hashlib.sha256()
         with (Path(root) / "file").open("rb") as f:
-            actual = hashlib.file_digest(f, "sha256")
+            while chunk := f.read(MIB):
+                actual.update(chunk)
         if actual.digest() != expected.digest():
             raise RuntimeError("SHA-256 mismatch")
         print(
@@ -305,7 +313,7 @@ def main():
                     range_seconds=ranges,
                     recovery_seconds=recovery,
                     elapsed=elapsed,
-                    cli_cpu_percent=100 * cpu / elapsed,
+                    cli_cpu_percent=None if os.name == "nt" else 100 * cpu / elapsed,
                     transferred=transferred,
                     goodput_mbps=size * 8 / 1e6 / elapsed,
                     sha256=actual.hexdigest(),

@@ -10,6 +10,10 @@ on:
         description: Run isolated 100 Mbps WAN and 1 Gbps LAN simulations
         type: boolean
         default: false
+      recovery:
+        description: Verify release file sizes and 200 process restarts per OS
+        type: boolean
+        default: false
       public_docs:
         description: Check ten scoped public manuals, offline navigation and restart
         type: boolean
@@ -73,8 +77,38 @@ jobs:
             clean.log
             lan.log
 
+  recovery:
+    if: github.event_name == 'workflow_dispatch' && inputs.recovery
+    name: Release recovery on ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: rustup update stable
+      - run: cargo build --locked --release --bin drift
+      - name: Verify unique payloads and timing
+        shell: bash
+        run: |
+          if [[ "$RUNNER_OS" == "Windows" ]]; then
+            python tools/recovery_matrix.py
+          else
+            python3 tools/recovery_matrix.py
+          fi
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: recovery-${{ matrix.os }}
+          path: recovery-*.json
+          if-no-files-found: warn
+
   generated-fixtures:
-    if: github.event_name != 'workflow_dispatch' || (!inputs.public_docs && !inputs.benchmark)
+    if: github.event_name != 'workflow_dispatch' || (!inputs.public_docs && !inputs.benchmark && !inputs.recovery)
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -87,7 +121,7 @@ jobs:
       - run: tools/fixture_properties.sh
 
   dependencies:
-    if: github.event_name != 'workflow_dispatch' || (!inputs.public_docs && !inputs.benchmark)
+    if: github.event_name != 'workflow_dispatch' || (!inputs.public_docs && !inputs.benchmark && !inputs.recovery)
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -124,7 +158,7 @@ jobs:
           python tools/docs_probe.py
 
   linux:
-    if: github.event_name != 'workflow_dispatch' || (!inputs.public_docs && !inputs.benchmark)
+    if: github.event_name != 'workflow_dispatch' || (!inputs.public_docs && !inputs.benchmark && !inputs.recovery)
     name: Linux amd64 package and tests
     runs-on: ubuntu-22.04
     steps:
@@ -220,7 +254,7 @@ jobs:
           if-no-files-found: error
 
   test:
-    if: github.event_name != 'workflow_dispatch' || (!inputs.public_docs && !inputs.benchmark)
+    if: github.event_name != 'workflow_dispatch' || (!inputs.public_docs && !inputs.benchmark && !inputs.recovery)
     name: Rust tests (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     strategy:

@@ -30,6 +30,12 @@ python3 tools/crash_probe.py --mib 20480 --kills 200 --connections 8 --mbps 270 
 
 The last command needs more than 20 GiB of free space. Run it on an isolated machine. The rate cap is a simulator setting. The separate 100 Mbps throughput test is in the README. The [CI workflow](../.github/workflows/tests.yml) also installs a DEB and starts its desktop under Xvfb, exercises a Chromium popup with the real native host, tests the per-user MSI installation and removal and verifies the DMG.
 
+### Native release recovery
+
+Run `cargo build --locked --release --bin drift` followed by `python3 tools/recovery_matrix.py` on an isolated machine, or dispatch the test workflow with `recovery=true`. Each runner checks 1 MiB, 4 GiB and 20 GiB separately. The 4 GiB run uses eight connections, an 80 Mbps simulation and 200 forced process stops with seed 227. Recovery timing starts before launching the CLI and ends after the server writes the first payload chunk beyond the probe. The final hash is calculated independently from the on-disk file. Windows uses process termination and Unix uses SIGKILL.
+
+The script needs at least 21 GiB free in the temporary directory for all three sizes. A missing measurement or insufficient space leaves the job red. Inspect the per-size JSON artifacts and the job summary to separate skipped sizes from failures. The probes use a temporary profile and remove their payloads on exit.
+
 ## Recorded runs
 
 - The initial 4 GiB Linux trial on the CLI and range engine survived three process kills and an injected disconnect. The slowest observed restart to first data was 0.182 seconds or less. The verified SHA-256 was `42ce036ac2ccbbccdd2232d1fd41bb786a07fb8576f6082f9e7ebb9d14c91235`.

@@ -57,3 +57,5 @@ body.page-links { width: min(680px, 90vw); margin: 4vh auto; }
 .page-links #results { max-height: 50vh; }
 .page-links #results label { font-size: 14px; }
 .page-links #filter { box-sizing: border-box; }
+body.confirmation { margin: 10vh auto; width: min(480px, 85vw); overflow-wrap: anywhere; }
+.confirmation #target { display: block; max-height: 32vh; overflow: auto; }

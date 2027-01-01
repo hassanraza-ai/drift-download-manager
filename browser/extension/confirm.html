@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <title>Drift · Download request</title>
+    <link rel="stylesheet" href="popup.css">
+    <script src="common.js" defer></script>
+    <script src="confirm.js" defer></script>
+  </head>
+  <body class="confirmation">
+    <h1>Download with Drift?</h1>
+    <bdi id="target"></bdi>
+    <p>The browser keeps downloading while you decide. Drift receives the full address, including any hidden query values, only if you approve.</p>
+    <nav>
+      <button disabled id="browser">Keep in browser</button>
+      <button disabled id="drift">Use Drift</button>
+    </nav>
+    <output id="status" aria-live="polite"></output>
+  </body>
+</html>

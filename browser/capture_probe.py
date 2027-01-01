@@ -176,13 +176,13 @@ class Attachment(File):
 
 
 @contextmanager
-def fixture(sockets, index):
+def fixture(sockets, index, prefix="capture"):
     # Keep the bound sockets until the end to prevent ephemeral port reuse.
     # Only the current origin needs a serving thread.
     server = sockets.enter_context(
         http.server.ThreadingHTTPServer(("127.0.0.1", 0), Attachment)
     )
-    name = f"capture-{index:03}.txt"
+    name = f"{prefix}-{index:03}.txt"
     server.variant = index % 5
     server.filename = name
     server.payload = name.encode() + b"\n" + BODY
@@ -268,6 +268,56 @@ def exercise(page, root, count):
         print(
             f"Verified {count} Chromium downloads from {count} loopback origins, cold launch, cancellations, saved bytes and zero pending reservations"
         )
+
+
+def ask(page, root):
+    """Check both choices while a real Chromium transfer is still active."""
+    before = len(jobs(root))
+    with ExitStack() as sockets:
+        for index, choice in ((3, "browser"), (5, "drift")):
+            with fixture(sockets, index, "confirm") as (url, filename, payload):
+                with page.context.expect_page(timeout=10000) as opened:
+                    identifier = page.evaluate(
+                        "url => chrome.downloads.download({url,saveAs:false})", url
+                    )
+                prompt = opened.value
+                prompt.locator("#target").filter(has_text=filename).wait_for(
+                    timeout=5000
+                )
+                assert prompt.locator("#target").inner_text() == url.split("?")[0]
+                assert filename not in prompt.url and "part=1" not in prompt.url
+                assert len(jobs(root)) == before
+                with prompt.expect_event("close", timeout=5000):
+                    prompt.locator("#" + choice).click()
+                page.wait_for_function(
+                    """async id => (await chrome.downloads.search({id}))[0]?.state !== "in_progress" """,
+                    arg=identifier,
+                    timeout=15000,
+                )
+                item = page.evaluate(
+                    "async id => (await chrome.downloads.search({id}))[0]", identifier
+                )
+                if choice == "browser":
+                    assert item["state"] == "complete" and item["exists"]
+                    assert len(jobs(root)) == before
+                else:
+                    assert (
+                        item["state"] == "interrupted"
+                        and item["error"] == "USER_CANCELED"
+                    )
+                    deadline = time.monotonic() + 10
+                    while True:
+                        records = jobs(root)
+                        if (
+                            len(records) == before + 1
+                            and records[-1]["status"] == "Completed"
+                        ):
+                            break
+                        assert time.monotonic() < deadline, "Confirmed capture stalled"
+                        page.wait_for_timeout(50)
+                    assert records[-1]["url"] == url
+                    assert Path(records[-1]["path"]).read_bytes() == payload
+    print("Verified browser retention and opt-in takeover in Chromium")
 
 
 class Recent(File):

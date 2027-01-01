@@ -57,11 +57,35 @@ async function replayDecisions() {
 
 driftBrowser.runtime.onStartup.addListener(() => replayDecisions().catch(() => {}));
 
-async function allowedNow(item, url) {
+// Keep the URL in the worker. Closing the tab or losing the worker cannot
+// authorize a takeover. Don't open a storm of tabs for a batch of files.
+let pendingConfirmation;
+function askBeforeCapture(url) {
+  if (pendingConfirmation) return false;
+  const page = driftBrowser.runtime.getURL("confirm.html?request=" + crypto.randomUUID());
+  const target = new URL(url);
+  return new Promise(resolve => {
+    const request = {
+      page, label: target.origin + target.pathname, expires: Date.now() + 20000,
+      finish(approved) {
+        if (pendingConfirmation !== request) return;
+        clearTimeout(timer);
+        pendingConfirmation = undefined;
+        resolve(approved && Date.now() < request.expires);
+      },
+    };
+    const timer = setTimeout(() => request.finish(false), 20000);
+    pendingConfirmation = request;
+    driftBrowser.tabs.create({url:page}).catch(() => request.finish(false));
+  });
+}
+
+async function captureMode(item, url) {
   const settings = await driftBrowser.storage.local.get([
-    "enabled", "includedSites", "includedTypes", "excludedSites", "excludedTypes", "minKiB",
+    "enabled", "askBeforeCapture", "includedSites", "includedTypes", "excludedSites", "excludedTypes", "minKiB",
   ]);
-  return settings.enabled !== false && captureAllowed(item, url, settings);
+  if (settings.enabled === false || !captureAllowed(item, url, settings)) return "skip";
+  return settings.askBeforeCapture === true ? "ask" : "auto";
 }
 
 async function capture(item) {
@@ -69,8 +93,14 @@ async function capture(item) {
   if (!url || item.paused) {
     return;
   }
-  if (!await allowedNow(item, url)) {
-    return;
+  const mode = await captureMode(item, url);
+  if (mode === "skip") return;
+  if (mode === "ask") {
+    if (!await askBeforeCapture(url)) return;
+    const [updated] = await driftBrowser.downloads.search({ id: item.id });
+    if (downloadUrl(updated) !== url || updated.paused ||
+        await captureMode(updated, url) === "skip") return;
+    item = updated;
   }
 
   replayDecisions().catch(() => {});
@@ -98,7 +128,9 @@ async function capture(item) {
   let start = false;
   try {
     const [latest] = await driftBrowser.downloads.search({ id: item.id });
-    if (downloadUrl(latest) === url && !latest.paused && await allowedNow(latest, url)) {
+    if (downloadUrl(latest) !== url || latest.paused) return;
+    const decision = await captureMode(latest, url);
+    if (decision === "auto" || (decision === "ask" && mode === "ask")) {
       await driftBrowser.downloads.cancel(item.id);
       // A resolved cancellation can also mean the browser finished first.
       // If history disappeared after cancellation, retain the reserved copy.
@@ -132,6 +164,21 @@ async function openLinkReview(info, tab) {
 }
 
 driftBrowser.runtime.onMessage.addListener((message, sender, respond) => {
+  if (message?.type === "drift-confirm-preview" || message?.type === "drift-confirm-choice") {
+    const request = pendingConfirmation;
+    if (!request || sender.url !== request.page || sender.id !== driftBrowser.runtime.id ||
+        sender.tab?.incognito !== false || sender.frameId !== 0 || Date.now() >= request.expires ||
+        !Number.isInteger(sender.tab.id)) return false;
+    if (message.type === "drift-confirm-preview") {
+      if (request.tabId !== undefined) return false;
+      request.tabId = sender.tab.id;
+      respond({ label:request.label, expires:request.expires });
+    } else if (sender.tab.id === request.tabId && typeof message.approved === "boolean") {
+      request.finish(message.approved);
+      respond({ ok:true });
+    }
+    return false;
+  }
   if (message?.type === "drift-link-review") {
     const tab = pendingReviews.get(sender.url);
     if (!tab || sender.frameId !== 0 || sender.tab?.incognito !== false ||

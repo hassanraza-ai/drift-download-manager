@@ -53,9 +53,10 @@ async function initialize() {
     return;
   }
   byId("actions").hidden = byId("captureSetting").hidden = byId("rules").hidden = false;
-  const values = await driftBrowser.storage.local.get(["enabled", ...ruleKeys]);
+  const values = await driftBrowser.storage.local.get(["enabled", "askBeforeCapture", ...ruleKeys]);
   const { enabled = true } = values;
   for (const key of ruleKeys) if (key in values) byId(key).value = values[key];
+  byId("askBeforeCapture").checked = values.askBeforeCapture === true;
   toggle.checked = enabled;
   toggle.disabled = false;
   toggle.addEventListener("change", async () => {
@@ -86,6 +87,14 @@ byId("save").onclick = async () => {
   if (sourceTab?.incognito !== false) return;
   if (!byId("minKiB").reportValidity()) return;
   const options = Object.fromEntries(ruleKeys.map(key => [key, byId(key).value.trim()]));
+  try {
+    siteRules(options.includedSites);
+    siteRules(options.excludedSites);
+  } catch {
+    feedback.textContent = "Invalid site list. Use a domain, glob or supported re: pattern, up to 4096 characters.";
+    return;
+  }
+  options.askBeforeCapture = byId("askBeforeCapture").checked;
   await driftBrowser.storage.local.set(options);
   feedback.textContent = "Capture rules saved.";
 };

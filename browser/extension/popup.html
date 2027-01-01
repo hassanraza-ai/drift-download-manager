@@ -42,6 +42,8 @@
     </section>
     <details id="rules" hidden><summary>Automatic capture rules</summary>
       <p>Leave both allow lists blank for all sites and file types. Exclusions take priority. Turn off Capture downloads for manual use only.</p>
+      <label><input type="checkbox" id="askBeforeCapture"> Ask before capture</label>
+      <p>Use domains, wildcards (cdn-?.example.*) or whole-host patterns (re:cdn[0-9]+\.example\.org).</p>
       <label>Only sites <input id="includedSites" placeholder="example.org"></label>
       <label>Only types <input id="includedTypes" placeholder="zip, tar.gz"></label>
       <label>Skip sites <input id="excludedSites" placeholder="example.org, cdn.test"></label>

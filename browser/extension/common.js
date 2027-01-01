@@ -45,21 +45,95 @@ async function recentDownloads() {
   return [...links];
 }
 
+// Parse site rules locally, before any contact with the native host. Only
+// individual character classes go to RegExp. Repetition uses prefix lengths
+// instead of backtracking, so even a long sequence of a* terms stays bounded.
+function compileSite(site) {
+  const regex = site.startsWith("re:");
+  if (!regex && (/^\*?\.[^*?]+$/.test(site) || !/[*?]/.test(site))) {
+    const domain = site.replace(/^\*?\./, "").replace(/\.$/, "");
+    if (!domain || !/^(?:[a-z0-9_.-]+|\[[0-9a-f:.]+\])$/.test(domain)) throw Error("Invalid site");
+    return host => host === domain || host.endsWith("." + domain);
+  }
+  let pattern = regex ? site.slice(3).replace(/^\^/, "").replace(/\$$/, "") : site;
+  if (!pattern) throw Error("Missing pattern");
+  const terms = [];
+  while (pattern) {
+    let atom = pattern[0];
+    pattern = pattern.slice(1);
+    let repeat = "";
+    let match;
+    if (!regex && (atom === "*" || atom === "?")) {
+      match = () => true;
+      if (atom === "*") repeat = "*";
+    } else if (regex && atom === ".") {
+      match = () => true;
+    } else if (regex && atom === "[") {
+      const end = pattern.indexOf("]");
+      const body = pattern.slice(0, end);
+      if (end < 1 || !/^[a-z0-9_.-]+$/.test(body)) throw Error("Invalid character class");
+      const one = new RegExp("[" + body + "]");
+      match = ch => one.test(ch);
+      pattern = pattern.slice(end + 1);
+    } else {
+      if (regex && atom === "\\" && pattern.startsWith(".")) {
+        atom = ".";
+        pattern = pattern.slice(1);
+      } else if (!/^[a-z0-9_.-]$/.test(atom)) {
+        throw Error("Unsupported site pattern");
+      }
+      match = ch => ch === atom;
+    }
+    if (regex && /^[?*+]/.test(pattern)) {
+      repeat = pattern[0];
+      pattern = pattern.slice(1);
+    }
+    terms.push({match, repeat});
+  }
+  return host => {
+    const seen = new Uint8Array(host.length + 1);
+    seen[0] = 1;
+    for (const {match, repeat} of terms) {
+      const optional = repeat === "*" || repeat === "?";
+      const many = repeat === "*" || repeat === "+";
+      let previous = seen[0];
+      if (!optional) seen[0] = 0;
+      for (let i = 1; i <= host.length; i++) {
+        const old = seen[i];
+        seen[i] = Number(Boolean((optional && old) ||
+          ((previous || (many && seen[i - 1])) && match(host[i - 1]))));
+        previous = old;
+      }
+    }
+    return seen[host.length] === 1;
+  };
+}
+
+function siteRules(value) {
+  const list = String(value ?? "").trim().toLowerCase();
+  if (list.length > 4096) throw Error("Too many sites");
+  return list.split(/[,\s]+/).filter(Boolean).map(compileSite);
+}
+
 function captureAllowed(item, url, settings) {
   const tokens = (value) => String(value ?? "").toLowerCase().split(/[,\s]+/).filter(Boolean);
   const parsed = new URL(url);
   const host = parsed.hostname.toLowerCase().replace(/\.$/, "");
-  const siteMatches = site => {
-    const domain = site.replace(/^\*?\./, "").replace(/\.$/, "");
-    return domain && (host === domain || host.endsWith("." + domain));
-  };
+  if (host.length > 254) return false;
+  let includedSites, excludedSites;
+  try {
+    includedSites = siteRules(settings.includedSites);
+    excludedSites = siteRules(settings.excludedSites);
+  } catch {
+    return false;
+  }
+  const siteMatches = matches => matches(host);
   const path = parsed.pathname.toLowerCase();
   const typeMatches = ext => path.endsWith("." + ext.replace(/^\*?\./, ""));
-  const includedSites = tokens(settings.includedSites);
   const includedTypes = tokens(settings.includedTypes);
   if (includedSites.length && !includedSites.some(siteMatches)) return false;
   if (includedTypes.length && !includedTypes.some(typeMatches)) return false;
-  if (tokens(settings.excludedSites).some(siteMatches) ||
+  if (excludedSites.some(siteMatches) ||
       tokens(settings.excludedTypes).some(typeMatches)) return false;
   const min = Number(settings.minKiB ?? 0);
   return !min || (Number.isSafeInteger(item.totalBytes) && item.totalBytes >= min * 1024);

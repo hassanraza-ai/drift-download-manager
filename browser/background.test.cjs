@@ -32,7 +32,20 @@ function browserFixture(browser, options = {}) {
       set: async (patch) => Object.assign(store, patch),
       remove: async (key) => { delete store[key]; },
     } },
+    tabs: {
+      async create({url}) {
+        const source = {id:api.runtime.id, url, frameId:0, tab:{incognito:false, id:77}};
+        const send = (message, overrides = {}) => {
+          let response;
+          receiver(message, {...source, ...overrides}, reply => { response = reply; });
+          return response;
+        };
+        options.onPrompt({url, send, events:[...events]});
+      },
+    },
     runtime: {
+      id:"test-extension",
+      getURL: path => "chrome-extension://test-extension/" + path,
       onStartup: { addListener(callback) { startup = callback; } },
       onMessage: { addListener(callback) { receiver = callback; } },
       async sendNativeMessage(name, message) {
@@ -63,7 +76,11 @@ function browserFixture(browser, options = {}) {
       onCreated: { addListener(callback) { listener = callback; } },
       async search(query) {
         assert.equal(query.id, current.id);
-        searches += 1;
+        if (searches === 0 && options.onPrompt) {
+          searches = -1;
+          return [{...current, ...options.whileAsking}];
+        }
+        searches = Math.max(searches,0) + 1;
         if (searches > 2) {
           if (options.historyMissing) return [];
           return [{ ...current, state: options.completedDuringCancel ? "complete" : "interrupted" }];
@@ -80,7 +97,10 @@ function browserFixture(browser, options = {}) {
     },
   };
 
-  const context = vm.createContext({ [browser]: api, URL });
+  const context = vm.createContext({
+    [browser]: api, URL, crypto:{randomUUID:() => "request-id"},
+    setTimeout: options.timer ?? setTimeout, clearTimeout,
+  });
   const load = (file) => vm.runInContext(fs.readFileSync(path.join(sources, file), "utf8"), context);
   if (browser === "chrome") {
     context.importScripts = load;
@@ -102,6 +122,57 @@ function browserFixture(browser, options = {}) {
 }
 
 for (const browser of ["chrome", "browser"]) {
+  test(`${browser} asks once before sharing a URL and accepts only the requesting extension page`, async () => {
+    const rules = {askBeforeCapture:true};
+    const preview = {type:"drift-confirm-preview"};
+    const approve = {type:"drift-confirm-choice", approved:true};
+    const results = [];
+    const run = browserFixture(browser, {
+      item:{url:download.url + "?hidden=signature"}, rules,
+      onPrompt({url, send, events}) {
+        results.push(url, events, send(approve), send(preview, {id:"other"}),
+          send(preview, {url:"https://example.test/"}), send(preview, {frameId:3}),
+          send(preview, {tab:{incognito:true,id:77}}), send(preview)?.label, send(preview),
+          send(approve, {tab:{incognito:false,id:99}}), send(approve)?.ok, send(approve));
+      },
+    });
+    assert.deepEqual(await run(), ["check","reserve","cancel","start"]);
+    assert.deepEqual(results, ["chrome-extension://test-extension/confirm.html?request=request-id",
+      [], undefined, undefined, undefined, undefined, undefined, download.url,
+      undefined, undefined, true, undefined]);
+  });
+
+  test(`${browser} leaves declined, expired, paused, excluded or finished downloads alone`, async () => {
+    const rules = {askBeforeCapture:true};
+    const choose = approved => ({send}) => {
+      send({type:"drift-confirm-preview"});
+      send({type:"drift-confirm-choice", approved});
+    };
+    for (const changes of [
+      {onPrompt:choose(false)}, {whileAsking:{state:"complete"}}, {whileAsking:{paused:true}},
+      {whileAsking:{finalUrl:"https://other.test/"}}, {onPrompt(){throw Error("Tab unavailable");}},
+      {item:{incognito:true}}, {enabled:false}, {rules:{...rules,excludedTypes:"zip"}},
+    ]) {
+      assert.deepEqual(await browserFixture(browser,{rules,onPrompt:choose(true),...changes})(), []);
+    }
+    const store = {};
+    const changed = browserFixture(browser,{rules,store,onPrompt(info) {
+      store.enabled = false;
+      choose(true)(info);
+    }});
+    assert.deepEqual(await changed(), []);
+    let expire, prompts = 0;
+    const waiting = browserFixture(browser, {rules, onPrompt(){ prompts++; },
+      timer(callback) { expire = callback; }});
+    const original = waiting();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(await waiting(), []);
+    assert.equal(prompts,1);
+    expire();
+    assert.deepEqual(await original, []);
+    assert.deepEqual(await browserFixture(browser, {newRules:rules})(), ["check","reserve","discard"]);
+  });
+
   test(`${browser} sends a YouTube video only from a normal top-level YouTube tab`, async () => {
     const run = browserFixture(browser);
     const url = "https://www.youtube.com/watch?v=aqz-KE-bpKQ";
@@ -733,3 +804,22 @@ for (const browser of ["browser", "chrome"]) {
     assert.deepEqual(JSON.parse(JSON.stringify(sent[0])), {action:"batch", urls:[link], later:true});
   });
 }
+
+test("bounded site patterns match the whole host before sharing a URL", async () => {
+  const item = {url:"https://cdn-15.example.test/report.pdf"};
+  const matches = ["example.test", "*.example.test", "cdn-??.example.*",
+    "re:^cdn-[0-9]+\\.example\\.test$", "re:cdn-1?5\\.ex[a-z]*\\.test", "re:.*\\.test"];
+  for (const includedSites of matches) {
+    assert.deepEqual(await browserFixture("chrome", {item, rules:{includedSites}})(),
+      ["check","reserve","cancel","start"], includedSites);
+    assert.deepEqual(await browserFixture("browser", {item, rules:{excludedSites:includedSites}})(),
+      [], includedSites);
+  }
+  for (const includedSites of ["cdn-?.example.*", "re:cdn-1+\\.example\\.test",
+    "re:example\\.test", "re:.*\\.example", "re:.*\\.example\\.tes", "re:" + ".*".repeat(800) + "z"]) {
+    assert.deepEqual(await browserFixture("browser", {item, rules:{includedSites}})(), [], includedSites);
+  }
+  for (const excludedSites of ["re:([a-z]+)+", "re:[z-a]", "re:[x", "re:^$", "a".repeat(4097)]) {
+    assert.deepEqual(await browserFixture("chrome", {item, rules:{excludedSites}})(), []);
+  }
+});

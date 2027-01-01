@@ -8,6 +8,7 @@
 
 | Scope | Owner | Work in progress | Files or checks in use |
 |---|---|---|---|
+| E11 | Codex (parity/engine) | Add opt-in HTTPS login profiles using Windows native enterprise authentication. Test origin scoping and failure handling | `crates/drift-http/`, `docs/logins.md`, `Cargo.lock` |
 | U11 | Codex (parity/engine) | Verify MSI upgrades, publisher checks and optional macOS Sparkle packaging | `packaging/windows.py`, `crates/drift-update/`, `src/ui/updates.rs`, `docs/updates.md`, `packaging/`, `src/build.rs`, `.github/workflows/tests.yml` |
 
 ### Coordinating changes
@@ -144,7 +145,7 @@ the 0.4.0 code as read.
 | E8 | HTTP/2 | Not used (HTTP/1.1) | ❌ | ✅ with fallback | Done |
 | E9 | Connection reuse | Keeps connections alive per host | Per-request agent | ✅ pooled, per-host caps | Done |
 | E10 | Proxy support | HTTP/FTP/SOCKS, auth, exceptions | ❌ | ✅ all schemes | Done |
-| E11 | Auth | Basic/Digest/NTLM/Kerberos, site logins | URL userinfo only | ✅ + OS keychain | Partial |
+| E11 | Auth | Basic/Digest/NTLM/Kerberos, site logins | URL userinfo only | ✅ + OS keychain | Claimed |
 | E12 | Cookies/headers | Cookie import, Referer, UA, custom | ❌ (browser path only) | ✅ per job/profile | Done |
 | E13 | Mirrors | Multiple URLs per file | ❌ | ✅ probe + failover | Done |
 | E14 | Checksum | Size/integrity checks | ❌ | MD5/SHA-1/SHA-256/CRC32 | Done |

@@ -30,6 +30,8 @@ Select the active job and choose **Finish recording** to save the completed segm
 
 **Pause** stops without muxing. After a pause or process interruption, choose **Resume / Retry** while the playlist still includes the last completed segment of each recorded track. Drift verifies the saved bytes, matches that segment in the current playlist and discards any incomplete tail before continuing. Time and size limits include the saved portion. Verification can take a while on large recordings.
 
+During an active HLS recording, Drift checks the last completed segment whenever it reappears in a refreshed playlist. It stops if the sequence moves backward past that segment or if the reference changes. This includes changes to query parameters on signed URLs. A valid discontinuity marker on a new segment can advance the period without changing the previous segment.
+
 If the playlist moved past the saved segment, the source changed, or validation failed, Drift keeps the staged files. Old recordings without a checkpoint cannot be resumed safely. Copy any partial recording you need before choosing **Cancel**, which discards the staged files.
 
 ## Save separate audio and video

@@ -167,10 +167,20 @@ with TemporaryDirectory() as d, TemporaryDirectory() as helpers:
     header, *chunks = window.split("#EXTINF:")
     assert len(chunks) == 12
 
-    def sliding(offset):
-        return re.sub(
+    def sliding(offset, *, changed=False):
+        periods = (3, 7)
+        first = sum(i < offset for i in periods)
+        result = re.sub(
             r"#EXT-X-MEDIA-SEQUENCE:\d+", f"#EXT-X-MEDIA-SEQUENCE:{offset}", header
-        ) + "".join("#EXTINF:" + c for c in chunks[offset : offset + 4])
+        )
+        result += f"#EXT-X-DISCONTINUITY-SEQUENCE:{first}\n"
+        for index in range(offset, min(offset + 4, len(chunks))):
+            if index in periods:
+                result += "#EXT-X-DISCONTINUITY\n"
+            result += "#EXTINF:" + chunks[index]
+        if changed:
+            result = result.replace("window3.ts", "replaced.ts")
+        return result
 
     (work / "capped.m3u8").write_text(sliding(0))
     limit_kib = (
@@ -284,6 +294,11 @@ with TemporaryDirectory() as d, TemporaryDirectory() as helpers:
                 (work / "restart.m3u8").write_text(
                     sliding(min(requests.count(self.path) * 2, 8))
                 )
+            if self.path == "/changed.m3u8":
+                changed = self.path in requests
+                (work / "changed.m3u8").write_text(
+                    sliding(2 if changed else 0, changed=changed)
+                )
             if self.path == "/moving.m3u8":
                 (work / "moving.m3u8").write_text(
                     sliding(min(requests.count(self.path) * 2, 8))
@@ -349,6 +364,7 @@ with TemporaryDirectory() as d, TemporaryDirectory() as helpers:
             "indexed.mpd",
             "dynamic.mpd",
             "continued.mpd",
+            "changed.m3u8",
             *protected,
         ]:
             before = len(requests)
@@ -438,7 +454,11 @@ with TemporaryDirectory() as d, TemporaryDirectory() as helpers:
                         if name == "capped.m3u8"
                         else []
                     )
-                    + (["--record-seconds", "12"] if name == "moving.m3u8" else [])
+                    + (
+                        ["--record-seconds", "12"]
+                        if name in ("moving.m3u8", "changed.m3u8")
+                        else []
+                    )
                     + (
                         ["--record-seconds", "8", "--max-height", "90"]
                         if name == "dynamic.mpd"
@@ -451,6 +471,25 @@ with TemporaryDirectory() as d, TemporaryDirectory() as helpers:
                     timeout=30,
                 )
             output = work / Path(name).with_suffix(".mp4").name
+            if name == "changed.m3u8":
+                assert result.returncode and not output.exists(), result
+                entries = requests[before:]
+                assert entries == [
+                    "/changed.m3u8",
+                    *(f"/window{i}.ts" for i in range(4)),
+                    "/changed.m3u8",
+                ], entries
+                (marker,) = work.rglob("recording.json")
+                cursor = json.loads(marker.read_text())
+                assert cursor["next"] == 4 and cursor["elapsed"] == 4, cursor
+                (track,) = marker.parent.glob("track*.bin")
+                assert track.read_bytes() == b"".join(
+                    (work / f"window{i}.ts").read_bytes() for i in range(4)
+                )
+                print(
+                    "Changed HLS overlap stopped before appending, retained four verified segments"
+                )
+                continue
             if name in protected:
                 assert (
                     result.returncode

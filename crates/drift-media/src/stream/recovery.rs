@@ -143,7 +143,7 @@ impl Recorder {
 
     // A restarted channel can reuse sequence numbers. Require a matching
     // predecessor before accepting a new window following an interruption.
-    pub fn resume(&mut self, file: &mut File, start: u64, skipped: &[Part]) -> Result<()> {
+    pub fn check_predecessor(&self, skipped: &[Part]) -> Result<()> {
         if self.cursor.next.is_some()
             && !skipped
                 .last()
@@ -154,6 +154,11 @@ impl Recorder {
                     .into(),
             ));
         }
+        Ok(())
+    }
+
+    pub fn resume(&mut self, file: &mut File, start: u64, skipped: &[Part]) -> Result<()> {
+        self.check_predecessor(skipped)?;
         file.seek(SeekFrom::Start(self.cursor.bytes))?;
         file.set_len(self.cursor.bytes)?;
         self.cursor.next.get_or_insert(start);

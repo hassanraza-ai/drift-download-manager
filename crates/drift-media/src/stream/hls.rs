@@ -228,15 +228,19 @@ pub(super) async fn record(
             list.segments.truncate(keep);
             list.end_list = true;
             let mut track = media(&base, list)?;
+            if next - start > keep as u64 {
+                return Err(Error::NeedsRepair(
+                    "Live sequence reset. Staged recording retained.".into(),
+                ));
+            }
             if first {
-                if next - start > keep as u64 {
-                    return Err(Error::NeedsRepair(
-                        "Live sequence reset. Staged recording retained.".into(),
-                    ));
-                }
                 state.resume(&mut file, start, &track.parts[..skip])?;
                 advance(state.boundary());
                 first = false;
+            } else if skip != 0 {
+                // A channel can restart while the recorder is awake. Reusing
+                // a sequence number must not splice unrelated broadcasts.
+                state.check_predecessor(&track.parts[..skip])?;
             }
             track.parts.drain(..skip);
             if !track.parts.is_empty()

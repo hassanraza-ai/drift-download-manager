@@ -23,7 +23,7 @@ Choose **Quick start by language** in the offline manual. Select a language for 
 
 Press **F1** in the desktop library (or your assigned help key) to see the same reference under the keyboard shortcuts. This works without a network connection. Shortcut descriptions and the detailed English chapters are still in English.
 
-Both versions use [one topic index](site/topics.json). Each entry pairs a topic identifier with a list of control identifiers and their explanations. Use identifiers from the English catalog. The builder and desktop test check the references. The explanations are drafts and need review by fluent readers. To correct a guide, update [the quick start text](site/quickstart.json) and rebuild the manual with `python3 tools/build_docs.py`. The builder checks that each catalog has a guide and that each referenced button exists.
+Both versions use [one topic index](../crates/drift-ui/topics.json). Each entry pairs a topic identifier with a list of control identifiers and their explanations. Use identifiers from the English catalog. The builder and desktop test check the references. The explanations are drafts and need review by fluent readers. To correct a guide, update [the quick start text](site/quickstart.json) and rebuild the manual with `python3 tools/build_docs.py`. The builder checks that each catalog has a guide and that each referenced button exists.
 
 
 ## Find labels that still need work

@@ -292,6 +292,12 @@ The initial inspection found unnamed input fields. After adding names, two local
 
 The desktop [directory browser](remote-files.md#browse-a-folder) was exercised with the same isolated AT-SPI command. The client entered a loopback WebDAV collection, opened a subfolder, added its file to the link list and verified that the server received no file GET until Start downloads. It then read the active and paused states and removed the job.
 
+### Orca speech and keyboard focus
+
+With Orca 48.1 installed, add `--orca` to the isolated AT-SPI command above and use `LANG=C.UTF-8`. This opt-in test uses Orca's Python presentation generator with temporary preferences. It checks English names and roles without running a synthesizer. Other Orca versions may expose different Python APIs.
+
+In the Debian 13 trial, Orca generated the name and role of the import field, the provider checkbox with both checked states, Add download, Pause and the paused file row. Tab moved from Download links to Paste from clipboard to Expand batch. Shift+Tab retraced the same path. The fixture never activates Paste. Audio delivery, pronunciation, braille, additional dialogs and native screen-reader sessions still need manual review.
+
 ## 32-range desktop soak
 
 Run `xvfb-run -a python3 tools/soak_probe.py --desktop` with a Linux release build. Omit `--desktop` to measure the foreground CLI. The fixture uses one loopback origin, five jobs, and 7, 7, 6, 6 and 6 simultaneous ranges. Each connection receives 32 KiB every 1.5 seconds until the sample period ends. After that the origin sends the remaining bytes and the fixture checks every SHA-256. This measures sustained concurrency and memory, not maximum throughput.

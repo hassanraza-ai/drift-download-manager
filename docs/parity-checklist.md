@@ -112,7 +112,7 @@ Run `python3 tools/parity_coverage.py` to verify coverage, ordering and evidence
 | U5 | Exercised | The headless desktop passed 30 simulated system-theme and display-scale changes across four themes, 100–200% zoom and right-to-left sidebar placement. Actual monitors and mixed-script review remain. | `src/ui.rs` |
 | U6 | Exercised | 31 draft catalogs across 30 languages with 357 messages each. Two-width desktop test and audit pass. Only 9 fixed names and examples remain in scanned labels. Gate 32 still needs 95% measurement across the UI and native review. | `tools/locale_coverage.py` |
 | U7 | Exercised | All 18 defaults and remaps dispatched once. Desktop tests exercised 100-row scrolling, range selection, search, rename, paste, pause, resume and removal confirmation. | `crates/drift-ui/src/keys.rs` |
-| U8 | Partial | Linux AT-SPI add, pause, removal, storage warning and verification checks. NVDA, Orca and VoiceOver review pending. | `tools/accessibility_probe.py` |
+| U8 | Partial | Linux AT-SPI actions, storage and verification checks plus Orca 48.1 speech strings, checked states and keyboard traversal. Human listening, NVDA and VoiceOver checks remain. | `tools/accessibility_probe.py` |
 | U9 | Exercised | Optional floating drop target, visibility and completion behavior. | `src/ui/drop_zone.rs` |
 | U10 | Exercised | Both packaged Linux launchers opened exact URLs for review through GIO and AT-SPI with no request. Verify installed Explorer, Finder and Linux menu associations on clean machines. | `crates/drift-platform/src/shortcut.rs` |
 | U11 | Partial | Development MSI, DMG and Linux formats. Disposable-key Linux portable update and rollback. Publisher signing and platform updaters remain. | `docs/updates.md` |
@@ -120,7 +120,7 @@ Run `python3 tools/parity_coverage.py` to verify coverage, ordering and evidence
 | U13 | Exercised | Standalone and forwarded commands, schema 1 JSON, queue controls and repeatable public headers. The migration example `/d URL /p DIR /f NAME /q /n` saves a paused job. See README for supported switches. | `crates/drift-cli/src/lib.rs` |
 | U14 | Exercised | Linux HTTPS login, progress, pause, resume, logout, restart and replay tests over a temporary SSH tunnel between two loopback addresses. Gateway denied the API port. Real-device checks and external review remain. | `tools/web_probe.py` |
 | U15 | Exercised | Opt-in desktop Rust panic reports with local example, review, export and deletion. Four isolated restarts checked saved consent, worker panics, failed saves and revocation. No automatic upload or native crash dump. | `src/diagnostics.rs` |
-| U16 | Exercised | Offline help and F1 share 15 translated topics and 62 control explanations per catalog. All 31 language sections, 959 links and two-width desktop render checked. Longer English chapters and shortcut descriptions remain untranslated. Hosted manual layout test pending. | `tools/build_docs.py` |
+| U16 | Exercised | Offline help and F1 share 15 translated topics and 62 control explanations per catalog. All 31 language sections, 959 links and two-width desktop render checked. Longer English chapters and shortcut descriptions remain untranslated. Hosted offline layout checks passed at two widths in light and dark modes. | `tools/build_docs.py` |
 
 ## Remaining decisions and external checks
 

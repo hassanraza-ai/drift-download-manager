@@ -7,7 +7,8 @@ type Term = (&'static str, Vec<&'static str>);
 type Topic = (&'static str, Vec<Term>);
 
 static TOPICS: LazyLock<Vec<Topic>> = LazyLock::new(|| {
-    serde_json::from_str(include_str!("../../docs/site/topics.json")).expect("validated help index")
+    serde_json::from_str(include_str!("../../crates/drift-ui/topics.json"))
+        .expect("validated help index")
 });
 
 fn label(key: &str) -> &'static str {

@@ -116,7 +116,7 @@ def topic_reference(topics, labels, code):
 def quickstart():
     """Pair native-language guidance with the actual localized desktop buttons."""
     guides = json.loads((DOCS / "site/quickstart.json").read_text(encoding="utf-8"))
-    topics = json.loads((DOCS / "site/topics.json").read_text(encoding="utf-8"))
+    topics = json.loads((ROOT / "crates/drift-ui/topics.json").read_text(encoding="utf-8"))
     locales = ROOT / "crates/drift-ui/locales"
     if set(guides) != {p.stem for p in locales.glob("*.ftl")}:
         raise ValueError("Quick start guides and desktop catalogs must match")

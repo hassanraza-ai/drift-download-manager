@@ -124,7 +124,42 @@ def press(root, name, role=Atspi.Role.PUSH_BUTTON):
     time.sleep(0.3)
 
 
-def trial(root, folder, url):
+def speech(node, *expected):
+    # Orca 48's real presentation generator, without starting a synthesizer.
+    # Ignore surrounding context so a nearby label cannot satisfy this test.
+    from orca import script_manager
+
+    script = script_manager.get_manager().get_script(node.get_application())
+    utterance = script.speech_generator.generate_speech(node, includeContext=False)
+
+    def words(items):
+        for item in items:
+            if isinstance(item, str):
+                yield item
+            elif isinstance(item, (tuple, list)):
+                yield from words(item)
+
+    text = list(words(utterance))
+    name = node.get_name()
+    assert name and name in text, (name, text)
+    assert all(word in text for word in expected), (expected, text)
+    print("Orca", name, *expected, flush=True)
+
+
+def tab_to(root, key, name, role):
+    subprocess.run(["xdotool", "key", key], check=True, timeout=5)
+    node = wait(root, role, name)
+    deadline = time.monotonic() + 5
+    while time.monotonic() < deadline:
+        node.clear_cache()
+        if node.get_state_set().contains(Atspi.StateType.FOCUSED):
+            speech(node, "entry" if role == Atspi.Role.ENTRY else "button")
+            return
+        time.sleep(0.1)
+    raise AssertionError(f"{key} did not focus {name}")
+
+
+def trial(root, folder, url, orca=False):
     wait(root, Atspi.Role.ENTRY, "Optional list file")
     subprocess.run(
         [
@@ -140,16 +175,24 @@ def trial(root, folder, url):
         check=True,
         timeout=5,
     )
+    if orca:
+        speech(wait(root, Atspi.Role.ENTRY, "Optional list file"), "entry")
     helper = "Enable YouTube downloads with yt-dlp"
     checkbox = wait(root, Atspi.Role.CHECK_BOX, helper)
+    if orca:
+        speech(checkbox, "check box", "not checked")
     assert not checkbox.get_state_set().contains(Atspi.StateType.CHECKED)
     press(root, helper, Atspi.Role.CHECK_BOX)
     checkbox = wait(root, Atspi.Role.CHECK_BOX, helper)
     checkbox.clear_cache()
+    if orca:
+        speech(checkbox, "check box", "checked")
     assert checkbox.get_state_set().contains(Atspi.StateType.CHECKED)
     # Discard this draft preference without starting any provider.
     press(root, "Later")
     wait(root, Atspi.Role.ENTRY, "Search files and sites")
+    if orca:
+        speech(wait(root, Atspi.Role.PUSH_BUTTON, "Add download"), "button")
     press(root, "Site grabber")
     seed = wait(root, Atspi.Role.ENTRY, "start URL 1")
     assert seed.grab_focus()
@@ -218,6 +261,13 @@ def trial(root, folder, url):
         wait(root, Atspi.Role.COMBO_BOX, name)
     entry.clear_cache()
     assert entry.get_state_set().contains(Atspi.StateType.FOCUSED)
+    if orca:
+        speech(entry, "entry")
+        button = Atspi.Role.PUSH_BUTTON
+        tab_to(root, "Tab", "Paste from clipboard", button)
+        tab_to(root, "Tab", "Expand batch", button)
+        tab_to(root, "shift+Tab", "Paste from clipboard", button)
+        tab_to(root, "shift+Tab", "Download links", Atspi.Role.ENTRY)
     press(root, "Browse FTP or WebDAV", Atspi.Role.TOGGLE_BUTTON)
     field = wait(root, Atspi.Role.ENTRY, "Remote folder URL")
     assert field.grab_focus()
@@ -234,8 +284,12 @@ def trial(root, folder, url):
     press(root, "Start downloads")
     assert Source.started.wait(8), "No local request"
     press(root, "fixture.bin, Downloading", Atspi.Role.TOGGLE_BUTTON)
+    if orca:
+        speech(wait(root, Atspi.Role.PUSH_BUTTON, "Pause"), "button")
     press(root, "Pause")
     wait(root, Atspi.Role.TOGGLE_BUTTON, "fixture.bin, Paused")
+    if orca:
+        speech(wait(root, Atspi.Role.TOGGLE_BUTTON, "fixture.bin, Paused"), "toggle button")
     press(root, "Remove")
     wait(root, Atspi.Role.LABEL, "Remove 1 entries?")
     press(root, "Remove")
@@ -498,6 +552,9 @@ def main():
     )
     storage = parser.add_mutually_exclusive_group()
     storage.add_argument(
+        "--orca", action="store_true", help="Check English speech strings with Orca 48"
+    )
+    storage.add_argument(
         "--launchers",
         action="store_true",
         help="Exercise XDG startup and both packaged desktop files",
@@ -549,6 +606,11 @@ def main():
             None,
         )
         Atspi.init()
+        if args.orca:
+            # Orca 48 initializes the script registry before preferences.
+            from orca import script_manager, settings_manager  # noqa: F401
+
+            settings_manager.get_manager().activate(os.path.join(folder, "orca"))
         root = Atspi.get_desktop(0)
         if args.launchers:
             launch_trial(root, folder, env, server.server_port)
@@ -563,7 +625,7 @@ def main():
             if expected is not None:
                 storage_trial(root, expected, args.storage_volume)
                 return
-            trial(root, folder, f"http://127.0.0.1:{server.server_port}/")
+            trial(root, folder, f"http://127.0.0.1:{server.server_port}/", args.orca)
             checksum_trial(root, folder, f"http://127.0.0.1:{server.server_port}/")
             if args.ssh_python:
                 review_ssh(root, folder, args.ssh_python)

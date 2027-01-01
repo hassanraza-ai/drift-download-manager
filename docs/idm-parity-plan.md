@@ -8,7 +8,7 @@
 
 | Scope | Owner | Work in progress | Files or checks in use |
 |---|---|---|---|
-| U8 | Codex (parity/engine) | Test Orca speech generation and focus order on a disposable Linux session and synthetic downloads | `tools/accessibility_probe.py`, `tools/`, `src/ui/`, Linux accessibility tests |
+| U11 | Codex (parity/engine) | Exercise MSI upgrade, downgrade refusal and profile preservation. Extend the Windows signed update path | `packaging/windows.py`, `crates/drift-update/`, `src/ui/updates.rs`, `docs/updates.md` |
 
 ### Coordinating changes
 
@@ -234,10 +234,10 @@ the 0.4.0 code as read.
 | U5 | Themes/DPI/RTL | ✅ | Light only | ✅ dark/light/system, RTL | Done |
 | U6 | Localization | ~50 languages | English | 30+ at 1.0 | Done |
 | U7 | Keyboard shortcuts | ✅ | Partial | ✅ full + customizable | Done |
-| U8 | Accessibility | Weak | Weak | ✅ screen reader, contrast | Claimed |
+| U8 | Accessibility | Weak | Weak | ✅ screen reader, contrast | Partial |
 | U9 | Floating drop window | ✅ | ❌ | ✅ optional | Done |
 | U10 | Shell integration | ✅ IE/Explorer menus | ❌ | ✅ Explorer/Finder/Nautilus | Done |
-| U11 | Installer/updater | ✅ | DEB only | MSI/DMG/DEB/RPM/Flatpak + signed update | Partial |
+| U11 | Installer/updater | ✅ | DEB only | MSI/DMG/DEB/RPM/Flatpak + signed update | Claimed |
 | U12 | Portable mode | Unofficial | ❌ | ✅ first-class | Done |
 | U13 | Command line | ✅ `idman /d ...` | `--version` only | ✅ full + IDM-compatible shim | Done |
 | U14 | Remote control | ❌ | ❌ | ✅ web UI/API (differentiator) | Done |

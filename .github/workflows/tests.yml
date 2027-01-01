@@ -292,7 +292,7 @@ jobs:
           sudo apt-get install -y bubblewrap ffmpeg gnome-keyring dbus-daemon pandoc xvfb xauth libxkbcommon-x11-0 libgl1-mesa-dri libgl1 libegl1 at-spi2-core python3-gi gir1.2-atspi-2.0 xdotool
       - name: Exercise isolated completion programs
         if: matrix.os == 'ubuntu-24.04'
-        run: cargo test -p drift-platform --locked --lib linux_completion_sandbox -- --ignored
+        run: cargo test -p drift-platform --locked --lib linux_completion_sandbox -- --ignored --nocapture
       - name: Exercise the tray and notifications on a private desktop bus
         if: matrix.os == 'ubuntu-24.04'
         run: timeout 120 /usr/bin/python3 -P tools/shell_probe.py

@@ -148,9 +148,43 @@ fn checked_executable(path: &Path) -> io::Result<([u8; 32], File)> {
     io::copy(&mut file, &mut hash)?;
     Ok((hash.finalize().into(), file))
 }
+#[cfg(target_os = "linux")]
+fn sandbox_failure(diagnostic: &[u8]) -> io::Error {
+    if String::from_utf8_lossy(diagnostic)
+        .lines()
+        .any(|line| line.trim() == "bwrap: loopback: Failed RTM_NEWADDR: Operation not permitted")
+    {
+        return io::Error::new(
+            io::ErrorKind::Unsupported,
+            "The host denied Bubblewrap network isolation. The program was not approved.",
+        );
+    }
+    io::Error::other(
+        "Bubblewrap could not start the isolated test program. Check the installed version and user namespace policy.",
+    )
+}
+
 impl Program {
     /// The UI authorizes this exact executable and argument list for the selected scope.
     pub fn allow(path: &Path, args: &str) -> io::Result<Self> {
+        let program = Self::prepare(path, args)?;
+        #[cfg(target_os = "linux")]
+        {
+            // Test the full policy with a fixed system executable. Never
+            // start the selected program as a way of checking availability.
+            let probe = Self::prepare(Path::new("/usr/bin/true"), "")?
+                .command()?
+                .stderr(Stdio::piped())
+                .output()
+                .map_err(|e| io::Error::other(format!("Could not start Bubblewrap: {e}")))?;
+            if !probe.status.success() {
+                return Err(sandbox_failure(&probe.stderr));
+            }
+        }
+        Ok(program)
+    }
+
+    fn prepare(path: &Path, args: &str) -> io::Result<Self> {
         if args.len() > 8192 || args.contains('\0') {
             return Err(io::Error::other("Invalid program arguments."));
         }
@@ -220,13 +254,18 @@ impl Program {
             const POLICY: &str = r#"
                 (version 1)
                 (deny default)
-                (allow process-exec (literal (param "PROGRAM")))
+                (allow process-exec* (literal (param "PROGRAM")))
                 (allow sysctl-read)
+                (allow signal (target self))
+                (allow file-read* (literal "/") (literal "/dev/urandom") (literal "/dev/random"))
+                (allow file-read-metadata (literal "/bin") (literal "/usr") (literal "/usr/bin"))
                 (allow file-read* file-map-executable
                     (literal (param "PROGRAM"))
                     (subpath "/System/Library")
                     (subpath "/usr/lib")
-                    (subpath "/private/var/db/dyld"))
+                    (subpath "/private/var/db/dyld")
+                    (subpath "/System/Volumes/Preboot/Cryptexes/OS/usr/lib")
+                    (subpath "/System/Volumes/Preboot/Cryptexes/OS/System/Library"))
                 (allow file-read* file-write-data (literal "/dev/null"))
             "#;
             let mut parameter = std::ffi::OsString::from("PROGRAM=");
@@ -315,6 +354,20 @@ mod tests {
 
     #[cfg(target_os = "linux")]
     #[test]
+    fn distinguish_network_policy_denial_from_other_setup_errors() {
+        let denied =
+            sandbox_failure(b"bwrap: loopback: Failed RTM_NEWADDR: Operation not permitted\n");
+        assert_eq!(denied.kind(), io::ErrorKind::Unsupported);
+        for other in ["", "bwrap: unknown option", "arbitrary diagnostic"] {
+            let error = sandbox_failure(other.as_bytes());
+            assert_eq!(error.kind(), io::ErrorKind::Other);
+            if !other.is_empty() {
+                assert!(!error.to_string().contains(other));
+            }
+        }
+    }
+    #[cfg(target_os = "linux")]
+    #[test]
     #[ignore = "requires Bubblewrap with unprivileged user namespaces"]
     fn linux_completion_sandbox() {
         let name = "completion::tests::linux_completion_sandbox";
@@ -351,8 +404,23 @@ mod tests {
         let program = Program::allow(
             &std::env::current_exe().unwrap(),
             &format!("--exact\n{name}\n--ignored\n--nocapture\n--skip\n{port}"),
-        )
-        .unwrap();
+        );
+        let program = match program {
+            Ok(program) => program,
+            Err(error) if error.kind() == io::ErrorKind::Unsupported => {
+                assert!(
+                    error
+                        .to_string()
+                        .contains("denied Bubblewrap network isolation")
+                );
+                assert!(Program::allow(Path::new("/usr/bin/true"), "").is_err());
+                println!(
+                    "::warning::Host denied isolated networking. Verified refusal at approval. A live sandbox trial is still needed on a supported host."
+                );
+                return;
+            }
+            Err(e) => panic!("Unexpected sandbox failure: {e}"),
+        };
         let output = program
             .command()
             .unwrap()
@@ -390,13 +458,19 @@ mod tests {
         let marker = std::env::temp_dir().join(format!("drift-test-{}", std::process::id()));
         File::create_new(&marker).unwrap();
         let probe = |path: &Path| {
-            Program::allow(program, &format!("-e\n{}", path.display()))
+            let output = Program::allow(program, &format!("-e\n{}", path.display()))
                 .unwrap()
                 .command()
                 .unwrap()
-                .status()
-                .unwrap()
-                .code()
+                .stderr(Stdio::piped())
+                .output()
+                .unwrap();
+            eprintln!(
+                "macOS sandbox test {}: {}",
+                output.status,
+                String::from_utf8_lossy(&output.stderr)
+            );
+            output.status.code()
         };
         let visible = probe(program);
         let hidden = probe(&marker);
@@ -409,7 +483,7 @@ mod tests {
     fn only_absolute_native_paths_and_literal_arguments() {
         assert!(Program::allow(Path::new("drift"), "").is_err());
         let mut program =
-            Program::allow(&std::env::current_exe().unwrap(), "two words\n$HOME *").unwrap();
+            Program::prepare(&std::env::current_exe().unwrap(), "two words\n$HOME *").unwrap();
         assert_eq!(program.args, ["two words", "$HOME *"]);
         #[cfg(not(windows))]
         {

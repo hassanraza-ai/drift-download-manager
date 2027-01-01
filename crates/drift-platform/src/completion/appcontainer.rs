@@ -102,7 +102,14 @@ fn launch(path: &Path, args: &[String], profile: &Profile) -> io::Result<OwnedHa
     let mut line = command_line(path, args);
     let root =
         std::env::var_os("SystemRoot").ok_or_else(|| io::Error::other("Missing SystemRoot."))?;
-    let mut env = "SystemRoot=".encode_utf16().collect::<Vec<_>>();
+    // CreateProcessW needs LOCALAPPDATA to resolve the new container's
+    // package directory. Keep the explicit environment sorted and minimal.
+    let local = std::env::var_os("LOCALAPPDATA")
+        .ok_or_else(|| io::Error::other("Missing LOCALAPPDATA."))?;
+    let mut env = "LOCALAPPDATA=".encode_utf16().collect::<Vec<_>>();
+    env.extend(local.encode_wide());
+    env.push(0);
+    env.extend("SystemRoot=".encode_utf16());
     env.extend(root.encode_wide());
     env.extend([0, 0]);
     let cwd = wide(&root);

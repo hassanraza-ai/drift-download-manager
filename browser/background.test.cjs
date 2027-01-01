@@ -331,3 +331,61 @@ for (const browser of ["browser", "chrome"]) {
     ]);
   });
 }
+
+test("media picker requires a trusted click, fresh resources and popup review", () => {
+  const url = "https://media.test/file.m3u8?secret=fixture";
+  let resources = [url + "#fragment", url, "https://u:p@media.test/private.mp4",
+    "blob:unsupported", "https://[error", "https://media.test/demo.mp4"];
+  let cleanup;
+  let current;
+  const element = () => ({
+    style: {}, children: [], attrs: {},
+    append(...items) { this.children.push(...items); },
+    setAttribute(key, value) { this.attrs[key] = value; },
+    attachShadow(options) {
+      assert.equal(options.mode, "closed");
+      this.root = element();
+      return this.root;
+    },
+    remove() { this.removed = true; },
+  });
+  const ctx = vm.createContext({
+    URL, performance: {getEntriesByType: () => []},
+    addEventListener(type, fn) { assert.equal(type, "pagehide"); cleanup = fn; },
+    removeEventListener(type, fn) { assert.equal(fn, cleanup); cleanup = null; },
+    document: {
+      documentElement: {append(host) { current = host; }},
+      createElement: element,
+      querySelectorAll() { return resources.map(src => ({src})); },
+    },
+  });
+  vm.runInContext(fs.readFileSync(path.join(sources, "common.js"), "utf8"), ctx);
+  const inspect = ctx.inspectPage;
+  const box = () => current.root.children[0];
+  const pick = () => box().children[3].onclick({isTrusted: true});
+  assert.equal(inspect("panel"), 2);
+  assert.equal(box().children[3].textContent, "media.test/file.m3u8");
+  assert(!JSON.stringify(current).includes("secret"));
+  box().children[3].onclick({isTrusted: false});
+  assert.equal(inspect("reviewMedia").pick, null);
+  pick();
+  assert.equal(inspect("reviewMedia").pick, url);
+  assert(current.removed);
+  assert.equal(inspect("reviewMedia").pick, null);
+  inspect("panel");
+  const previous = current;
+  inspect("panel");
+  assert(previous.removed);
+  pick();
+  resources = ["https://media.test/new.webm"];
+  assert.equal(inspect("reviewMedia").pick, null);
+  inspect("panel");
+  pick();
+  cleanup();
+  assert.equal(inspect("reviewMedia").pick, null);
+  inspect("panel");
+  box().onkeydown({key: "Escape"});
+  assert(current.removed);
+  resources = [];
+  assert.equal(inspect("panel"), 0);
+});

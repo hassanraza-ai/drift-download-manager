@@ -78,6 +78,28 @@ def main():
                 expect(page.locator("#activity")).to_contain_text("No transfers")
                 page.locator("#open").click()
                 expect(status).to_contain_text("Opened Drift")
+            # Exercise keyboard selection in the packaged panel with a
+            # synthetic video source. No extra host permission is needed.
+            assert page.evaluate("""() => {
+                const video = document.createElement("video");
+                video.preload = "none";
+                const source = document.createElement("source");
+                source.src = "https://media.invalid/pick.webm?secret=test";
+                video.append(source);
+                const anchor = document.createElement("button");
+                document.body.append(video, anchor);
+                anchor.focus();
+                return inspectPage("panel");
+            }""") == 1
+            page.keyboard.press("Tab")  # Close
+            page.keyboard.press("Tab")  # Media link
+            page.keyboard.press("Enter")
+            assert page.evaluate('inspectPage("reviewMedia").pick') == (
+                "https://media.invalid/pick.webm?secret=test"
+            )
+            assert page.evaluate('inspectPage("reviewMedia").pick') is None
+            page.reload()
+            expect(toggle).to_be_enabled()
             # Render safe synthetic review data without requesting host permissions.
             page.evaluate("""() => {
                 candidates = ["https://docs.example.org/file.PDF?token=secret",

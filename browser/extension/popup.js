@@ -83,23 +83,35 @@ byId("clear").onclick = () => { selected.clear(); renderLinks(); };
 async function discover(mode) {
   const [tab] = await driftBrowser.tabs.query({active: true, currentWindow: true});
   if (!tab || tab.incognito) throw Error("Choose a non-private tab.");
-  let urls;
+  let urls, pick;
   if (mode === "recent") {
     urls = await recentDownloads();
   } else {
     const [frame] = await driftBrowser.scripting.executeScript({
-      target: {tabId: tab.id}, func: inspectPage, args: [mode],
+      target: {tabId: tab.id}, func: inspectPage, args: [mode === "media" ? "reviewMedia" : mode],
     });
-    urls = frame.result;
+    if (mode === "panel") {
+      if (frame.result) window.close();
+      else feedback.textContent = "No media found. Try playing the video first.";
+      return;
+    }
+    if (mode === "media") ({urls, pick} = frame.result);
+    else urls = frame.result;
   }
   candidates = [...new Set(urls.map(directUrl).filter(Boolean))];
   selected.clear();
+  if (pick && candidates.includes(pick)) {
+    candidates = [pick, ...candidates.filter(url => url !== pick)];
+    selected.add(pick);
+  }
   for (const field of ["filter", "types", "site"]) byId(field).value = "";
   byId("review").hidden = !candidates.length;
   feedback.textContent = candidates.length ? candidates.length + " direct links found." : "No direct links found.";
+  if (selected.size) feedback.textContent = "Panel choice selected. Review before sending.";
   renderLinks();
+  byId("results").scrollTop = 0;
 }
-for (const mode of ["links","media","extras","recent"]) {
+for (const mode of ["links","media","panel","extras","recent"]) {
   byId(mode).onclick = () => discover(mode).catch(() => {
     byId("review").hidden = true;
     feedback.textContent = "Open a normal HTTP or HTTPS tab to review links.";

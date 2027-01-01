@@ -55,14 +55,14 @@ Run `python3 tools/parity_coverage.py` to verify coverage, ordering and evidence
 |---|---|---|---|
 | B1 | Partial | Chromium and Firefox Linux handoffs plus cancellation race tests. Complete the browser, operating system and 100-site matrix. | `browser/smoke.py` |
 | B2 | Partial | Context menus for links, images, media and pages. Verify each menu on every supported browser. | `browser/extension/background.js` |
-| B3 | Partial | Popup results, resource timing, DOM discovery and optional video button. Generic floating media overlay and broader discovery remain. | `browser/extension/popup.js` |
+| B3 | Partial | On-demand floating panel, popup review, resource timing and DOM discovery. Verify discovery and keyboard access across browser families. | `browser/extension/popup.js` |
 | B4 | Exercised | Page link selection, filtering, hidden selection counts and paused batch review. | `browser/background.test.cjs` |
 | B5 | Exercised | Domain, type and minimum size filters with exclusion precedence. | `browser/extension/common.js` |
 | B6 | Open | Browser session credentials are not passed. A desktop login profile is available for supported HTTPS jobs. | `docs/browser.md` |
 | B7 | Partial | Private downloads are skipped. The requested user-configurable private mode remains open. | `browser/extension/background.js` |
 | B8 | Open | Sideloaded packages only. Store signing, submission, approvals and live update checks remain. | `browser/package.py` |
 | B9 | Partial | User registration and package integration. Verify clean installs and removal in each browser and OS combination. | `browser/package_test.py` |
-| B10 | Partial | Recent lists up to 100 safe completed downloads for explicit selection. Verify the history workflow on both browser APIs. | `browser/extension/popup.js` |
+| B10 | Partial | Recent lists up to 100 safe completed downloads for explicit selection. Synthetic history tests on both browser APIs await hosted verification. | `browser/extension/popup.js` |
 
 ## Queues, automation and organization
 

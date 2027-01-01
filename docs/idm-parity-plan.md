@@ -8,7 +8,8 @@
 
 | Scope | Owner | Work in progress | Files or checks in use |
 |---|---|---|---|
-| B7 | Codex (parity/engine) | Opt-in review in a private tab with per-send consent. Keep automatic capture and history import off in private mode | `browser/extension`, browser manifests and tests, `docs/browser.md` |
+| M10 | Codex (parity/engine) | Verify poster and caption discovery with synthetic Chromium and Firefox documents | `browser/smoke.py`, `browser/firefox_probe.py` |
+| B2 | Codex (parity/engine) | Exercise browser context menu installation and link, page, image, video and audio handoff | `browser/extension/background.js`, `browser/background.test.cjs` |
 
 ### Coordinating changes
 
@@ -168,7 +169,7 @@ the 0.4.0 code as read.
 | M7 | DASH (MPD) | ✅ | ❌ | ✅ | Partial |
 | M8 | Separate A/V mux | ✅ | ❌ | ✅ ffmpeg optional | Done |
 | M9 | Quality/resolution picker | ✅ media panel | ❌ | ✅ | Done |
-| M10 | Subtitles/thumbnails | Partial | ❌ | ✅ optional | Partial |
+| M10 | Subtitles/thumbnails | Partial | ❌ | ✅ optional | Claimed |
 | M11 | YouTube and similar | Removed/unreliable | ✅ via yt-dlp | Optional sidecar, clear legal notice | Partial |
 | M12 | Live stream record | Partial | ❌ | ✅ with duration cap | Done |
 | M13 | DRM content | Refuses/fails | ❌ | Detect and refuse explicitly | Done |
@@ -178,12 +179,12 @@ the 0.4.0 code as read.
 | # | Capability | IDM behavior | Drift 0.4 | Target | Work |
 |---|---|---|---|---|---|
 | B1 | Take over browser downloads | ✅ all major browsers | ✅ Chrome/Firefox (Linux) | ✅ Chrome/Edge/Brave/Opera/Firefox, Win/mac/Linux | Partial |
-| B2 | "Download with..." context menu | ✅ | Partial (YouTube button) | ✅ links, media, page | Partial |
+| B2 | "Download with..." context menu | ✅ | Partial (YouTube button) | ✅ links, media, page | Claimed |
 | B3 | Media panel / floating button | ✅ | ❌ | ✅ overlay + popup list | Done |
 | B4 | Download all links | ✅ filtered dialog | ❌ | ✅ | Done |
 | B5 | Capture exclusions | Site/type/size lists | ❌ | ✅ | Done |
 | B6 | Pass cookies/referer/UA | ✅ | Headers passed | ✅ + encrypted storage | Open |
-| B7 | Private/incognito behavior | Configurable | Skipped | Configurable | Claimed |
+| B7 | Private/incognito behavior | Configurable | Skipped | Configurable | Done |
 | B8 | Extension auto-update | Via store | Manual sideload | Store + signed self-update | External |
 | B9 | Native host install | Silent | DEB only | Per-user installer, all OSes | Partial |
 | B10 | Browser download history import | Partial | ❌ | ✅ (Chrome/Firefox APIs) | Done |

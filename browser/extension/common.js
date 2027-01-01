@@ -26,7 +26,7 @@ async function recentDownloads() {
   });
   const links = new Set();
   for (const item of results.slice(0, 100)) {
-    if (item.incognito || item.danger !== "safe" || item.state !== "complete") continue;
+    if (item.incognito !== false || item.danger !== "safe" || item.state !== "complete") continue;
     const url = directUrl(item.finalUrl || item.url);
     if (url) links.add(url);
   }

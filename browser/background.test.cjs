@@ -8,6 +8,7 @@ const sources = path.join(__dirname, "extension");
 const host = "io.github.hassanraza_ai.drift";
 const download = {
   id: 17,
+  incognito: false,
   url: "https://example.test/file.zip",
   danger: "safe",
   state: "in_progress",
@@ -170,6 +171,7 @@ for (const browser of ["chrome", "browser"]) {
     for (const options of [
       { enabled: false },
       { item: { incognito: true } },
+      { item: { incognito: undefined } },
       { item: { danger: "malicious" } },
       { item: { mime: "text/html; charset=utf-8" } },
       { item: { url: "blob:https://example.test/id" } },
@@ -309,6 +311,7 @@ for (const browser of ["browser", "chrome"]) {
     const item = {...download, state: "complete"};
     const files = [
       {...item, finalUrl: "https://example.test/redirect.zip?key=fixture#fragment"},
+      {...item, incognito: undefined, url: "https://example.test/unknown-mode"},
       {...item, incognito: true, url: "https://example.test/private"},
       {...item, danger: "uncommon", url: "https://example.test/uncommon"},
       {...item, danger: undefined, url: "https://example.test/unknown"},
@@ -316,7 +319,7 @@ for (const browser of ["browser", "chrome"]) {
       {...item, finalUrl: "file:///private"},
       {...item, url: "https://name:password@example.test/path"},
       item, {...item, url: item.url + "#same"},
-      ...Array(91).fill(item), {...item, url: "https://example.test/too-old"},
+      ...Array(90).fill(item), {...item, url: "https://example.test/too-old"},
     ];
     const ctx = vm.createContext({URL, [browser]: {downloads: {
       async search(query) {
@@ -407,5 +410,91 @@ for (const browser of ["browser", "chrome"]) {
       assert.deepEqual(await run(), ["check","reserve","cancel","start"]);
       assert.deepEqual(received, [expected]);
     }
+  });
+}
+
+for (const browser of ["browser", "chrome"]) {
+  test(browser + " private popup requires tab-local review and fresh consent for each selection", async () => {
+    const tab = { id: 42, incognito: true };
+    const calls = [];
+    const elements = new Map();
+    const element = () => ({
+      checked: false, value: "", hidden: true,
+      append() {}, replaceChildren() {}, addEventListener() {},
+    });
+    const get = id => {
+      if (!elements.has(id)) elements.set(id, element());
+      return elements.get(id);
+    };
+    const document = {
+      getElementById: get, querySelector: s => get(s.slice(1)), createElement: element,
+    };
+    const link = "https://example.test/one.pdf?token=fixture";
+    const api = {
+      extension: { inIncognitoContext: true },
+      storage: {local: {
+        get() { calls.push("read storage"); },
+        set() { calls.push("write storage"); },
+      }},
+      downloads: {async search() { calls.push("history"); return []; }},
+      tabs: {async query() { return [{...tab}]; }},
+      scripting: {async executeScript({target, args}) {
+        calls.push(["inspect",target.tabId, args[0]]);
+        return [{result:[link]}];
+      }},
+      runtime: {async sendNativeMessage(name, message) {
+        assert.equal(name, host);
+        calls.push(message.action);
+        if (message.action === "hello") return {ok:true,proto:2,caps:["batch"]};
+        assert.deepEqual([...message.urls], [link]);
+        return {ok:true};
+      }},
+    };
+    const context = vm.createContext({[browser]: api, URL, TextEncoder, document});
+    for (const script of ["common.js","popup.js"]) {
+      vm.runInContext(fs.readFileSync(path.join(sources,script),"utf8"),context);
+    }
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(get("privateGate").hidden, false);
+    assert.equal(get("rules").hidden, true);
+    assert.equal(get("actions").hidden, true);
+    const check = (id, value = true) => {
+      const box=get(id);
+      box.checked = value;
+      box.onchange();
+    };
+    await get("links").onclick();
+    check("reviewPrivate");
+    assert.equal(get("actions").hidden,false);
+    await get("recent").onclick();
+    await get("panel").onclick();
+    assert.deepEqual(calls, []);
+    await get("links").onclick();
+    assert.deepEqual(calls,[["inspect",42,"links"]]);
+    check("select");
+    assert.equal(get("send").disabled,true);
+    await get("send").onclick();
+    check("confirmPrivate");
+    assert.equal(get("send").disabled,false);
+    get("filter").oninput();
+    assert.equal(get("send").disabled,true);
+    check("confirmPrivate");
+    tab.id++;
+    await get("send").onclick();
+    tab.id--;
+    assert.equal(get("send").disabled,true);
+    check("confirmPrivate");
+    check("reviewPrivate",false);
+    await get("send").onclick();
+    assert.equal(get("review").hidden,true);
+    assert.deepEqual(calls,[["inspect",42,"links"]]);
+    check("reviewPrivate");
+    await get("links").onclick();
+    check("select");
+    check("confirmPrivate");
+    await get("send").onclick();
+    assert.equal(get("confirmPrivate").checked,false);
+    assert.equal(get("send").disabled,true);
+    assert.deepEqual(calls,[["inspect",42,"links"],["inspect",42,"links"],"hello","batch"]);
   });
 }

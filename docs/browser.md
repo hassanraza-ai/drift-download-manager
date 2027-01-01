@@ -35,6 +35,16 @@ Filter by site, filename or a comma-separated extension list such as `pdf, zip`.
 
 Some downloads require a logged-in session. The extension does not automatically transfer browser cookies. For a supported HTTPS origin, see [site logins](logins.md). For a media manifest, check [stream compatibility](streams.md).
 
+## Review a link in a private window
+
+Automatic capture, the context menu, the media panel and recent-download import skip private tabs. To review links manually, first allow the extension in private windows in your browser’s extension settings. The extension uses the [Chromium](https://developer.chrome.com/docs/extensions/reference/manifest/incognito) and [Firefox](https://developer.mozilla.org/en-US/docs/Mozilla/Add-ons/WebExtensions/manifest.json/incognito) spanning mode. It keeps the private review state in the popup and does not write private links or confirmations to extension storage.
+
+1. In the private tab, open Drift’s extension and enable **Review links in this private tab**.
+2. Choose **Page links**, **Media** or **Captions & posters**. Select what you want.
+3. Confirm that Drift can save the selection, then press **Send**. Changing the selection requires a fresh confirmation. Closing the popup ends review.
+
+**A transfer to the desktop leaves private browsing.** Drift stores the full URL, including query values hidden during review, in its normal queue. The record and any downloaded files remain after the private window closes. Leave the selection unsent to avoid this.
+
 ## Recover an interrupted handoff
 
 When the browser reports a file type, compatible hosts receive its MIME type without parameters for [category routing](automation.md). Older hosts still receive just the link for the reservation. The desktop reserves a paused job before the extension cancels a browser download. The extension checks the item again before cancellation. If the browser finished first, Drift discards the reservation. If cancellation succeeded and the browser history entry disappeared, Drift keeps the reserved copy. A lost acknowledgement can be retried after the browser restarts. A short-lived reservation can remain in the desktop for manual review.

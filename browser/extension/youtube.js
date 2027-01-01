@@ -1,6 +1,7 @@
 "use strict";
 
 (() => {
+  if (driftBrowser.extension?.inIncognitoContext !== false) return;
   const component = document.createElement("div");
   component.id = "drift-youtube-download";
   const button = document.createElement("button");

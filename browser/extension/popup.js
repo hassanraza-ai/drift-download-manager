@@ -3,8 +3,45 @@
 const toggle = document.querySelector("#enabled");
 const feedback = document.querySelector("#status");
 
+const byId = id => document.getElementById(id);
+const ruleKeys = ["includedSites", "includedTypes", "excludedSites", "excludedTypes", "minKiB"];
+let sourceTab;
+let sending = false;
+let generation = 0;
+async function currentTab() {
+  const [tab] = await driftBrowser.tabs.query({active: true, currentWindow: true});
+  if (!Number.isInteger(tab?.id) || typeof tab.incognito !== "boolean" ||
+      (sourceTab && (tab.id !== sourceTab.id || tab.incognito !== sourceTab.incognito))) {
+    throw Error("Reopen Drift on the tab you want to review.");
+  }
+  return tab;
+}
+
 async function initialize() {
-  const { enabled = true } = await driftBrowser.storage.local.get("enabled");
+  sourceTab = await currentTab();
+  if (sourceTab.incognito) {
+    // Never persist approval, private links or review state in shared storage.
+    byId("privateGate").hidden = false;
+    byId("privateWarning").hidden = false;
+    byId("recent").hidden = byId("panel").hidden = true;
+    feedback.textContent = "Private tab. Automatic capture is off.";
+    const consent = byId("reviewPrivate");
+    consent.checked = false;
+    consent.onchange = () => {
+      generation++;
+      byId("actions").hidden = !consent.checked;
+      byId("review").hidden = true;
+      selected.clear();
+      candidates = [];
+      renderLinks();
+      feedback.textContent = consent.checked ? "Choose what to review." : "Private review is off.";
+    };
+    return;
+  }
+  byId("actions").hidden = byId("captureSetting").hidden = byId("rules").hidden = false;
+  const values = await driftBrowser.storage.local.get(["enabled", ...ruleKeys]);
+  const { enabled = true } = values;
+  for (const key of ruleKeys) if (key in values) byId(key).value = values[key];
   toggle.checked = enabled;
   toggle.disabled = false;
   toggle.addEventListener("change", async () => {
@@ -29,12 +66,8 @@ initialize().catch(() => {
   feedback.textContent = "Could not load settings.";
 });
 
-const byId = id => document.getElementById(id);
-const ruleKeys = ["includedSites", "includedTypes", "excludedSites", "excludedTypes", "minKiB"];
-driftBrowser.storage.local.get(ruleKeys).then(values => {
-  for (const key of ruleKeys) if (key in values) byId(key).value = values[key];
-});
 byId("save").onclick = async () => {
+  if (sourceTab?.incognito !== false) return;
   if (!byId("minKiB").reportValidity()) return;
   const options = Object.fromEntries(ruleKeys.map(key => [key, byId(key).value.trim()]));
   await driftBrowser.storage.local.set(options);
@@ -75,14 +108,25 @@ function renderLinks() {
   const stream = [...selected].some(isStream);
   byId("quality").hidden = !stream;
   byId("send").textContent = stream ? (selected.size === 1 ? "Capture stream with FFmpeg" : "Select one stream at a time") : "Send " + selected.size + " to Drift";
-  byId("send").disabled = !selected.size || (stream && selected.size !== 1);
+  byId("confirmPrivate").checked = false;
+  updateSend();
 }
+function updateSend() {
+  byId("send").disabled = sending || !selected.size ||
+    (selected.size > 1 && [...selected].some(isStream)) ||
+    (sourceTab?.incognito && !(byId("reviewPrivate").checked && byId("confirmPrivate").checked));
+}
+byId("confirmPrivate").onchange = updateSend;
 for (const field of ["filter", "types", "site"]) byId(field).oninput = renderLinks;
 byId("clear").onclick = () => { selected.clear(); renderLinks(); };
 
 async function discover(mode) {
-  const [tab] = await driftBrowser.tabs.query({active: true, currentWindow: true});
-  if (!tab || tab.incognito) throw Error("Choose a non-private tab.");
+  const request = ++generation;
+  const tab = await currentTab();
+  if (request !== generation || !sourceTab || sending) return;
+  if (tab.incognito && (!byId("reviewPrivate").checked || mode === "recent" || mode === "panel")) return;
+  byId("review").hidden = true;
+  byId("confirmPrivate").checked = false;
   let urls, pick;
   if (mode === "recent") {
     urls = await recentDownloads();
@@ -98,6 +142,7 @@ async function discover(mode) {
     if (mode === "media") ({urls, pick} = frame.result);
     else urls = frame.result;
   }
+  if (request !== generation) return;
   candidates = [...new Set(urls.map(directUrl).filter(Boolean))];
   selected.clear();
   if (pick && candidates.includes(pick)) {
@@ -118,8 +163,18 @@ for (const mode of ["links","media","panel","extras","recent"]) {
   });
 }
 byId("send").onclick = async () => {
+  updateSend();
+  if (byId("send").disabled || !sourceTab) return;
+  const request = ++generation;
+  sending = true;
   byId("send").disabled = true;
   try {
+    const tab = await currentTab();
+    if (request !== generation || (tab.incognito &&
+        !(byId("reviewPrivate").checked && byId("confirmPrivate").checked))) {
+      throw Error("Review the selection before sending.");
+    }
+    byId("confirmPrivate").checked = false;
     const urls = [...selected];
     const later = byId("later").checked;
     let count = 1;
@@ -135,6 +190,7 @@ byId("send").onclick = async () => {
   } catch (error) {
     feedback.textContent = error.message;
   }
+  sending = false;
   renderLinks();
 };
 

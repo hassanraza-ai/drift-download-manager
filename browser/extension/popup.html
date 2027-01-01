@@ -10,14 +10,15 @@
   </head>
   <body>
     <h1>Drift</h1>
-    <label><input type="checkbox" id="enabled" disabled> Capture downloads</label>
+    <label id="privateGate" hidden><input type="checkbox" id="reviewPrivate" autocomplete="off"> Review links in this private tab until the popup closes</label>
+    <label id="captureSetting" hidden><input type="checkbox" id="enabled" disabled> Capture downloads</label>
     <p id="status" role="status">Checking the connection…</p>
     <div class="filters" id="desktop" hidden>
       <button id="open">Open Drift</button>
       <button id="progress">Check transfers</button>
     </div>
     <output id="activity" aria-live="polite"></output>
-    <nav><button id="links">Page links</button><button id="media">Media</button><button id="panel">Show media panel</button><button id="recent">Recent</button><button id="extras">Captions &amp; posters</button></nav>
+    <nav id="actions" hidden><button id="links">Page links</button><button id="media">Media</button><button id="panel">Show media panel</button><button id="recent">Recent</button><button id="extras">Captions &amp; posters</button></nav>
     <section hidden id="review">
       <input type="search" id="filter" placeholder="Filter by filename or site" aria-label="Filter results">
       <div class="filters">
@@ -32,9 +33,10 @@
       <label id="quality" hidden>Stream quality
         <select id="height"><option value="0">Highest</option><option value="2160">Up to 2160p</option><option value="1080">Up to 1080p</option><option value="720">Up to 720p</option><option value="480">Up to 480p</option></select>
       </label>
+      <label id="privateWarning" hidden><input type="checkbox" id="confirmPrivate" autocomplete="off"> Save this selection in Drift. Full URLs, including hidden query values, remain in desktop history after private browsing ends.</label>
       <button id="send" disabled>Send to Drift</button>
     </section>
-    <details><summary>Automatic capture rules</summary>
+    <details id="rules" hidden><summary>Automatic capture rules</summary>
       <p>Leave both allow lists blank for all sites and file types. Exclusions take priority. Turn off Capture downloads for manual use only.</p>
       <label>Only sites <input id="includedSites" placeholder="example.org"></label>
       <label>Only types <input id="includedTypes" placeholder="zip, tar.gz"></label>

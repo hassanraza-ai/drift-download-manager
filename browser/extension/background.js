@@ -5,7 +5,7 @@ if (typeof importScripts === "function") {
 }
 
 function downloadUrl(item) {
-  if (!item || item.incognito || item.state !== "in_progress" || item.danger !== "safe") {
+  if (!item || item.incognito !== false || item.state !== "in_progress" || item.danger !== "safe") {
     return null;
   }
   if (/^(text\/html|application\/xhtml\+xml)(;|$)/i.test(item.mime ?? "")) {
@@ -114,7 +114,7 @@ driftBrowser.downloads.onCreated.addListener((item) => capture(item).catch(() =>
 
 driftBrowser.runtime.onMessage.addListener((message, sender, respond) => {
   if (message?.type !== "drift-youtube" || typeof message.url !== "string" ||
-      sender.frameId !== 0 || sender.tab?.incognito ||
+      sender.frameId !== 0 || sender.tab?.incognito !== false ||
       !/^https:\/\/(?:www|m)\.youtube\.com\//.test(sender.url ?? "") ||
       !/^https:\/\/www\.youtube\.com\/watch\?v=[\w-]{11}$/.test(message.url)) {
     return false;
@@ -137,7 +137,7 @@ driftBrowser.runtime.onInstalled?.addListener(() => {
 });
 
 driftBrowser.contextMenus?.onClicked.addListener(async (info, tab) => {
-  if (info.menuItemId !== "drift-send" || !tab || tab.incognito) return;
+  if (info.menuItemId !== "drift-send" || !tab || tab.incognito !== false) return;
   const raw = info.linkUrl || info.srcUrl || info.pageUrl;
   try {
     await queueLinks([raw], false);

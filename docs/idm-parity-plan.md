@@ -8,7 +8,7 @@
 
 | Scope | Owner | Work in progress | Files or checks in use |
 |---|---|---|---|
-| U11 | Codex (parity/engine) | Exercise MSI upgrade, downgrade refusal and profile preservation. Extend the Windows signed update path | `packaging/windows.py`, `crates/drift-update/`, `src/ui/updates.rs`, `docs/updates.md` |
+| U11 | Codex (parity/engine) | Verify MSI upgrades, publisher checks and optional macOS Sparkle packaging | `packaging/windows.py`, `crates/drift-update/`, `src/ui/updates.rs`, `docs/updates.md`, `packaging/`, `src/build.rs`, `.github/workflows/tests.yml` |
 
 ### Coordinating changes
 

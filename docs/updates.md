@@ -1,6 +1,6 @@
-# Linux portable and Windows installer updates
+# Software updates
 
-The source checkout has no configured publisher or feed. A standard build makes no update requests. Linux system packages should be updated through their original package source. macOS, AppImage, Flatpak and portable Windows installations have no built-in updater yet. The Windows MSI update path requires a publisher-signed build. Development packages cannot use it.
+The source checkout has no configured publisher or feed. A standard build makes no update requests. Linux system packages should be updated through their original package source. AppImage, Flatpak and portable Windows installations have no built-in updater yet. The Windows MSI update path requires a publisher-signed build. Development packages cannot use it.
 
 ## Using a publisher build
 
@@ -35,7 +35,19 @@ To install the authenticated release or revert to the exact previous binary, run
 
 The second command works offline with the same trust checks. Restart Drift after success. Rollback restores the program only. It does not revert downloads or database changes. Confirm backward schema compatibility before shipping. Preserve the `data/updates` directory to retain offline recovery. Each installed binary's SHA-256 names its backup directory, containing the prior executable and a signed `last-good` record. Older records are retained.
 
-## Publisher contract
+## macOS app bundle
+
+Publisher builds can use [Sparkle 2](https://sparkle-project.org/documentation/). Use **Settings → About and updates → Check now**. The app starts Sparkle on the main thread after a short delay or on the first manual check. The appcast replaces the Linux and Windows manifest on this platform. Sparkle manages the update dialog and schedule. The portable CLI commands do not apply.
+
+To build with Sparkle, verify and extract the [2.11.2 release archive](https://github.com/sparkle-project/Sparkle/releases/tag/2.11.2). The macOS test in the repository workflow records the archive hash. Use the same environment for Cargo and `packaging/build-dmg.sh`.
+
+- `DRIFT_SPARKLE_DIR` points to the folder containing `Sparkle.framework` and its license.
+- `DRIFT_SPARKLE_FEED` contains the public HTTPS appcast URL without credentials or query parameters.
+- `DRIFT_SPARKLE_KEY` contains the base64 public key generated for Sparkle. Keep the private key outside the source tree.
+
+The [updater settings](https://sparkle-project.org/documentation/customization/) require a signed feed bound to this app identifier. The default check interval is one day. Automatic installation and system profile reporting are off. The installer test bundles an unreachable feed and a disposable public key. It exercises packaging and executable loading only. A release still needs a signed and notarized application and disk image, a signed appcast and release notes, and an actual upgrade trial. Test the main app and the separate Finder helper together.
+
+## Linux and Windows publisher contract
 
 Compile the raw 32-byte Ed25519 verifying key into both versions using `DRIFT_UPDATE_KEY` as 64 hexadecimal characters. Optionally set `DRIFT_UPDATE_FEED` at build time to a dedicated HTTPS URL for this platform, architecture and channel. Neither setting can be changed through an imported queue or a runtime environment variable. Keep private signing material outside the checkout and CI test jobs.
 

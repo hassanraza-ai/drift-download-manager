@@ -383,5 +383,23 @@ jobs:
           cargo build --workspace --locked
           python3 browser/package_test.py
           packaging/build-dmg.sh target/debug
+      - name: Test the optional Sparkle build with a disposable key
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          python3 packaging/test_sparkle.py
+          export DRIFT_SPARKLE_DIR="$RUNNER_TEMP/sparkle"
+          mkdir -p "$DRIFT_SPARKLE_DIR"
+          archive="$RUNNER_TEMP/Sparkle-2.11.2.tar.xz"
+          curl --fail --silent --show-error --location --retry 3 \
+            https://github.com/sparkle-project/Sparkle/releases/download/2.11.2/Sparkle-2.11.2.tar.xz -o "$archive"
+          echo "5bf1bedbee125ed4de7fa2499969976ba5bd8e2a5bd0c2e3a6ad8757178ac528  $archive" | shasum -a 256 -c -
+          tar -xf "$archive" -C "$DRIFT_SPARKLE_DIR" ./Sparkle.framework ./LICENSE
+          export DRIFT_SPARKLE_FEED="https://updates.invalid/appcast.xml"
+          ssl="$(brew --prefix openssl@3)/bin/openssl"
+          public=$("$ssl" genpkey -algorithm ED25519 | "$ssl" pkey -pubout -outform DER | tail -c 32 | base64)
+          export DRIFT_SPARKLE_KEY="$public"
+          cargo build --locked --bin drift
+          packaging/build-dmg.sh target/debug
       - name: Exercise disposable debug profiles at exact crash boundaries
         run: cargo +stable test --locked --features crash-tests --test cli crash_points -j 1 -- --test-threads=1

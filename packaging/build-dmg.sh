@@ -3,7 +3,7 @@ set -euo pipefail
 umask 022
 cd -- "$(dirname -- "$0")/.."
 bin=${1:-target/release}
-version=$("$bin/drift" --version | cut -d' ' -f2)
+version=$(sed -n 's/^version = "\([^"]*\)"$/\1/p' Cargo.toml | head -1)
 stage=$(mktemp -d)
 trap 'rm -rf -- "$stage"' EXIT
 app="$stage/Drift.app/Contents"
@@ -33,6 +33,8 @@ info.update(CFBundleName="Review Link in Drift", CFBundleDisplayName="Review Lin
         LSHandlerRank="Alternate",CFBundleTypeExtensions=["webloc","url"])])
 (Path(review)/"Info.plist").write_bytes(plistlib.dumps(info))
 PY
+python3 packaging/sparkle_config.py "$app"
+[[ "$("$app/MacOS/drift" --version)" == "Drift $version" ]]
 plutil -lint "$app/Info.plist" "$review/Info.plist"
 ln -s /Applications "$stage/Applications"
 out="dist/Drift-$version-$(uname -m).dmg"

@@ -44,6 +44,12 @@ for (const file of ["common.js","background.js"]) {
 }
 async function main() {
   await assert.rejects(context.requireActions("batch"), /Update the Drift native host/);
+  // A missing privacy flag and a private event must both leave the
+  // download in the browser without contacting even a legacy native host.
+  await context.capture({...item});
+  await context.capture({...item, incognito:true});
+  assert.deepEqual(actions,["hello","ping"]);
+  item.incognito = false;
   await context.capture(item);
   assert.deepEqual(actions,["hello","ping","hello","ping","check","reserve","cancel","finish"]);
   assert.deepEqual(store, {});

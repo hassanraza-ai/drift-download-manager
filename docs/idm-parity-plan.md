@@ -8,7 +8,6 @@
 
 | Scope | Owner | Work in progress | Files or checks in use |
 |---|---|---|---|
-| Gate 22 | Codex (parity/engine) | Restore normal-mode metadata in the published host upgrade fixture and rerun handoff and migration | `browser/legacy_probe.cjs` |
 | U6 | Codex (parity/engine) | Translate the new history controls, statistics, quality selection and desktop settings, then check all catalogs | `crates/drift-ui/locales`, `src/ui/{history,statistics,quality}.rs`, `src/ui.rs`, `tools/locale_coverage.py` |
 | M10 | Codex (parity/engine) | Verify poster and caption discovery with synthetic Chromium and Firefox documents | `browser/smoke.py`, `browser/firefox_probe.py` |
 

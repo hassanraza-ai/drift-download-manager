@@ -43,7 +43,7 @@ Run `python3 tools/parity_coverage.py` to verify coverage, ordering and evidence
 | M4 | Exercised | WebDAV directory listing, download and resume. | `crates/drift-ftp/src/dav.rs` |
 | M5 | Exercised | Direct media links and page resource discovery. More site coverage needed. | `browser/extension/common.js` |
 | M6 | Exercised | HLS VOD, byte ranges, supported AES-128 segments, discontinuity handling and sliding live playlists. | `tools/media_probe.py` |
-| M7 | Partial | Static and dynamic single-period DASH, templates, timelines and separate tracks. Wider MPD variants remain. | `crates/drift-media/src/stream/dash.rs` |
+| M7 | Exercised | Static single-period templates, lists, whole files and flat SegmentBase indexes plus dynamic timelines. Local indexed MP4 playback verified 13 exact byte ranges and both tracks. Multi-period MPDs and nested indexes remain unsupported. | `crates/drift-media/src/stream/dash.rs` |
 | M8 | Exercised | FFmpeg mux, duration checks, optional separate video and audio publication and offline merge after restart. | `tools/media_probe.py` |
 | M9 | Exercised | Manifest inspection, height selection and desktop preview. | `src/ui/quality.rs` |
 | M10 | Partial | Optional DOM captions and poster discovery. Verify across sites and browser families. | `browser/extension/common.js` |

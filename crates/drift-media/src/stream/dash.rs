@@ -1,4 +1,5 @@
 mod live;
+pub(super) mod sidx;
 use super::*;
 pub(super) use live::{Window, record};
 use roxmltree::{Document, Node};
@@ -52,6 +53,18 @@ fn expand(template: &str, rep: Node<'_, '_>, num: u64, time: u64) -> Result<Stri
     Ok(out)
 }
 
+fn byte_range(value: &str) -> Result<(u64, u64)> {
+    let (start, end) = value.split_once('-').ok_or_else(invalid)?;
+    let parse = |v: &str| -> Result<u64> {
+        if !v.bytes().all(|b| b.is_ascii_digit()) {
+            return Err(invalid());
+        }
+        v.parse().map_err(|_| invalid())
+    };
+    let (start, end) = (parse(start)?, parse(end)?);
+    (start <= end).then_some((start, end)).ok_or_else(invalid)
+}
+
 fn listed(base: &Url, node: Node<'_, '_>, init: bool) -> Result<Part> {
     let (name, range) = if init {
         ("sourceURL", "range")
@@ -61,11 +74,7 @@ fn listed(base: &Url, node: Node<'_, '_>, init: bool) -> Result<Part> {
     let mut part = Part::new(base, node.attribute(name).unwrap_or(""))?;
     part.initialization = init;
     if let Some(s) = node.attribute(range) {
-        let (a, b) = s.split_once('-').ok_or_else(invalid)?;
-        part.range = Some((
-            a.parse().map_err(|_| invalid())?,
-            b.parse().map_err(|_| invalid())?,
-        ))
+        part.range = Some(byte_range(s)?);
     }
     Ok(part)
 }
@@ -100,6 +109,8 @@ fn track(url: &Url, rep: Node<'_, '_>, duration: Option<f64>) -> Result<Track> {
                 }
                 track.parts.push(listed(&base, n, false)?);
             }
+        } else if parents.iter().any(|&p| child(p, "SegmentBase").is_some()) {
+            sidx::configure(url, &base, &parents, &mut track)?;
         } else if base != *url {
             track.parts.push(Part::new(url, base.as_str())?);
         } else {
@@ -148,6 +159,16 @@ fn track(url: &Url, rep: Node<'_, '_>, duration: Option<f64>) -> Result<Track> {
             value("presentationTimeOffset"),
         ] {
             hash.update(Sha256::digest(field.unwrap_or_default()));
+        }
+        for (field, value) in [
+            ("width", attr(rep, "width")),
+            ("sar", attr(rep, "sar")),
+            ("role", role(rep)),
+        ] {
+            if let Some(value) = value {
+                hash.update(field);
+                hash.update(Sha256::digest(value));
+            }
         }
         if let Some(init) = track.parts.first() {
             hash.update(recovery::reference(init));
@@ -255,6 +276,20 @@ fn kind_of(n: Node<'_, '_>, kind: &str) -> bool {
             || attr(n, "mimeType").is_some_and(|value| value.starts_with(kind)))
 }
 
+fn role<'a>(rep: Node<'a, '_>) -> Option<&'a str> {
+    let set = rep.ancestors().find(|n| n.has_tag_name("AdaptationSet"))?;
+    set.children()
+        .filter(|n| {
+            n.has_tag_name("Role")
+                && matches!(
+                    n.attribute("schemeIdUri"),
+                    None | Some("urn:mpeg:dash:role:2011")
+                )
+        })
+        .filter_map(|n| n.attribute("value"))
+        .max_by_key(|value| *value == "main")
+}
+
 fn resolution(n: Node<'_, '_>) -> Option<u64> {
     attr(n, "height").and_then(|s| s.parse().ok())
 }
@@ -299,9 +334,19 @@ fn select(url: &Url, root: Node<'_, '_>, height: Option<u64>) -> Result<Vec<Trac
                 kind != "video" || height.is_none_or(|max| resolution(*n).is_some_and(|h| h <= max))
             })
             .max_by_key(|n| {
-                n.attribute("bandwidth")
+                let priority = match role(*n) {
+                    Some("main") => 2,
+                    Some(
+                        "alternate" | "commentary" | "description" | "supplementary" | "dub"
+                        | "sign",
+                    ) => 0,
+                    _ => 1,
+                };
+                let bandwidth = n
+                    .attribute("bandwidth")
                     .and_then(|s| s.parse::<u64>().ok())
-                    .unwrap_or(0)
+                    .unwrap_or(0);
+                (priority, bandwidth)
             });
         if let Some(rep) = best {
             tracks.push(track(url, rep, duration)?)
@@ -376,4 +421,36 @@ fn height_cap_does_not_silently_switch_to_audio_only() {
     assert!(
         matches!(tracks(&url,data,Some(480)),Err(Error::Message(text)) if text.contains("requested height"))
     );
+}
+
+#[test]
+fn main_role_precedes_commentary_and_live_changes_break_continuity() {
+    let url = Url::parse("https://example.test/a.mpd").unwrap();
+    let manifest = r#"<MPD><Period>
+        <AdaptationSet contentType="audio"><Role value="commentary"/>
+            <Representation bandwidth="900000"><BaseURL>commentary.mp4</BaseURL></Representation>
+        </AdaptationSet>
+        <AdaptationSet contentType="audio" lang="en"><Role schemeIdUri="urn:mpeg:dash:role:2011" value="main"/>
+            <Representation bandwidth="128000"><BaseURL>main.mp4</BaseURL></Representation>
+        </AdaptationSet>
+        <AdaptationSet contentType="video" width="1280" height="720" sar="1:1">
+            <SegmentTemplate media="$Number$.m4s"><SegmentTimeline><S d="1"/></SegmentTimeline></SegmentTemplate>
+            <Representation id="v"/>
+        </AdaptationSet>
+        </Period></MPD>"#;
+    let selected = tracks(&url, manifest.as_bytes(), None).unwrap();
+    assert_eq!(selected[1].parts[0].url.path(), "/main.mp4");
+    for changed in [
+        manifest.replace("1280", "960"),
+        manifest.replace("1:1", "4:3"),
+        manifest.replace(
+            "<SegmentTemplate",
+            r#"<Role value="alternate"/><SegmentTemplate"#,
+        ),
+    ] {
+        assert_ne!(
+            selected[0].dash_identity,
+            tracks(&url, changed.as_bytes(), None).unwrap()[0].dash_identity
+        );
+    }
 }

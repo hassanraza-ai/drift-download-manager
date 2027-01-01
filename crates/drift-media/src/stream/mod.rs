@@ -81,6 +81,7 @@ impl Part {
 
 #[derive(Default)]
 struct Track {
+    index: Option<Part>,
     dash_identity: Option<[u8; 32]>,
     parts: Vec<Part>,
     duration: f64,
@@ -100,7 +101,14 @@ async fn fetch(profile: &Profile, part: &Part, cap: usize) -> Result<(Url, Vec<u
         let prefix = format!("bytes {start}-{end}/");
         if res.status() != 206
             || !drift_core::header_text(res.headers(), "content-range")
-                .is_some_and(|v| v.starts_with(&prefix))
+                .and_then(|v| v.strip_prefix(&prefix))
+                .is_some_and(|v| {
+                    v == "*"
+                        || (v.bytes().all(|b| b.is_ascii_digit())
+                            && v.parse::<u64>().is_ok_and(|total| total > end))
+                })
+            || drift_core::header_text(res.headers(), "content-encoding")
+                .is_some_and(|v| !v.eq_ignore_ascii_case("identity"))
         {
             return Err(Error::RangeMismatch);
         }
@@ -143,18 +151,29 @@ struct Recording {
 
 async fn save_track(
     profile: &Profile,
-    track: Track,
+    mut track: Track,
     file: &mut File,
     mut recording: Option<&mut recovery::Recorder>,
     advance: &impl Fn(u64),
 ) -> Result<bool> {
     use aes::cipher::{BlockDecryptMut, KeyIvInit, block_padding::Pkcs7};
-    if track.parts.is_empty() || track.parts.len() > MAX_PARTS {
+    let fragments = if let Some(index) = track.index.take() {
+        let bytes = get(profile, &index, dash::sidx::MAX_INDEX).await?;
+        Some(dash::sidx::fragments(index, &bytes)?)
+    } else {
+        None
+    };
+    let count = track.parts.len() + fragments.as_ref().map_or(0, |f| f.len());
+    if !(1..=MAX_PARTS).contains(&count) {
         return Err(invalid());
     }
 
     let mut cached: Option<(Encryption, Vec<u8>)> = None;
-    for part in track.parts {
+    for part in track
+        .parts
+        .into_iter()
+        .chain(fragments.into_iter().flatten())
+    {
         let mut bytes = get(profile, &part, PART).await?;
         let plain = if let Some(enc) = &part.encryption {
             if !cached.as_ref().is_some_and(|(source, _)| source == enc) {

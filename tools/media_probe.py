@@ -68,6 +68,58 @@ with TemporaryDirectory() as d, TemporaryDirectory() as helpers:
         check=True,
     )
 
+    # Derive the expected byte ranges independently of the sidx references:
+    # inspect the top-level MP4 box boundaries of each synthetic track.
+    indexed = {}
+    index_requests = []
+    expected_ranges = []
+    representations = []
+    for kind, flag in [("video", "-an"), ("audio", "-vn")]:
+        filename = f"indexed-{kind}.mp4"
+        subprocess.run(
+            base
+            + [
+                flag,
+                "-movflags",
+                "+frag_keyframe+empty_moov+default_base_moof+global_sidx",
+                "-frag_duration",
+                "1000000",
+                filename,
+            ],
+            cwd=d,
+            check=True,
+        )
+        data = (work / filename).read_bytes()
+        key = "/" + filename
+        indexed[key] = data
+        boxes = []
+        offset = 0
+        while offset < len(data):
+            length = int.from_bytes(data[offset : offset + 4], "big")
+            assert 8 <= length <= len(data) - offset
+            boxes.append((data[offset + 4 : offset + 8], offset, offset + length - 1))
+            offset += length
+        [(start, end)] = [(a, b) for tag, a, b in boxes if tag == b"sidx"]
+        expected_ranges += [(key, start, end), (key, 0, start - 1)]
+        fragments = [
+            (key, a, boxes[i + 1][2])
+            for i, (tag, a, _) in enumerate(boxes)
+            if tag == b"moof" and boxes[i + 1][0] == b"mdat"
+        ]
+        assert len(fragments) >= 4
+        expected_ranges.extend(fragments)
+        height = 'height="90"' if kind == "video" else ""
+        representations.append(
+            f'<AdaptationSet contentType="{kind}"><Representation id="{kind}" {height}>'
+            f'<BaseURL>{filename}</BaseURL><SegmentBase indexRange="{start}-{end}">'
+            f'<Initialization range="0-{start-1}"/></SegmentBase></Representation></AdaptationSet>'
+        )
+    (work / "indexed.mpd").write_text(
+        '<MPD mediaPresentationDuration="PT4S"><Period>'
+        + "".join(representations)
+        + "</Period></MPD>"
+    )
+
     def dash_window(index):
         # Reuse real FFmpeg segments. Each rendition has its own timescale
         # and the last audio segment can be shorter than the video segment.
@@ -176,6 +228,26 @@ with TemporaryDirectory() as d, TemporaryDirectory() as helpers:
                 in_flight.set()
                 release.wait(15)
                 return
+            if self.path in indexed:
+                header = re.fullmatch(
+                    r"bytes=(\d+)-(\d+)", self.headers.get("Range", "")
+                )
+                if not header:
+                    self.send_error(416)
+                    return
+                start, end = map(int, header.groups())
+                entry = (self.path, start, end)
+                index_requests.append(entry)
+                if entry not in expected_ranges:
+                    self.send_error(416)
+                    return
+                data = indexed[self.path]
+                self.send_response(206)
+                self.send_header("Content-Range", f"bytes {start}-{end}/{len(data)}")
+                self.send_header("Content-Length", str(end - start + 1))
+                self.end_headers()
+                self.wfile.write(data[start : end + 1])
+                return
             if self.path == "/bundle.ts":
                 header = re.fullmatch(
                     r"bytes=(\d+)-(\d+)", self.headers.get("Range", "")
@@ -231,6 +303,7 @@ with TemporaryDirectory() as d, TemporaryDirectory() as helpers:
             ("quality.m3u8", [720, 90]),
             ("early.m3u8", []),
             ("separate.mpd", [90]),
+            ("indexed.mpd", [90]),
             ("preview.mpd", [90]),
             *((name, None) for name in protected),
         ]:
@@ -273,6 +346,7 @@ with TemporaryDirectory() as d, TemporaryDirectory() as helpers:
             "restart.m3u8",
             "early.m3u8",
             "separate.mpd",
+            "indexed.mpd",
             "dynamic.mpd",
             "continued.mpd",
             *protected,
@@ -393,6 +467,11 @@ with TemporaryDirectory() as d, TemporaryDirectory() as helpers:
                 assert sorted(p for p in entries if p.endswith(".m4s")) == sorted(
                     "/" + p.name for p in work.glob("*.m4s")
                 ), entries
+            if name == "indexed.mpd":
+                assert index_requests == expected_ranges, index_requests
+                print(
+                    f"Verified {len(index_requests)} exact DASH index, initialization and fragment ranges"
+                )
             if name == "ranges.m3u8":
                 assert sorted(observed) == ranges, observed
             info = json.loads(

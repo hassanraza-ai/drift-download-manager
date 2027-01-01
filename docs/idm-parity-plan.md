@@ -8,7 +8,7 @@
 
 | Scope | Owner | Work in progress | Files or checks in use |
 |---|---|---|---|
-| M7 | Codex (parity/engine) | Support static DASH SegmentBase byte indexes for clear fragmented MP4 and verify exact ranges and playback | `crates/drift-media/src/stream`, `tools/media_probe.py` |
+| U15 | Codex (parity/engine) | Verify opt-in reporting before the desktop window opens, consent revocation, worker panics and local preview and export | `src/diagnostics.rs`, `src/main.rs`, `src/ui.rs`, `docs/privacy.md` |
 | M10 | Codex (parity/engine) | Verify poster and caption discovery with synthetic Chromium and Firefox documents | `browser/smoke.py`, `browser/firefox_probe.py` |
 
 ### Coordinating changes
@@ -166,7 +166,7 @@ the 0.4.0 code as read.
 | M4 | WebDAV | ❌ | ❌ | ✅ differentiator | Done |
 | M5 | Progressive video | Sniffs MP4/WebM/FLV | Via yt-dlp only | ✅ direct | Done |
 | M6 | HLS (m3u8) | ✅ | ❌ | ✅ VOD + live capture | Done |
-| M7 | DASH (MPD) | ✅ | ❌ | ✅ | Claimed |
+| M7 | DASH (MPD) | ✅ | ❌ | ✅ | Done |
 | M8 | Separate A/V mux | ✅ | ❌ | ✅ ffmpeg optional | Done |
 | M9 | Quality/resolution picker | ✅ media panel | ❌ | ✅ | Done |
 | M10 | Subtitles/thumbnails | Partial | ❌ | ✅ optional | Claimed |
@@ -242,7 +242,7 @@ the 0.4.0 code as read.
 | U12 | Portable mode | Unofficial | ❌ | ✅ first-class | Done |
 | U13 | Command line | ✅ `idman /d ...` | `--version` only | ✅ full + IDM-compatible shim | Done |
 | U14 | Remote control | ❌ | ❌ | ✅ web UI/API (differentiator) | Partial |
-| U15 | Crash reporting | ✅ | ❌ | ✅ opt-in | Partial |
+| U15 | Crash reporting | ✅ | ❌ | ✅ opt-in | Claimed |
 | U16 | Multi-language help | ✅ | README | ✅ docs site | Partial |
 
 ### 3.7 Settings surface (must exist, not just defaults)

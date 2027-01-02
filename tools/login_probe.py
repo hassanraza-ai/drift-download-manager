@@ -9,6 +9,7 @@ import socket
 import select
 import json
 import os
+import re
 import secrets
 import ssl
 import subprocess
@@ -210,6 +211,10 @@ def probe(root):
     encoded = base64.b64encode(("demo:" + proxy_key).encode()).decode()
     events = []
     payload = b"authenticated test download"
+    range_data = bytes(range(256)) * 4096
+    replacement = range_data[::-1]
+    visits = {}
+    proxy_count = 0
 
     class Server(http.server.BaseHTTPRequestHandler):
         def log_message(self, *_):
@@ -228,11 +233,13 @@ def probe(root):
             return True
 
         def do_CONNECT(self):
+            nonlocal proxy_count
             # The only allowed upstream is this fixture's own loopback TLS listener.
             if self.path != f"127.0.0.1:{self.server.server_port}":
                 return self.send_error(404)
             if not self.proxy_allowed():
                 return
+            proxy_count += 1
             events.append("connect")
             with socket.create_connection(
                 self.server.server_address, timeout=5
@@ -281,6 +288,52 @@ def probe(root):
             )
             self.send_header("Content-Length", "0")
             self.end_headers()
+
+        def range_trial(self):
+            # Called only after both the bearer token and tunnel boundary
+            # have been checked. Never record the authorization headers.
+            _, action, name = self.path.split("/")
+            _, mode = name.split("-")
+            requested = self.headers.get("Range")
+            validator = self.headers.get("If-Range")
+            visits.setdefault(name, []).append(
+                (action, requested, validator, proxy_count)
+            )
+            if action == "redirect":
+                self.send_response(307)
+                self.send_header("Location", "/content/" + name)
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
+            probe = requested == "bytes=0-0" and not validator
+            changed = mode == "change" and not probe
+            data = replacement if changed else range_data
+            body = data
+            if not requested or (mode == "ignore" and not probe):
+                self.send_response(200)
+            else:
+                match = re.fullmatch(r"bytes=(\d+)-(\d+)", requested)
+                if not match:
+                    return self.send_error(416)
+                start, end = map(int, match.groups())
+                body = data[start : end + 1]
+                self.send_response(206)
+                if not probe:
+                    if mode == "bounds":
+                        start += 1
+                    if mode == "short":
+                        body = body[:-1]
+                    if mode == "gzip":
+                        self.send_header("Content-Encoding", "gzip")
+                self.send_header("Content-Range", f"bytes {start}-{end}/{len(data)}")
+            self.send_header("ETag", '"replacement"' if changed else '"original"')
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            try:
+                self.wfile.write(body)
+            except OSError:
+                # The client drops the defective response before retrying.
+                pass
 
         def do_GET(self):
             if self.path == "http://origin.invalid/forward":
@@ -334,6 +387,8 @@ def probe(root):
                     or "X-Api-Key" in self.headers
                 ):
                     return self.send_error(401)
+                if self.path.startswith(("/redirect/", "/content/")):
+                    return self.range_trial()
                 events.append(self.path)
             self.send_response(200)
             self.send_header("Content-Length", str(len(payload)))
@@ -372,7 +427,17 @@ def probe(root):
         "$1" add "$2/renew-b" --login session-fixture --folder "$HOME" --name renew-b
         "$3" --exact auth::tests::site_session_on_private_tls_fixture --ignored
         "$1" login forget session-fixture
-        "$1" list --json
+        for route in direct proxy; do
+            for mode in change ignore short bounds gzip; do
+                target="$route-$mode"
+                proxy_args=()
+                if [ "$route" = proxy ]; then
+                    proxy_args=(--proxy "$2" --proxy-login tunnel)
+                fi
+                "$1" add "$2/redirect/$target" --name "$target" --login fixture --connections 1 --folder "$HOME" "${proxy_args[@]}"
+            done
+        done
+        "$1" list --json > "$HOME/list.json"
         "$1" login forget headers
         "$1" login forget tunnel
         "$1" login forget fixture
@@ -476,7 +541,7 @@ def probe(root):
             "renew-b",
         ]:
             assert (root / target).read_bytes() == payload
-        assert events == [
+        expected_events = [
             "/signin",
             "/reject",
             "/signed-in",
@@ -495,7 +560,35 @@ def probe(root):
             "/site",
             "/robots.txt",
             "/members/content",
-        ], events
+        ]
+        assert events[: len(expected_events)] == expected_events, events
+        assert all(
+            event == "connect" for event in events[len(expected_events) :]
+        ), events
+        records = (root / "list.json").read_bytes()
+        assert all(value not in records for value in secrets_to_check)
+        jobs = {j["name"]: j for j in json.loads(records)["jobs"]}
+        previous = expected_events.count("connect")
+        for route in ("direct", "proxy"):
+            for mode in ("change", "ignore", "short", "bounds", "gzip"):
+                name = f"{route}-{mode}"
+                expected = replacement if mode == "change" else range_data
+                assert (root / name).read_bytes() == expected, name
+                assert (
+                    jobs[name]["single_stream"] and jobs[name]["status"] == "Completed"
+                ), name
+                path = visits[name]
+                content = [(r, v) for action, r, v, _ in path if action == "content"]
+                assert len(content) == 3 and content[0] == ("bytes=0-0", None), path
+                assert content[1][0] and content[1][1] == '"original"', path
+                assert content[2] == (None, None), path
+                assert path[0][0] == "redirect" and path[-2][0] == "redirect", path
+                count = path[-1][-1]
+                assert (count > previous) == (route == "proxy"), path
+                previous = count
+        print(
+            "Verified ten redirected and authenticated range fallbacks with one full retry each"
+        )
         print(
             "Verified two independent HTTPS session renewals, crawl cookie scope and anonymous robots"
         )

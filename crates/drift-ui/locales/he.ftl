@@ -356,3 +356,7 @@ use-a-profile-name-only-private-pages-will-be-saved-to-disk-and-included-in-expo
 use-regular-expressions-on-full-urls-include-rules-apply-to-discovered-links-exclusions-also-apply-to-start-urls-and-redirects = השתמשו בביטויים רגולריים על כתובות מלאות. כללי הכללה חלים על קישורים שהתגלו. החרגות חלות גם על כתובות התחלה והפניות.
 warn-before-opening-links-outside-the-offline-copy = אזהרה לפני פתיחת קישורים מחוץ לעותק הלא מקוון
 capture-immediate = חל מיד על כל הדפדפנים. עדיין ניתן להוריד קבצים באופן ידני.
+settings-advanced = מתקדם
+next-download-only = להורדה הבאה בלבד.
+notifications-and-sounds = התראות וצלילים
+site-logins = כניסה לאתרים

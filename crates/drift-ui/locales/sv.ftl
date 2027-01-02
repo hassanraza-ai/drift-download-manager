@@ -356,3 +356,7 @@ use-a-profile-name-only-private-pages-will-be-saved-to-disk-and-included-in-expo
 use-regular-expressions-on-full-urls-include-rules-apply-to-discovered-links-exclusions-also-apply-to-start-urls-and-redirects = Använd reguljära uttryck på hela webbadresser. Inkluderingsregler gäller hittade länkar. Undantag gäller även startadresser och omdirigeringar.
 warn-before-opening-links-outside-the-offline-copy = Varna innan länkar utanför offlinekopian öppnas
 capture-immediate = Gäller omedelbart för alla webbläsare. Manuell hämtning är fortfarande möjlig.
+settings-advanced = Avancerat
+next-download-only = Endast för nästa hämtning.
+notifications-and-sounds = Aviseringar och ljud
+site-logins = Webbplatsinloggningar

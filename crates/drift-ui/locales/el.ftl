@@ -356,3 +356,7 @@ use-a-profile-name-only-private-pages-will-be-saved-to-disk-and-included-in-expo
 use-regular-expressions-on-full-urls-include-rules-apply-to-discovered-links-exclusions-also-apply-to-start-urls-and-redirects = Χρησιμοποιήστε κανονικές εκφράσεις σε πλήρη URL. Οι κανόνες συμπερίληψης ισχύουν για συνδέσμους που βρέθηκαν. Οι εξαιρέσεις καλύπτουν και αρχικά URL και ανακατευθύνσεις.
 warn-before-opening-links-outside-the-offline-copy = Προειδοποίηση πριν από άνοιγμα συνδέσμων εκτός του τοπικού αντιγράφου
 capture-immediate = Ισχύει αμέσως σε όλα τα προγράμματα περιήγησης. Οι μη αυτόματες λήψεις παραμένουν διαθέσιμες.
+settings-advanced = Για προχωρημένους
+next-download-only = Μόνο για την επόμενη λήψη.
+notifications-and-sounds = Ειδοποιήσεις και ήχοι
+site-logins = Συνδέσεις σε ιστοτόπους

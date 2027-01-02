@@ -356,3 +356,7 @@ use-a-profile-name-only-private-pages-will-be-saved-to-disk-and-included-in-expo
 use-regular-expressions-on-full-urls-include-rules-apply-to-discovered-links-exclusions-also-apply-to-start-urls-and-redirects = استخدم تعبيرات نمطية على العناوين الكاملة. تسري قواعد التضمين على الروابط المكتشفة. تشمل الاستثناءات أيضًا عناوين البدء وإعادة التوجيه.
 warn-before-opening-links-outside-the-offline-copy = التحذير قبل فتح روابط خارج النسخة المحلية
 capture-immediate = يسري فورًا على كل المتصفحات. تظل التنزيلات اليدوية متاحة.
+settings-advanced = متقدم
+next-download-only = للتنزيل التالي فقط.
+notifications-and-sounds = الإشعارات والأصوات
+site-logins = تسجيل الدخول إلى المواقع

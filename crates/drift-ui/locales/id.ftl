@@ -356,3 +356,7 @@ use-a-profile-name-only-private-pages-will-be-saved-to-disk-and-included-in-expo
 use-regular-expressions-on-full-urls-include-rules-apply-to-discovered-links-exclusions-also-apply-to-start-urls-and-redirects = Gunakan ekspresi reguler pada URL lengkap. Aturan penyertaan berlaku untuk tautan yang ditemukan. Pengecualian juga berlaku untuk URL awal dan pengalihan.
 warn-before-opening-links-outside-the-offline-copy = Peringatkan sebelum membuka tautan di luar salinan luring
 capture-immediate = Langsung berlaku untuk semua peramban. Unduhan manual tetap tersedia.
+settings-advanced = Lanjutan
+next-download-only = Hanya untuk unduhan berikutnya.
+notifications-and-sounds = Notifikasi dan suara
+site-logins = Login situs

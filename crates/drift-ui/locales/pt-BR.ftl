@@ -356,3 +356,7 @@ use-a-profile-name-only-private-pages-will-be-saved-to-disk-and-included-in-expo
 use-regular-expressions-on-full-urls-include-rules-apply-to-discovered-links-exclusions-also-apply-to-start-urls-and-redirects = Use expressões regulares em URLs completos. As inclusões se aplicam aos links encontrados. As exclusões também se aplicam aos URLs iniciais e redirecionamentos.
 warn-before-opening-links-outside-the-offline-copy = Avisar antes de abrir links fora da cópia offline
 capture-immediate = Vale imediatamente para todos os navegadores. Os downloads manuais continuam disponíveis.
+settings-advanced = Avançado
+next-download-only = Somente para o próximo download.
+notifications-and-sounds = Notificações e sons
+site-logins = Logins de sites

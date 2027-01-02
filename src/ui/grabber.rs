@@ -76,7 +76,57 @@ fn list_editor(
     }
 }
 
+#[derive(Clone, Copy)]
+pub(super) struct Limits {
+    pages: u32,
+    bytes: u64,
+    interval: u64,
+    concurrent: usize,
+}
+
+impl Limits {
+    pub(super) fn edit(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal_wrapped(|ui| {
+            let label = ui.label(tr("Pages and assets"));
+            ui.add(egui::DragValue::new(&mut self.pages).range(1..=50000))
+                .labelled_by(label.id);
+            let label = ui.label(tr("Byte limit"));
+            ui.add(egui::DragValue::new(&mut self.bytes).range(1..=21474836480u64))
+                .labelled_by(label.id);
+        });
+        ui.horizontal_wrapped(|ui| {
+            ui.label(tr("Request interval"));
+            ui.add(
+                egui::DragValue::new(&mut self.interval)
+                    .range(200..=60000)
+                    .suffix(" ms"),
+            )
+            .accessible_name(tr("Request interval in milliseconds"));
+            let label = ui.label(tr("Concurrent requests"));
+            ui.add(egui::DragValue::new(&mut self.concurrent).range(1..=8))
+                .labelled_by(label.id);
+        });
+    }
+}
+
 impl Grabber {
+    pub(super) fn limits(&self) -> Limits {
+        Limits {
+            pages: self.project.max_pages,
+            bytes: self.project.max_bytes,
+            interval: self.project.delay_ms,
+            concurrent: self.project.concurrency,
+        }
+    }
+    pub(super) fn use_limits(&mut self, limits: Limits) {
+        if self.running() {
+            return;
+        }
+        self.project.max_pages = limits.pages;
+        self.project.max_bytes = limits.bytes;
+        self.project.delay_ms = limits.interval;
+        self.project.concurrency = limits.concurrent;
+    }
     pub fn new(folder: &Path) -> Self {
         let project = Project {
             start_urls: vec![String::new()],
@@ -275,14 +325,9 @@ impl Grabber {
         }
     }
     fn rules(&mut self, ui: &mut egui::Ui) {
-        ui.horizontal(|ui| {
-            ui.label(tr("Pages and assets"));
-            ui.add(egui::DragValue::new(&mut self.project.max_pages).range(1..=50000))
-                .accessible_name(tr("Pages and assets"));
-            ui.label(tr("Byte limit"));
-            ui.add(egui::DragValue::new(&mut self.project.max_bytes).range(1..=21474836480u64))
-                .accessible_name(tr("Byte limit"));
-        });
+        let mut limits = self.limits();
+        limits.edit(ui);
+        self.use_limits(limits);
         ui.collapsing(tr("Filters and file size"), |ui| {
             ui.horizontal(|ui| {
                 ui.label(tr("Maximum bytes per file"));
@@ -293,18 +338,6 @@ impl Grabber {
             list_editor(ui, "exclude rule", "/private/", &mut self.project.exclude, 0);
             ui.label(tr("Keep only responses matching an allowed type. Empty lists allow all. Blank filter rows are ignored."));
             list_editor(ui, "MIME type", "text/html or image/*", &mut self.project.mime_allow, 0);
-        });
-        ui.horizontal(|ui| {
-            ui.label(tr("Request interval"));
-            ui.add(
-                egui::DragValue::new(&mut self.project.delay_ms)
-                    .range(200..=60000)
-                    .suffix(" ms"),
-            )
-            .accessible_name(tr("Request interval in milliseconds"));
-            ui.label(tr("Concurrent requests"));
-            ui.add(egui::DragValue::new(&mut self.project.concurrency).range(1..=8))
-                .accessible_name(tr("Concurrent requests"));
         });
         ui.horizontal(|ui| {
             ui.checkbox(&mut self.project.zip, "ZIP");

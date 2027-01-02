@@ -356,3 +356,7 @@ use-a-profile-name-only-private-pages-will-be-saved-to-disk-and-included-in-expo
 use-regular-expressions-on-full-urls-include-rules-apply-to-discovered-links-exclusions-also-apply-to-start-urls-and-redirects = 对完整网址使用正则表达式。包含规则适用于发现的链接。排除规则也适用于起始网址和重定向。
 warn-before-opening-links-outside-the-offline-copy = 打开离线副本以外的链接前发出警告
 capture-immediate = 立即对所有浏览器生效。仍可手动下载。
+settings-advanced = 高级
+next-download-only = 仅用于下一次下载。
+notifications-and-sounds = 通知和声音
+site-logins = 网站登录

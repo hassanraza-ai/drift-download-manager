@@ -7,7 +7,7 @@ use queue::automation::{
 use std::{collections::BTreeMap, path::PathBuf};
 
 #[derive(Clone, Copy, PartialEq)]
-enum Tab {
+pub(super) enum Tab {
     Schedules,
     Queues,
     Categories,
@@ -71,6 +71,13 @@ impl Editor {
             schedule_name: String::new(),
             times: BTreeMap::new(),
             error: String::new(),
+        }
+    }
+
+    pub(super) fn on_tab(current: &Automation, tab: Tab) -> Self {
+        Self {
+            tab,
+            ..Self::new(current)
         }
     }
 

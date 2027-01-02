@@ -356,3 +356,7 @@ use-a-profile-name-only-private-pages-will-be-saved-to-disk-and-included-in-expo
 use-regular-expressions-on-full-urls-include-rules-apply-to-discovered-links-exclusions-also-apply-to-start-urls-and-redirects = Použijte regulární výrazy pro celé adresy URL. Pravidla zahrnutí platí pro nalezené odkazy. Vyloučení také pro počáteční URL a přesměrování.
 warn-before-opening-links-outside-the-offline-copy = Varovat před otevřením odkazů mimo offline kopii
 capture-immediate = Platí okamžitě pro všechny prohlížeče. Ruční stahování zůstává dostupné.
+settings-advanced = Pokročilé
+next-download-only = Jen pro příští stahování.
+notifications-and-sounds = Oznámení a zvuky
+site-logins = Přihlášení k webům

@@ -15,6 +15,11 @@ struct ClipboardState {
 pub struct Clipboard(Arc<Mutex<ClipboardState>>);
 
 impl Clipboard {
+    #[cfg(test)]
+    pub fn isolated() -> Self {
+        Self(Arc::default())
+    }
+
     pub fn start(rules: Option<ClipboardRules>, repaint: impl Fn() + Send + 'static) -> Self {
         let state = Self(Arc::default());
         state.configure(rules);

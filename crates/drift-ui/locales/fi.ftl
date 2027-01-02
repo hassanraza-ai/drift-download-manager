@@ -356,3 +356,7 @@ use-a-profile-name-only-private-pages-will-be-saved-to-disk-and-included-in-expo
 use-regular-expressions-on-full-urls-include-rules-apply-to-discovered-links-exclusions-also-apply-to-start-urls-and-redirects = Käytä säännöllisiä lausekkeita koko osoitteisiin. Sisällytykset koskevat löydettyjä linkkejä. Poissulut koskevat myös aloitusosoitteita ja uudelleenohjauksia.
 warn-before-opening-links-outside-the-offline-copy = Varoita ennen offlinekopion ulkopuolisten linkkien avaamista
 capture-immediate = Tulee heti voimaan kaikissa selaimissa. Manuaalinen lataus on edelleen mahdollista.
+settings-advanced = Lisäasetukset
+next-download-only = Vain seuraavaa latausta varten.
+notifications-and-sounds = Ilmoitukset ja äänet
+site-logins = Sivustoille kirjautuminen

@@ -12,11 +12,35 @@ To import links, drop a list into the setup window or paste its full path. Choos
 
 ## Filter automatic clipboard suggestions
 
-Open **Settings** and enable **Detect links on the clipboard**. Under **Clipboard filters**, choose whether to suggest only HTTPS links or skip URLs with a query or fragment. Enter comma-separated extensions such as `pdf, tar.gz` or site names such as `example.org`. Empty allow lists accept any extension or site. Ignored sites take precedence. Both site lists include subdomains. **Minimum matching links** applies after the other filters.
+Open **Settings → All downloads** and enable **Detect links on the clipboard**. Under **Clipboard filters**, choose whether to suggest only HTTPS links or skip URLs with a query or fragment. Enter comma-separated extensions such as `pdf, tar.gz` or site names such as `example.org`. Empty allow lists accept any extension or site. Ignored sites take precedence. Both site lists include subdomains. **Minimum matching links** applies after the other filters.
 
 For suggestions from one site, **Ignore** adds that host to the saved exclusion list. Remove it in Settings to see suggestions again. Copying a URL from Drift does not trigger a new suggestion.
 
 Drift reads clipboard text locally to apply these filters. It only suggests links when the copied text contains one supported URL per nonblank line. Changing the rules or turning monitoring off clears the current suggestion. Manual paste bypasses the filters and still opens review.
+
+## Find a setting
+
+Open **Settings** and choose a page. You can switch pages without losing your draft. Use **Save settings** to apply it. If another command saved different preferences in the meantime, reopen the dialog to review the new values. **Cancel** discards the draft. Start at login, the browser capture switch and clearing reports take effect immediately.
+
+| Page | What you can change |
+|---|---|
+| Desktop integration | Language, appearance, tray, closing the window, floating window, start at login and keeping the computer awake |
+| All downloads | Simultaneous jobs, the optional video helper and clipboard rules |
+| Connections | Per-file, global and per-origin connection limits |
+| Proxy | Manual proxy, proxy login, exceptions or a PAC rule for the next download |
+| Site logins | HTTPS and SFTP profile names for the next download. Manage secrets in the [system keyring](logins.md) |
+| Category | Review file types and open the [category editor](automation.md) |
+| Save to | Default download folder |
+| Schedules | Review active and disabled schedule names and open the schedule editor |
+| Site grabber | Choose page, byte, delay and parallel request limits for the project wizard |
+| Browser capture | Turn automatic capture on or off across browsers. [Per-browser rules](browser.md) stay in the extension |
+| Notifications and sounds | Completion and failure alerts and their sounds |
+| Shared limits | Set global and per-origin speed limits |
+| Advanced | History layout, grouping and keyboard shortcuts |
+| About and updates | Version information and updates for supported installations |
+| Privacy and diagnostics | Local panic reports, review and removal |
+
+When the save button names another editor, it opens that editor after saving. Save from **Proxy** or **Site logins** to carry both sets of fields into one **Add download** form. The next form starts empty. Save from **Site grabber** to pass limits to the project wizard. No download or crawl starts automatically. For local scripting, see [CLI preferences](automation.md#inspect-and-change-local-preferences).
 
 ## Save a file
 
@@ -71,7 +95,7 @@ The queue allows up to ten attempts per source for transient network errors, fiv
 
 Filter by queue or status in the sidebar. Use Ctrl+F or Command+F to search filenames, descriptions, site addresses, queues and categories. The search leaves out URL queries and fragments.
 
-Under **Settings → History columns and grouping**, group downloads by status, site, queue or category. To keep a layout just for the selected status view, enable **Customize only**. Otherwise changes apply to all views that share the default layout. Click a column heading to sort within each group, reverse the order, then restore the original order. Choose **Default sort** to save an ordering. Under **Column order**, use the arrows to move visible columns. **Restore column order** restores the original sequence.
+Under **Settings → Advanced → History columns and grouping**, group downloads by status, site, queue or category. To keep a layout just for the selected status view, enable **Customize only**. Otherwise changes apply to all views that share the default layout. Click a column heading to sort within each group, reverse the order, then restore the original order. Choose **Default sort** to save an ordering. Under **Column order**, use the arrows to move visible columns. **Restore column order** restores the original sequence.
 
 The six default columns can be expanded with queue, category, priority, bytes received, job speed limit, folder, site, description and added and completed times in UTC. Older jobs with unknown timestamps show a dash. Add a single-line description of up to 256 characters in the Add dialog or pass `--description "January report"` on the command line. The grouping column stays visible. Scroll sideways in a narrow window to see the additional columns. Press **F1** to see the current keyboard shortcuts. Change them under **Settings → Keyboard shortcuts**.
 

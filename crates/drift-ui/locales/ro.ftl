@@ -356,3 +356,7 @@ use-a-profile-name-only-private-pages-will-be-saved-to-disk-and-included-in-expo
 use-regular-expressions-on-full-urls-include-rules-apply-to-discovered-links-exclusions-also-apply-to-start-urls-and-redirects = Aplică expresii regulate adreselor URL complete. Includerile vizează linkurile găsite. Excluderile se aplică și adreselor inițiale și redirecționărilor.
 warn-before-opening-links-outside-the-offline-copy = Avertizează înainte de deschiderea linkurilor din afara copiei offline
 capture-immediate = Se aplică imediat tuturor browserelor. Descărcările manuale rămân disponibile.
+settings-advanced = Avansat
+next-download-only = Doar pentru următoarea descărcare.
+notifications-and-sounds = Notificări și sunete
+site-logins = Autentificări pe site-uri

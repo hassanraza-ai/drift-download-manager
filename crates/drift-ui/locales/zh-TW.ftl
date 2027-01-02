@@ -356,3 +356,7 @@ use-a-profile-name-only-private-pages-will-be-saved-to-disk-and-included-in-expo
 use-regular-expressions-on-full-urls-include-rules-apply-to-discovered-links-exclusions-also-apply-to-start-urls-and-redirects = 對完整網址使用規則運算式。包含規則適用於找到的連結。排除規則也適用於起始網址和重新導向。
 warn-before-opening-links-outside-the-offline-copy = 開啟離線副本以外的連結前警告
 capture-immediate = 立即套用至所有瀏覽器。仍可手動下載。
+settings-advanced = 進階
+next-download-only = 僅套用到下一次下載。
+notifications-and-sounds = 通知與音效
+site-logins = 網站登入

@@ -356,3 +356,7 @@ use-a-profile-name-only-private-pages-will-be-saved-to-disk-and-included-in-expo
 use-regular-expressions-on-full-urls-include-rules-apply-to-discovered-links-exclusions-also-apply-to-start-urls-and-redirects = Brug regulære udtryk på hele URL’er. Inklusionsregler gælder fundne links. Udelukkelser gælder også startadresser og omdirigeringer.
 warn-before-opening-links-outside-the-offline-copy = Advar før links uden for offlinekopien åbnes
 capture-immediate = Gælder straks for alle browsere. Manuel download er stadig mulig.
+settings-advanced = Avanceret
+next-download-only = Kun til næste download.
+notifications-and-sounds = Notifikationer og lyde
+site-logins = Login til websteder

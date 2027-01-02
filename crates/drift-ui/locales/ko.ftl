@@ -356,3 +356,7 @@ use-a-profile-name-only-private-pages-will-be-saved-to-disk-and-included-in-expo
 use-regular-expressions-on-full-urls-include-rules-apply-to-discovered-links-exclusions-also-apply-to-start-urls-and-redirects = 전체 URL에 정규식을 사용하세요. 포함 규칙은 발견된 링크에 적용됩니다. 제외 규칙은 시작 URL과 리디렉션에도 적용됩니다.
 warn-before-opening-links-outside-the-offline-copy = 오프라인 사본 외부 링크를 열기 전에 경고
 capture-immediate = 모든 브라우저에 즉시 적용됩니다. 수동 다운로드는 계속 사용할 수 있습니다.
+settings-advanced = 고급
+next-download-only = 다음 다운로드에만 적용됩니다.
+notifications-and-sounds = 알림 및 소리
+site-logins = 사이트 로그인

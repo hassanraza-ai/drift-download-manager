@@ -166,6 +166,9 @@ pub fn integration(ui: &mut Ui, d: &mut Desktop) {
     if d.close != CloseBehavior::Exit {
         ui.label("Use Quit to exit. If a tray is unavailable, the window minimizes.");
     }
+}
+
+pub fn notifications(ui: &mut Ui, d: &mut Desktop) {
     ui.label(
         "System notifications can appear on your lock screen. Drift omits URLs and file names.",
     );

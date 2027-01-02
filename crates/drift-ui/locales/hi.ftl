@@ -356,3 +356,7 @@ use-a-profile-name-only-private-pages-will-be-saved-to-disk-and-included-in-expo
 use-regular-expressions-on-full-urls-include-rules-apply-to-discovered-links-exclusions-also-apply-to-start-urls-and-redirects = पूरे यूआरएल पर रेगुलर एक्सप्रेशन इस्तेमाल करें। शामिल करने के नियम मिले हुए लिंक पर लागू होते हैं। बहिष्करण शुरुआती यूआरएल और रीडायरेक्ट पर भी लागू होते हैं।
 warn-before-opening-links-outside-the-offline-copy = ऑफ़लाइन कॉपी से बाहर लिंक खोलने से पहले चेतावनी दें
 capture-immediate = सभी ब्राउज़र पर तुरंत लागू होता है। मैन्युअल डाउनलोड उपलब्ध रहते हैं।
+settings-advanced = उन्नत
+next-download-only = केवल अगले डाउनलोड के लिए।
+notifications-and-sounds = सूचनाएँ और ध्वनियाँ
+site-logins = साइट लॉगिन

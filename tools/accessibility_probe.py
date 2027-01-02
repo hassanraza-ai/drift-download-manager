@@ -159,6 +159,80 @@ def tab_to(root, key, name, role):
     raise AssertionError(f"{key} did not focus {name}")
 
 
+def settings_trial(root, env):
+    binary = Path(__file__).resolve().parents[1] / "target/debug/drift"
+
+    def cli(*args):
+        return subprocess.check_output(
+            [binary, *args], env=env, timeout=5, text=True
+        ).strip()
+
+    def show(name):
+        press(root, name, Atspi.Role.TOGGLE_BUTTON)
+
+    def checked(name):
+        node = wait(root, Atspi.Role.CHECK_BOX, name)
+        node.clear_cache()
+        return node.get_state_set().contains(Atspi.StateType.CHECKED)
+
+    wait(root, Atspi.Role.ENTRY, "Optional list file")
+    press(root, "Later")
+    press(root, "Settings")
+    show("Browser capture")
+    assert checked("Browser capture")
+    press(root, "Browser capture", Atspi.Role.CHECK_BOX)
+    assert cli("browser-capture", "status") == "disabled"
+    show("All downloads")
+    assert checked("Detect links on the clipboard")
+    press(root, "Detect links on the clipboard", Atspi.Role.CHECK_BOX)
+    for label in [
+        "Connections",
+        "Proxy",
+        "Site logins",
+        "Category",
+        "Save to",
+        "Schedules",
+        "Site grabber",
+        "Notifications and sounds",
+        "Shared limits",
+        "Advanced",
+        "About and updates",
+        "Privacy and diagnostics",
+        "Desktop integration",
+        "All downloads",
+    ]:
+        show(label)
+    assert not checked("Detect links on the clipboard")
+    assert json.loads(cli("settings", "show"))["watch_clipboard"] is True
+    press(root, "Save settings")
+    wait(root, Atspi.Role.ENTRY, "Search files and sites")
+    assert json.loads(cli("settings", "show"))["watch_clipboard"] is False
+    press(root, "Settings")
+    show("Browser capture")
+    assert not checked("Browser capture")
+    press(root, "Browser capture", Atspi.Role.CHECK_BOX)
+    show("All downloads")
+    press(root, "Detect links on the clipboard", Atspi.Role.CHECK_BOX)
+    press(root, "Cancel")
+    assert cli("browser-capture", "status") == "enabled"
+    assert json.loads(cli("settings", "show"))["watch_clipboard"] is False
+    press(root, "Settings")
+    patch = Path(env["HOME"]) / "change.json"
+    patch.write_text('{"active": 3}')
+    cli("settings", "apply", str(patch))
+    press(root, "Save settings")
+    wait(
+        root,
+        Atspi.Role.LABEL,
+        "Settings changed elsewhere. Reopen Settings before saving.",
+    )
+    assert json.loads(cli("settings", "show"))["active"] == 3
+    press(root, "Cancel")
+    print(
+        "Verified settings pages, immediate global capture, draft retention, save, cancellation and conflict handling"
+    )
+
+
 def trial(root, folder, url, orca=False):
     wait(root, Atspi.Role.ENTRY, "Optional list file")
     subprocess.run(
@@ -289,7 +363,9 @@ def trial(root, folder, url, orca=False):
     press(root, "Pause")
     wait(root, Atspi.Role.TOGGLE_BUTTON, "fixture.bin, Paused")
     if orca:
-        speech(wait(root, Atspi.Role.TOGGLE_BUTTON, "fixture.bin, Paused"), "toggle button")
+        speech(
+            wait(root, Atspi.Role.TOGGLE_BUTTON, "fixture.bin, Paused"), "toggle button"
+        )
     press(root, "Remove")
     wait(root, Atspi.Role.LABEL, "Remove 1 entries?")
     press(root, "Remove")
@@ -552,6 +628,11 @@ def main():
     )
     storage = parser.add_mutually_exclusive_group()
     storage.add_argument(
+        "--settings",
+        action="store_true",
+        help="Check settings pages and local CLI interaction",
+    )
+    storage.add_argument(
         "--orca", action="store_true", help="Check English speech strings with Orca 48"
     )
     storage.add_argument(
@@ -622,6 +703,9 @@ def main():
             [Path(__file__).resolve().parents[1] / "target/debug/drift"], env=env
         )
         try:
+            if args.settings:
+                settings_trial(root, env)
+                return
             if expected is not None:
                 storage_trial(root, expected, args.storage_volume)
                 return

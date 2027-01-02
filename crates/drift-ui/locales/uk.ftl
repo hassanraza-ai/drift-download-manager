@@ -356,3 +356,7 @@ use-a-profile-name-only-private-pages-will-be-saved-to-disk-and-included-in-expo
 use-regular-expressions-on-full-urls-include-rules-apply-to-discovered-links-exclusions-also-apply-to-start-urls-and-redirects = Застосовуйте регулярні вирази до повних URL. Правила включення діють на знайдені посилання. Винятки також діють на початкові URL та переспрямування.
 warn-before-opening-links-outside-the-offline-copy = Попереджати перед відкриттям посилань поза автономною копією
 capture-immediate = Одразу застосовується до всіх браузерів. Завантаження вручну залишається доступним.
+settings-advanced = Додатково
+next-download-only = Лише для наступного завантаження.
+notifications-and-sounds = Сповіщення та звуки
+site-logins = Вхід на сайти

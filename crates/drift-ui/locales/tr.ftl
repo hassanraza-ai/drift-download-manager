@@ -356,3 +356,7 @@ use-a-profile-name-only-private-pages-will-be-saved-to-disk-and-included-in-expo
 use-regular-expressions-on-full-urls-include-rules-apply-to-discovered-links-exclusions-also-apply-to-start-urls-and-redirects = Tam URL’lerde düzenli ifadeler kullanın. Dahil etme kuralları bulunan bağlantılar için geçerlidir. Dışlamalar başlangıç URL’lerine ve yönlendirmelere de uygulanır.
 warn-before-opening-links-outside-the-offline-copy = Çevrimdışı kopya dışına giden bağlantıları açmadan önce uyar
 capture-immediate = Tüm tarayıcılarda hemen geçerli olur. Elle indirme hâlâ kullanılabilir.
+settings-advanced = Gelişmiş
+next-download-only = Yalnızca sonraki indirme için.
+notifications-and-sounds = Bildirimler ve sesler
+site-logins = Site oturumları

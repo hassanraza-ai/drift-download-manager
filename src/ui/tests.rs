@@ -3,7 +3,7 @@ use super::*;
 use egui::{Context, Event, Key, Modifiers, RawInput};
 use std::time::Instant;
 
-fn with_desktop(run: impl FnOnce(&mut Drift, &Context, &Path)) {
+pub(super) fn with_desktop(run: impl FnOnce(&mut Drift, &Context, &Path)) {
     let dir = std::env::temp_dir().join(uuid::Uuid::new_v4().simple().to_string());
     let queue = Queue::open_idle(&dir).unwrap();
     let events = queue.subscribe(|| {});
@@ -11,7 +11,7 @@ fn with_desktop(run: impl FnOnce(&mut Drift, &Context, &Path)) {
     let mut desktop = Drift::with_services(
         Ok(queue),
         Some(events),
-        crate::clipboard::Clipboard::start(None, || {}),
+        crate::clipboard::Clipboard::isolated(),
         None,
         None,
     );
@@ -257,18 +257,15 @@ fn change_language_and_render_catalogs_at_two_widths() {
             app.dialog = Some(Dialog::Properties(jobs[0].id.clone(), Default::default()));
             frame(app, ctx, vec![], [925., 560.]);
             app.dialog = None;
+            for page in preferences::Page::ALL {
+                app.dialog = Some(Dialog::Settings(Box::new(preferences::Editor::fixture(
+                    &saved, page,
+                ))));
+                frame(app, ctx, vec![], [1366., 768.]);
+                frame(app, ctx, vec![], [925., 560.]);
+                app.dialog = None;
+            }
             for dialog in [
-                Dialog::Settings {
-                    startup: None,
-                    capture: None,
-                    report: None,
-                    desktop: Box::new(saved.desktop.clone()),
-                    folder: FolderField::new(&saved.folder),
-                    active: saved.active,
-                    connections: saved.connections,
-                    watch_clipboard: saved.watch_clipboard,
-                    limits: saved.automation.limits,
-                },
                 Dialog::Help(keys::help(&saved.desktop)),
                 Dialog::Statistics(Default::default()),
                 Dialog::Automation(Box::new(automation::Editor::new(&saved.automation))),

@@ -266,6 +266,30 @@ type Subscriber = (
     Box<dyn Fn() + Send>,
 );
 
+/// Compare only values controlled by the desktop settings form. Scheduler
+/// clock ticks and other queue edits should never invalidate an open form.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Preferences {
+    pub folder: PathBuf,
+    pub active: usize,
+    pub connections: usize,
+    pub watch_clipboard: bool,
+    pub limits: automation::Limits,
+    pub desktop: desktop::Desktop,
+}
+impl From<&Settings> for Preferences {
+    fn from(s: &Settings) -> Self {
+        Self {
+            folder: s.folder.clone(),
+            active: s.active,
+            connections: s.connections,
+            watch_clipboard: s.watch_clipboard,
+            limits: s.automation.limits,
+            desktop: s.desktop.clone(),
+        }
+    }
+}
+
 /// The desktop polls replies without blocking the event loop on SQLite or file I/O.
 pub type Reply = mpsc::Receiver<Result<(), String>>;
 
@@ -711,6 +735,22 @@ impl EngineHandle {
         })
     }
 
+    pub fn save_draft(&self, original: Preferences, edited: Preferences) -> Reply {
+        self.post(move |inner| {
+            if Preferences::from(&inner.state.settings) != original {
+                return Err("Settings changed elsewhere. Reopen Settings before saving.".into());
+            }
+            inner
+                .configure(
+                    &edited.folder,
+                    edited.active,
+                    edited.connections,
+                    edited.watch_clipboard,
+                    Some((edited.limits, edited.desktop)),
+                )
+                .map_err(|e| e.to_string())
+        })
+    }
     pub fn request_settings(
         &self,
         folder: PathBuf,

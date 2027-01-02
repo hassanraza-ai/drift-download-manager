@@ -50,7 +50,7 @@ If the stream needs the helpers and one is missing, or if packaging fails, the j
 
 ## Optional video helper
 
-To use the separate YouTube integration, install yt-dlp 2025.11.12 or later and a supported JavaScript runtime outside your download folder. Drift never installs or updates the tool for you. Open **Settings** or **Setup and import**, select **Enable YouTube downloads with yt-dlp** and save. The profile setting starts off, including for upgraded profiles. The external tool receives the single video link. Only download videos you have permission to save under the site’s terms.
+To use the separate YouTube integration, install yt-dlp 2025.11.12 or later and a supported JavaScript runtime outside your download folder. Drift never installs or updates the tool for you. Open **Settings → All downloads** or **Setup and import**, select **Enable YouTube downloads with yt-dlp** and save. The profile setting starts off, including for upgraded profiles. The external tool receives the single video link. Only download videos you have permission to save under the site’s terms.
 
 From the terminal use `drift video-helper status`, `drift video-helper enable` or `drift video-helper disable`. Turning it off blocks new launches, including queued items. Pause an already running job to stop its process.
 

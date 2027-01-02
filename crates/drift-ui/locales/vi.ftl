@@ -356,3 +356,7 @@ use-a-profile-name-only-private-pages-will-be-saved-to-disk-and-included-in-expo
 use-regular-expressions-on-full-urls-include-rules-apply-to-discovered-links-exclusions-also-apply-to-start-urls-and-redirects = Dùng biểu thức chính quy trên URL đầy đủ. Quy tắc đưa vào áp dụng cho liên kết tìm thấy. Quy tắc loại trừ còn áp dụng cho URL đầu và chuyển hướng.
 warn-before-opening-links-outside-the-offline-copy = Cảnh báo trước khi mở liên kết ngoài bản sao ngoại tuyến
 capture-immediate = Áp dụng ngay cho tất cả trình duyệt. Bạn vẫn có thể tải xuống thủ công.
+settings-advanced = Nâng cao
+next-download-only = Chỉ áp dụng cho lượt tải tiếp theo.
+notifications-and-sounds = Thông báo và âm thanh
+site-logins = Đăng nhập trang web

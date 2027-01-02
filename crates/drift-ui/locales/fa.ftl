@@ -356,3 +356,7 @@ use-a-profile-name-only-private-pages-will-be-saved-to-disk-and-included-in-expo
 use-regular-expressions-on-full-urls-include-rules-apply-to-discovered-links-exclusions-also-apply-to-start-urls-and-redirects = عبارت‌های منظم را روی نشانی‌های کامل به کار ببرید. قواعد شمول برای پیوندهای پیداشده‌اند. استثناها برای نشانی‌های آغاز و تغییر مسیرها هم اعمال می‌شوند.
 warn-before-opening-links-outside-the-offline-copy = پیش از باز کردن پیوندهای خارج از نسخهٔ آفلاین هشدار بده
 capture-immediate = فوراً در همهٔ مرورگرها اعمال می‌شود. بارگیری دستی همچنان در دسترس است.
+settings-advanced = پیشرفته
+next-download-only = فقط برای بارگیری بعدی.
+notifications-and-sounds = اعلان‌ها و صداها
+site-logins = ورود به وب‌سایت‌ها

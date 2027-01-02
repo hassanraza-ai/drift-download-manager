@@ -33,7 +33,7 @@ The YouTube button sends a single video link to Drift when you click it. Before 
 
 Use **Open Drift** to launch or bring the desktop to the front. **Check transfers** takes a snapshot without launching the app. Each running transfer shows the percentage or bytes received and current speed. The desktop leaves out filenames, IDs, paths and URLs. These buttons appear with a compatible native host.
 
-In the desktop app, open **Settings → Desktop integration** and clear **Browser capture** to stop automatic takeover in every browser using this profile. This change takes effect immediately, even if you cancel the settings dialog. You can also run `drift browser-capture disable`, `drift browser-capture enable` or `drift browser-capture status`. Manual commands stay available. Turning capture back on leaves each browser’s own settings intact.
+In the desktop app, open **Settings → Browser capture** and clear **Browser capture** to stop automatic takeover in every browser using this profile. This change takes effect immediately, even if you cancel the settings dialog. You can also run `drift browser-capture disable`, `drift browser-capture enable` or `drift browser-capture status`. Manual commands stay available. Turning capture back on leaves each browser’s own settings intact.
 
 Install the matching host and extension. With the desktop switch off, the extension does not send new automatic download addresses to the host. The current host also refuses automatic checks and reservations from older extensions. Existing handoffs can still finish. The default is enabled for existing and new profiles. An empty `browser-capture.disabled` directory in the profile records an opt-out so the host can check it before making a network request or starting Drift.
 

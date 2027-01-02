@@ -490,3 +490,9 @@ A separate run of `python3 tools/startup_probe.py` with the same binary measured
 ## Native capture latency
 
 Run `xvfb-run -a python3 browser/native_probe.py --release --csv times.csv` after building the release desktop and native host. On Linux at `7fb1a45`, the [100 local origins](evidence/native-reserve-7fb1a45.csv) passed all handoffs, byte comparisons and final reservation checks. The cold check through reservation took 260 ms. All 99 warm trials finished that step in under 1.5 seconds. Median time was 54 ms, p95 was 195 ms and the maximum was 476 ms. This excludes the initial browser click and browser overhead. The hosted Chromium test separately times a click until the browser reports cancellation, which occurs after reservation.
+
+## Desktop preferences
+
+The January 2 Linux workspace run passed 240 Rust tests with 10 ignored. Strict Clippy and the Windows GNU cross-check passed. The CLI round-trip test exercised all 27 fields, an offline profile, edits forwarded to a running queue, validation failures and preservation of other preferences. A separate desktop test verified one-job proxy and login choices followed by an empty form.
+
+Run the [isolated Linux AT-SPI trial](../tools/accessibility_probe.py) with `--settings`. It selected all 15 pages, saved one clipboard preference, cancelled another edit, verified the immediate profile-wide browser switch and reproduced a concurrent CLI change. The stale form refused to overwrite it. These controls were checked on a disposable display with a private session bus. The language test rendered all 15 pages at both 1366 × 768 and 925 × 560 across 31 catalogs plus expanded English. Rendering alone does not verify translations or clipping. Manual legibility review and native screen-reader trials remain open.

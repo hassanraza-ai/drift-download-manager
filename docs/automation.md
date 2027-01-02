@@ -13,7 +13,7 @@ Editing one rule preserves the next run of other schedules. If someone changes t
 
 ## Inspect and change local preferences
 
-Run `drift settings show` for a JSON object containing the 27 supported preferences. Keep this output private. It can include download paths and site filters. Use `drift settings apply preferences.json` to change only the fields you supply, including when the desktop is already running. Save or close any open settings dialog first so an older draft cannot overwrite your changes.
+Run `drift settings show` for a JSON object containing the 27 supported preferences. Keep this output private. It can include download paths and site filters. Use `drift settings apply preferences.json` to change only the fields you supply, including when the desktop is already running. If a CLI change conflicts with an open Settings draft, the desktop asks you to reopen it before saving.
 
 For example, save this as `preferences.json`.
 

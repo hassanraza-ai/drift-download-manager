@@ -7,6 +7,7 @@ mod help;
 mod history;
 mod job_menu;
 mod navigation;
+mod preferences;
 mod quality;
 mod remote;
 mod shell;
@@ -304,17 +305,7 @@ enum Dialog {
         later: bool,
         folder: FolderField,
     },
-    Settings {
-        startup: Option<Result<bool, String>>,
-        capture: Option<Result<bool, String>>,
-        report: Option<String>,
-        desktop: Box<Desktop>,
-        folder: FolderField,
-        active: usize,
-        connections: usize,
-        watch_clipboard: bool,
-        limits: queue::automation::Limits,
-    },
+    Settings(Box<preferences::Editor>),
     Rename(String, String),
     Refresh(String, String),
     HttpSettings(String, u8, Box<Access>),
@@ -824,17 +815,9 @@ impl Drift {
                             .clicked()
                         {
                             self.form_error.clear();
-                            self.dialog = Some(Dialog::Settings {
-                                startup: None,
-                                capture: None,
-                                report: None,
-                                desktop: Box::new(settings.desktop.clone()),
-                                folder: FolderField::new(&settings.folder),
-                                active: settings.active,
-                                connections: settings.connections,
-                                watch_clipboard: settings.watch_clipboard,
-                                limits: settings.automation.limits,
-                            });
+                            self.dialog = Some(Dialog::Settings(Box::new(
+                                preferences::Editor::new(settings),
+                            )));
                         }
                     });
                 });
@@ -1526,7 +1509,7 @@ impl Drift {
                         Dialog::Automation(..)
                             | Dialog::Welcome(..)
                             | Dialog::Add { .. }
-                            | Dialog::Settings { .. }
+                            | Dialog::Settings(..)
                             | Dialog::Rename(..)
                             | Dialog::Refresh(..)
                             | Dialog::HttpSettings(..)
@@ -1560,13 +1543,7 @@ impl Drift {
                     self.search.clear();
                     self.selection.clear();
                 }
-                Some(Dialog::Settings {
-                    watch_clipboard,
-                    desktop,
-                    ..
-                }) => self
-                    .clipboard
-                    .configure(watch_clipboard.then_some(desktop.clipboard)),
+                Some(Dialog::Settings(editor)) => self.after_preferences(*editor),
                 None => {
                     let event = self.events.as_ref().unwrap().borrow();
                     self.clipboard.configure(
@@ -1903,144 +1880,8 @@ impl Drift {
                         }
                     });
                 }
-                Dialog::Settings {
-                    startup,capture,desktop,report,
-                    folder,
-                    active,
-                    connections,
-                    watch_clipboard,
-                    limits,
-                } => {
-                    ui.heading(tr("Settings"));
-                    locale::editor(ui,desktop);
-                    ui.collapsing(tr("History columns and grouping"),|ui| history::editor(ui,desktop,self.filter));
-                    ui.collapsing(tr("About and updates"), |ui| self.updates.show(ui));
-                    ui.collapsing(tr("Desktop integration"),|ui|{
-                        drift_ui::integration(ui,desktop);
-                        ui.separator();
-                        let state=capture.get_or_insert_with(||drift_browser_host::automatic_capture(&queue::data_dir(),None).map_err(|e|e.to_string()));
-                        match state {
-                            Ok(enabled) => {
-                                if ui.checkbox(enabled,tr("Browser capture")).changed() {
-                                    *capture=Some(drift_browser_host::automatic_capture(&queue::data_dir(),Some(*enabled)).map_err(|e|e.to_string()));
-                                }
-                            }
-                            Err(error) => {error_text(ui,error);}
-                        }
-                        ui.label(tr("Applies immediately to all browsers. Manual downloads remain available."));
-                        ui.separator();
-                        ui.checkbox(&mut desktop.prevent_sleep, tr("Keep the computer awake during downloads"))
-                            .on_hover_text(tr("The screen may still turn off."));
-                        ui.separator();
-                        ui.label(tr("Changes to startup apply immediately to this account."));
-                        let state=startup.get_or_insert_with(||drift_platform::startup(None).map_err(|e|e.to_string()));
-                        match state{
-                            Ok(enabled)=>{
-                                let action=if *enabled{tr("Disable start at login")}else{tr("Enable start at login")};
-                                if ui.button(action).clicked(){
-                                    *startup=Some(drift_platform::startup(Some(!*enabled)).map_err(|e|e.to_string()));
-                                }
-                            }
-                            Err(e)=>{ui.label(e.as_str());}
-                        }
-                    });
-                    ui.collapsing(tr("Privacy and diagnostics"),|ui|{
-                        ui.checkbox(&mut desktop.panic_reports,tr("Save a local report after a Rust panic"));
-                        ui.label(tr("After saving settings, only the first panic is recorded. Nothing is sent. Turning this off keeps existing reports."));
-                        ui.collapsing(tr("Example report"),|ui|{
-                            ui.monospace(crate::diagnostics::example());
-                        });
-                        if ui.button(tr("Refresh saved report")).clicked() {
-                            *report=None;
-                        }
-                        let body=report.get_or_insert_with(crate::diagnostics::preview);
-                        ui.monospace(body.as_str());
-                        if ui.button(tr("Clear local report now")).clicked(){
-                            *body=match crate::diagnostics::clear(){ Ok(())=>crate::diagnostics::preview(),Err(e)=>e.to_string() };
-                        }
-                        ui.label(tr("Save a reviewed copy"));
-                        ui.monospace("drift diagnostics save FILE");
-                    });
-                    ui.collapsing(tr("Appearance"),|ui|drift_ui::appearance(ui,desktop));
-                    ui.collapsing(tr("Keyboard shortcuts"),|ui|keys::editor(ui,desktop));
-                    folder.render(ui);
-                    ui.add_space(9.0);
-                    ui.horizontal_wrapped(|ui| {
-                        let active_label=ui.label(tr("Simultaneous downloads"));
-                        ui.add(egui::DragValue::new(active).range(1..=5)).labelled_by(active_label.id);
-                    });
-                    ui.horizontal_wrapped(|ui| {
-                        let connections_label=ui.label(tr("Connections per file"));
-                        ui.add(egui::DragValue::new(connections).range(1..=32)).labelled_by(connections_label.id);
-                    });
-                    welcome::video_preference(ui, &mut desktop.video_helper);
-                    ui.checkbox(watch_clipboard, tr("Detect links on the clipboard"));
-                    if *watch_clipboard {
-                        ui.collapsing(tr("Clipboard filters"), |ui|{
-                            let rules=&mut desktop.clipboard;
-                            ui.label(tr("Manual paste ignores these filters."));
-                            ui.checkbox(&mut rules.https_only,tr("Only suggest HTTPS links"));
-                            ui.checkbox(&mut rules.skip_query,tr("Skip links with a query or fragment"));
-                            ui.horizontal_wrapped(|ui|{
-                                let label=ui.label(tr("Minimum matching links"));
-                                ui.add(egui::DragValue::new(&mut rules.minimum_links).range(1..=500)).labelled_by(label.id);
-                            });
-                            ui.label(tr("Leave blank to allow all."));
-                            let sites=ui.label(tr("Allowed sites and subdomains"));
-                            ui.add(egui::TextEdit::singleline(&mut rules.included_sites).desired_width(430.).hint_text("example.org")).labelled_by(sites.id);
-                            let extensions=ui.label(tr("Allowed file extensions"));
-                            ui.add(egui::TextEdit::singleline(&mut rules.extensions).desired_width(430.).hint_text("pdf, zip, tar.gz")).labelled_by(extensions.id);
-                            let ignored=ui.label(tr("Ignored sites and subdomains"));
-                            ui.add(egui::TextEdit::singleline(&mut rules.excluded_sites).desired_width(430.).hint_text("example.org, example.net")).labelled_by(ignored.id);
-                            if let Err(error)=rules.validate(){error_text(ui,error);}
-                        });
-                    }
-                    ui.separator();
-                    ui.strong(tr("Shared limits"));
-                    ui.label(tr("Pause active jobs first. A speed of 0 is unlimited."));
-                    egui::Grid::new("shared-limits").spacing([20.0,6.0]).show(ui,|ui|{
-                        ui.label(tr("Scope"));
-                        ui.label(tr("Connections"));
-                        ui.label(format!("{} (KiB/s)",tr("Speed")));
-                        ui.end_row();
-                        ui.label(tr("All downloads"));
-                        ui.add(egui::DragValue::new(&mut limits.global_connections).range(1..=128));
-                        ui.add(egui::DragValue::new(&mut limits.global_kib).range(0..=1_048_576));
-                        ui.end_row();
-                        ui.label(tr("Per origin"));
-                        ui.add(egui::DragValue::new(&mut limits.host_connections).range(1..=32));
-                        ui.add(egui::DragValue::new(&mut limits.host_kib).range(0..=1_048_576));
-                        ui.end_row();
-                    });
-                    if let Some(events)=&self.events {
-                        let event=events.borrow();
-                        let profiles=&event.settings.automation.rate_profiles;
-                        if !profiles.is_empty() {
-                            let active=queue::automation::scheduled_rate(profiles,queue::automation::now(),limits.global_kib);
-                            let label=if active==0 {tr("Unlimited").into()} else {format!("{active} KiB/s")};
-                            ui.label(format!("{} · {label}", tr("Global speed with schedules applied")));
-                        }
-                    }
-                    error_text(ui, &self.form_error);
-                    ui.horizontal(|ui| {
-                        if ui.add(primary(ui, tr("Save settings"))).clicked() {
-                            if let Err(error)=keys::validate(desktop){
-                                self.form_error=error;
-                                return;
-                            }
-                            self.pending = Some(queue.request_settings(
-                                PathBuf::from(folder.path.trim()),
-                                *active,
-                                *connections,
-                                *watch_clipboard,
-                                *limits,
-                                desktop.as_ref().clone(),
-                            ));
-                        }
-                        if ui.button(tr("Cancel")).clicked() {
-                            keep = false;
-                        }
-                    });
+                Dialog::Settings(editor) => {
+                    keep = self.edit_preferences(ui,queue,editor);
                 }
                 Dialog::Statistics(panel)=>{
                     let event=self.events.as_ref().unwrap().borrow().clone();

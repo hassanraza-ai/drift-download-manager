@@ -9,8 +9,6 @@
 | Scope | Owner | Work in progress | Files or checks in use |
 |---|---|---|---|
 | B5 | Codex (parity/engine) | Resolve the hosted Chromium confirmation-page timeout and retest both choices | `browser/extension/confirm.*`, `browser/background.test.cjs`, `browser/capture_probe.py` |
-| Gate 31 | Codex (parity/engine) | Verify settings page selection, scope and persistence through native Linux accessibility actions | `tools/accessibility_probe.py`, `src/ui/preferences.rs` |
-| Section 3.7 | Codex (parity/engine) | Add local CLI settings overrides and organize desktop controls | `crates/drift-cli/`, `crates/drift-engine/src/queue.rs`, `src/ui.rs`, `src/ui/` |
 | Gate 2 | Codex (parity/engine) | Diagnose and retest the Windows 3.282 s restart outlier | `crates/drift-store/src/database.rs`, `tools/crash_probe.py`, `.github/workflows/tests.yml` |
 
 ### Coordinating changes
@@ -253,6 +251,8 @@ Options tabs to implement: General, Downloads, Connection, Proxy/SOCKS, Site
 Logins, File Types/Categories, Save To, Scheduler, Site Grabber, Browser
 Integration, Sounds, Dial-up/Network, Advanced, Updates, Privacy. Each setting
 needs: default, validation, migration, CLI/API override, and a test.
+
+**2027-01-02 check.** The [15 settings pages](start.md#find-a-setting) and [27 local CLI preferences](automation.md#inspect-and-change-local-preferences) have focused checks, including [native accessibility actions](implementation-status.md#desktop-preferences). Proxy and login choices apply per download. Scheduler, category and site-project edits stay in their own editors. Network controls use connection and rate limits. No legacy dial-up connection manager is implemented. End-to-end coverage of every setting, migration and override remains open.
 
 ---
 

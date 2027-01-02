@@ -356,3 +356,7 @@ use-a-profile-name-only-private-pages-will-be-saved-to-disk-and-included-in-expo
 use-regular-expressions-on-full-urls-include-rules-apply-to-discovered-links-exclusions-also-apply-to-start-urls-and-redirects = A teljes URL-re alkalmazzon reguláris kifejezést. A befogadás a talált linkekre érvényes. A kizárás a kezdőcímekre és átirányításokra is vonatkozik.
 warn-before-opening-links-outside-the-offline-copy = Figyelmeztetés az offline másolaton kívüli linkek megnyitása előtt
 capture-immediate = Azonnal érvényes minden böngészőben. A kézi letöltés továbbra is elérhető.
+settings-advanced = Speciális
+next-download-only = Csak a következő letöltéshez.
+notifications-and-sounds = Értesítések és hangok
+site-logins = Webhelyek bejelentkezései

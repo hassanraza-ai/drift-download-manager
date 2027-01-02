@@ -1291,10 +1291,10 @@ version = "0.4.0"
 dependencies = [
  "csv",
  "data-encoding",
+ "drift-core",
  "drift-engine",
  "drift-grabber",
  "drift-ipc",
- "drift-ui",
  "futures-util",
  "http-body-util",
  "hyper",

@@ -1,78 +1,36 @@
-//! Shortcuts are stored as platform-neutral key names. Ctrl maps to Command on macOS.
-use drift_core::desktop::Desktop;
-use egui::{Context, Key, Modifiers, Ui};
-use std::collections::HashSet;
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Command {
-    New,
-    Paste,
-    Batch,
-    Toggle,
-    Remove,
-    Search,
-    Rename,
-    All,
-    Quit,
-    Help,
-    Previous,
-    Next,
-    First,
-    Last,
-    PageBack,
-    PageForward,
-    ExtendUp,
-    ExtendDown,
-}
-impl Command {
-    pub fn navigation(self) -> bool {
-        matches!(
-            self,
-            Previous | Next | First | Last | PageBack | PageForward | ExtendUp | ExtendDown
-        )
-    }
-}
+//! Resolve display-independent shortcut bindings to desktop key events.
 use Command::*;
-const DEFAULTS: [(Command, &str, &str); 18] = [
-    (New, "New download", "Ctrl+N"),
-    (Paste, "Paste links", "Ctrl+V"),
-    (Batch, "Batch links", "Ctrl+Shift+V"),
-    (Toggle, "Pause or resume", "Space"),
-    (Remove, "Remove", "Delete"),
-    (Search, "Find downloads", "Ctrl+F"),
-    (Rename, "Rename pending file", "F2"),
-    (All, "Select all visible", "Ctrl+A"),
-    (Quit, "Quit", "Ctrl+Q"),
-    (Help, "Keyboard help", "F1"),
-    (Previous, "Previous download", "Up"),
-    (Next, "Next download", "Down"),
-    (First, "First download", "Home"),
-    (Last, "Last download", "End"),
-    (PageBack, "Previous page", "PageUp"),
-    (PageForward, "Next page", "PageDown"),
-    (ExtendUp, "Extend selection up", "Shift+Up"),
-    (ExtendDown, "Extend selection down", "Shift+Down"),
-];
+pub use drift_core::shortcuts::{Command, defaults, validate};
+use drift_core::{
+    desktop::Desktop,
+    shortcuts::{self, DEFAULTS, binding},
+};
+use egui::{Context, Key, Modifiers, Ui};
 
 fn parse(raw: &str) -> Option<(Modifiers, Key)> {
-    let mut parts = raw.trim().split('+').map(str::trim);
-    let key = Key::from_name(parts.next_back()?)?;
-    let mut m = Modifiers::NONE;
-    for part in parts {
-        match part.to_ascii_lowercase().as_str() {
-            "ctrl" | "cmd" if !m.command => m.command = true,
-            "shift" if !m.shift => m.shift = true,
-            "alt" if !m.alt => m.alt = true,
-            _ => return None,
-        }
-    }
-    Some((m, key))
+    let (m, key) = shortcuts::parse(raw)?;
+    Some((
+        Modifiers {
+            command: m.command,
+            alt: m.alt,
+            shift: m.shift,
+            ..Modifiers::NONE
+        },
+        Key::from_name(key)?,
+    ))
 }
 
-fn binding<'a>(d: &'a Desktop, label: &str, default: &'a str) -> &'a str {
-    d.shortcuts
-        .get(label)
-        .map(String::as_str)
-        .unwrap_or(default)
+#[test]
+fn shortcut_names_and_aliases_match_the_desktop() {
+    let mut seen = std::collections::HashSet::new();
+    for (alias, canonical) in shortcuts::key_names() {
+        assert!(seen.insert(alias));
+        let key = Key::from_name(alias).unwrap_or_else(|| panic!("{alias}"));
+        assert_eq!(key.name(), canonical);
+    }
+    for key in Key::ALL {
+        assert!(seen.contains(key.name()), "{key:?}");
+    }
 }
 
 pub fn new_download(d: &Desktop) -> String {
@@ -82,33 +40,6 @@ pub fn new_download(d: &Desktop) -> String {
     } else {
         text.to_owned()
     }
-}
-
-pub fn defaults() -> impl Iterator<Item = (&'static str, &'static str)> {
-    DEFAULTS
-        .into_iter()
-        .map(|(_, label, shortcut)| (label, shortcut))
-}
-
-pub fn validate(d: &Desktop) -> Result<(), String> {
-    let mut seen = HashSet::new();
-    for (_, label, default) in DEFAULTS {
-        let binding = binding(d, label, default);
-        let Some((m, k)) = parse(binding) else {
-            return Err(format!("Check the shortcut for {label}."));
-        };
-        if m.command
-            && !m.alt
-            && !m.shift
-            && (matches!(k, Key::C | Key::X) || (k == Key::V && label != DEFAULTS[1].1))
-        {
-            return Err("The system reserves clipboard shortcuts.".into());
-        }
-        if !seen.insert((m.command, m.shift, m.alt, k)) {
-            return Err(format!("Duplicate shortcut for {label}."));
-        }
-    }
-    Ok(())
 }
 
 pub fn command(ctx: &Context, d: &Desktop, list_focused: bool) -> Option<Command> {

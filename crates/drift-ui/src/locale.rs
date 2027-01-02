@@ -42,7 +42,7 @@ macro_rules! catalogs {
         ];
     };
 }
-include!("languages.rs");
+drift_core::desktop_languages!(catalogs);
 thread_local! {
     static SELECTED: Cell<&'static Catalog>=const {Cell::new(&LANGUAGES[0])};
 }

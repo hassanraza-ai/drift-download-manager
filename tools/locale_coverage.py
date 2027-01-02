@@ -63,7 +63,7 @@ def check_catalogs():
     source = catalog(CATALOGS / "en.ftl")
     if len(set(source.values())) != len(source):
         raise SystemExit("Duplicate English lookup text")
-    language_file = CATALOGS.parent / "src/languages.rs"
+    language_file = CATALOGS.parents[1] / "drift-core/src/languages.rs"
     expected = set(
         re.findall(r'\("([^"]+)",', language_file.read_text(encoding="utf-8"))
     )

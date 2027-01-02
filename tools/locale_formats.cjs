@@ -4,7 +4,7 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const dir = path.join(__dirname,"../crates/drift-ui/src");
-const languages = fs.readFileSync(path.join(dir, "languages.rs"), "utf8");
+const languages = fs.readFileSync(path.join(dir, "../../drift-core/src/languages.rs"), "utf8");
 const tags = Array.from(languages.matchAll(/\("([^"]+)"/g), m => m[1]);
 const quote = value => JSON.stringify(value).replaceAll("\u00a0", "\\u{a0}").replaceAll("\u202f","\\u{202f}");
 const clean = text => text.replace(/[\u200e\u200f\u061c]/g, "");

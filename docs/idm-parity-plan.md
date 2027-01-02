@@ -10,7 +10,6 @@
 |---|---|---|---|
 | Section 14.6 | Codex (parity/engine) | Diagnose throughput below the 900 Mbps LAN target | `crates/drift-engine`, `tools/link_probe.py` |
 | B1 | Codex (parity/engine) | Test Firefox handoff on disposable Windows and macOS runners | `browser/firefox_probe.py`, `browser/capture_probe.py`, `.github/workflows/tests.yml` |
-| Section 3.7 | Codex (parity/engine) | Keep CLI and desktop choices consistent without a CLI dependency on the UI | `crates/drift-{cli,core,ui}`, `tools/locale_coverage.py` |
 
 ### Coordinating changes
 

@@ -21,8 +21,10 @@ class CoverageTests(unittest.TestCase):
     def test_broken_command(self):
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
-            (root / "src").mkdir()
-            shutil.copy(audit.CATALOGS.parent / "src/languages.rs", root / "src")
+            core = root / "drift-core/src"
+            core.mkdir(parents=True)
+            shutil.copy(audit.CATALOGS.parents[1] / "drift-core/src/languages.rs", core)
+            root = root / "drift-ui"
             counts = shutil.copytree(audit.CATALOGS.parent / "counts", root / "counts")
             copies = shutil.copytree(audit.CATALOGS, root / "locales")
             with patch.object(audit, "CATALOGS", copies):

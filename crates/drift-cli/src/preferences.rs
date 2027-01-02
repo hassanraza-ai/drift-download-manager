@@ -45,8 +45,8 @@ pub(super) fn choices() -> Value {
         "finished",
     ];
     serde_json::json!({
-        "languages": drift_ui::locale::tags().collect::<Vec<_>>(),
-        "default_shortcuts": drift_ui::keys::defaults().collect::<std::collections::BTreeMap<_,_>>(),
+        "languages": drift_core::languages::TAGS,
+        "default_shortcuts": drift_core::shortcuts::defaults().collect::<std::collections::BTreeMap<_,_>>(),
         "history_views": VIEWS,
         "history_columns": columns,
     })
@@ -140,12 +140,12 @@ fn fields(s: &mut Settings, mut patch: Fields) -> io::Result<Fields> {
     field!("clipboard_skip_query", c.skip_query);
     let language_changed = patch.contains_key("language");
     field!("language", d.language);
-    if language_changed && !drift_ui::locale::tags().any(|tag| tag == d.language) {
+    if language_changed && !drift_core::languages::TAGS.contains(&d.language.as_str()) {
         return Err(io::Error::other("Unknown desktop language."));
     }
     if let Some(value) = patch.remove("shortcuts") {
         for (key, value) in entries(value)? {
-            if !drift_ui::keys::defaults().any(|(name, _)| name == key) {
+            if !drift_core::shortcuts::defaults().any(|(name, _)| name == key) {
                 return Err(io::Error::other("Unknown keyboard command."));
             }
             if value.is_null() {
@@ -157,7 +157,7 @@ fn fields(s: &mut Settings, mut patch: Fields) -> io::Result<Fields> {
                 d.shortcuts.insert(key, shortcut.into());
             }
         }
-        drift_ui::keys::validate(d).map_err(io::Error::other)?;
+        drift_core::shortcuts::validate(d).map_err(io::Error::other)?;
     }
     result.insert("shortcuts".into(), serde_json::to_value(&d.shortcuts)?);
     if let Some(value) = patch.remove("history") {

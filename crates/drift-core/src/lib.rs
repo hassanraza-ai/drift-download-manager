@@ -542,7 +542,9 @@ mod fault_injection {
 
 pub mod automation;
 pub mod desktop;
+pub mod languages;
 pub mod portable;
+pub mod shortcuts;
 impl Job {
     pub fn queue(&self) -> &str {
         self.options.queue.as_deref().unwrap_or("Main")

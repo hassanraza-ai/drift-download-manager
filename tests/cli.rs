@@ -981,6 +981,24 @@ fn settings_patch_preserves_unrelated_preferences_and_rejects_partial_changes() 
     assert_eq!(choices["default_shortcuts"].as_object().unwrap().len(), 18);
     assert_eq!(choices["history_columns"][12], "site");
     assert_eq!(choices["history_views"].as_array().unwrap().len(), 6);
+    // Saving resolves directory aliases (macOS /var and Windows short paths).
+    // Compare the actual destinations and all remaining settings exactly.
+    let verify = |saved: &Value, expected: &Value| {
+        assert_eq!(
+            saved.as_object().unwrap().len(),
+            expected.as_object().unwrap().len()
+        );
+        for (name, value) in expected.as_object().unwrap() {
+            if name == "folder" {
+                assert_eq!(
+                    fs::canonicalize(saved[name].as_str().unwrap()).unwrap(),
+                    fs::canonicalize(value.as_str().unwrap()).unwrap()
+                );
+            } else {
+                assert_eq!(&saved[name], value, "{name}");
+            }
+        }
+    };
     let defaults = read();
     assert_eq!(defaults["active"], 5);
     assert_eq!(defaults["connections"], 4);
@@ -994,7 +1012,7 @@ fn settings_patch_preserves_unrelated_preferences_and_rejects_partial_changes() 
     let file = tmp.0.join("prefs.json");
     fs::write(&file, defaults.to_string()).unwrap();
     tmp.ok(&["settings", "apply", "prefs.json"]);
-    assert_eq!(read(), defaults);
+    verify(&read(), &defaults);
     let mut layout = defaults["history"].clone();
     layout["group"] = json!("site");
     layout["sort"] = json!([12, false]);
@@ -1019,18 +1037,7 @@ fn settings_patch_preserves_unrelated_preferences_and_rejects_partial_changes() 
     fs::write(&file, patch.to_string()).unwrap();
     let saved: Value = serde_json::from_str(&tmp.ok(&["settings", "apply", "prefs.json"])).unwrap();
     assert_eq!(saved, read());
-    for (name, value) in patch.as_object().unwrap() {
-        if name == "folder" {
-            assert_eq!(
-                PathBuf::from(saved["folder"].as_str().unwrap())
-                    .canonicalize()
-                    .unwrap(),
-                folder.canonicalize().unwrap()
-            );
-        } else {
-            assert_eq!(&saved[name], value, "{name}");
-        }
-    }
+    verify(&saved, &patch);
     fs::write(&file, r#"{"connections":11}"#).unwrap();
     tmp.ok(&["settings", "apply", "prefs.json"]);
     let mut expected = saved;

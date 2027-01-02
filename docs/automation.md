@@ -27,7 +27,7 @@ For example, save this as `preferences.json`.
 }
 ```
 
-Use an absolute path for `folder`, 1–5 active downloads, 1–32 connections per download or host, and 1–128 connections globally. Rates are in KiB/s with zero for unlimited. Pause active jobs before editing shared connection and host limits. Choose `dark`, `light`, `system` or `contrast` for the theme, `mint`, `blue` or `amber` for the accent, and 100–200 for zoom. For `close`, choose `exit`, `minimize` or `tray`. Set `tray` to true for the last option.
+Use an absolute path for `folder`, 1–50 active downloads (five in new profiles), 1–32 connections per download or host, and 1–128 connections globally. Rates are in KiB/s with zero for unlimited. Pause active jobs before editing shared connection and host limits. Choose `dark`, `light`, `system` or `contrast` for the theme, `mint`, `blue` or `amber` for the accent, and 100–200 for zoom. For `close`, choose `exit`, `minimize` or `tray`. Set `tray` to true for the last option.
 
 The patch must be a nonempty JSON object up to 64 KiB. Unknown names, invalid values or incompatible combinations reject the entire edit. The CLI returns the saved preferences. Use the separate `browser-capture`, `startup`, `video-helper`, `login` and `automation` commands for their respective settings. These local preferences are outside the remote API.
 
@@ -62,7 +62,7 @@ Use `drift automation list` to inspect the current configuration. To replace it,
 }
 ```
 
-The built-in Main queue follows global concurrency. Other queues can run 1 to 5 jobs under the same global ceiling. The first rule with a matching file extension or MIME prefix selects a category, ignoring case. Extensions may include several parts such as `tar.gz`. A prefix like `video/` matches any video type. When a browser reports a media type, the extension passes the type without parameters to compatible hosts. For a direct link, supply a known type with `drift add URL --mime video/mp4`. Without that hint a direct link uses the filename. The rule engine does not contact the site to determine its type. Desktop and CLI choices override automatic routing. Select a queue from the Library, or run `drift list --queue Media`.
+The built-in Main queue follows global concurrency. Other queues can run 1 to 50 jobs under the same global ceiling. The first rule with a matching file extension or MIME prefix selects a category, ignoring case. Extensions may include several parts such as `tar.gz`. A prefix like `video/` matches any video type. When a browser reports a media type, the extension passes the type without parameters to compatible hosts. For a direct link, supply a known type with `drift add URL --mime video/mp4`. Without that hint a direct link uses the filename. The rule engine does not contact the site to determine its type. Desktop and CLI choices override automatic routing. Select a queue from the Library, or run `drift list --queue Media`.
 
 Use **Queue actions** under Library to pause active and queued jobs or resume paused downloads. These commands apply to every job in the selected queue, including jobs hidden by the search and status filters. Select **All queues** for a global action. Automatic resume skips browser reservations and jobs waiting for disk space.
 

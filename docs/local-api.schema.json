@@ -30,7 +30,7 @@
     "queueRule": {
       "type":"object","required":["active"],"additionalProperties":false,
       "properties":{
-        "active":{"type":"integer","minimum":1,"maximum":5},
+        "active":{"type":"integer","minimum":1,"maximum":50},
         "fifo":{"type":"boolean","default":false},
         "limit_kib":{"type":"integer","minimum":0,"maximum":1048576,"default":0}
       }

@@ -7,6 +7,9 @@ use std::{
     sync::atomic::{AtomicBool, Ordering::Relaxed},
 };
 use url::Url;
+
+pub const MAX_ACTIVE_JOBS: usize = 50;
+
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub enum Status {
     Queued,

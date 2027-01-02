@@ -202,7 +202,9 @@ impl Editor {
                 ui.strong(name);
                 ui.horizontal_wrapped(|ui| {
                     ui.label(tr("Simultaneous jobs"));
-                    ui.add(egui::DragValue::new(&mut rule.active).range(1..=5));
+                    ui.add(
+                        egui::DragValue::new(&mut rule.active).range(1..=queue::MAX_ACTIVE_JOBS),
+                    );
                     ui.checkbox(&mut rule.fifo, tr("First in, first out"));
                 });
                 ui.horizontal_wrapped(|ui| {

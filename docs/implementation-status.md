@@ -536,3 +536,13 @@ At `898e70b`, each native release binary matched all three SHA-256 digests at 1 
 | [macOS](https://github.com/hassanraza-ai/drift-download-manager/actions/runs/53236309883/job/164861021258) | 200 | 0.567 s | 1.204 s |
 
 [Chromium and Firefox on Ubuntu](https://github.com/hassanraza-ai/drift-download-manager/actions/runs/53236308924/job/164861013284) passed automatic capture and completed-history review. Chromium saved 100 files from 100 loopback origins with no pending reservations. Click to cancellation took 0.328 s cold. The 99 warm timings had a 0.124 s median, 0.150 s p95 and 0.235 s maximum. The confirmation test verified both a retained browser download and an approved takeover against the original bytes. These origins are local fixtures. The representative site corpus remains outstanding.
+
+## Concurrent downloads and rate limits
+
+Section 4.5 allows 1–50 active jobs. Fresh profiles start at five. Existing profiles retain their saved value. Named queues use the same range under the global job budget. Tests round-trip 50 and reject zero and 51 in the CLI and authenticated API. The default connection limits remain 16 globally and eight per host.
+
+Run `python3 tools/soak_probe.py --jobs 10 --seconds 10` on Linux after building the release binary. A barrier waits for all ten jobs to request a probe byte. Each asks for four ranges from the same host. The global budget is 64 so the host's limit of 32 is the constraint. The release trial saw ten active jobs with 32 simultaneous ranges at the start and end of the hold and a peak of 32 through completion. Each 128 MiB file passed SHA-256 comparison.
+
+Run `python3 tools/rate_probe.py --binary target/release/drift` to time the foreground process on a generated loopback source. The release build measured 98.7 KiB/s with a per-job limit of 100, 1,000.4 with a host limit of 1,024, 10,103.0 with a global limit of 10,240 and 2,019.4 with a scheduled limit of 2,048. All four measurements were within 2.4% of the configured rate. A separate 96 MiB transfer reached 32 parallel requests.
+
+The manual benchmark workflow installs aria2 and compares the same generated payload with curl and `aria2c -x16` in each isolated traffic profile. The local unshaped 512 MiB check verified matching digests across clients. Use the hosted network profiles for throughput comparisons.

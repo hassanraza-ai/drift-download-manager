@@ -36,7 +36,7 @@ jobs:
       - name: Prepare Linux traffic control
         run: |
           sudo apt-get update
-          sudo apt-get install -y iproute2 ethtool
+          sudo apt-get install -y iproute2 ethtool aria2
           sudo modprobe sch_netem
       - name: Test two isolated link conditions
         run: |

@@ -301,12 +301,12 @@ impl Automation {
         for (name, q) in &self.queues {
             if !valid(name)
                 || name.eq_ignore_ascii_case("Main")
-                || !(1..=5).contains(&q.active)
+                || !(1..=crate::MAX_ACTIVE_JOBS).contains(&q.active)
                 || q.limit_kib > 1_048_576
                 || q.folder.as_ref().is_some_and(|p| !p.is_absolute())
             {
                 return Err(
-                    "Specify a distinct queue name, 1–5 workers, 0–1048576 KiB/s and an absolute folder.".into(),
+                    "Specify a distinct queue name, 1–50 workers, 0–1048576 KiB/s and an absolute folder.".into(),
                 );
             }
         }

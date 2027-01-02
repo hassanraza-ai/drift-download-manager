@@ -73,8 +73,15 @@ def main():
         action="store_true",
         help="Record process entry, queue recovery and worker milestones for each restart",
     )
+    parser.add_argument(
+        "--aria2", action="store_true", help="Run the aria2c 16-connection reference"
+    )
     args = parser.parse_args()
-    if args.trace_startup and args.curl:
+    if args.aria2 and (
+        not args.stable or args.kills or args.connections != 16 or args.curl
+    ):
+        parser.error("aria2 requires --stable --kills 0 --connections 16 without curl")
+    if args.trace_startup and (args.curl or args.aria2):
         parser.error("Startup tracing requires Drift")
     if args.curl and (not args.stable or args.kills or args.connections != 1):
         parser.error("curl needs --stable --kills 0 --connections 1")
@@ -134,15 +141,24 @@ def main():
 
         def send_range(self, request_generation):
             nonlocal deadline, transferred, faults
-            interval = re.fullmatch(r"bytes=(\d+)-(\d+)", self.headers.get("Range", ""))
-            if not interval:
-                return self.send_error(400)
-            start, end = map(int, interval.groups())
-            assert 0 <= start <= end < size
-            self.send_response(206)
+            # aria2 starts with a full GET and may use open-ended ranges.
+            # Keep the strict, bounded range contract for the recovery cases.
+            header = self.headers.get("Range")
+            if args.aria2 and header is None:
+                start, end = 0, size - 1
+                self.send_response(200)
+            else:
+                interval = re.fullmatch(r"bytes=(\d+)-(\d*)", header or "")
+                if not interval or not (args.aria2 or interval[2]):
+                    return self.send_error(400)
+                start, end = int(interval[1]), int(interval[2] or size - 1)
+                assert 0 <= start <= end < size
+                self.send_response(206)
+                self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
+            if args.stable:
+                self.send_header("Accept-Ranges", "bytes")
             self.send_header("ETag", '"test-1"')
             self.send_header("Content-Length", str(end - start + 1))
-            self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
             self.end_headers()
             with lock:
                 reset = not args.stable and faults == 0 and end - start > MIB
@@ -278,6 +294,21 @@ def main():
                 if args.curl
                 else command("resume", job)
             )
+            if args.aria2:
+                run = [
+                    "aria2c",
+                    "--no-conf=true",
+                    "--no-proxy=127.0.0.1",
+                    "--split=16",
+                    "--max-connection-per-server=16",
+                    "--min-split-size=1M",
+                    "--file-allocation=none",
+                    "--dir",
+                    root,
+                    "--out",
+                    "file",
+                    url,
+                ]
             proc = subprocess.Popen(
                 run,
                 env=env,
@@ -342,7 +373,7 @@ def main():
         print(
             json.dumps(
                 dict(
-                    client="curl" if args.curl else "drift",
+                    client="aria2c" if args.aria2 else "curl" if args.curl else "drift",
                     keep_alive=args.keep_alive,
                     mib=args.mib,
                     kills=args.kills,

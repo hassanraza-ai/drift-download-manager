@@ -971,7 +971,7 @@ fn settings_patch_preserves_unrelated_preferences_and_rejects_partial_changes() 
     let tmp = Sandbox::new();
     let read = || serde_json::from_str::<Value>(&tmp.ok(&["settings", "show"])).unwrap();
     let defaults = read();
-    assert_eq!(defaults["active"], 2);
+    assert_eq!(defaults["active"], 5);
     assert_eq!(defaults["connections"], 4);
     assert_eq!(defaults["theme"], "dark");
     assert_eq!(defaults["watch_clipboard"], true);
@@ -979,7 +979,7 @@ fn settings_patch_preserves_unrelated_preferences_and_rejects_partial_changes() 
     let file = tmp.0.join("prefs.json");
     let folder = tmp.0.join("My files");
     let patch = json!({
-        "active":3, "connections":8, "global_connections":20, "host_connections":7,
+        "active":50, "connections":8, "global_connections":20, "host_connections":7,
         "global_kib":1024, "host_kib":256, "folder":folder,
         "watch_clipboard":false, "clipboard_minimum_links":2, "clipboard_extensions":"zip,tar.gz",
         "clipboard_included_sites":"files.example.org", "clipboard_excluded_sites":"private.example.org",
@@ -1015,6 +1015,8 @@ fn settings_patch_preserves_unrelated_preferences_and_rejects_partial_changes() 
     assert_eq!(read(), expected);
     for input in [
         r#"{}"#,
+        r#"{"active":0}"#,
+        r#"{"active":51}"#,
         r#"{"active":1,"theme":"ultraviolet"}"#,
         r#"{"active":1,"zoom":210}"#,
         r#"{"active":1,"connections":33}"#,

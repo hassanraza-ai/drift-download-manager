@@ -1,5 +1,6 @@
-"""Test the CLI's three HTTP pacing levels on a stable loopback server."""
+"""Test the CLI's HTTP pacing limits on a stable loopback server."""
 
+import argparse
 import json
 import subprocess
 import sys
@@ -18,6 +19,10 @@ def run(*args):
 
 
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--binary", type=Path, help="Use a specific Drift build")
+    options = parser.parse_args()
+    binary = ["--binary", str(options.binary)] if options.binary else []
     failures = []
     for flag, rate, mib in [
         ("--limit-kib", 100, 1),
@@ -25,10 +30,11 @@ if __name__ == "__main__":
         ("--global-kib", 10240, 100),
         ("--profile-kib", 2048, 20),
     ]:
-        result = run("--mib", str(mib), flag, str(rate))
+        result = run(*binary, "--mib", str(mib), flag, str(rate))
         if not 0.90 <= result["goodput_kib"] / rate <= 1.10:
             failures.append((flag, rate))
     run(
+        *binary,
         "--mib",
         "96",
         "--host-connections",

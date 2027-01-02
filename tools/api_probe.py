@@ -129,8 +129,10 @@ with tempfile.TemporaryDirectory() as tmp, http.server.ThreadingHTTPServer(
         request("queues/Main", "DELETE", 409)
         request("queues/%ff", "PUT", 400, {"active": 2})
         request(group, "PUT", 400, {"active": 2, "folder": tmp})
-        request(group, "PUT", 400, {"active": 6})
-        request(group, "PUT", 201, {"active": 2, "fifo": True})
+        request(group, "PUT", 400, {"active": 0})
+        request(group, "PUT", 400, {"active": 51})
+        request(group, "PUT", 201, {"active": 50, "fifo": True})
+        assert request("queues")["rules"]["Reading list"]["active"] == 50
         assert request("queues")["rules"]["Reading list"]["fifo"]
         request("queues/missing/start", "POST", 404)
         request(group + "/pause", "POST")

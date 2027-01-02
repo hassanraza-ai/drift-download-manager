@@ -72,7 +72,7 @@ Run `python3 tools/parity_coverage.py` to verify coverage, ordering and evidence
 |---|---|---|---|
 | Q1 | Exercised | Built-in Main and named queues. Desktop, CLI and bearer API changes persist. | `tools/api_probe.py` |
 | Q2 | Exercised | Ordered MIME prefix and extension rules choose a queue and folder, including compound extensions and explicit overrides. | `crates/drift-core/src/automation.rs` |
-| Q3 | Exercised | Queue workers, folders, speed limits and FIFO options. Explicit save location takes precedence. | `src/tests.rs` |
+| Q3 | Exercised | Global and named queue concurrency from 1 to 50, folders, speed limits and FIFO options. Explicit save location takes precedence. | `src/tests.rs` |
 | Q4 | Exercised | Round-robin queue dispatch with priority and age credit within a queue. | `crates/drift-engine/src/queue.rs` |
 | Q5 | Exercised | Interval, cron and one-time schedules with per-session recurring and single-batch finish actions. Tests cover skipped, overlapping and revoked starts. Real sleep and wake checks remain under gate 29. | `docs/automation.md` |
 | Q6 | Exercised | Pause and resume globally or in a named queue. Pending browser reservations are excluded. | `tests/cli.rs` |

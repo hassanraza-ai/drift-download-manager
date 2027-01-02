@@ -72,7 +72,7 @@ impl Database {
                         },
                         automation: Default::default(),
                         folder: home().join("Downloads"),
-                        active: 2,
+                        active: 5,
                         connections: 4,
                         watch_clipboard: clipboard_default(),
                     },
@@ -214,7 +214,7 @@ impl Database {
 
 fn validate(s: &State) -> io::Result<()> {
     let mut ids = HashSet::new();
-    if !(1..=5).contains(&s.settings.active)
+    if !(1..=drift_core::MAX_ACTIVE_JOBS).contains(&s.settings.active)
         || !(1..=32).contains(&s.settings.connections)
         || s.jobs.iter().any(|j| {
             !j.folder.is_absolute()

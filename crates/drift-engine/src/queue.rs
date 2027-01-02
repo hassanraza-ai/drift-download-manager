@@ -1142,9 +1142,9 @@ impl Inner {
         watch_clipboard: bool,
         preferences: Option<(automation::Limits, desktop::Desktop)>,
     ) -> io::Result<()> {
-        if !(1..=5).contains(&active) || !(1..=32).contains(&connections) {
+        if !(1..=MAX_ACTIVE_JOBS).contains(&active) || !(1..=32).contains(&connections) {
             return Err(io::Error::other(
-                "Choose 1–5 simultaneous downloads and 1–32 connections.",
+                "Choose 1–50 simultaneous downloads and 1–32 connections.",
             ));
         }
         let mut automation = self.state.settings.automation.clone();

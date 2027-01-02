@@ -1,4 +1,4 @@
-"""Measure Linux resident memory during five simultaneous segmented transfers."""
+"""Measure Linux memory and connection limits during segmented transfers."""
 
 import argparse
 import hashlib
@@ -26,13 +26,21 @@ def block(file, index):
 class Server(http.server.ThreadingHTTPServer):
     request_queue_size = 128
 
-    def __init__(self):
+    def __init__(self, jobs):
         super().__init__(("127.0.0.1", 0), Source)
+        # Ten active downloads each demand four ranges. The global limit
+        # leaves room for all 40 so only the per-host cap can bind at 32.
+        self.counts = [4] * 10 if jobs == 10 else COUNTS
         self.lock = threading.Lock()
+        self.probes = set()
+        self.all_probed = threading.Event()
         self.ready = threading.Event()
         self.finish = threading.Event()
         self.active = self.peak = 0
         self.started = set()
+
+    def size(self, file):
+        return (128 if file < len(self.counts) else 1) * MIB
 
 
 class Source(http.server.BaseHTTPRequestHandler):
@@ -45,7 +53,7 @@ class Source(http.server.BaseHTTPRequestHandler):
         if not match or not interval:
             return self.send_error(400)
         file = int(match[1])
-        size = 128 * MIB if file < 5 else MIB
+        size = self.server.size(file)
         start, end = map(int, interval.groups())
         assert start <= end < size
         self.send_response(206)
@@ -54,6 +62,15 @@ class Source(http.server.BaseHTTPRequestHandler):
         self.send_header("ETag", f'"fixture-{file}"')
         self.end_headers()
         if start == 0 and end == 0:
+            if len(self.server.counts) == 10:
+                with self.server.lock:
+                    self.server.probes.add(file)
+                    if len(self.server.probes) == 10:
+                        self.server.all_probed.set()
+                # Ensure every job has actually reached this host before
+                # any single job can use multiple connections.
+                if not self.server.all_probed.wait(20):
+                    return
             self.wfile.write(block(file, 0)[:1])
             return
         with self.server.lock:
@@ -84,16 +101,22 @@ def sample(pid):
     }
 
 
-def setup(folder, port, count, desktop):
+def setup(folder, server, count, desktop):
+    port = server.server_port
+    counts = server.counts
     profile = folder / "Drift"
     profile.mkdir()
     queue = dict(
         settings=dict(
-            active=5,
+            active=len(counts),
             connections=8,
             folder=str(folder),
             watch_clipboard=False,
-            automation=dict(limits=dict(global_connections=32, host_connections=32)),
+            automation=dict(
+                limits=dict(
+                    global_connections=64 if count == 10 else 32, host_connections=32
+                )
+            ),
         ),
         jobs=[],
     )
@@ -108,7 +131,7 @@ def setup(folder, port, count, desktop):
                 status="Queued" if desktop else "Paused",
                 received=0,
                 total=None,
-                options=dict(connections=COUNTS[index] if index < 5 else 1),
+                options=dict(connections=counts[index] if index < len(counts) else 1),
             )
         )
     (profile / "queue.json").write_text(json.dumps(queue))
@@ -125,7 +148,7 @@ def statuses(database):
 def run(args, folder, server):
     binary = args.binary.resolve(strict=True)
     assert not binary.with_name("drift.portable").exists()
-    db = setup(folder, server.server_port, args.jobs, args.desktop)
+    db = setup(folder, server, args.jobs, args.desktop)
     env = dict(
         os.environ,
         HOME=str(folder),
@@ -147,11 +170,16 @@ def run(args, folder, server):
         while True:
             elapsed = time.monotonic() - start
             with server.lock:
-                assert server.active == 32 and server.started == set(range(5))
+                assert server.active == 32, (server.active, server.peak)
+                if args.jobs != 10:
+                    assert server.started == set(range(5))
+                else:
+                    assert server.probes == set(range(10))
+                    assert statuses(db) == ["Downloading"] * 10
             assert child.poll() is None
             measurement = dict(
                 seconds=round(elapsed, 2),
-                active=5,
+                active=len(server.counts),
                 jobs=args.jobs,
                 ranges=32,
                 **sample(child.pid),
@@ -160,6 +188,7 @@ def run(args, folder, server):
             if elapsed >= args.seconds:
                 break
             time.sleep(min(10, args.seconds - elapsed))
+        released = time.monotonic()
         server.finish.set()
         if args.desktop:
             deadline = time.monotonic() + 120
@@ -171,10 +200,12 @@ def run(args, folder, server):
         else:
             assert child.wait(timeout=120) == 0
         assert statuses(db) == ["Completed"] * args.jobs
-        assert server.peak == 32
+        drain = time.monotonic() - released
+        assert server.peak == 32, server.peak
+        assert server.started == set(range(args.jobs))
         for i in range(args.jobs):
             expected = hashlib.sha256()
-            for number in range((128 if i < 5 else 1) * MIB // BLOCK):
+            for number in range(server.size(i) // BLOCK):
                 expected.update(block(i, number))
             with (folder / f"item-{i}.bin").open("rb") as f:
                 assert hashlib.file_digest(f, "sha256").digest() == expected.digest()
@@ -183,6 +214,7 @@ def run(args, folder, server):
                 dict(
                     verified=args.jobs,
                     peak_ranges=server.peak,
+                    drain_seconds=round(drain, 3),
                     rss_mb=round(measurement["VmRSS"] * 1024 / 1e6, 2),
                 )
             )
@@ -200,10 +232,10 @@ def main():
     parser.add_argument(
         "--seconds", type=int, choices=range(1, 601), default=600, metavar="1-600"
     )
-    parser.add_argument("--jobs", type=int, choices=[5, 50], default=5)
+    parser.add_argument("--jobs", type=int, choices=[5, 10, 50], default=5)
     parser.add_argument("--desktop", action="store_true")
     args = parser.parse_args()
-    with Server() as server, tempfile.TemporaryDirectory() as folder:
+    with Server(args.jobs) as server, tempfile.TemporaryDirectory() as folder:
         threading.Thread(target=server.serve_forever, daemon=True).start()
         try:
             run(args, Path(folder), server)

@@ -265,7 +265,7 @@ impl Drift {
             Page::Downloads => {
                 ui.horizontal_wrapped(|ui| {
                     let active_label = ui.label(tr("Simultaneous downloads"));
-                    ui.add(egui::DragValue::new(active).range(1..=5))
+                    ui.add(egui::DragValue::new(active).range(1..=queue::MAX_ACTIVE_JOBS))
                         .labelled_by(active_label.id);
                 });
                 welcome::video_preference(ui, &mut desktop.video_helper);

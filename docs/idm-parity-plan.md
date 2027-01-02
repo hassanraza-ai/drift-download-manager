@@ -10,10 +10,14 @@
 |---|---|---|---|
 | Section 14.6 | Codex (parity/engine) | Diagnose throughput below the 900 Mbps LAN target | `crates/drift-engine`, `tools/link_probe.py` |
 | B1 | Codex (parity/engine) | Test Firefox handoff on disposable Windows and macOS runners | `browser/firefox_probe.py`, `browser/capture_probe.py`, `.github/workflows/tests.yml` |
+| Gate 17 | Codex (parity/engine) | Verify optimized HLS output on three operating systems | `tools/media_probe.py`, `.github/workflows/tests.yml` |
+| Gate 18 | Codex (parity/engine) | Check optimized DASH playback and recovery | `tools/media_probe.py`, `.github/workflows/tests.yml` |
+| Gate 19 | Codex (parity/engine) | Check protected fixture refusal in release builds | `tools/media_probe.py`, `.github/workflows/tests.yml` |
+| Gate 20 | Codex (parity/engine) | Test rolling HLS with repeated timestamp resets over two minutes | `tools/media_probe.py`, `.github/workflows/tests.yml` |
 
 ### Coordinating changes
 
-Check the latest branch before claiming work. Add a row above with your name, branch, scope and touched files. Mark the feature **Claimed** in section 3. For a release gate use its number. Use **Section 3.7** for shared settings work outside the numbered matrix. Keep the claim as narrow as possible. When finished, remove the assignment, update the Work cell and record the check or outstanding gap in the linked evidence. Run `python3 tools/parity_coverage.py` before pushing.
+Check the latest branch before claiming work. Add a row above with your name, branch, scope and touched files. Mark the feature **Claimed** in section 3. For a release gate use its number. Use the numbered subsection for work outside the matrix, such as **Section 3.7** for shared settings. Keep the claim as narrow as possible. When finished, remove the assignment, update the Work cell and record the check or outstanding gap in the linked evidence. Run `python3 tools/parity_coverage.py` before pushing.
 
 - **Done** means the feature target has an implementation and a focused passing check. Platform coverage and release approval may still be outstanding.
 - **Claimed** means the named owner is working on the scope above. Coordinate before editing those files.

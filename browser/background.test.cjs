@@ -369,6 +369,35 @@ test("captions and posters stay separate from media and ordinary page links", ()
   assert.deepEqual(list("links"), [url+"manual.pdf"]);
 });
 
+test("media review keeps local handles private and offers only direct alternatives", () => {
+  const player = {currentSrc:"blob:https://video.test/private-id"};
+  const resources = [];
+  const ctx = vm.createContext({
+    URL, document: {
+      baseURI:"https://video.test/watch/",
+      querySelectorAll() { return [player]; },
+    },
+    performance:{getEntriesByType() { return resources; }},
+  });
+  vm.runInContext(fs.readFileSync(path.join(sources, "common.js"), "utf8"), ctx);
+  const inspect = mode => JSON.parse(JSON.stringify(ctx.inspectPage(mode)));
+  assert.deepEqual(inspect("panel"), {count:0, browserLocal:true});
+  assert.deepEqual(inspect("reviewMedia"), {urls:[],pick:null,browserLocal:true});
+  player.dataset = {
+    src:"../media/demo.mkv#fragment", hls:"/playlist.m3u8?quality=720",
+    dash:"https://user:secret@video.test/blocked.mpd",
+    audioSrc:"data:audio/wav,fake.wav", tracking:"https://ads.test/pixel.mp4",
+  };
+  resources.push(...[
+    "https://video.test/playlist.m3u8?quality=720", "https://cdn.test/audio.aac",
+    "https://ads.test/log?file=duplicate.mp4", "blob:https://video.test/private.mkv",
+  ].map(name => ({name})));
+  assert.deepEqual(inspect("reviewMedia"), {
+    urls:["https://video.test/media/demo.mkv","https://video.test/playlist.m3u8?quality=720",
+      "https://cdn.test/audio.aac"], pick:null, browserLocal:true,
+  });
+});
+
 test("transfer summaries contain anonymous counters only", () => {
   const ctx = vm.createContext({ URL });
   vm.runInContext(fs.readFileSync(path.join(sources, "common.js"), "utf8"), ctx);
@@ -453,7 +482,7 @@ test("media picker requires a trusted click, fresh resources and popup review", 
   const inspect = ctx.inspectPage;
   const box = () => current.root.children[0];
   const pick = () => box().children[3].onclick({isTrusted: true});
-  assert.equal(inspect("panel"), 2);
+  assert.equal(inspect("panel").count, 2);
   assert.equal(box().children[3].textContent, "media.test/file.m3u8");
   assert(!JSON.stringify(current).includes("secret"));
   box().children[3].onclick({isTrusted: false});
@@ -477,7 +506,7 @@ test("media picker requires a trusted click, fresh resources and popup review", 
   box().onkeydown({key: "Escape"});
   assert(current.removed);
   resources = [];
-  assert.equal(inspect("panel"), 0);
+  assert.equal(inspect("panel").count, 0);
 });
 
 for (const browser of ["browser", "chrome"]) {
@@ -666,6 +695,45 @@ test("manual login review shares an origin only for a non-private HTTPS link", (
 });
 
 for (const browser of ["browser", "chrome"]) {
+  test(browser + " explains local media in the popup and panel without sending a download", async () => {
+    const messages = [];
+    let browserLocal = true;
+    const api = {
+      tabs: {async query() { return [{id:9, incognito:false, url:"https://media.test/"}]; }},
+      storage: {local:{async get() { return {}; }}},
+      scripting: {async executeScript({args:[mode]}) {
+        return [{result:mode === "panel" ? {count:0, browserLocal} : {urls:[], pick:null, browserLocal}}];
+      }},
+      runtime: {async sendNativeMessage(_,request) {
+        messages.push(request.action);
+        return {ok:true, proto:2, caps:["check","reserve","finish"]};
+      }},
+    };
+    const elements = new Map();
+    const get = id => {
+      if (!elements.has(id)) elements.set(id,{hidden:true,checked:false,value:"",
+        replaceChildren() {}, addEventListener() {}});
+      return elements.get(id);
+    };
+    const document = {getElementById:get, querySelector: s => get(s.slice(1))};
+    const ctx = vm.createContext({[browser]:api, URL, TextEncoder, document});
+    for (const script of ["common.js","popup.js"]) {
+      vm.runInContext(fs.readFileSync(path.join(sources,script),"utf8"),ctx);
+    }
+    await new Promise(resolve => setImmediate(resolve));
+    messages.length = 0;
+    for (const mode of ["panel","media"]) {
+      browserLocal = true;
+      await get(mode).onclick();
+      assert.match(get("status").textContent, /browser-only link.*download button/);
+      assert.equal(get("review").hidden,true);
+      browserLocal = false;
+      await get(mode).onclick();
+      assert.match(get("status").textContent, /^No (direct links|media) found/);
+    }
+    assert.deepEqual(messages,[]);
+  });
+
   test(browser + " login review requires a current selection and a compatible host", async () => {
     const tab = {id: 7, incognito:false, url:"https://site.test/page?secret=private"};
     const link = "https://site.test/report.pdf";

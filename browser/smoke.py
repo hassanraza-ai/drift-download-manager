@@ -96,7 +96,7 @@ def main():
                 const anchor = document.createElement("button");
                 document.body.append(video, anchor);
                 anchor.focus();
-                return inspectPage("panel");
+                return inspectPage("panel").count;
             }""") == 1
             assert page.evaluate('inspectPage("extras").sort()') == [
                 "https://media.invalid/art.png",

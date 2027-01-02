@@ -160,7 +160,8 @@ async function discover(mode) {
   if (tab.incognito && (!byId("reviewPrivate").checked || mode === "recent" || mode === "panel")) return;
   byId("review").hidden = true;
   byId("confirmPrivate").checked = false;
-  let urls, pick;
+  const localHint = "This player uses a browser-only link. Try the site's download button, or play the video and check Media again for a playlist.";
+  let urls, pick, browserLocal;
   if (mode === "recent") {
     urls = await recentDownloads();
   } else {
@@ -168,11 +169,13 @@ async function discover(mode) {
       target: {tabId: tab.id}, func: inspectPage, args: [mode === "media" ? "reviewMedia" : mode],
     });
     if (mode === "panel") {
-      if (frame.result) window.close();
+      if (request !== generation) return;
+      if (frame.result.count) window.close();
+      else if (frame.result.browserLocal) feedback.textContent = localHint;
       else feedback.textContent = "No media found. Try playing the video first.";
       return;
     }
-    if (mode === "media") ({urls, pick} = frame.result);
+    if (mode === "media") ({urls, pick, browserLocal} = frame.result);
     else urls = frame.result;
   }
   if (menuReview) await currentTab();
@@ -187,6 +190,7 @@ async function discover(mode) {
   for (const field of ["filter", "types", "site"]) byId(field).value = "";
   byId("review").hidden = !candidates.length;
   feedback.textContent = candidates.length ? candidates.length + " direct links found." : "No direct links found.";
+  if (!candidates.length && browserLocal) feedback.textContent = localHint;
   if (selected.size) feedback.textContent = "Panel choice selected. Review before sending.";
   renderLinks();
   byId("results").scrollTop = 0;

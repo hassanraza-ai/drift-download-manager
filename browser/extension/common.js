@@ -261,6 +261,7 @@ function inspectPage(mode) {
   }
 
   const links = new Set();
+  let browserLocal = false;
   const add = value => {
     if (links.size >= 500 || typeof value !== "string" || value.length > 8192 ||
         !/^https?:\/\//i.test(value) || /[\r\n]/.test(value)) return;
@@ -280,21 +281,37 @@ function inspectPage(mode) {
       if (/\.(vtt|srt|ttml)(?:[?#]|$)/i.test(entry.name)) add(entry.name);
     }
   } else if (["media", "panel", "reviewMedia"].includes(mode)) {
+    // Only inspect explicit media attributes. Keep local player handles
+    // inside this frame and review ordinary resource URLs independently.
+    const mediaPath = /\.(m3u8|mpd|mp4|webm|m4a|mp3|mov|ogg|flac|flv|aac|mkv|opus|wav)$/i;
+    const resource = value => {
+      if (typeof value !== "string" || !value || value.length > 8192 ||
+          /[\r\n]/.test(value) || links.size >= 500) return;
+      try {
+        const url = new URL(value, document.baseURI);
+        if (mediaPath.test(url.pathname)) add(url.href);
+      } catch { /* Ignore incomplete lazy-loading attributes. */ }
+    };
     for (const node of document.querySelectorAll("video, audio, video source, audio source")) {
-      add(node.currentSrc || node.src);
+      const value = node.currentSrc || node.src;
+      if (typeof value === "string" && /^blob:/i.test(value)) {
+        browserLocal = true;
+        if (node.src !== value) add(node.src);
+      } else add(value);
+      for (const key of ["src", "videoSrc", "audioSrc", "hls", "dash"]) {
+        resource(node.dataset?.[key]);
+      }
     }
-    for (const entry of performance.getEntriesByType("resource")) {
-      if (/\.(m3u8|mpd|mp4|webm|m4a|mp3|mov|ogg|flac|flv)(?:[?#]|$)/i.test(entry.name)) add(entry.name);
-    }
+    for (const entry of performance.getEntriesByType("resource")) resource(entry.name);
   } else {
     for (const node of document.links) add(node.href);
   }
-  if (mode === "panel") return panel([...links]);
+  if (mode === "panel") return {count: panel([...links]), browserLocal};
   if (mode === "reviewMedia") {
     const state = globalThis.driftMediaPanel;
     const pick = state?.pick;
     if (pick) state.close();
-    return {urls: [...links], pick: links.has(pick) ? pick : null};
+    return {urls: [...links], pick: links.has(pick) ? pick : null, browserLocal};
   }
   return [...links];
 }

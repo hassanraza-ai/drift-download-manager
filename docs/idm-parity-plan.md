@@ -10,7 +10,7 @@
 |---|---|---|---|
 | Gate 8 | Codex (parity/engine) | Apply section 4.5 job limits, verify 32 connections and ten concurrent jobs | `crates/drift-{core,store,engine}`, `src/ui`, `tools/link_probe.py`, API schema |
 | B1 | Codex (parity/engine) | Test Firefox handoff on disposable Windows and macOS runners | `browser/firefox_probe.py`, `browser/capture_probe.py`, `.github/workflows/tests.yml` |
-| B3 | Codex (parity/engine) | Explain browser-local media sources during manual review without sending blob URLs | `browser/extension/common.js`, `browser/extension/popup.js` |
+| Section 3.7 | Codex (parity/engine) | Add validated language, keyboard and history overrides for standalone and running desktops | `crates/drift-cli`, `crates/drift-ui`, `tests/cli.rs` |
 
 ### Coordinating changes
 
@@ -181,7 +181,7 @@ the 0.4.0 code as read.
 |---|---|---|---|---|---|
 | B1 | Take over browser downloads | ✅ all major browsers | ✅ Chrome/Firefox (Linux) | ✅ Chrome/Edge/Brave/Opera/Firefox, Win/mac/Linux | Claimed |
 | B2 | "Download with..." context menu | ✅ | Partial (YouTube button) | ✅ links, media, page | Done |
-| B3 | Media panel / floating button | ✅ | ❌ | ✅ overlay + popup list | Claimed |
+| B3 | Media panel / floating button | ✅ | ❌ | ✅ overlay + popup list | Done |
 | B4 | Download all links | ✅ filtered dialog | ❌ | ✅ | Done |
 | B5 | Capture exclusions | Site/type/size lists | ❌ | ✅ | Done |
 | B6 | Pass cookies/referer/UA | ✅ | Headers passed | ✅ + encrypted storage | Partial |

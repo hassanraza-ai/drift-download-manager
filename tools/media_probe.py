@@ -21,7 +21,16 @@ parser.add_argument(
     / ("drift.exe" if os.name == "nt" else "drift"),
     help="Drift executable to test (defaults to the debug build)",
 )
-binary = parser.parse_args().binary.resolve(strict=True)
+parser.add_argument(
+    "--reset-seconds",
+    type=int,
+    choices=(12, 120),
+    default=12,
+    help="Live recording duration with timestamp resets every four seconds",
+)
+args = parser.parse_args()
+binary = args.binary.resolve(strict=True)
+reset_seconds = args.reset_seconds
 if not binary.is_file():
     parser.error("Expected a Drift executable")
 print(f"Testing adaptive media with {binary}", flush=True)
@@ -178,21 +187,22 @@ with TemporaryDirectory() as d, TemporaryDirectory() as helpers:
     header, *chunks = window.split("#EXTINF:")
     assert len(chunks) == 12
 
-    # Three independently timed periods. The first packet of each starts
+    # Independently timed four-second periods. The first packet of each starts
     # at the same transport timestamp, even though sequence numbers advance.
-    for index in range(12):
+    for index in range(reset_seconds):
         (work / f"reset{index}.ts").write_bytes(
             (work / f"window{index%4}.ts").read_bytes()
         )
 
     def sliding(offset, *, changed=False, reset=False):
-        periods = (4, 8) if reset else (3, 7)
+        periods = range(4, reset_seconds, 4) if reset else (3, 7)
+        length = reset_seconds if reset else len(chunks)
         first = sum(i < offset for i in periods)
         result = re.sub(
             r"#EXT-X-MEDIA-SEQUENCE:\d+", f"#EXT-X-MEDIA-SEQUENCE:{offset}", header
         )
         result += f"#EXT-X-DISCONTINUITY-SEQUENCE:{first}\n"
-        for index in range(offset, min(offset + 4, len(chunks))):
+        for index in range(offset, min(offset + 4, length)):
             if index in periods:
                 result += "#EXT-X-DISCONTINUITY\n"
             if reset:
@@ -322,7 +332,10 @@ with TemporaryDirectory() as d, TemporaryDirectory() as helpers:
                 )
             if self.path == "/reset.m3u8":
                 (work / "reset.m3u8").write_text(
-                    sliding(min(requests.count(self.path) * 2, 8), reset=True)
+                    sliding(
+                        min(requests.count(self.path) * 2, reset_seconds - 4),
+                        reset=True,
+                    )
                 )
             if self.path == "/moving.m3u8":
                 (work / "moving.m3u8").write_text(
@@ -481,7 +494,10 @@ with TemporaryDirectory() as d, TemporaryDirectory() as helpers:
                         else []
                     )
                     + (
-                        ["--record-seconds", "12"]
+                        [
+                            "--record-seconds",
+                            str(reset_seconds if name == "reset.m3u8" else 12),
+                        ]
                         if name in ("moving.m3u8", "reset.m3u8", "changed.m3u8")
                         else []
                     )
@@ -494,7 +510,7 @@ with TemporaryDirectory() as d, TemporaryDirectory() as helpers:
                     env=env,
                     capture_output=True,
                     text=True,
-                    timeout=30,
+                    timeout=reset_seconds + 30 if name == "reset.m3u8" else 30,
                 )
             output = work / Path(name).with_suffix(".mp4").name
             if name == "changed.m3u8":
@@ -558,14 +574,16 @@ with TemporaryDirectory() as d, TemporaryDirectory() as helpers:
                 "early.m3u8": 3,
                 "capped.m3u8": 2,
                 "moving.m3u8": 12,
-                "reset.m3u8": 12,
+                "reset.m3u8": reset_seconds,
                 "restart.m3u8": 12,
             }.get(name, 4)
             if name == "reset.m3u8":
                 entries = requests[before:]
-                assert entries.count("/" + name) == 5, entries
+                assert (
+                    entries.count("/" + name) == 1 + (reset_seconds - 4) // 2
+                ), entries
                 assert [p for p in entries if p.endswith(".ts")] == [
-                    f"/reset{i}.ts" for i in range(12)
+                    f"/reset{i}.ts" for i in range(reset_seconds)
                 ], entries
                 frames = json.loads(
                     subprocess.check_output(
@@ -584,10 +602,13 @@ with TemporaryDirectory() as d, TemporaryDirectory() as helpers:
                     )
                 )["frames"]
                 stamps = [float(f["best_effort_timestamp_time"]) for f in frames]
-                assert len(stamps) == 120 and all(
+                assert len(stamps) == reset_seconds * 10 and all(
                     0.08 <= b - a <= 0.12 for a, b in zip(stamps, stamps[1:])
                 ), stamps
-                print("Verified 120 frames across two real HLS timestamp resets")
+                print(
+                    f"Verified {len(stamps)} frames across {reset_seconds // 4 - 1} HLS timestamp resets",
+                    flush=True,
+                )
             if name in ("moving.m3u8", "restart.m3u8"):
                 entries = requests[before:]
                 assert entries.count("/" + name) == 5, entries

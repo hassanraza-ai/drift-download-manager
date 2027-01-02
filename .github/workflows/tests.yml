@@ -14,6 +14,10 @@ on:
         description: Verify release file sizes and 200 process restarts per OS
         type: boolean
         default: false
+      playback:
+        description: Test release HLS, DASH, live recording and protected-stream refusal per OS
+        type: boolean
+        default: false
       public_docs:
         description: Check ten scoped public manuals, offline navigation and restart
         type: boolean
@@ -78,10 +82,10 @@ jobs:
             lan.log
 
   recovery:
-    if: github.event_name == 'workflow_dispatch' && inputs.recovery
-    name: Release recovery on ${{ matrix.os }}
+    if: github.event_name == 'workflow_dispatch' && (inputs.recovery || inputs.playback)
+    name: Release verification on ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 75
+    timeout-minutes: 85
     strategy:
       fail-fast: false
       matrix:
@@ -91,8 +95,10 @@ jobs:
         with:
           persist-credentials: false
       - run: rustup update stable
-      - run: cargo build --locked --release --bin drift
+      - id: release
+        run: cargo build --locked --release --workspace
       - name: Verify unique payloads and timing
+        if: inputs.recovery
         shell: bash
         run: |
           if [[ "$RUNNER_OS" == "Windows" ]]; then
@@ -101,14 +107,65 @@ jobs:
             python3 tools/recovery_matrix.py
           fi
       - uses: actions/upload-artifact@v7
-        if: always()
+        if: always() && inputs.recovery
         with:
           name: recovery-${{ matrix.os }}
           path: recovery-*.json
           if-no-files-found: warn
 
+      - name: Prepare release playback tools on Ubuntu
+        if: ${{ !cancelled() && inputs.playback && steps.release.outcome == 'success' && runner.os == 'Linux' }}
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg dpkg-dev
+      - name: Prepare release playback tools on macOS
+        if: ${{ !cancelled() && inputs.playback && steps.release.outcome == 'success' && runner.os == 'macOS' }}
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: 1
+        run: |
+          if ! command -v ffmpeg || ! command -v ffprobe; then brew install ffmpeg; fi
+      - name: Prepare release playback tools on Windows
+        if: ${{ !cancelled() && inputs.playback && steps.release.outcome == 'success' && runner.os == 'Windows' }}
+        run: |
+          dotnet tool install --global wix --version 5.0.2
+          if ((Get-Command ffmpeg,ffprobe -ErrorAction SilentlyContinue | Measure-Object).Count -ne 2) {
+            choco install ffmpeg -y --no-progress
+          }
+      - name: Verify release playback, refusal and live capture across 29 timestamp resets
+        if: ${{ !cancelled() && inputs.playback && steps.release.outcome == 'success' }}
+        timeout-minutes: 12
+        shell: bash
+        env:
+          DRIFT_RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: |
+          ffmpeg -version
+          ffprobe -version
+          if [[ "$RUNNER_OS" == "Windows" ]]; then
+            python packaging/windows.py --test --playback
+            sha256sum dist/*.msi
+          else
+            scratch=$(mktemp -d)
+            if [[ "$RUNNER_OS" == "macOS" ]]; then
+              packaging/build-dmg.sh
+              mkdir "$scratch/mounted"
+              hdiutil attach -readonly -nobrowse -mountpoint "$scratch/mounted" dist/*.dmg
+              trap 'hdiutil detach "$scratch/mounted"' EXIT
+              ditto "$scratch/mounted/Drift.app" "$scratch/Drift.app"
+              hdiutil detach "$scratch/mounted"
+              trap - EXIT
+              app="$scratch/Drift.app/Contents/MacOS/drift"
+              shasum -a 256 dist/*.dmg
+            else
+              packaging/build-deb.sh
+              dpkg-deb --extract dist/drift_*.deb "$scratch"
+              app="$scratch/usr/bin/drift"
+              sha256sum dist/drift_*.deb
+            fi
+            cmp target/release/drift "$app"
+            python3 tools/media_probe.py --binary "$app" --reset-seconds 120
+          fi
+          wc -c dist/*
+
   generated-fixtures:
-    if: github.event_name != 'workflow_dispatch' || (!inputs.public_docs && !inputs.benchmark && !inputs.recovery)
+    if: github.event_name != 'workflow_dispatch' || (!inputs.public_docs && !inputs.benchmark && !inputs.recovery && !inputs.playback)
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -121,7 +178,7 @@ jobs:
       - run: tools/fixture_properties.sh
 
   dependencies:
-    if: github.event_name != 'workflow_dispatch' || (!inputs.public_docs && !inputs.benchmark && !inputs.recovery)
+    if: github.event_name != 'workflow_dispatch' || (!inputs.public_docs && !inputs.benchmark && !inputs.recovery && !inputs.playback)
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -158,7 +215,7 @@ jobs:
           python tools/docs_probe.py
 
   linux:
-    if: github.event_name != 'workflow_dispatch' || (!inputs.public_docs && !inputs.benchmark && !inputs.recovery)
+    if: github.event_name != 'workflow_dispatch' || (!inputs.public_docs && !inputs.benchmark && !inputs.recovery && !inputs.playback)
     name: Linux amd64 package and tests
     runs-on: ubuntu-22.04
     steps:
@@ -254,7 +311,7 @@ jobs:
           if-no-files-found: error
 
   test:
-    if: github.event_name != 'workflow_dispatch' || (!inputs.public_docs && !inputs.benchmark && !inputs.recovery)
+    if: github.event_name != 'workflow_dispatch' || (!inputs.public_docs && !inputs.benchmark && !inputs.recovery && !inputs.playback)
     name: Rust tests (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     strategy:

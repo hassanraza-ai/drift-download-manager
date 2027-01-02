@@ -1,6 +1,7 @@
 """Build a per-user x64 MSI with WiX 5. Use --test only on a clean CI machine."""
 
 import argparse
+import filecmp
 import json
 import os
 from pathlib import Path
@@ -139,7 +140,7 @@ def prepare(stage, binaries, *, test_version=None):
     )
 
 
-def test_install(msi, previous, stage):
+def test_install(msi, previous, stage, playback=False):
     import winreg
 
     def registration(key):
@@ -243,6 +244,22 @@ def test_install(msi, previous, stage):
                 timeout=15,
             )
             assert json.loads(reply[4:])["proto"] == 2
+        if playback:
+            if not filecmp.cmp(app, ROOT / "target/release/drift.exe", shallow=False):
+                raise RuntimeError("MSI executable differs from the release build")
+            subprocess.run(
+                [
+                    sys.executable,
+                    ROOT / "tools/media_probe.py",
+                    "--binary",
+                    app,
+                    "--reset-seconds",
+                    "120",
+                ],
+                check=True,
+                timeout=420,
+            )
+            assert job in cli("list")
     finally:
         subprocess.run(["msiexec.exe", "/x", active, "/qn", "/norestart"], check=True)
     for key in [
@@ -271,7 +288,19 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--test", action="store_true")
     parser.add_argument("--debug", action="store_true")
+    parser.add_argument(
+        "--playback",
+        action="store_true",
+        help="Exercise the installed release before uninstalling on disposable CI",
+    )
     args = parser.parse_args()
+    if args.playback and not (
+        args.test
+        and not args.debug
+        and os.environ.get("GITHUB_ACTIONS") == "true"
+        and os.environ.get("DRIFT_RUNNER_ENVIRONMENT") == "github-hosted"
+    ):
+        parser.error("--playback requires a release --test on a disposable hosted runner")
     binaries = ROOT / "target" / ("debug" if args.debug else "release")
     out = ROOT / "dist" / "Drift-x64.msi"
     out.parent.mkdir(exist_ok=True)
@@ -312,7 +341,7 @@ def main():
                 cwd=stage,
                 check=True,
             )
-            test_install(out, previous, stage)
+            test_install(out, previous, stage, args.playback)
 
 
 if __name__ == "__main__":

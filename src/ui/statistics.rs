@@ -143,12 +143,18 @@ impl Dashboard {
                             let size = range.end - range.start;
                             let done = range.offset - range.start;
                             let fraction = done as f32 / size.max(1) as f32;
-                            ui.add(egui::ProgressBar::new(fraction).text(format!(
+                            let label = ui.label(format!(
                                 "{}–{}   ·   {:.1}%",
                                 range.start,
                                 range.end - 1,
                                 fraction * 100.
-                            )));
+                            ));
+                            ui.add(
+                                egui::ProgressBar::new(fraction)
+                                    .desired_height(8.)
+                                    .fill(palette(ui.ctx()).accent),
+                            )
+                            .labelled_by(label.id);
                         }
                     });
             }

@@ -1151,17 +1151,7 @@ impl Drift {
                                                                 .total
                                                                 .filter(|total| *total != 0)
                                                             {
-                                                                ui.add_sized(
-                                                                    size,
-                                                                    egui::ProgressBar::new(
-                                                                        (job.received as f64
-                                                                            / total as f64)
-                                                                            .min(1.0)
-                                                                            as f32,
-                                                                    )
-                                                                    .show_percentage()
-                                                                    .fill(colors.accent),
-                                                                );
+                                                                progress_cell(ui,size,job.received,total,colors);
                                                             } else {
                                                                 let text = if job.status
                                                                     == Status::Completed
@@ -2207,6 +2197,26 @@ fn row(
             );
         }
     });
+}
+
+// Reserve space for the number on the row background. A single foreground
+// color cannot be legible across both the empty track and every accent.
+fn progress_cell(ui: &mut egui::Ui, size: egui::Vec2, received: u64, total: u64, colors: Palette) {
+    let fraction = (received as f64 / total.max(1) as f64).min(1.);
+    let percent = (u128::from(received) * 100 / u128::from(total.max(1))).min(100);
+    let label_width = 44.;
+    let width = (size.x - label_width - ui.spacing().item_spacing.x).max(1.);
+    ui.add(
+        egui::ProgressBar::new(fraction as f32)
+            .desired_width(width)
+            .desired_height(10.)
+            .fill(colors.accent),
+    )
+    .accessible_name(tr("Progress"));
+    ui.add_sized(
+        [label_width, size.y],
+        egui::Label::new(RichText::new(format!("{percent}%")).color(colors.text)).selectable(false),
+    );
 }
 
 fn primary<'a>(ui: &egui::Ui, text: &'a str) -> egui::Button<'a> {

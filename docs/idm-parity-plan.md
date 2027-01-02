@@ -8,7 +8,7 @@
 
 | Scope | Owner | Work in progress | Files or checks in use |
 |---|---|---|---|
-| U8 | Codex (parity/engine) | Verify the 4.5 to 1 contrast target across appearance and interaction states | `crates/drift-ui/src/lib.rs`, `src/ui.rs` |
+| Gate 30 | Codex (parity/engine) | Measure and improve scrolling with a selection in 10,000-row history | `src/ui.rs`, `src/ui/history.rs`, `src/ui/tests.rs` |
 | B5 | Codex (parity/engine) | Resolve the hosted Chromium confirmation-page timeout and retest both choices | `browser/extension/confirm.*`, `browser/background.test.cjs`, `browser/capture_probe.py` |
 | Gate 2 | Codex (parity/engine) | Diagnose and retest the Windows 3.282 s restart outlier | `crates/drift-store/src/database.rs`, `tools/crash_probe.py`, `.github/workflows/tests.yml` |
 
@@ -236,7 +236,7 @@ the 0.4.0 code as read.
 | U5 | Themes/DPI/RTL | ✅ | Light only | ✅ dark/light/system, RTL | Done |
 | U6 | Localization | ~50 languages | English | 30+ at 1.0 | Done |
 | U7 | Keyboard shortcuts | ✅ | Partial | ✅ full + customizable | Done |
-| U8 | Accessibility | Weak | Weak | ✅ screen reader, contrast | Claimed |
+| U8 | Accessibility | Weak | Weak | ✅ screen reader, contrast | Partial |
 | U9 | Floating drop window | ✅ | ❌ | ✅ optional | Done |
 | U10 | Shell integration | ✅ IE/Explorer menus | ❌ | ✅ Explorer/Finder/Nautilus | Done |
 | U11 | Installer/updater | ✅ | DEB only | MSI/DMG/DEB/RPM/Flatpak + signed update | Done |

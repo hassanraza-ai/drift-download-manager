@@ -500,3 +500,9 @@ Run the [isolated Linux AT-SPI trial](../tools/accessibility_probe.py) with `--s
 ## Redirected range faults
 
 Run `python3 tools/login_probe.py` after a debug build with a disposable GNOME keyring, D-Bus and OpenSSL. The fixture requires a generated bearer token on both endpoints of a same-origin 307 redirect. It changes the ETag and reverses the underlying bytes, ignores the second range, misstates the start, shortens the response or declares gzip on a requested range. Each fault ran directly and through authenticated HTTPS CONNECT. In all ten Linux trials the origin observed a probe, an If-Range request and exactly one unconditioned full download. Each file matched the expected 1 MiB, including the new content after the ETag change. Reopened jobs showed completion and single-stream mode. The fixture also checked that neither profile material nor proxy credentials appeared in CLI output or Drift storage.
+
+## Text contrast
+
+Run `cargo test --locked -p drift-ui contrast -- --nocapture` and `cargo test --locked --bin drift progress_label_stays_outside_the_accent_bar`. For dark, light, high contrast and both system preferences, the test checks each accent across text, muted labels, warnings, actions, selected rows and widget states. The 915 opaque color pairs measured at least 6.24 to 1 against the 4.5 to 1 target. Disabled controls, system dialogs and rendered antialiasing are outside this test.
+
+A single percentage drawn over a partially filled progress bar could fall on a light accent or on a dark track. The table now reserves a separate label and the statistics view places the byte range and percentage above the bar. The layout test checks the painted bounds of the table label and bar in both reading directions, including empty, partial, nearly finished and complete transfers. The table uses integer arithmetic so a transfer one byte short of its total still reads 99%.

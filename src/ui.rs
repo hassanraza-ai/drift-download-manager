@@ -33,7 +33,7 @@ use drift_platform::Launch;
 use drift_ui::{
     Palette,
     keys::{self, Command as Shortcut},
-    locale::{self, tr},
+    locale::{self, display, tr},
     palette,
 };
 use queue::desktop::Desktop;
@@ -737,13 +737,16 @@ impl Drift {
                     );
                     for (filter, count) in Filter::ALL.into_iter().zip(self.history.counts) {
                         let selected = self.filter == filter;
-                        let title = RichText::new(format!("{}    {count}", filter.label())).color(
-                            if selected {
-                                colors.accent
-                            } else {
-                                colors.muted
-                            },
-                        );
+                        let title = RichText::new(format!(
+                            "{}    {}",
+                            filter.label(),
+                            display::count(count)
+                        ))
+                        .color(if selected {
+                            colors.accent
+                        } else {
+                            colors.muted
+                        });
                         if ui
                             .add_sized(
                                 [ui.available_width(), 33.0],
@@ -953,7 +956,7 @@ impl Drift {
                         stat(
                             &mut tiles[0],
                             tr("Downloading"),
-                            &self.history.active.to_string(),
+                            &display::count(self.history.active),
                             colors.text,
                         );
                         stat(
@@ -965,7 +968,7 @@ impl Drift {
                         stat(
                             &mut tiles[2],
                             tr("Completed"),
-                            &completed.to_string(),
+                            &display::count(completed),
                             colors.text,
                         );
                     });
@@ -1233,8 +1236,7 @@ impl Drift {
                                                                 .map_or_else(
                                                                     || "—".into(),
                                                                     |t| {
-                                                                        t.strftime("%Y-%m-%d %H:%M")
-                                                                            .to_string()
+                                                                        display::timestamp(|pattern| t.strftime(pattern).to_string())
                                                                     },
                                                                 ),
                                                                 colors.muted,
@@ -1434,7 +1436,7 @@ impl Drift {
                             job.error.clone()
                         }
                     } else if selected.len() > 1 {
-                        format!("{} downloads selected", selected.len())
+                        format!("{} downloads selected", display::count(selected.len()))
                     } else {
                         format!("Download folder   {}", settings.folder.display())
                     };
@@ -2203,7 +2205,8 @@ fn progress_cell(ui: &mut egui::Ui, size: egui::Vec2, received: u64, total: u64,
     .accessible_name(tr("Progress"));
     ui.add_sized(
         [label_width, size.y],
-        egui::Label::new(RichText::new(format!("{percent}%")).color(colors.text)).selectable(false),
+        egui::Label::new(RichText::new(display::percent(percent.to_string())).color(colors.text))
+            .selectable(false),
     );
 }
 
@@ -2250,11 +2253,12 @@ fn status_color(status: Status, colors: Palette) -> Color32 {
 fn bytes(mut size: f64) -> String {
     for (index, unit) in ["B", "KiB", "MiB", "GiB", "TiB"].into_iter().enumerate() {
         if size < 1024.0 || index == 4 {
-            return if index == 0 {
-                format!("{size:.0} {unit}")
+            let amount = if index == 0 {
+                format!("{size:.0}")
             } else {
-                format!("{size:.1} {unit}")
+                format!("{size:.1}")
             };
+            return format!("{} {unit}", display::number(amount));
         }
         size /= 1024.0;
     }

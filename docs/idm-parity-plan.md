@@ -10,7 +10,7 @@
 |---|---|---|---|
 | Gate 8 | Codex (parity/engine) | Apply section 4.5 job limits, verify 32 connections and ten concurrent jobs | `crates/drift-{core,store,engine}`, `src/ui`, `tools/link_probe.py`, API schema |
 | B1 | Codex (parity/engine) | Test Firefox handoff on disposable Windows and macOS runners | `browser/firefox_probe.py`, `browser/capture_probe.py`, `.github/workflows/tests.yml` |
-| Gate 32 | Codex (parity/engine) | Localize history dates and numbers across the desktop language matrix | `crates/drift-ui/src/locale.rs`, `src/ui.rs`, `tools` |
+| Gate 32 | Codex (parity/engine) | Localize selection and clipboard counts with Fluent plural rules | `crates/drift-ui`, `src/ui.rs`, `tools/locale_coverage.py` |
 
 ### Coordinating changes
 

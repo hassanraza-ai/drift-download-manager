@@ -851,52 +851,56 @@ fn appearance_survives_system_and_monitor_changes() {
 
 #[test]
 fn progress_label_stays_outside_the_accent_bar() {
-    for rtl in [false, true] {
-        for (received, total, expected) in [
-            (0, 100, "0%"),
-            (29, 100, "29%"),
-            (50, 100, "50%"),
-            (u64::MAX - 1, u64::MAX, "99%"),
-            (u64::MAX, u64::MAX, "100%"),
-        ] {
-            let ctx = Context::default();
-            let colors = Palette::new(&Desktop::default(), false);
-            colors.apply(&ctx);
-            let mut cell = egui::Rect::NOTHING;
-            let mut out = ctx.run_ui(RawInput::default(), |ui| {
-                let size = egui::vec2(113., 25.);
-                let layout = if rtl {
-                    egui::Layout::right_to_left(egui::Align::Center)
-                } else {
-                    egui::Layout::left_to_right(egui::Align::Center)
-                };
-                ui.allocate_ui_with_layout(size, layout, |ui| {
-                    cell = ui.max_rect();
-                    progress_cell(ui, size, received, total, colors);
+    for code in locale::tags() {
+        let ctx = Context::default();
+        locale::select(&ctx, code, &mut None);
+        for rtl in [false, true] {
+            for (received, total, expected) in [
+                (0, 100, "0"),
+                (29, 100, "29"),
+                (50, 100, "50"),
+                (u64::MAX - 1, u64::MAX, "99"),
+                (u64::MAX, u64::MAX, "100"),
+            ] {
+                let expected = display::percent(expected.to_string());
+                let colors = Palette::new(&Desktop::default(), false);
+                colors.apply(&ctx);
+                let mut cell = egui::Rect::NOTHING;
+                let mut out = ctx.run_ui(RawInput::default(), |ui| {
+                    let size = egui::vec2(113., 25.);
+                    let layout = if rtl {
+                        egui::Layout::right_to_left(egui::Align::Center)
+                    } else {
+                        egui::Layout::left_to_right(egui::Align::Center)
+                    };
+                    ui.allocate_ui_with_layout(size, layout, |ui| {
+                        cell = ui.max_rect();
+                        progress_cell(ui, size, received, total, colors);
+                    });
                 });
-            });
-            out.textures_delta.clear();
-            let label = out
-                .shapes
-                .iter()
-                .find_map(|shape| match &shape.shape {
-                    egui::Shape::Text(t) if t.galley.text() == expected => {
-                        Some(t.galley.rect.translate(t.pos.to_vec2()))
-                    }
-                    _ => None,
-                })
-                .expect("visible, correctly rounded progress");
-            let bar = out
-                .shapes
-                .iter()
-                .find_map(|shape| match &shape.shape {
-                    egui::Shape::Rect(r) if r.fill == colors.accent => Some(r.rect),
-                    _ => None,
-                })
-                .expect("visible progress meter");
-            assert!(cell.expand(1.).contains_rect(label), "{cell:?} {label:?}");
-            assert!(cell.expand(1.).contains_rect(bar), "{cell:?} {bar:?}");
-            assert!(!bar.intersects(label), "{bar:?} overlaps {label:?}");
+                out.textures_delta.clear();
+                let label = out
+                    .shapes
+                    .iter()
+                    .find_map(|shape| match &shape.shape {
+                        egui::Shape::Text(t) if t.galley.text() == expected => {
+                            Some(t.galley.rect.translate(t.pos.to_vec2()))
+                        }
+                        _ => None,
+                    })
+                    .expect("visible, correctly rounded progress");
+                let bar = out
+                    .shapes
+                    .iter()
+                    .find_map(|shape| match &shape.shape {
+                        egui::Shape::Rect(r) if r.fill == colors.accent => Some(r.rect),
+                        _ => None,
+                    })
+                    .expect("visible progress meter");
+                assert!(cell.expand(1.).contains_rect(label), "{cell:?} {label:?}");
+                assert!(cell.expand(1.).contains_rect(bar), "{cell:?} {bar:?}");
+                assert!(!bar.intersects(label), "{bar:?} overlaps {label:?}");
+            }
         }
     }
 }

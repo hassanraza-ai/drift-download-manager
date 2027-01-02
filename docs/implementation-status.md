@@ -552,3 +552,7 @@ The manual benchmark workflow installs aria2 and compares the same generated pay
 The CLI now round-trips 31 local settings. `drift settings choices` lists the built-in language codes, shortcut defaults, view names and column order. Both standalone and forwarded edits use the desktop shortcut parser. Invalid language codes, duplicate or reserved keys, unknown commands, unknown view fields, invalid column permutations and sorting by a hidden column reject the complete patch. Existing layouts and key bindings survive partial changes. The engine and browser host remain independent of the UI library.
 
 The isolated Linux `--settings` accessibility trial switched a running desktop to French, found the Site column and localized shortcut hint, pressed Ctrl+Shift+D and located the French download link entry. The same trial checked all 15 settings pages, save, cancellation and a conflict with a CLI change.
+
+### Localized desktop values
+
+The desktop applies [language-specific conventions](languages.md#dates-and-numbers) to time, counts, sizes, rates and percentages. The generator reads the desktop language registry and records the ICU version. Run `cargo test --locked -p drift-ui registered_locales` for the registry and formatting examples. Run `cargo test --locked -p drift --bin drift progress_label_stays` for five progress states in 32 language settings and both layout directions. All 320 checks kept the label separate from the progress fill. These automated checks cannot establish translation quality or mixed-script legibility.

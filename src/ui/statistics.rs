@@ -1,6 +1,6 @@
 //! Session speed and volatile HTTP range data. History counts reflect only
 //! jobs still in the queue, not lifetime network traffic or retry overhead.
-use super::{Job, Status, Url, bytes, egui, palette, queue::EngineEvent, tr};
+use super::{Job, Status, Url, bytes, display, egui, palette, queue::EngineEvent, tr};
 use std::{
     collections::{BTreeMap, VecDeque},
     path::Path,
@@ -144,10 +144,10 @@ impl Dashboard {
                             let done = range.offset - range.start;
                             let fraction = done as f32 / size.max(1) as f32;
                             let label = ui.label(format!(
-                                "{}–{}   ·   {:.1}%",
+                                "{}–{}   ·   {}",
                                 range.start,
                                 range.end - 1,
-                                fraction * 100.
+                                display::percent(format!("{:.1}", fraction * 100.))
                             ));
                             ui.add(
                                 egui::ProgressBar::new(fraction)

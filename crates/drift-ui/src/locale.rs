@@ -1,5 +1,6 @@
 //! Static Fluent messages for the desktop. No queue, path or URL is ever
 //! passed through this formatter. Cache only the small built-in catalogs.
+pub mod display;
 use drift_core::desktop::Desktop;
 use egui::{Context, FontData, FontDefinitions, FontFamily, Ui};
 use fluent_bundle::{FluentBundle, FluentResource};

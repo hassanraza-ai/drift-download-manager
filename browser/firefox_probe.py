@@ -1,10 +1,11 @@
-"""Firefox handoff fixture for a disposable Linux CI runner with Xvfb."""
+"""Firefox handoff fixture for disposable CI runners."""
 
 import http.server
 import json
 from zipfile import ZipFile
 import os
 from pathlib import Path
+import sys
 import tempfile
 import threading
 import time
@@ -16,6 +17,7 @@ from selenium.webdriver.common.keys import Keys
 from selenium.webdriver.firefox.service import Service
 
 import capture_probe as cap
+from firefox_runner import native_runner
 from package import install_user, load_manifests, write_extensions
 
 
@@ -163,15 +165,19 @@ def capture(root, server, host):
     firefox_folder.mkdir()
     manifests = load_manifests()
     write_extensions(root, manifests)
-    env = dict(
-        os.environ,
-        HOME=str(root),
-        XDG_CONFIG_HOME=str(root / ".config"),
-        XDG_DATA_HOME=str(root),
-    )
-    with patch.dict(os.environ, env):
-        install_user(root, host, manifests, "linux")
     options = webdriver.FirefoxOptions()
+    env = os.environ.copy()
+    if sys.platform == "linux":
+        env.update(
+            HOME=str(root),
+            XDG_CONFIG_HOME=str(root / ".config"),
+            XDG_DATA_HOME=str(root),
+        )
+        with patch.dict(os.environ, env):
+            install_user(root, host, manifests, "linux")
+    else:
+        options.add_argument("-headless")
+        options.browser_version = "stable"
     options.set_preference("browser.download.folderList", 2)
     options.set_preference("browser.download.dir", str(firefox_folder))
     options.set_preference("browser.download.useDownloadDir", True)
@@ -212,6 +218,7 @@ def capture(root, server, host):
         assert addon == manifests["firefox"]["browser_specific_settings"]["gecko"]["id"]
         driver.get(origin + "/")
         assert not (root / "desktop.pid").exists()
+        assert not (cap.profile(root) / "drift.db").exists()
         driver.find_element(By.ID, "save").click()
         assert server.started.wait(10), "Firefox did not start the attachment"
         assert server.observed.wait(20) and server.outcome == "interrupted", (
@@ -240,19 +247,20 @@ def capture(root, server, host):
         job = records[0]
         assert job["url"] == origin + "/fixture.txt" and job["handoff"] == "Accepted"
         path = Path(job["path"])
-        assert path == root / "Downloads/fixture.txt" and path.read_bytes() == cap.BODY
+        folder = root if sys.platform == "linux" else cap.profile(root)
+        assert path.samefile(folder / "Downloads/fixture.txt")
+        assert path.read_bytes() == cap.BODY
         print(
             "Firefox cancelled its own transfer and Drift saved one byte-identical file"
         )
 
 
 def main():
-    binary = Path(__file__).resolve().parents[1] / "target/debug/drift-browser-host"
+    binaries = Path(__file__).resolve().parents[1] / "target/debug"
     with tempfile.TemporaryDirectory() as folder, http.server.ThreadingHTTPServer(
         ("127.0.0.1", 0), Origin
     ) as server:
-        root = Path(folder)
-        host = cap.install(root, binary)
+        root = Path(folder).resolve()
         server.imported = threading.Event()
         server.started = threading.Event()
         server.stopping = threading.Event()
@@ -260,10 +268,17 @@ def main():
         server.outcome = "unknown"
         threading.Thread(target=server.serve_forever, daemon=True).start()
         try:
-            capture(root, server, host)
+            if sys.platform == "linux":
+                host = cap.install(root, binaries / "drift-browser-host")
+                try:
+                    capture(root, server, host)
+                finally:
+                    cap.shutdown(root, host)
+            else:
+                with native_runner(root, binaries) as host:
+                    capture(root, server, host)
         finally:
             server.shutdown()
-            cap.shutdown(root, host)
 
 
 if __name__ == "__main__":

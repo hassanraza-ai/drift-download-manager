@@ -91,8 +91,12 @@ def shutdown(root, host):
             pass
 
 
+def profile(root):
+    return root / ("data" if (root / "drift.portable").is_file() else "Drift")
+
+
 def jobs(root):
-    path = root / "Drift/drift.db"
+    path = profile(root) / "drift.db"
     if not path.is_file():
         return []
     db = sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)
@@ -110,8 +114,9 @@ def diagnostics(root):
     log = root / "desktop.log"
     stderr = log.read_text(errors="replace") if log.exists() else ""
     return dict(
-        launched=(root / "desktop.pid").exists(),
-        listening=(root / "Drift/browser.sock").exists(),
+        launched=(root / "desktop.pid").exists()
+        or (profile(root) / "drift.db").is_file(),
+        listening=(profile(root) / "browser.sock").exists(),
         states=[r["status"] for r in jobs(root)],
         startup=[
             k

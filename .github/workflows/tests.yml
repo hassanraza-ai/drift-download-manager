@@ -408,6 +408,25 @@ jobs:
           source "$RUNNER_TEMP/drift-playwright/bin/activate"
           python -m pip install selenium==4.36.0
           timeout 120 xvfb-run -a python browser/firefox_probe.py
+      - name: Test Firefox attachment handoff on a disposable native runner
+        if: runner.os != 'Linux' && runner.environment == 'github-hosted'
+        timeout-minutes: 12
+        shell: bash
+        env:
+          DRIFT_DISPOSABLE_BROWSER_TEST: "1"
+          DRIFT_RUNNER_ENVIRONMENT: ${{ runner.environment }}
+          SE_AVOID_STATS: "true"
+        run: |
+          cargo build --locked --workspace
+          if [[ "$RUNNER_OS" == "Windows" ]]; then
+            python -m venv "$RUNNER_TEMP/firefox-fixture"
+            client="$RUNNER_TEMP/firefox-fixture/Scripts/python.exe"
+          else
+            python3 -m venv "$RUNNER_TEMP/firefox-fixture"
+            client="$RUNNER_TEMP/firefox-fixture/bin/python"
+          fi
+          "$client" -m pip install selenium==4.36.0 psutil==7.1.0
+          "$client" browser/firefox_probe.py
       - name: Verify native file transfers on a disposable runner
         if: runner.os != 'Linux' && runner.environment == 'github-hosted'
         timeout-minutes: 8

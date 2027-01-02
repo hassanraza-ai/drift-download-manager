@@ -9,10 +9,35 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+from firefox_runner import registration
 from package import HOST, install_user, load_manifests, origins
 
 
 class Installer(unittest.TestCase):
+    def test_firefox_runner_registration_never_replaces_existing_or_changed_entries(
+        self,
+    ):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            manifest = root / "registrations" / (HOST + ".json")
+            host = root / "test host"
+            with self.assertRaisesRegex(RuntimeError, "fixture"):
+                with registration(manifest, host):
+                    entry = json.loads(manifest.read_text())
+                    self.assertEqual(entry["path"], str(host))
+                    self.assertEqual(
+                        entry["allowed_extensions"],
+                        origins(load_manifests())[1]["allowed_extensions"],
+                    )
+                    with self.assertRaises(FileExistsError):
+                        with registration(manifest, host):
+                            self.fail("overwrote Firefox registration")
+                    raise RuntimeError("fixture")
+            self.assertFalse(manifest.exists())
+            with registration(manifest, host):
+                manifest.write_bytes(b"replacement")
+            self.assertEqual(manifest.read_bytes(), b"replacement")
+
     def test_unix_profiles(self):
         binary = Path(__file__).resolve().parents[1] / "target/debug/drift"
         manifests = load_manifests()

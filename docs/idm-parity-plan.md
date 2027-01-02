@@ -14,6 +14,7 @@
 | Gate 18 | Codex (parity/engine) | Check optimized DASH playback and recovery | `tools/media_probe.py`, `.github/workflows/tests.yml` |
 | Gate 19 | Codex (parity/engine) | Check protected fixture refusal in release builds | `tools/media_probe.py`, `.github/workflows/tests.yml` |
 | Gate 20 | Codex (parity/engine) | Test rolling HLS with repeated timestamp resets over two minutes | `tools/media_probe.py`, `.github/workflows/tests.yml` |
+| Gate 27 | Codex (parity/engine) | Check playback from the installed MSI, copied DMG app and extracted DEB | `packaging/windows.py`, `.github/workflows/tests.yml` |
 
 ### Coordinating changes
 

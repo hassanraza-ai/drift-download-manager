@@ -38,12 +38,19 @@ class File(http.server.BaseHTTPRequestHandler):
             # Keep the real browser transfer open while the host checks the
             # URL and starts the desktop. Drift receives an ordinary full body.
             if "Chrome/" in self.headers.get("User-Agent", ""):
-                self.connection.settimeout(10)
-                try:
-                    if not self.connection.recv(1):
+                release = getattr(self.server, "release", None)
+                if release is not None:
+                    # A declined capture leaves the browser connection open.
+                    # Release the rest of its file on the decision, not a timeout.
+                    if not release.wait(20):
                         return
-                except TimeoutError:
-                    pass
+                else:
+                    self.connection.settimeout(10)
+                    try:
+                        if not self.connection.recv(1):
+                            return
+                    except TimeoutError:
+                        pass
             self.wfile.write(data[1024:])
         except (BrokenPipeError, ConnectionResetError):
             pass
@@ -178,13 +185,14 @@ class Attachment(File):
 
 
 @contextmanager
-def fixture(sockets, index, prefix="capture"):
+def fixture(sockets, index, prefix="capture", *, release=None):
     # Keep the bound sockets until the end to prevent ephemeral port reuse.
     # Only the current origin needs a serving thread.
     server = sockets.enter_context(
         http.server.ThreadingHTTPServer(("127.0.0.1", 0), Attachment)
     )
     name = f"{prefix}-{index:03}.txt"
+    server.release = release
     server.variant = index % 5
     server.filename = name
     server.payload = name.encode() + b"\n" + BODY
@@ -205,6 +213,8 @@ def fixture(sockets, index, prefix="capture"):
     try:
         yield f"http://127.0.0.1:{server.server_port}{server.path}", name, server.payload
     finally:
+        if release is not None:
+            release.set()
         server.shutdown()
         thread.join()
 
@@ -309,7 +319,12 @@ def ask(page, root):
     before = len(jobs(root))
     with ExitStack() as sockets:
         for index, choice in ((3, "keep-download"), (5, "drift")):
-            with fixture(sockets, index, "confirm") as (url, filename, payload):
+            release = threading.Event() if choice == "keep-download" else None
+            with fixture(sockets, index, "confirm", release=release) as (
+                url,
+                filename,
+                payload,
+            ):
                 with page.context.expect_page(timeout=10000) as opened:
                     identifier = page.evaluate(
                         "url => chrome.downloads.download({url,saveAs:false})", url
@@ -321,8 +336,17 @@ def ask(page, root):
                 assert prompt.locator("#target").inner_text() == url.split("?")[0]
                 assert filename not in prompt.url and "part=1" not in prompt.url
                 assert len(jobs(root)) == before
+                assert (
+                    page.evaluate(
+                        "async id => (await chrome.downloads.search({id}))[0].state",
+                        identifier,
+                    )
+                    == "in_progress"
+                )
                 with prompt.expect_event("close", timeout=5000):
                     prompt.locator("#" + choice).click()
+                if release is not None:
+                    release.set()
                 page.wait_for_function(
                     """async id => (await chrome.downloads.search({id}))[0]?.state !== "in_progress" """,
                     arg=identifier,
@@ -332,7 +356,19 @@ def ask(page, root):
                     "async id => (await chrome.downloads.search({id}))[0]", identifier
                 )
                 if choice == "keep-download":
-                    assert item["state"] == "complete" and item["exists"]
+                    assert item["state"] == "complete" and item["exists"], {
+                        k: item.get(k)
+                        for k in (
+                            "state",
+                            "exists",
+                            "error",
+                            "danger",
+                            "bytesReceived",
+                            "totalBytes",
+                        )
+                    }
+                    assert item["bytesReceived"] == len(payload)
+                    assert Path(item["filename"]).read_bytes() == payload
                     assert len(jobs(root)) == before
                 else:
                     assert (

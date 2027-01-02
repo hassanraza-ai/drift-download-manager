@@ -3,12 +3,33 @@
 from contextlib import ExitStack
 import http.client
 import unittest
+import threading
 from urllib.parse import urlsplit
 
 from capture_probe import fixture
 
 
 class CaptureOrigins(unittest.TestCase):
+    def test_declining_releases_the_original_browser_response(self):
+        release = threading.Event()
+        with ExitStack() as sockets, fixture(
+            sockets, 3, "confirm", release=release
+        ) as (url, _, payload):
+            target = urlsplit(url)
+            connection = http.client.HTTPConnection(target.netloc, timeout=5)
+            try:
+                connection.request(
+                    "GET",
+                    target.path + "?" + target.query,
+                    headers={"User-Agent": "Chrome/130"},
+                )
+                body = connection.getresponse()
+                assert body.read(1024) == payload[:1024]
+                release.set()
+                self.assertEqual(body.read(), payload[1024:])
+            finally:
+                connection.close()
+
     def test_origins(self):
         seen = set()
         with ExitStack() as sockets:

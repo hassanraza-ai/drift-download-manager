@@ -9,6 +9,7 @@
 | Scope | Owner | Work in progress | Files or checks in use |
 |---|---|---|---|
 | B5 | Codex (parity/engine) | Resolve the hosted Chromium confirmation-page timeout and retest both choices | `browser/extension/confirm.*`, `browser/background.test.cjs`, `browser/capture_probe.py` |
+| Gate 31 | Codex (parity/engine) | Verify settings page selection, scope and persistence through native Linux accessibility actions | `tools/accessibility_probe.py`, `src/ui/preferences.rs` |
 | Section 3.7 | Codex (parity/engine) | Add local CLI settings overrides and organize desktop controls | `crates/drift-cli/`, `crates/drift-engine/src/queue.rs`, `src/ui.rs`, `src/ui/` |
 | Gate 2 | Codex (parity/engine) | Diagnose and retest the Windows 3.282 s restart outlier | `crates/drift-store/src/database.rs`, `tools/crash_probe.py`, `.github/workflows/tests.yml` |
 

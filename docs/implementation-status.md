@@ -524,3 +524,15 @@ These are individual runs on shared Linux hardware. Search with all rows selecte
 `python3 tools/crash_probe.py --binary target/release/drift --mib 96 --kills 5 --mbps 80 --seed 227 --trace-startup` enables `DRIFT_STARTUP_TIMING=1` for the child on each restart. The native matrix includes this for its 200 restarts. The CLI writes fixed phase names and microsecond timings to standard error. The probe keeps the first occurrence of each marker. Its optional process entry estimate compares wall clocks. The worker phases use elapsed time since entry, and the external measurement from launch to first payload stays monotonic. The standard matrix records digest verification separately from the two-second timing threshold.
 
 On Linux, all five restarts reported 15 markers and the 96 MiB output matched its SHA-256. The slowest restart reached queue start at 0.004 s, candidate selection at 0.808 s, the first request at 0.814 s and data at 0.930 s. The source injects a disconnection and the queue preserves retry deadlines. The Windows cause remains unconfirmed.
+
+## Native recovery and browser confirmation
+
+At `898e70b`, each native release binary matched all three SHA-256 digests at 1 MiB, 4 GiB and 20 GiB. The 4 GiB fixture ran with 200 process terminations per OS. The earlier Windows outliers did not recur in this trial. The trace alone does not establish their cause.
+
+| Hosted system | Restarts within 2 s | p95 | Slowest |
+|---|---:|---:|---:|
+| [Windows](https://github.com/hassanraza-ai/drift-download-manager/actions/runs/53236309883/job/164861020402) | 200 | 0.250 s | 1.250 s |
+| [Ubuntu](https://github.com/hassanraza-ai/drift-download-manager/actions/runs/53236309883/job/164861020721) | 200 | 0.121 s | 0.918 s |
+| [macOS](https://github.com/hassanraza-ai/drift-download-manager/actions/runs/53236309883/job/164861021258) | 200 | 0.567 s | 1.204 s |
+
+[Chromium and Firefox on Ubuntu](https://github.com/hassanraza-ai/drift-download-manager/actions/runs/53236308924/job/164861013284) passed automatic capture and completed-history review. Chromium saved 100 files from 100 loopback origins with no pending reservations. Click to cancellation took 0.328 s cold. The 99 warm timings had a 0.124 s median, 0.150 s p95 and 0.235 s maximum. The confirmation test verified both a retained browser download and an approved takeover against the original bytes. These origins are local fixtures. The representative site corpus remains outstanding.

@@ -8,8 +8,6 @@
 
 | Scope | Owner | Work in progress | Files or checks in use |
 |---|---|---|---|
-| B5 | Codex (parity/engine) | Resolve the hosted Chromium confirmation-page timeout and retest both choices | `browser/extension/confirm.*`, `browser/background.test.cjs`, `browser/capture_probe.py` |
-| Gate 2 | Codex (parity/engine) | Trace Windows restart latency before the first request | `crates/drift-engine`, `crates/drift-cli`, `src/main.rs`, `tools/crash_probe.py`, `tools/recovery_matrix.py` |
 | Gate 8 | Codex (parity/engine) | Apply section 4.5 job limits, verify 32 connections and ten concurrent jobs | `crates/drift-{core,store,engine}`, `src/ui`, `tools/link_probe.py`, API schema |
 | Gate 9 | Codex (parity/engine) | Measure rate limits on the optimized executable | `tools/rate_probe.py` |
 
@@ -184,7 +182,7 @@ the 0.4.0 code as read.
 | B2 | "Download with..." context menu | ✅ | Partial (YouTube button) | ✅ links, media, page | Done |
 | B3 | Media panel / floating button | ✅ | ❌ | ✅ overlay + popup list | Done |
 | B4 | Download all links | ✅ filtered dialog | ❌ | ✅ | Done |
-| B5 | Capture exclusions | Site/type/size lists | ❌ | ✅ | Claimed |
+| B5 | Capture exclusions | Site/type/size lists | ❌ | ✅ | Done |
 | B6 | Pass cookies/referer/UA | ✅ | Headers passed | ✅ + encrypted storage | Partial |
 | B7 | Private/incognito behavior | Configurable | Skipped | Configurable | Done |
 | B8 | Extension auto-update | Via store | Manual sideload | Store + signed self-update | External |
@@ -1686,7 +1684,7 @@ cannot match without breaking its business model.
 
 ## 18. Success metrics
 
-**2027-01-01 measurements.** On Linux, [200/200 restarts](evidence/recovery-4gib-89e6e9f.csv) reached payload in under two seconds and the 4 GiB digest matched. On hosted Chromium, [100/100 loopback origins](release-gates.md#browser-and-media) completed with no pending reservations. Representative websites remain unmeasured. [20 warm launches](evidence/startup-release-89e6e9f.csv) on a virtual display took 246 ms at the median and 561 ms at p95. [Software rendering](implementation-status.md#visible-scroll-updates) missed the 10,000-row frame target. The remaining beta and business metrics require a user cohort or launch.
+**2027-01-02 measurements.** The latest [600/600 restarts](implementation-status.md#native-recovery-and-browser-confirmation) reached payload in under two seconds across Windows, Ubuntu and macOS. All 4 GiB digests matched. Earlier Windows runs missed the deadline. On hosted Chromium, [100/100 loopback origins](release-gates.md#browser-and-media) completed with no pending reservations. Representative websites remain unmeasured. [20 warm launches](evidence/startup-release-89e6e9f.csv) on a virtual display took 246 ms at the median and 561 ms at p95. [Software rendering](implementation-status.md#visible-scroll-updates) missed the 10,000-row frame target. The remaining beta and business metrics require a user cohort or launch.
 
 **Engineering**
 

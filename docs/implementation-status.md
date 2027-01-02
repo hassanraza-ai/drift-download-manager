@@ -566,3 +566,9 @@ The job failed its separate speed thresholds. For the same 512 MiB file, curl re
 ### Shared desktop settings validation
 
 The desktop and CLI now use one language registry and one keyboard binding parser in `drift-core`. The dependency checker previously rejected a direct CLI dependency on the UI. Run `python3 tools/dependencies.py` to verify the workspace rules, `cargo test --locked -p drift-ui` to compare all key aliases and default actions with the desktop backend, and `cargo test --locked --test cli settings_patch` for standalone and connected edits. The initial round trip compares the resolved directories because macOS and Windows can spell the temporary directory differently after saving. Subsequent reads must reproduce every saved field exactly.
+
+### Checkpoint overlap and timing
+
+For segmented HTTP jobs up to 128 GiB, the engine can keep receiving data during periodic disk syncs. At most one writer per job holds a snapshot of previously completed blocks, limited to 256 KiB. It syncs the payload before replacing the recovery bitmap. A pause, error or final flush waits for that writer. Larger maps and imported data keep synchronous checkpoints.
+
+Run `cargo test --locked -p drift-store sink::` for the ordering and disk error cases. All four CLI crash tests passed with `cargo test --locked --features crash-tests --test cli crash_points -- --test-threads=1`. In three local 512 MiB trials at a simulated 1 Gbps, rates ranged from 826–961 Mbps before and 781–843 Mbps after, with other build work running. The comparison did not establish a speed improvement. The hosted link trial now records the timestamps of the probe, allocation, last payload write and final sync using `--trace-startup`. The speed threshold still counts the entire process.

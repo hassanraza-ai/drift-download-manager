@@ -14,6 +14,40 @@ use std::{
 
 pub const BLOCK: u64 = 65536;
 
+// Only one snapshot may be in flight per payload. Never detach a writer:
+// cancellation, errors and unwinding must leave no worker touching the stage.
+#[derive(Default)]
+struct Pending(Option<std::thread::JoinHandle<io::Result<()>>>);
+
+impl Pending {
+    fn finish(&mut self) -> io::Result<()> {
+        match self.0.take() {
+            Some(worker) => worker
+                .join()
+                .map_err(|_| io::Error::other("Checkpoint worker panicked"))?,
+            None => Ok(()),
+        }
+    }
+}
+
+impl Drop for Pending {
+    fn drop(&mut self) {
+        let _ = self.finish();
+    }
+}
+
+// The snapshot includes only blocks that were complete before sync began.
+// A newer write can reach disk early, but can never gain a completion bit
+// until a subsequent sync covers it.
+fn checkpoint(file: &File, dir: &Path, map: &[u8]) -> io::Result<()> {
+    file.sync_all()?;
+    drift_core::fault("sync");
+    files::atomic_write(&dir.join("ranges.bin"), |f| {
+        f.write_all(map)?;
+        f.write_all(&crc32fast::hash(map).to_le_bytes())
+    })
+}
+
 pub struct SegmentSink {
     pub path: PathBuf,
     file: File,
@@ -23,6 +57,8 @@ pub struct SegmentSink {
     prefixes: BTreeMap<u64, u64>,
     due: Instant,
     dirty: bool,
+    background: bool,
+    pending: Pending,
 }
 
 impl SegmentSink {
@@ -71,6 +107,8 @@ impl SegmentSink {
             // Establish an early restore point for new and resumed jobs.
             due: Instant::now() + Duration::from_millis(500),
             dirty: false,
+            background: false,
+            pending: Pending::default(),
         })
     }
 
@@ -176,10 +214,41 @@ impl SegmentSink {
         self.dirty.then_some(self.due)
     }
 
+    /// Allow the network reader to receive data during periodic fsyncs.
+    /// Bound the extra bitmap per job to 256 KiB (128 GiB of payload).
+    /// Larger files and migration writes keep the in-place path.
+    pub fn enable_background_checkpoints(&mut self) {
+        self.background = self.map.len() <= 256 * 1024;
+    }
+
     pub fn flush_due(&mut self) -> io::Result<()> {
-        if self.dirty && Instant::now() >= self.due {
-            self.flush()?;
+        if self
+            .pending
+            .0
+            .as_ref()
+            .is_some_and(|task| task.is_finished())
+        {
+            self.pending.finish()?;
         }
+        if !self.dirty || Instant::now() < self.due {
+            return Ok(());
+        }
+        if !self.background {
+            return self.flush();
+        }
+        self.pending.finish()?;
+        let file = self.file.try_clone()?;
+        let dir = self.path.parent().unwrap().to_owned();
+        let snapshot = self.map.clone();
+        let worker = std::thread::Builder::new()
+            .name("drift-checkpoint".into())
+            .spawn(move || checkpoint(&file, &dir, &snapshot));
+        let Ok(worker) = worker else {
+            return self.flush();
+        };
+        self.pending.0 = Some(worker);
+        self.due = Instant::now() + Duration::from_secs(2);
+        self.dirty = false;
         Ok(())
     }
 
@@ -189,16 +258,11 @@ impl SegmentSink {
     }
 
     pub fn flush(&mut self) -> io::Result<()> {
+        self.pending.finish()?;
         if !self.dirty {
             return Ok(());
         }
-        self.file.sync_all()?;
-        drift_core::fault("sync");
-        let dir = self.path.parent().unwrap();
-        files::atomic_write(&dir.join("ranges.bin"), |f| {
-            f.write_all(&self.map)?;
-            f.write_all(&crc32fast::hash(&self.map).to_le_bytes())
-        })?;
+        checkpoint(&self.file, self.path.parent().unwrap(), &self.map)?;
         self.due = Instant::now() + Duration::from_secs(2);
         self.dirty = false;
         Ok(())
@@ -208,6 +272,53 @@ impl SegmentSink {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn network_checkpoint_cannot_include_later_writes() {
+        let tmp = tempfile::tempdir().unwrap();
+        let size = BLOCK * 3;
+        let mut sink = SegmentSink::open(tmp.path(), size).unwrap();
+        sink.enable_background_checkpoints();
+        sink.due = Instant::now();
+        sink.write(0, &vec![1; BLOCK as usize]).unwrap();
+        assert!(sink.pending.0.is_some());
+        sink.due = Instant::now() + Duration::from_secs(60);
+        sink.write(BLOCK, &vec![2; BLOCK as usize]).unwrap();
+        sink.pending.finish().unwrap();
+        assert_eq!(
+            SegmentSink::open(tmp.path(), size).unwrap().missing(),
+            vec![BLOCK..size]
+        );
+        sink.flush().unwrap();
+        assert_eq!(
+            SegmentSink::open(tmp.path(), size).unwrap().missing(),
+            vec![BLOCK * 2..size]
+        );
+        sink.due = Instant::now();
+        sink.write(BLOCK * 2, &vec![3; BLOCK as usize]).unwrap();
+        // No new dirty bits. Completion must still wait for the last checkpoint.
+        sink.flush().unwrap();
+        assert!(sink.pending.0.is_none());
+        assert!(
+            SegmentSink::open(tmp.path(), size)
+                .unwrap()
+                .missing()
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn failed_background_checkpoint_prevents_completion() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut sink = SegmentSink::open(tmp.path(), BLOCK).unwrap();
+        sink.enable_background_checkpoints();
+        std::fs::create_dir(tmp.path().join("ranges.bin")).unwrap();
+        sink.due = Instant::now();
+        sink.write(0, &vec![1; BLOCK as usize]).unwrap();
+        assert!(sink.flush().is_err());
+        assert!(sink.pending.0.is_none());
+        assert!(tmp.path().join("ranges.bin").is_dir());
+    }
 
     #[test]
     fn checkpoints_wait_for_the_deadline_but_explicit_flushes_do_not() {

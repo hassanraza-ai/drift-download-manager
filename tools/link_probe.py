@@ -28,6 +28,8 @@ def trial(connections, mib, reference=None):
         command += ["--expect-parallel", "32"]
     if reference:
         command.append(reference)
+    else:
+        command.append("--trace-startup")
     output = subprocess.check_output(command, text=True, timeout=300)
     result = json.loads(output.splitlines()[-1])
     print(json.dumps(result), flush=True)

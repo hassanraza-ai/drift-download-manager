@@ -606,11 +606,16 @@ async fn attempt(
         };
         let modified = modified_time(headers);
         drop(probe);
-        let sink = RefCell::new(source.sink(stage, stop)?);
+        crate::startup::mark("probed");
+        let mut sink = source.sink(stage, stop)?;
+        sink.enable_background_checkpoints();
+        crate::startup::mark("allocated");
+        let sink = RefCell::new(sink);
         let result = tokio::select! {
             result=schedule(profile,&source,&sink,connections,report,advance)=>result,
             _=cancelled(stop)=>Err(Error::Paused)
         };
+        crate::startup::mark("received");
         let mut sink = sink.into_inner();
         if result.is_ok()
             && let Some(time) = modified
@@ -618,6 +623,7 @@ async fn attempt(
             let _ = sink.set_modified(time);
         }
         sink.flush()?;
+        crate::startup::mark("durable");
         match result {
             Err(Error::RangeMismatch) => (),
             Err(e) => return Err(e),

@@ -71,7 +71,7 @@ def main():
     parser.add_argument(
         "--trace-startup",
         action="store_true",
-        help="Record process entry, queue recovery and worker milestones for each restart",
+        help="Record process entry, queue recovery and worker milestones for each restart or a single uninterrupted trial",
     )
     parser.add_argument(
         "--aria2", action="store_true", help="Run the aria2c 16-connection reference"
@@ -270,7 +270,7 @@ def main():
                 generation = attempt
                 deadline = 0.0
                 data.clear()
-            trace = args.trace_startup and attempt > 0
+            trace = args.trace_startup and (attempt > 0 or args.kills == 0)
             stderr = None
             if trace:
                 env["DRIFT_STARTUP_TIMING"] = "1"

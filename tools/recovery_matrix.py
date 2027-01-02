@@ -53,6 +53,14 @@ def run(binary, mib, kills):
     record["status"] = "passed" if passed else "failed"
     print(f"{mib} MiB {record['status']} SHA-256 {record['sha256']}", flush=True)
     if times:
+        slow = record["recovery_seconds"].index(times[-1])
+        print(
+            f"Slowest restart {slow + 1}: process creation returned at "
+            f"{record['spawn_seconds'][slow]:.3f}s, first request at "
+            f"{record['probe_seconds'][slow]:.3f}s, first data range at "
+            f"{record['range_seconds'][slow]:.3f}s",
+            flush=True,
+        )
         print(
             f"{len(times)} restarts, p95 {times[(95 * len(times) - 1) // 100]:.3f}s, "
             f"worst {times[-1]:.3f}s",

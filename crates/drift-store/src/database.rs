@@ -25,9 +25,15 @@ impl Database {
                 name TEXT GENERATED ALWAYS AS (json_extract(body,'$.name')) VIRTUAL);
             CREATE INDEX IF NOT EXISTS jobs_status ON jobs(status);
             CREATE INDEX IF NOT EXISTS jobs_position ON jobs(position);
-            CREATE TABLE IF NOT EXISTS host_hints(origin TEXT PRIMARY KEY, failed_ms INTEGER NOT NULL);
-            PRAGMA user_version=1;
-            COMMIT;").map_err(io::Error::other)?;
+            CREATE TABLE IF NOT EXISTS host_hints(origin TEXT PRIMARY KEY, failed_ms INTEGER NOT NULL);").map_err(io::Error::other)?;
+        // Setting user_version to its current value still dirties page one.
+        // Avoid a FULL WAL sync on every resume. Keep the additive schema
+        // checks above for early v1 profiles that predate host_hints.
+        if version == 0 {
+            conn.pragma_update(None, "user_version", 1)
+                .map_err(io::Error::other)?;
+        }
+        conn.execute_batch("COMMIT;").map_err(io::Error::other)?;
         let mut db = Self(conn);
         let state = if let Some(s) = db.load()? {
             s
@@ -225,8 +231,29 @@ fn validate(s: &State) -> io::Result<()> {
 }
 
 #[cfg(test)]
-mod hint_tests {
+mod database_tests {
     use super::*;
+    #[test]
+    fn reopening_a_current_profile_does_not_commit_a_schema_write() {
+        let dir = tempfile::tempdir().unwrap();
+        let (first, _) = Database::open(dir.path()).unwrap();
+        let version = || {
+            first
+                .0
+                .pragma_query_value(None, "data_version", |r| r.get::<_, i64>(0))
+                .unwrap()
+        };
+        let before = version();
+        let (second, _) = Database::open(dir.path()).unwrap();
+        assert_eq!(before, version());
+        drop(second);
+        first.0.execute_batch("DROP TABLE host_hints").unwrap();
+        let (mut upgraded, _) = Database::open(dir.path()).unwrap();
+        upgraded
+            .note_split_failure("https://example.test", 1000)
+            .unwrap();
+    }
+
     #[test]
     fn cooldown_survives_reopen_and_expires() {
         let dir = tempfile::tempdir().unwrap();

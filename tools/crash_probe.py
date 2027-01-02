@@ -221,6 +221,7 @@ def main():
             text=True,
         ).strip()
         bitmap = Path(root) / f".drift-{job}.partial" / "ranges.bin"
+        spawn = []
         recovery = []
         probes = []
         ranges = []
@@ -253,6 +254,7 @@ def main():
             proc = subprocess.Popen(run, env=env, stdout=subprocess.DEVNULL)
             try:
                 if attempt:
+                    spawn.append(time.monotonic() - before)
                     if not data.wait(timeout=10):
                         raise RuntimeError("No transfer after resume")
                     recovery.append(time.monotonic() - before)
@@ -260,7 +262,7 @@ def main():
                     ranges.append(first_range[attempt] - before)
                     if recovery[-1] > 2:
                         print(
-                            f"Slow restart {attempt}: probe={probes[-1]:.3f}s range={ranges[-1]:.3f}s data={recovery[-1]:.3f}s",
+                            f"Slow restart {attempt}: spawn={spawn[-1]:.3f}s probe={probes[-1]:.3f}s range={ranges[-1]:.3f}s data={recovery[-1]:.3f}s",
                             flush=True,
                         )
                 if attempt == args.kills:
@@ -309,6 +311,7 @@ def main():
                     connections=args.connections,
                     peak_parallel=peak,
                     goodput_kib=size / 1024 / elapsed,
+                    spawn_seconds=spawn,
                     probe_seconds=probes,
                     range_seconds=ranges,
                     recovery_seconds=recovery,

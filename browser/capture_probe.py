@@ -232,6 +232,22 @@ def report_latency(label, times):
         )
 
 
+def finished_download(page, identifier, deadline):
+    """Poll the actual download, including when the extension tab is in the background."""
+    while True:
+        item = page.evaluate(
+            "async id => (await chrome.downloads.search({id}))[0]", identifier
+        )
+        if item and item["state"] in ("interrupted", "complete"):
+            return item
+        assert time.monotonic() < deadline, (
+            "Browser download stalled",
+            identifier,
+            item and item.get("state"),
+        )
+        page.wait_for_timeout(50)
+
+
 def exercise(page, root, count):
     assert not (root / "desktop.pid").exists()
     timings = []
@@ -255,17 +271,7 @@ def exercise(page, root, count):
                 button.click()
                 item_id = page.evaluate("window.pending")
                 deadline = time.monotonic() + 16
-                while True:
-                    item = page.evaluate(
-                        "async id => (await chrome.downloads.search({id}))[0]", item_id
-                    )
-                    if item and item["state"] != "in_progress":
-                        break
-                    assert time.monotonic() < deadline, (
-                        "Browser download stalled",
-                        index,
-                    )
-                    page.wait_for_timeout(50)
+                item = finished_download(page, item_id, deadline)
                 assert (
                     item["state"] == "interrupted"
                     and item.get("error") == "USER_CANCELED"
@@ -347,14 +353,7 @@ def ask(page, root):
                     prompt.locator("#" + choice).click()
                 if release is not None:
                     release.set()
-                page.wait_for_function(
-                    """async id => (await chrome.downloads.search({id}))[0]?.state !== "in_progress" """,
-                    arg=identifier,
-                    timeout=15000,
-                )
-                item = page.evaluate(
-                    "async id => (await chrome.downloads.search({id}))[0]", identifier
-                )
+                item = finished_download(page, identifier, time.monotonic() + 15)
                 if choice == "keep-download":
                     assert item["state"] == "complete" and item["exists"], {
                         k: item.get(k)
@@ -373,7 +372,13 @@ def ask(page, root):
                 else:
                     assert (
                         item["state"] == "interrupted"
-                        and item["error"] == "USER_CANCELED"
+                        and item.get("error") == "USER_CANCELED"
+                    ), (
+                        item["state"],
+                        item.get("error"),
+                        item.get("danger"),
+                        item.get("bytesReceived"),
+                        diagnostics(root),
                     )
                     deadline = time.monotonic() + 10
                     while True:
@@ -413,7 +418,8 @@ def history(page, root):
                 const [item] = await chrome.downloads.search({id});
                 return item?.state === "complete" && item.exists;
             }"""
-            page.wait_for_function(complete, arg=identifier, timeout=15000)
+            browser_item = finished_download(page, identifier, time.monotonic() + 15)
+            assert browser_item["state"] == "complete" and browser_item["exists"]
             page.locator("#recent").click()
             item = page.locator("#results label").filter(has_text="/recent.txt")
             item.wait_for(timeout=5000)

@@ -6,10 +6,29 @@ import unittest
 import threading
 from urllib.parse import urlsplit
 
-from capture_probe import fixture
+from unittest.mock import Mock
+import time
+
+from capture_probe import fixture, finished_download
 
 
 class CaptureOrigins(unittest.TestCase):
+    def test_wait_for_terminal_download_state(self):
+        for state in ("complete", "interrupted"):
+            page = Mock()
+            page.evaluate.side_effect = [
+                None,
+                {"state": "in_progress"},
+                {"state": state},
+            ]
+            item = finished_download(page, 42, time.monotonic() + 2)
+            self.assertEqual(item["state"], state)
+            self.assertEqual(page.wait_for_timeout.call_count, 2)
+        with self.assertRaisesRegex(AssertionError, "stalled"):
+            page = Mock()
+            page.evaluate.return_value = {"state": "in_progress"}
+            finished_download(page, 42, time.monotonic() - 1)
+
     def test_declining_releases_the_original_browser_response(self):
         release = threading.Event()
         with ExitStack() as sockets, fixture(

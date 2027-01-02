@@ -8,6 +8,9 @@
 
 | Scope | Owner | Work in progress | Files or checks in use |
 |---|---|---|---|
+| Gate 3 | Codex (parity/engine) | Check ignored ranges after a private TLS redirect, direct and through authenticated CONNECT | `tools/login_probe.py` |
+| Gate 4 | Codex (parity/engine) | Verify restart on changed ETag through authenticated redirects | `tools/login_probe.py` |
+| Gate 5 | Codex (parity/engine) | Verify byte identity for invalid redirected ranges under both authentication layers | `tools/login_probe.py` |
 | B5 | Codex (parity/engine) | Resolve the hosted Chromium confirmation-page timeout and retest both choices | `browser/extension/confirm.*`, `browser/background.test.cjs`, `browser/capture_probe.py` |
 | Gate 2 | Codex (parity/engine) | Diagnose and retest the Windows 3.282 s restart outlier | `crates/drift-store/src/database.rs`, `tools/crash_probe.py`, `.github/workflows/tests.yml` |
 

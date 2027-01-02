@@ -33,6 +33,7 @@ pub const HELP: &str = r#"Usage: drift [--portable] [COMMAND] [--json]
   ftp-list DIRECTORY_URL [--ftp-active] [--json]
   grab PROJECT.toml|PROJECT.json [--start|--resume] [--json]
   settings show | settings apply FILE     Read or patch local preferences as JSON
+  settings choices                         List languages, shortcuts and history columns
   automation list | automation apply FILE
   schedule list | schedule add NAME FILE | schedule remove NAME
   speed --global RATE | speed --job ID RATE    RATE is 0, KiB/s or MiB/s
@@ -701,6 +702,10 @@ pub fn run(args: Vec<String>) -> Result<()> {
                     println!("{height}p");
                 }
             }
+            return Ok(());
+        }
+        "settings" if items == ["choices"] => {
+            println!("{}", preferences::choices());
             return Ok(());
         }
         "settings" => preferences::parse(&items)?,

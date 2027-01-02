@@ -216,6 +216,26 @@ pub struct HistoryOptions {
 
 pub const HISTORY_COLUMNS: usize = 16;
 
+impl HistoryOptions {
+    /// Group labels need their column even if it was previously hidden.
+    pub fn visible(&self, column: usize) -> bool {
+        match column {
+            0..=5 => true,
+            6 => self.queue || self.group == HistoryGroup::Queue,
+            7 => self.category || self.group == HistoryGroup::Category,
+            8 => self.priority,
+            9 => self.received,
+            10 => self.limit,
+            11 => self.folder,
+            12 => self.site || self.group == HistoryGroup::Site,
+            13 => self.description,
+            14 => self.added,
+            15 => self.finished,
+            _ => false,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ColumnOrder([u8; HISTORY_COLUMNS]);
 
@@ -226,6 +246,10 @@ impl Default for ColumnOrder {
 }
 
 impl ColumnOrder {
+    pub fn is_valid(self) -> bool {
+        self.0.map(usize::from) == self.indices()
+    }
+
     pub fn indices(self) -> [usize; HISTORY_COLUMNS] {
         let mut seen = [false; HISTORY_COLUMNS];
         for i in self.0.map(usize::from) {

@@ -353,29 +353,8 @@ pub(super) fn editor(ui: &mut egui::Ui, desktop: &mut Desktop, filter: Filter) {
 }
 
 pub(super) fn widths(settings: HistoryOptions) -> [f32; HISTORY_COLUMNS] {
-    let mut widths = [0.; HISTORY_COLUMNS];
-    widths[..6].copy_from_slice(&[130., 91., 113., 69., 92., 68.]);
-    for (column, (show, width)) in widths[6..].iter_mut().zip([
-        (
-            settings.queue || settings.group == HistoryGroup::Queue,
-            116.,
-        ),
-        (
-            settings.category || settings.group == HistoryGroup::Category,
-            110.,
-        ),
-        (settings.priority, 78.),
-        (settings.received, 90.),
-        (settings.limit, 112.),
-        (settings.folder, 210.),
-        (settings.site || settings.group == HistoryGroup::Site, 160.),
-        (settings.description, 210.),
-        (settings.added, 152.),
-        (settings.finished, 152.),
-    ]) {
-        if show {
-            *column = width;
-        }
-    }
-    widths
+    let widths = [
+        130., 91., 113., 69., 92., 68., 116., 110., 78., 90., 112., 210., 160., 210., 152., 152.,
+    ];
+    std::array::from_fn(|i| if settings.visible(i) { widths[i] } else { 0. })
 }

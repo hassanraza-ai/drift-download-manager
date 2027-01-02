@@ -546,3 +546,9 @@ Run `python3 tools/soak_probe.py --jobs 10 --seconds 10` on Linux after building
 Run `python3 tools/rate_probe.py --binary target/release/drift` to time the foreground process on a generated loopback source. The release build measured 98.7 KiB/s with a per-job limit of 100, 1,000.4 with a host limit of 1,024, 10,103.0 with a global limit of 10,240 and 2,019.4 with a scheduled limit of 2,048. All four measurements were within 2.4% of the configured rate. A separate 96 MiB transfer reached 32 parallel requests.
 
 The manual benchmark workflow installs aria2 and compares the same generated payload with curl and `aria2c -x16` in each isolated traffic profile. The local unshaped 512 MiB check verified matching digests across clients. Use the hosted network profiles for throughput comparisons.
+
+### Desktop language and view overrides
+
+The CLI now round-trips 31 local settings. `drift settings choices` lists the built-in language codes, shortcut defaults, view names and column order. Both standalone and forwarded edits use the desktop shortcut parser. Invalid language codes, duplicate or reserved keys, unknown commands, unknown view fields, invalid column permutations and sorting by a hidden column reject the complete patch. Existing layouts and key bindings survive partial changes. The engine and browser host remain independent of the UI library.
+
+The isolated Linux `--settings` accessibility trial switched a running desktop to French, found the Site column and localized shortcut hint, pressed Ctrl+Shift+D and located the French download link entry. The same trial checked all 15 settings pages, save, cancellation and a conflict with a CLI change.

@@ -2,7 +2,11 @@
 //! One allowlist drives the JSON display and the writable keys. In particular,
 //! neither a raw desktop object nor a queue/configuration dump is accepted.
 use super::{Command, Queue, Result, usage};
-use drift_engine::queue::{Settings, desktop::CloseBehavior, portable};
+use drift_engine::queue::{
+    Settings,
+    desktop::{CloseBehavior, HistoryOptions},
+    portable,
+};
 use serde_json::{Map, Value};
 use std::{
     fs::File,
@@ -12,6 +16,41 @@ use std::{
 
 pub(super) type Fields = Map<String, Value>;
 const MAX: usize = 65536;
+const VIEWS: [&str; 6] = [
+    "all",
+    "active",
+    "paused",
+    "completed",
+    "failed",
+    "cancelled",
+];
+
+pub(super) fn choices() -> Value {
+    let columns: [&str; drift_engine::queue::desktop::HISTORY_COLUMNS] = [
+        "file",
+        "status",
+        "progress",
+        "size",
+        "speed",
+        "time_left",
+        "queue",
+        "category",
+        "priority",
+        "received",
+        "limit",
+        "folder",
+        "site",
+        "description",
+        "added",
+        "finished",
+    ];
+    serde_json::json!({
+        "languages": drift_ui::locale::tags().collect::<Vec<_>>(),
+        "default_shortcuts": drift_ui::keys::defaults().collect::<std::collections::BTreeMap<_,_>>(),
+        "history_views": VIEWS,
+        "history_columns": columns,
+    })
+}
 
 pub(super) fn parse(args: &[String]) -> Result<Command> {
     match args {
@@ -31,7 +70,43 @@ pub(super) fn parse(args: &[String]) -> Result<Command> {
             let fields: Fields = serde_json::from_slice(&bytes).map_err(usage)?;
             Ok(Command::Preferences(Some(fields)))
         }
-        _ => Err(usage("Use settings show or settings apply FILE.")),
+        _ => Err(usage(
+            "Use settings choices, settings show or settings apply FILE.",
+        )),
+    }
+}
+
+// Apply a partial layout to the saved view. Deserializing a sparse object
+// directly would reset all omitted columns to their defaults.
+fn layout(saved: HistoryOptions, value: Value) -> io::Result<HistoryOptions> {
+    let Value::Object(changes) = value else {
+        return Err(io::Error::other("Supply a history layout object."));
+    };
+    let mut current = serde_json::to_value(saved)?;
+    for (key, value) in changes {
+        *current
+            .get_mut(&key)
+            .ok_or_else(|| io::Error::other("Unknown history field."))? = value;
+    }
+    let next: HistoryOptions =
+        serde_json::from_value(current).map_err(|_| io::Error::other("Invalid history layout."))?;
+    if !next.order.is_valid() {
+        return Err(io::Error::other(
+            "Use each history column numbered 0–15 exactly once.",
+        ));
+    }
+    if next.sort.is_some_and(|(i, _)| !next.visible(i)) {
+        return Err(io::Error::other(
+            "Choose a visible sort column or set sort to null.",
+        ));
+    }
+    Ok(next)
+}
+
+fn entries(value: Value) -> io::Result<Fields> {
+    match value {
+        Value::Object(map) => Ok(map),
+        _ => Err(io::Error::other("Supply an object of changes.")),
     }
 }
 
@@ -63,6 +138,49 @@ fn fields(s: &mut Settings, mut patch: Fields) -> io::Result<Fields> {
     field!("clipboard_minimum_links", c.minimum_links);
     field!("clipboard_https_only", c.https_only);
     field!("clipboard_skip_query", c.skip_query);
+    let language_changed = patch.contains_key("language");
+    field!("language", d.language);
+    if language_changed && !drift_ui::locale::tags().any(|tag| tag == d.language) {
+        return Err(io::Error::other("Unknown desktop language."));
+    }
+    if let Some(value) = patch.remove("shortcuts") {
+        for (key, value) in entries(value)? {
+            if !drift_ui::keys::defaults().any(|(name, _)| name == key) {
+                return Err(io::Error::other("Unknown keyboard command."));
+            }
+            if value.is_null() {
+                d.shortcuts.remove(&key);
+            } else {
+                let shortcut = value
+                    .as_str()
+                    .ok_or_else(|| io::Error::other("Specify a shortcut or null."))?;
+                d.shortcuts.insert(key, shortcut.into());
+            }
+        }
+        drift_ui::keys::validate(d).map_err(io::Error::other)?;
+    }
+    result.insert("shortcuts".into(), serde_json::to_value(&d.shortcuts)?);
+    if let Some(value) = patch.remove("history") {
+        d.history = layout(d.history, value)?;
+    }
+    result.insert("history".into(), serde_json::to_value(d.history)?);
+    if let Some(value) = patch.remove("history_views") {
+        for (key, value) in entries(value)? {
+            if !VIEWS.contains(&key.as_str()) {
+                return Err(io::Error::other("Unknown history view."));
+            }
+            if value.is_null() {
+                d.history_views.remove(&key);
+            } else {
+                let previous = d.history_views.get(&key).copied().unwrap_or(d.history);
+                d.history_views.insert(key, layout(previous, value)?);
+            }
+        }
+    }
+    result.insert(
+        "history_views".into(),
+        serde_json::to_value(&d.history_views)?,
+    );
     field!("theme", d.theme);
     field!("accent", d.accent);
     field!("compact", d.compact);

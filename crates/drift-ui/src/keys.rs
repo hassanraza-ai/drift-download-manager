@@ -84,6 +84,12 @@ pub fn new_download(d: &Desktop) -> String {
     }
 }
 
+pub fn defaults() -> impl Iterator<Item = (&'static str, &'static str)> {
+    DEFAULTS
+        .into_iter()
+        .map(|(_, label, shortcut)| (label, shortcut))
+}
+
 pub fn validate(d: &Desktop) -> Result<(), String> {
     let mut seen = HashSet::new();
     for (_, label, default) in DEFAULTS {

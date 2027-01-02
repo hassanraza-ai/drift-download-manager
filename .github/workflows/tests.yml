@@ -339,6 +339,7 @@ jobs:
         run: |
           export GSETTINGS_BACKEND=memory DRIFT_ISOLATED_BUS=1
           timeout 60 xvfb-run -a dbus-run-session -- /usr/bin/python3 -P tools/accessibility_probe.py --launchers
+          timeout 150 xvfb-run -a dbus-run-session -- /usr/bin/python3 -P tools/accessibility_probe.py --settings
           timeout 150 xvfb-run -a dbus-run-session -- /usr/bin/python3 -P tools/accessibility_probe.py --ssh-python "$RUNNER_TEMP/drift-playwright/bin/python"
       - name: Retry publication metadata on a full queue profile volume
         if: matrix.os == 'ubuntu-24.04'

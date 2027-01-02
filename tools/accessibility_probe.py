@@ -159,6 +159,23 @@ def tab_to(root, key, name, role):
     raise AssertionError(f"{key} did not focus {name}")
 
 
+def focus_desktop():
+    subprocess.run(
+        [
+            "xdotool",
+            "search",
+            "--onlyvisible",
+            "--name",
+            "^Drift .*Download Manager$",
+            "windowfocus",
+            "--sync",
+            "%1",
+        ],
+        check=True,
+        timeout=5,
+    )
+
+
 def settings_trial(root, env):
     binary = Path(__file__).resolve().parents[1] / "target/debug/drift"
 
@@ -228,6 +245,23 @@ def settings_trial(root, env):
     )
     assert json.loads(cli("settings", "show"))["active"] == 3
     press(root, "Cancel")
+    patch.write_text(
+        json.dumps(
+            {
+                "language": "fr",
+                "shortcuts": {"New download": "Ctrl+Shift+D"},
+                "history_views": {"all": {"site": True}},
+            }
+        )
+    )
+    cli("settings", "apply", str(patch))
+    wait(root, Atspi.Role.PUSH_BUTTON, "Paramètres")
+    wait(root, Atspi.Role.PUSH_BUTTON, "Site")
+    wait(root, Atspi.Role.LABEL, "Ctrl+Shift+D  Ajouter un fichier")
+    focus_desktop()
+    subprocess.run(["xdotool", "key", "ctrl+shift+d"], check=True, timeout=5)
+    wait(root, Atspi.Role.ENTRY, "Liens de téléchargement")
+    print("Verified French controls, saved site column and the remapped Add shortcut")
     print(
         "Verified settings pages, immediate global capture, draft retention, save, cancellation and conflict handling"
     )
@@ -235,20 +269,7 @@ def settings_trial(root, env):
 
 def trial(root, folder, url, orca=False):
     wait(root, Atspi.Role.ENTRY, "Optional list file")
-    subprocess.run(
-        [
-            "xdotool",
-            "search",
-            "--onlyvisible",
-            "--name",
-            "^Drift .*Download Manager$",
-            "windowfocus",
-            "--sync",
-            "%1",
-        ],
-        check=True,
-        timeout=5,
-    )
+    focus_desktop()
     if orca:
         speech(wait(root, Atspi.Role.ENTRY, "Optional list file"), "entry")
     helper = "Enable YouTube downloads with yt-dlp"

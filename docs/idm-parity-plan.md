@@ -10,7 +10,7 @@
 |---|---|---|---|
 | Gate 8 | Codex (parity/engine) | Apply section 4.5 job limits, verify 32 connections and ten concurrent jobs | `crates/drift-{core,store,engine}`, `src/ui`, `tools/link_probe.py`, API schema |
 | B1 | Codex (parity/engine) | Test Firefox handoff on disposable Windows and macOS runners | `browser/firefox_probe.py`, `browser/capture_probe.py`, `.github/workflows/tests.yml` |
-| Section 3.7 | Codex (parity/engine) | Add validated language, keyboard and history overrides for standalone and running desktops | `crates/drift-cli`, `crates/drift-ui`, `tests/cli.rs` |
+| Gate 32 | Codex (parity/engine) | Localize history dates and numbers across the desktop language matrix | `crates/drift-ui/src/locale.rs`, `src/ui.rs`, `tools` |
 
 ### Coordinating changes
 
@@ -253,7 +253,7 @@ Logins, File Types/Categories, Save To, Scheduler, Site Grabber, Browser
 Integration, Sounds, Dial-up/Network, Advanced, Updates, Privacy. Each setting
 needs: default, validation, migration, CLI/API override, and a test.
 
-**2027-01-02 check.** The [15 settings pages](start.md#find-a-setting) and [27 local CLI preferences](automation.md#inspect-and-change-local-preferences) have focused checks, including [native accessibility actions](implementation-status.md#desktop-preferences). Proxy and login choices apply per download. Scheduler, category and site-project edits stay in their own editors. Network controls use connection and rate limits. No legacy dial-up connection manager is implemented. End-to-end coverage of every setting, migration and override remains open.
+**2027-01-02 check.** The [15 settings pages](start.md#find-a-setting) and [31 local CLI preferences](automation.md#inspect-and-change-local-preferences) have focused checks, including [native accessibility actions](implementation-status.md#desktop-preferences). Proxy and login choices apply per download. Scheduler, category and site-project edits stay in their own editors. Network controls use connection and rate limits. No legacy dial-up connection manager is implemented. End-to-end coverage of every setting, migration and override remains open.
 
 ---
 

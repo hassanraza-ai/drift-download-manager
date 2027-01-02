@@ -13,7 +13,7 @@ Editing one rule preserves the next run of other schedules. If someone changes t
 
 ## Inspect and change local preferences
 
-Run `drift settings show` for a JSON object containing the 27 supported preferences. Keep this output private. It can include download paths and site filters. Use `drift settings apply preferences.json` to change only the fields you supply, including when the desktop is already running. If a CLI change conflicts with an open Settings draft, the desktop asks you to reopen it before saving.
+Run `drift settings show` for a JSON object containing the 31 supported preferences. Keep this output private. It can include download paths and site filters. Use `drift settings apply preferences.json` to change only the fields you supply, including when the desktop is already running. If a CLI change conflicts with an open Settings draft, the desktop asks you to reopen it before saving.
 
 For example, save this as `preferences.json`.
 
@@ -30,6 +30,24 @@ For example, save this as `preferences.json`.
 Use an absolute path for `folder`, 1–50 active downloads (five in new profiles), 1–32 connections per download or host, and 1–128 connections globally. Rates are in KiB/s with zero for unlimited. Pause active jobs before editing shared connection and host limits. Choose `dark`, `light`, `system` or `contrast` for the theme, `mint`, `blue` or `amber` for the accent, and 100–200 for zoom. For `close`, choose `exit`, `minimize` or `tray`. Set `tray` to true for the last option.
 
 The patch must be a nonempty JSON object up to 64 KiB. Unknown names, invalid values or incompatible combinations reject the entire edit. The CLI returns the saved preferences. Use the separate `browser-capture`, `startup`, `video-helper`, `login` and `automation` commands for their respective settings. These local preferences are outside the remote API.
+
+### Change language, shortcuts and history
+
+Use `drift settings choices` to list the exact language codes, keyboard command names, defaults, view names and column numbers supported by your build. Column numbering starts at zero.
+
+This example selects French, maps **New download** to Ctrl+Shift+D and adds the site column to the All view. It sorts by site in ascending order.
+
+```json
+{
+  "language": "fr",
+  "shortcuts": {"New download": "Ctrl+Shift+D"},
+  "history_views": {"all": {"site": true, "sort": [12, false]}}
+}
+```
+
+Save the example as `preferences.json` and run `drift settings apply preferences.json`. Use the English command names even with another desktop language. Ctrl maps to Command on macOS. Duplicate or reserved bindings reject the edit. To restore this shortcut and return the All view to the shared layout, apply `{"shortcuts":{"New download":null},"history_views":{"all":null}}`.
+
+Use `history` for the shared layout. The six optional entries under `history_views` are `all`, `active`, `paused`, `completed`, `failed` and `cancelled`. A new entry starts from the shared layout. Subsequent edits preserve the fields you leave out. Set `group` to `none`, `queue`, `category`, `site` or `status`. For `sort`, use a visible column number and a boolean that selects descending order, or `null` to clear sorting. The optional `order` array must contain all 16 column numbers once each.
 
 ## Replace the configuration from the CLI
 

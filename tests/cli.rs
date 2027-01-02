@@ -970,13 +970,34 @@ fn settings_patch_preserves_unrelated_preferences_and_rejects_partial_changes() 
     use serde_json::{Value, json};
     let tmp = Sandbox::new();
     let read = || serde_json::from_str::<Value>(&tmp.ok(&["settings", "show"])).unwrap();
+    let choices: Value = serde_json::from_str(&tmp.ok(&["settings", "choices"])).unwrap();
+    assert!(
+        choices["languages"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("ur"))
+    );
+    assert_eq!(choices["default_shortcuts"]["Quit"], "Ctrl+Q");
+    assert_eq!(choices["default_shortcuts"].as_object().unwrap().len(), 18);
+    assert_eq!(choices["history_columns"][12], "site");
+    assert_eq!(choices["history_views"].as_array().unwrap().len(), 6);
     let defaults = read();
     assert_eq!(defaults["active"], 5);
     assert_eq!(defaults["connections"], 4);
     assert_eq!(defaults["theme"], "dark");
+    assert_eq!(defaults["language"], "en");
+    assert_eq!(defaults["shortcuts"], json!({}));
+    assert_eq!(defaults["history_views"], json!({}));
+    assert_eq!(defaults["history"]["sort"], Value::Null);
     assert_eq!(defaults["watch_clipboard"], true);
     assert!(defaults.get("video_helper").is_none());
     let file = tmp.0.join("prefs.json");
+    fs::write(&file, defaults.to_string()).unwrap();
+    tmp.ok(&["settings", "apply", "prefs.json"]);
+    assert_eq!(read(), defaults);
+    let mut layout = defaults["history"].clone();
+    layout["group"] = json!("site");
+    layout["sort"] = json!([12, false]);
     let folder = tmp.0.join("My files");
     let patch = json!({
         "active":50, "connections":8, "global_connections":20, "host_connections":7,
@@ -985,6 +1006,8 @@ fn settings_patch_preserves_unrelated_preferences_and_rejects_partial_changes() 
         "clipboard_included_sites":"files.example.org", "clipboard_excluded_sites":"private.example.org",
         "clipboard_https_only":true, "clipboard_skip_query":true,
         "theme":"contrast", "accent":"amber", "zoom":150, "compact":true,
+        "language":"ur", "shortcuts":{"Quit":"Alt+F4","Batch links":"Ctrl+Shift+B"},
+        "history":layout,"history_views":{"paused":layout},
         "tray":true, "close":"tray", "floating":true, "notify_finished":true,
         "notify_failed":true, "sound_finished":true, "sound_failed":true,
         "prevent_sleep":true, "panic_reports":true
@@ -1013,6 +1036,17 @@ fn settings_patch_preserves_unrelated_preferences_and_rejects_partial_changes() 
     let mut expected = saved;
     expected["connections"] = json!(11);
     assert_eq!(read(), expected);
+    fs::write(&file, r#"{"shortcuts":{"Quit":null},"history":{"description":true},"history_views":{"paused":null,"failed":{"priority":true}}}"#).unwrap();
+    tmp.ok(&["settings", "apply", "prefs.json"]);
+    expected["shortcuts"]
+        .as_object_mut()
+        .unwrap()
+        .remove("Quit");
+    expected["history"]["description"] = json!(true);
+    let mut failed = expected["history"].clone();
+    failed["priority"] = json!(true);
+    expected["history_views"] = json!({"failed":failed});
+    assert_eq!(read(), expected);
     for input in [
         r#"{}"#,
         r#"{"active":0}"#,
@@ -1026,7 +1060,16 @@ fn settings_patch_preserves_unrelated_preferences_and_rejects_partial_changes() 
         r#"{"active":1,"watch_clipboard":1}"#,
         r#"{"active":1,"clipboard_included_sites":"https://example.org"}"#,
         r#"{"active":1,"video_helper":true}"#,
-        r#"{"active":1,"shortcuts":{}}"#,
+        r#"{"active":1,"language":"xx-unknown"}"#,
+        r#"{"active":1,"shortcuts":{"Quit":"Ctrl+N"}}"#,
+        r#"{"active":1,"shortcuts":{"Mystery":"F9"}}"#,
+        r#"{"active":1,"shortcuts":{"Quit":"Ctrl+C"}}"#,
+        r#"{"active":1,"history":{"sort":[16,true]}}"#,
+        r#"{"active":1,"history":{"order":[0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,0]}}"#,
+        r#"{"active":1,"history":{"group":"none"}}"#,
+        r#"{"active":1,"history_views":{"paused":{"sort":[9,true]}}}"#,
+        r#"{"active":1,"history_views":{"arbitrary":{}}}"#,
+        r#"{"active":1,"history_views":{"all":{"unknown":true}}}"#,
         r#"{"active":1,"global_kib":null}"#,
     ] {
         fs::write(&file, input).unwrap();
@@ -1059,7 +1102,7 @@ fn settings_patch_reaches_a_running_engine() {
     let _listener = drift_cli::Server::start(&dir, queue.clone(), || {}).unwrap();
     fs::write(
         tmp.0.join("patch.json"),
-        r#"{"active":4,"clipboard_skip_query":true}"#,
+        r#"{"active":4,"clipboard_skip_query":true,"language":"fr","shortcuts":{"Quit":"Alt+F4"},"history":{"site":true},"history_views":{"paused":{"description":true}}}"#,
     )
     .unwrap();
     tmp.ok(&["settings", "apply", "patch.json"]);
@@ -1068,6 +1111,10 @@ fn settings_patch_reaches_a_running_engine() {
     assert_eq!(current.connections, 3);
     assert!(!current.watch_clipboard);
     assert!(current.desktop.clipboard.skip_query);
+    assert_eq!(current.desktop.language, "fr");
+    assert_eq!(current.desktop.shortcuts["Quit"], "Alt+F4");
+    assert!(current.desktop.history.site);
+    assert!(current.desktop.history_views["paused"].description);
     let read: serde_json::Value = serde_json::from_str(&tmp.ok(&["settings", "show"])).unwrap();
     assert_eq!(read["active"], 4);
 }

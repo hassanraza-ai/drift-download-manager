@@ -8,12 +8,9 @@
 
 | Scope | Owner | Work in progress | Files or checks in use |
 |---|---|---|---|
+| B5 | Codex (parity/engine) | Resolve the hosted Chromium confirmation-page timeout and retest both choices | `browser/extension/confirm.*`, `browser/background.test.cjs`, `browser/capture_probe.py` |
 | Section 3.7 | Codex (parity/engine) | Add local CLI settings overrides and organize desktop controls | `crates/drift-cli/`, `crates/drift-engine/src/queue.rs`, `src/ui.rs`, `src/ui/` |
-| Gate 15 | Codex (parity/engine) | Check hosted Chromium timing from click through cancellation | `browser/native_probe.py`, `browser/capture_probe.py` |
-| Gate 26 | Codex (parity/engine) | Apply Windows reparse-point checks to the project root and verify redirected output folder refusal | `crates/drift-grabber/src/`, `docs/grabber.md` |
-| Gate 1 | Codex (parity/engine) | Check 1 MiB, 4 GiB and 20 GiB payloads across release builds | `tools/crash_probe.py`, `.github/workflows/tests.yml` |
-| Gate 2 | Codex (parity/engine) | Verify cross-platform process recovery with disposable loopback payloads | `tools/crash_probe.py`, `.github/workflows/tests.yml` |
-| Gate 14 | Codex (parity/engine) | Verify encrypted FTP with a process-specific CA on native Windows | `crates/drift-ftp/src/lib.rs`, `tools/file_probe.py`, `.github/workflows/tests.yml`, `docs/remote-files.md` |
+| Gate 2 | Codex (parity/engine) | Diagnose and retest the Windows 3.282 s restart outlier | `tools/crash_probe.py`, `.github/workflows/tests.yml` |
 
 ### Coordinating changes
 
@@ -186,7 +183,7 @@ the 0.4.0 code as read.
 | B2 | "Download with..." context menu | ✅ | Partial (YouTube button) | ✅ links, media, page | Done |
 | B3 | Media panel / floating button | ✅ | ❌ | ✅ overlay + popup list | Done |
 | B4 | Download all links | ✅ filtered dialog | ❌ | ✅ | Done |
-| B5 | Capture exclusions | Site/type/size lists | ❌ | ✅ | Done |
+| B5 | Capture exclusions | Site/type/size lists | ❌ | ✅ | Claimed |
 | B6 | Pass cookies/referer/UA | ✅ | Headers passed | ✅ + encrypted storage | Partial |
 | B7 | Private/incognito behavior | Configurable | Skipped | Configurable | Done |
 | B8 | Extension auto-update | Via store | Manual sideload | Store + signed self-update | External |

@@ -2196,6 +2196,11 @@ impl Drift {
         self.poll_command(&ctx);
         let event = self.events.as_ref().unwrap().borrow().clone();
         let settings = &event.settings;
+        self.clipboard.sync_rules(
+            settings
+                .watch_clipboard
+                .then_some(&settings.desktop.clipboard),
+        );
         locale::select(&ctx, &settings.desktop.language, &mut self.language);
         let theme = Palette::new(
             &settings.desktop,

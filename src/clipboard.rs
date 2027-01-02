@@ -108,10 +108,17 @@ impl Clipboard {
     }
 
     pub fn configure(&self, rules: Option<ClipboardRules>) {
+        self.sync_rules(rules.as_ref());
+    }
+
+    pub fn sync_rules(&self, rules: Option<&ClipboardRules>) {
         let mut state = self.0.lock().unwrap();
+        if state.rules.as_deref() == rules {
+            return;
+        }
         let rules = rules.filter(|r| r.validate().is_ok());
-        if state.rules.as_deref() != rules.as_ref() {
-            state.rules = rules.map(Arc::new);
+        if state.rules.as_deref() != rules {
+            state.rules = rules.cloned().map(Arc::new);
             state.links = None;
             state.own_copy = None;
         }

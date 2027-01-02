@@ -689,6 +689,28 @@ impl EngineHandle {
             Ok(())
         })
     }
+    /// Apply local edits on the command thread so concurrent changes cannot
+    /// slip between reading the profile and saving a partial update. Return
+    /// the committed preferences without copying the job history.
+    pub fn preferences(
+        &self,
+        edit: impl FnOnce(&mut Settings) -> io::Result<bool> + Send + 'static,
+    ) -> io::Result<Settings> {
+        self.call(move |inner| {
+            let mut draft = inner.state.settings.clone();
+            if edit(&mut draft)? {
+                inner.configure(
+                    &draft.folder,
+                    draft.active,
+                    draft.connections,
+                    draft.watch_clipboard,
+                    Some((draft.automation.limits, draft.desktop)),
+                )?;
+            }
+            Ok(inner.state.settings.clone())
+        })
+    }
+
     pub fn request_settings(
         &self,
         folder: PathBuf,

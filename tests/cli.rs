@@ -964,3 +964,108 @@ mod crash_points {
         );
     }
 }
+
+#[test]
+fn settings_patch_preserves_unrelated_preferences_and_rejects_partial_changes() {
+    use serde_json::{Value, json};
+    let tmp = Sandbox::new();
+    let read = || serde_json::from_str::<Value>(&tmp.ok(&["settings", "show"])).unwrap();
+    let defaults = read();
+    assert_eq!(defaults["active"], 2);
+    assert_eq!(defaults["connections"], 4);
+    assert_eq!(defaults["theme"], "dark");
+    assert_eq!(defaults["watch_clipboard"], true);
+    assert!(defaults.get("video_helper").is_none());
+    let file = tmp.0.join("prefs.json");
+    let folder = tmp.0.join("My files");
+    let patch = json!({
+        "active":3, "connections":8, "global_connections":20, "host_connections":7,
+        "global_kib":1024, "host_kib":256, "folder":folder,
+        "watch_clipboard":false, "clipboard_minimum_links":2, "clipboard_extensions":"zip,tar.gz",
+        "clipboard_included_sites":"files.example.org", "clipboard_excluded_sites":"private.example.org",
+        "clipboard_https_only":true, "clipboard_skip_query":true,
+        "theme":"contrast", "accent":"amber", "zoom":150, "compact":true,
+        "tray":true, "close":"tray", "floating":true, "notify_finished":true,
+        "notify_failed":true, "sound_finished":true, "sound_failed":true,
+        "prevent_sleep":true, "panic_reports":true
+    });
+    assert_eq!(
+        patch.as_object().unwrap().len(),
+        defaults.as_object().unwrap().len()
+    );
+    fs::write(&file, patch.to_string()).unwrap();
+    let saved: Value = serde_json::from_str(&tmp.ok(&["settings", "apply", "prefs.json"])).unwrap();
+    assert_eq!(saved, read());
+    for (name, value) in patch.as_object().unwrap() {
+        if name == "folder" {
+            assert_eq!(
+                PathBuf::from(saved["folder"].as_str().unwrap())
+                    .canonicalize()
+                    .unwrap(),
+                folder.canonicalize().unwrap()
+            );
+        } else {
+            assert_eq!(&saved[name], value, "{name}");
+        }
+    }
+    fs::write(&file, r#"{"connections":11}"#).unwrap();
+    tmp.ok(&["settings", "apply", "prefs.json"]);
+    let mut expected = saved;
+    expected["connections"] = json!(11);
+    assert_eq!(read(), expected);
+    for input in [
+        r#"{}"#,
+        r#"{"active":1,"theme":"ultraviolet"}"#,
+        r#"{"active":1,"zoom":210}"#,
+        r#"{"active":1,"connections":33}"#,
+        r#"{"active":1,"tray":false}"#,
+        r#"{"active":1,"folder":"relative"}"#,
+        r#"{"active":1,"host_connections":0}"#,
+        r#"{"active":1,"watch_clipboard":1}"#,
+        r#"{"active":1,"clipboard_included_sites":"https://example.org"}"#,
+        r#"{"active":1,"video_helper":true}"#,
+        r#"{"active":1,"shortcuts":{}}"#,
+        r#"{"active":1,"global_kib":null}"#,
+    ] {
+        fs::write(&file, input).unwrap();
+        assert!(
+            !tmp.invoke(&["settings", "apply", "prefs.json"])
+                .status
+                .success(),
+            "{input}"
+        );
+    }
+    fs::write(file, vec![b' '; 65537]).unwrap();
+    assert!(
+        !tmp.invoke(&["settings", "apply", "prefs.json"])
+            .status
+            .success()
+    );
+    assert_eq!(read(), expected);
+}
+
+#[test]
+fn settings_patch_reaches_a_running_engine() {
+    let tmp = Sandbox::new();
+    let dir = if cfg!(target_os = "macos") {
+        tmp.0.join("Library/Application Support/Drift")
+    } else {
+        tmp.0.join("Drift")
+    };
+    let queue = drift_engine::queue::Queue::open_idle(&dir).unwrap();
+    queue.configure(&tmp.0, 1, 3, false).unwrap();
+    let _listener = drift_cli::Server::start(&dir, queue.clone(), || {}).unwrap();
+    fs::write(
+        tmp.0.join("patch.json"),
+        r#"{"active":4,"clipboard_skip_query":true}"#,
+    )
+    .unwrap();
+    tmp.ok(&["settings", "apply", "patch.json"]);
+    let current = queue.snapshot().1;
+    assert_eq!(current.active, 4);
+    assert_eq!(current.connections, 3);
+    assert!(!current.watch_clipboard);
+    assert!(current.desktop.clipboard.skip_query);
+    let read: serde_json::Value = serde_json::from_str(&tmp.ok(&["settings", "show"])).unwrap();
+    assert_eq!(read["active"], 4);
+}

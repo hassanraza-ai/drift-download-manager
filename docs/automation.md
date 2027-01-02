@@ -11,6 +11,26 @@ Open **Queues and schedules** in the sidebar. Changes stay in a draft until you 
 
 Editing one rule preserves the next run of other schedules. If someone changes the saved rules or a one-time schedule finishes while the editor is open, reopen the editor to review the current rules before saving.
 
+## Inspect and change local preferences
+
+Run `drift settings show` for a JSON object containing the 27 supported preferences. Keep this output private. It can include download paths and site filters. Use `drift settings apply preferences.json` to change only the fields you supply, including when the desktop is already running. Save or close any open settings dialog first so an older draft cannot overwrite your changes.
+
+For example, save this as `preferences.json`.
+
+```json
+{
+  "active": 3,
+  "connections": 8,
+  "global_kib": 2048,
+  "theme": "system",
+  "watch_clipboard": false
+}
+```
+
+Use an absolute path for `folder`, 1–5 active downloads, 1–32 connections per download or host, and 1–128 connections globally. Rates are in KiB/s with zero for unlimited. Pause active jobs before editing shared connection and host limits. Choose `dark`, `light`, `system` or `contrast` for the theme, `mint`, `blue` or `amber` for the accent, and 100–200 for zoom. For `close`, choose `exit`, `minimize` or `tray`. Set `tray` to true for the last option.
+
+The patch must be a nonempty JSON object up to 64 KiB. Unknown names, invalid values or incompatible combinations reject the entire edit. The CLI returns the saved preferences. Use the separate `browser-capture`, `startup`, `video-helper`, `login` and `automation` commands for their respective settings. These local preferences are outside the remote API.
+
 ## Replace the configuration from the CLI
 
 Use `drift automation list` to inspect the current configuration. To replace it, save a JSON document and run `drift automation apply settings.json`. Use absolute paths for custom folders. Omit a folder to inherit the default. Applying a configuration resets its timer anchors. Keep a copy before replacing it.

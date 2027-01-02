@@ -3,6 +3,7 @@
 mod api;
 mod lists;
 pub use lists::import as import_links;
+mod preferences;
 mod socket;
 use drift_engine::queue::{self, Action, Job, JobOptions, Queue, Status};
 use serde::{Deserialize, Serialize};
@@ -31,6 +32,7 @@ pub const HELP: &str = r#"Usage: drift [--portable] [COMMAND] [--json]
   ssh-check SFTP_FILE_URL [--trust SHA256:BASE64]
   ftp-list DIRECTORY_URL [--ftp-active] [--json]
   grab PROJECT.toml|PROJECT.json [--start|--resume] [--json]
+  settings show | settings apply FILE     Read or patch local preferences as JSON
   automation list | automation apply FILE
   schedule list | schedule add NAME FILE | schedule remove NAME
   speed --global RATE | speed --job ID RATE    RATE is 0, KiB/s or MiB/s
@@ -57,6 +59,7 @@ Export and --dry-run remove queries and fragments by default. Use --include-priv
 enum Command {
     Launch(Option<String>),
     VideoHelper(Option<bool>),
+    Preferences(Option<preferences::Fields>),
     Automation(Option<Box<queue::automation::Automation>>),
     Schedule(String, Option<Box<queue::automation::Schedule>>),
     Speed(Option<String>, u64),
@@ -83,6 +86,7 @@ enum Command {
 #[derive(Default, Serialize, Deserialize)]
 struct Reply {
     video_helper: Option<bool>,
+    preferences: Option<preferences::Fields>,
     automation: Option<queue::automation::Automation>,
     jobs: Vec<Job>,
     ids: Vec<String>,
@@ -100,6 +104,9 @@ fn execute(queue: &Queue, cmd: Command) -> Result<Reply> {
     let mut reply = Reply::default();
     match cmd {
         Command::Launch(_) => return Err(unavailable("The foreground CLI has no desktop window.")),
+        Command::Preferences(patch) => {
+            reply.preferences = Some(preferences::execute(queue, patch)?)
+        }
         Command::VideoHelper(next) => {
             reply.video_helper = Some(queue.video_helper(next).map_err(change_error)?);
         }
@@ -692,6 +699,7 @@ pub fn run(args: Vec<String>) -> Result<()> {
             }
             return Ok(());
         }
+        "settings" => preferences::parse(&items)?,
         "video-helper" => Command::VideoHelper(match items.as_slice() {
             [op] if op == "status" => None,
             [op] if op == "enable" => Some(true),
@@ -790,6 +798,10 @@ pub fn run(args: Vec<String>) -> Result<()> {
         } else {
             println!("External video helper disabled.");
         }
+        return Ok(());
+    }
+    if let Some(fields) = reply.preferences {
+        println!("{}", serde_json::to_string_pretty(&fields).map_err(usage)?);
         return Ok(());
     }
     if let Some(config) = reply.automation {

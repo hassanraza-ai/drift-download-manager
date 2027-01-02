@@ -1,6 +1,6 @@
 //! Keep keyboard selection on job identities, even while sorting live rates.
+use super::history::Selection;
 use super::{Job, Shortcut, egui};
-use std::collections::HashSet;
 
 #[derive(Default)]
 pub(super) struct Navigation {
@@ -37,11 +37,12 @@ impl Navigation {
         shortcut: Option<Shortcut>,
         jobs: &[Job],
         visible: &[usize],
-        selected: &mut HashSet<String>,
+        selection: &mut Selection,
         page: usize,
     ) -> Option<usize> {
         let command = shortcut.filter(|action| action.navigation())?;
         let last = visible.len().checked_sub(1)?;
+        let selected = selection.edit();
         let position = |candidate: &Option<String>| {
             let id = candidate.as_ref()?;
             if !selected.contains(id) {

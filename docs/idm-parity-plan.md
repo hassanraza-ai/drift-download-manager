@@ -8,9 +8,8 @@
 
 | Scope | Owner | Work in progress | Files or checks in use |
 |---|---|---|---|
-| Gate 30 | Codex (parity/engine) | Measure and improve scrolling with a selection in 10,000-row history | `src/ui.rs`, `src/ui/history.rs`, `src/ui/tests.rs` |
 | B5 | Codex (parity/engine) | Resolve the hosted Chromium confirmation-page timeout and retest both choices | `browser/extension/confirm.*`, `browser/background.test.cjs`, `browser/capture_probe.py` |
-| Gate 2 | Codex (parity/engine) | Diagnose and retest the Windows 3.282 s restart outlier | `crates/drift-store/src/database.rs`, `tools/crash_probe.py`, `.github/workflows/tests.yml` |
+| Gate 2 | Codex (parity/engine) | Trace Windows restart latency before the first request | `crates/drift-engine`, `crates/drift-cli`, `src/main.rs`, `tools/crash_probe.py`, `tools/recovery_matrix.py` |
 
 ### Coordinating changes
 

@@ -65,7 +65,7 @@ fn keyboard_focus_and_small_viewport() {
         let size = [925., 560.];
         frame(app, ctx, vec![], size);
         frame(app, ctx, vec![key(Key::A, Modifiers::COMMAND)], size);
-        assert_eq!(app.selection.len(), 1);
+        assert_eq!(app.selection.ids().len(), 1);
         frame(app, ctx, vec![key(Key::F, Modifiers::COMMAND)], size);
         frame(app, ctx, vec![key(Key::Delete, Modifiers::NONE)], size);
         assert!(app.dialog.is_none());
@@ -94,42 +94,51 @@ fn history_render_budget() {
             .collect::<Vec<_>>()
             .join("\n");
         queue.enqueue(&urls, dir, true, Default::default()).unwrap();
-        assert_eq!(queue.snapshot().0.len(), 10_000);
-        let mut samples = Vec::new();
-        let size = [1100., 700.];
-        let mut names = HashSet::new();
-        for i in 0..130 {
-            let events = vec![
-                Event::PointerMoved(egui::pos2(475., 370.)),
-                Event::MouseWheel {
-                    unit: egui::MouseWheelUnit::Point,
-                    delta: egui::vec2(0., -90.),
-                    modifiers: Modifiers::NONE,
-                    phase: egui::TouchPhase::Move,
-                    source: egui::MouseWheelSource::Unknown,
-                },
-            ];
-            let start = Instant::now();
-            frame(app, ctx, events, size);
-            if i >= 10 {
-                samples.push(start.elapsed());
+        let jobs = queue.snapshot().0;
+        assert_eq!(jobs.len(), 10_000);
+        for count in [0, 1, jobs.len()] {
+            app.selection.edit().clear();
+            app.selection
+                .edit()
+                .extend(jobs.iter().rev().take(count).map(|job| job.id.clone()));
+            let mut samples = Vec::new();
+            let size = [1100., 700.];
+            let mut names = HashSet::new();
+            for i in 0..130 {
+                let events = vec![
+                    Event::PointerMoved(egui::pos2(475., 370.)),
+                    Event::MouseWheel {
+                        unit: egui::MouseWheelUnit::Point,
+                        delta: egui::vec2(0., -90.),
+                        modifiers: Modifiers::NONE,
+                        phase: egui::TouchPhase::Move,
+                        source: egui::MouseWheelSource::Unknown,
+                    },
+                ];
+                let start = Instant::now();
+                frame(app, ctx, events, size);
+                if i >= 10 {
+                    samples.push(start.elapsed());
+                }
+                if let Some(id) = &app.first_row {
+                    names.insert(id.clone());
+                }
             }
-            if let Some(id) = &app.first_row {
-                names.insert(id.clone());
-            }
+            assert!(names.len() > 30, "must scroll to distinct rows");
+            samples.sort_unstable();
+            eprintln!(
+                "10k rows with {count} selected, layout and tessellation: p50 {:?}, p95 {:?}, worst {:?}",
+                samples[60], samples[113], samples[119]
+            );
+            assert!(samples[113] < Duration::from_secs_f64(1. / 60.));
         }
-        assert!(names.len() > 30, "must scroll to distinct rows");
-        samples.sort_unstable();
+        let size = [1100., 700.];
         app.search = "item-00042".into();
         let start = Instant::now();
         frame(app, ctx, vec![], size);
         let search = start.elapsed();
         assert_eq!(app.first_row.as_deref(), Some("item-00042.bin"));
-        eprintln!(
-            "10k rows, layout and tessellation: p50 {:?}, p95 {:?}, worst {:?}, search {:?}",
-            samples[60], samples[113], samples[119], search
-        );
-        assert!(samples[113] < Duration::from_secs_f64(1. / 60.));
+        eprintln!("10k rows, search {search:?}");
         assert!(search < Duration::from_millis(100));
     });
 }
@@ -656,28 +665,28 @@ fn keyboard_traverses_virtual_rows_and_only_extends_visible_selection() {
             );
         };
         press(app, Key::ArrowDown, Modifiers::NONE);
-        assert_eq!(app.selection, HashSet::from([ids[99].clone()]));
+        assert_eq!(*app.selection.ids(), HashSet::from([ids[99].clone()]));
         press(app, Key::ArrowDown, Modifiers::SHIFT);
         press(app, Key::ArrowDown, Modifiers::SHIFT);
-        assert_eq!(app.selection.len(), 3);
+        assert_eq!(app.selection.ids().len(), 3);
         press(app, Key::ArrowUp, Modifiers::SHIFT);
         assert_eq!(
-            app.selection,
+            *app.selection.ids(),
             HashSet::from([ids[99].clone(), ids[98].clone()])
         );
         press(app, Key::End, Modifiers::NONE);
-        assert_eq!(app.selection, HashSet::from([ids[0].clone()]));
+        assert_eq!(*app.selection.ids(), HashSet::from([ids[0].clone()]));
         assert!(app.navigation.offset > 0.);
         press(app, Key::PageUp, Modifiers::NONE);
-        assert!(!app.selection.contains(&ids[0]));
+        assert!(!app.selection.ids().contains(&ids[0]));
         press(app, Key::PageDown, Modifiers::NONE);
-        assert!(app.selection.contains(&ids[0]));
+        assert!(app.selection.ids().contains(&ids[0]));
         press(app, Key::Home, Modifiers::NONE);
         assert_eq!(app.first_row.as_deref(), Some("file-99.zip"));
-        assert_eq!(app.selection, HashSet::from([ids[99].clone()]));
+        assert_eq!(*app.selection.ids(), HashSet::from([ids[99].clone()]));
         app.search = "file-1".into();
         press(app, Key::ArrowDown, Modifiers::SHIFT);
-        assert_eq!(app.selection, HashSet::from([ids[19].clone()]));
+        assert_eq!(*app.selection.ids(), HashSet::from([ids[19].clone()]));
         press(app, Key::F2, Modifiers::NONE);
         assert!(
             matches!(&app.dialog,Some(Dialog::Rename(id,name)) if id==&ids[19] && name=="file-19.zip")
@@ -890,4 +899,53 @@ fn progress_label_stays_outside_the_accent_bar() {
             assert!(!bar.intersects(label), "{bar:?} overlaps {label:?}");
         }
     }
+}
+
+#[test]
+fn action_bar_cache_tracks_selection_filters_order_and_new_events() {
+    use std::rc::Rc;
+    use std::sync::Arc;
+    with_desktop(|app, _, dir| {
+        let ids = app
+            .queue
+            .as_ref()
+            .unwrap()
+            .enqueue(
+                "https://example.org/one.zip\nhttps://example.org/two.zip",
+                dir,
+                true,
+                Default::default(),
+            )
+            .unwrap();
+        let mut event = app.events.as_ref().unwrap().borrow().clone();
+        app.history.update(&event, &None);
+        let jobs = &event.jobs;
+        let rows = app.history.rows(jobs, Filter::All, "", None);
+        app.selection.edit().extend(ids.iter().cloned());
+        let all = app.selection.visible(jobs, &rows);
+        assert_eq!(all.indices, [1, 0]);
+        assert_eq!(all.statuses, [Status::Paused]);
+        assert!(Rc::ptr_eq(&all, &app.selection.visible(jobs, &rows)));
+        app.selection.edit().remove(&ids[0]);
+        assert_eq!(app.selection.visible(jobs, &rows).indices, [1]);
+        let filtered = app.history.rows(jobs, Filter::All, "one.zip", None);
+        assert!(app.selection.visible(jobs, &filtered).indices.is_empty());
+        app.selection.edit().insert(ids[0].clone());
+        let sorted = app.history.rows(jobs, Filter::All, "", Some((0, false)));
+        assert_eq!(app.selection.visible(jobs, &sorted).indices, [0, 1]);
+        let mut changed = jobs.clone();
+        changed[1].status = Status::Completed;
+        event = Arc::new(queue::EngineEvent {
+            jobs: changed,
+            settings: event.settings.clone(),
+            segments: Default::default(),
+            error: String::new(),
+        });
+        app.history.update(&event, &None);
+        let next = app
+            .history
+            .rows(&event.jobs, Filter::All, "", Some((0, false)));
+        let selected = app.selection.visible(&event.jobs, &next);
+        assert_eq!(selected.statuses, [Status::Paused, Status::Completed]);
+    });
 }

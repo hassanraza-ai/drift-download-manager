@@ -506,3 +506,15 @@ Run `python3 tools/login_probe.py` after a debug build with a disposable GNOME k
 Run `cargo test --locked -p drift-ui contrast -- --nocapture` and `cargo test --locked --bin drift progress_label_stays_outside_the_accent_bar`. For dark, light, high contrast and both system preferences, the test checks each accent across text, muted labels, warnings, actions, selected rows and widget states. The 915 opaque color pairs measured at least 6.24 to 1 against the 4.5 to 1 target. Disabled controls, system dialogs and rendered antialiasing are outside this test.
 
 A single percentage drawn over a partially filled progress bar could fall on a light accent or on a dark track. The table now reserves a separate label and the statistics view places the byte range and percentage above the bar. The layout test checks the painted bounds of the table label and bar in both reading directions, including empty, partial, nearly finished and complete transfers. The table uses integer arithmetic so a transfer one byte short of its total still reads 99%.
+
+## History selection under load
+
+The release `history_render_budget` test scrolls 10,000 jobs with zero, one and all jobs selected. The action bar now reuses visible indices and distinct statuses until the selection, queue snapshot, ordering or filter changes. Filtering hides jobs from actions without forgetting their selection. The regression test checks these invalidations, including an identical order with a changed status.
+
+| Selection | Median layout before / after (ms) | p95 before / after (ms) |
+|---|---|---|
+| Empty | 0.51 / 0.45 | 1.06 / 2.05 |
+| One | 1.12 / 0.52 | 2.96 / 0.88 |
+| All | 1.98 / 0.45 | 4.77 / 0.74 |
+
+These are individual runs on shared Linux hardware. Search with all rows selected took 2.06 ms after the change. Run `python3 tools/history_probe.py --select-all` to check Ctrl+A and observe scrolling on an isolated display. Pressing and releasing Ctrl in the same frame used to miss the shortcut. Dispatch now uses the key-down event's modifiers. The final build showed 74.59 distinct updates per second with all rows selected and 79.78 with none. Intervals reached 215.85 and 266.28 ms respectively, with p95 of 23.17 and 19.65 ms. Earlier runs were slower. Sustained 60 fps presentation still needs measurement on reference hardware.

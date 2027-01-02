@@ -6,9 +6,63 @@ use super::{
     queue::desktop::{Desktop, HISTORY_COLUMNS, HistoryGroup, HistoryOptions},
 };
 use std::{
+    collections::HashSet,
     rc::Rc,
     sync::{Arc, Weak},
 };
+
+/// User choices persist by ID even when filtering hides a selected download.
+/// The action bar must only operate on the current visible subset.
+#[derive(Default)]
+pub(super) struct Selection {
+    ids: HashSet<String>,
+    cached: Option<(std::rc::Weak<Vec<usize>>, Rc<SelectedRows>)>,
+}
+
+#[derive(Default)]
+pub(super) struct SelectedRows {
+    pub indices: Vec<usize>,
+    pub statuses: Vec<Status>,
+}
+
+impl Selection {
+    pub fn ids(&self) -> &HashSet<String> {
+        &self.ids
+    }
+
+    pub fn edit(&mut self) -> &mut HashSet<String> {
+        self.cached = None;
+        &mut self.ids
+    }
+
+    pub fn visible(&mut self, jobs: &[Job], rows: &Rc<Vec<usize>>) -> Rc<SelectedRows> {
+        // History::rows allocates a new order on every event, sort or filter
+        // change. A weak reference prevents reuse of its address until invalidated.
+        if let Some((previous, selected)) = &self.cached
+            && previous.as_ptr() == Rc::as_ptr(rows)
+        {
+            return selected.clone();
+        }
+        let mut selected = SelectedRows::default();
+        if !self.ids.is_empty() {
+            for &index in rows.iter() {
+                let job = &jobs[index];
+                if self.ids.contains(&job.id) {
+                    selected.indices.push(index);
+                    if !selected.statuses.contains(&job.status) {
+                        selected.statuses.push(job.status);
+                    }
+                    if selected.indices.len() == self.ids.len() {
+                        break;
+                    }
+                }
+            }
+        }
+        let selected = Rc::new(selected);
+        self.cached = Some((Rc::downgrade(rows), selected.clone()));
+        selected
+    }
+}
 
 type Sort = Option<(usize, bool)>;
 #[derive(Default)]

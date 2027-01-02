@@ -434,7 +434,7 @@ pub struct Drift {
     search: String,
     sort: Option<(usize, bool)>,
     active_view: Option<(Filter, queue::desktop::HistoryOptions)>,
-    selection: HashSet<String>,
+    selection: history::Selection,
     dialog: Option<Dialog>,
     form_error: String,
     focus_links: bool,
@@ -593,7 +593,7 @@ impl Drift {
             search: String::new(),
             sort: None,
             active_view: None,
-            selection: HashSet::new(),
+            selection: history::Selection::default(),
             dialog: None,
             form_error: String::new(),
             focus_links: false,
@@ -707,7 +707,7 @@ impl Drift {
                                 }
                             });
                         if previous != self.queue_filter {
-                            self.selection.clear();
+                            self.selection.edit().clear();
                         }
                     } else {
                         self.queue_filter = None;
@@ -752,7 +752,7 @@ impl Drift {
                             .clicked()
                         {
                             self.filter = filter;
-                            self.selection.clear();
+                            self.selection.edit().clear();
                         }
                     }
                     ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
@@ -910,7 +910,7 @@ impl Drift {
                                 search.request_focus();
                             }
                             if search.changed() {
-                                self.selection.clear();
+                                self.selection.edit().clear();
                             }
                         });
                     });
@@ -1085,7 +1085,7 @@ impl Drift {
                                                     egui::Stroke::new(1., colors.accent),
                                                 );
                                             }
-                                            let selected = self.selection.contains(&job.id);
+                                            let selected = self.selection.ids().contains(&job.id);
                                             let fill =
                                                 if selected { colors.hover } else { colors.panel };
                                             egui::Frame::new()
@@ -1122,20 +1122,14 @@ impl Drift {
                                                                     &job.path,
                                                                 ));
                                                             } else if response.clicked() {
-                                                                if ui.input(|input| {
-                                                                    input.modifiers.command
-                                                                }) {
-                                                                    if !self
-                                                                        .selection
-                                                                        .remove(&job.id)
-                                                                    {
-                                                                        self.selection
-                                                                            .insert(job.id.clone());
+                                                                let selection = self.selection.edit();
+                                                                if ui.input(|input| input.modifiers.command) {
+                                                                    if !selection.remove(&job.id) {
+                                                                        selection.insert(job.id.clone());
                                                                     }
                                                                 } else {
-                                                                    self.selection.clear();
-                                                                    self.selection
-                                                                        .insert(job.id.clone());
+                                                                    selection.clear();
+                                                                    selection.insert(job.id.clone());
                                                                 }
                                                             }
                                                             response.context_menu(|ui| {
@@ -1266,22 +1260,19 @@ impl Drift {
                         });
                     ui.add_space(8.0);
                     if self.shortcut == Some(Shortcut::All) {
-                        self.selection = visible.iter().map(|&i| jobs[i].id.clone()).collect();
+                        *self.selection.edit() = visible.iter().map(|&i| jobs[i].id.clone()).collect();
                     }
-                    let selected: Vec<_> = if self.selection.is_empty() {
-                        Vec::new()
-                    } else {
-                        visible
-                            .iter()
-                            .map(|&i| &jobs[i])
-                            .filter(|job| self.selection.contains(&job.id))
-                            .collect()
+                    let selection = self.selection.visible(jobs, &visible);
+                    let selected = &selection.indices;
+                    let single = match selected.as_slice() {
+                        &[i] => Some(&jobs[i]),
+                        _ => None,
                     };
-                    let statuses = |status| selected.iter().any(|job| job.status == status);
+                    let selected_jobs = || selected.iter().map(|&index| &jobs[index]);
+                    let statuses = |status| selection.statuses.contains(&status);
                     let stable = !self.closing && self.dialog.is_none() && self.pending.is_none();
                     let ids = || {
-                        selected
-                            .iter()
+                        selected_jobs()
                             .map(|job| job.id.clone())
                             .collect::<Vec<_>>()
                     };
@@ -1293,8 +1284,7 @@ impl Drift {
                                 self.act(queue, &ids(), Action::Pause)
                             }
                             Some(Shortcut::Toggle) => {
-                                let ready = selected
-                                    .iter()
+                                let ready = selected_jobs()
                                     .filter(|job| !job.awaiting_browser())
                                     .map(|job| job.id.clone())
                                     .collect::<Vec<_>>();
@@ -1303,8 +1293,7 @@ impl Drift {
                                 }
                             }
                             Some(Shortcut::Remove) => {
-                                let available = selected
-                                    .iter()
+                                let available = selected_jobs()
                                     .filter(|job| !job.status.busy())
                                     .map(|j| j.id.clone())
                                     .collect::<Vec<_>>();
@@ -1313,7 +1302,7 @@ impl Drift {
                                 }
                             }
                             Some(Shortcut::Rename) if selected.len() == 1 => {
-                                let job = selected[0];
+                                let job = &jobs[selected[0]];
                                 self.form_error.clear();
                                 self.dialog =
                                     Some(Dialog::Rename(job.id.clone(), job.name.clone()));
@@ -1345,7 +1334,7 @@ impl Drift {
                         {
                             self.act(queue, &ids(), Action::Resume);
                         }
-                        if let [job] = selected.as_slice()
+                        if let Some(job) = single
                             && job.status == Status::Completed
                             && ui
                                 .add_enabled(stable, egui::Button::new(tr("Properties")))
@@ -1354,7 +1343,7 @@ impl Drift {
                             self.dialog =
                                 Some(Dialog::Properties(job.id.clone(), Default::default()));
                         }
-                        if let [job] = selected.as_slice()
+                        if let Some(job) = single
                             && job.options.record_seconds.is_some()
                             && job.status == Status::Downloading
                             && ui
@@ -1387,7 +1376,7 @@ impl Drift {
                             )
                             .clicked()
                         {
-                            self.open_path(Path::new(&selected[0].path));
+                            self.open_path(Path::new(&jobs[selected[0]].path));
                         }
                         if ui
                             .add_enabled(
@@ -1396,18 +1385,17 @@ impl Drift {
                             )
                             .clicked()
                         {
-                            self.open_path(&selected[0].folder);
+                            self.open_path(&jobs[selected[0]].folder);
                         }
                         if ui
                             .add_enabled(
-                                stable && selected.iter().any(|job| !job.status.busy()),
+                                stable && selection.statuses.iter().any(|status| !status.busy()),
                                 egui::Button::new(tr("Remove")),
                             )
                             .clicked()
                         {
                             self.dialog = Some(Dialog::Remove(
-                                selected
-                                    .iter()
+                                selected_jobs()
                                     .filter(|j| !j.status.busy())
                                     .map(|j| j.id.clone())
                                     .collect(),
@@ -1420,7 +1408,7 @@ impl Drift {
                         save_error.to_owned()
                     } else if self.closing {
                         "Pausing transfers before closing…".into()
-                    } else if let [job] = selected.as_slice() {
+                    } else if let Some(job) = single {
                         if let Some(notice) = job.retry_notice() {
                             notice
                         } else if job.storage_paused {
@@ -1531,7 +1519,7 @@ impl Drift {
                     self.filter = Filter::All;
                     self.queue_filter = None;
                     self.search.clear();
-                    self.selection.clear();
+                    self.selection.edit().clear();
                 }
                 Some(Dialog::Settings(editor)) => self.after_preferences(*editor),
                 None => {

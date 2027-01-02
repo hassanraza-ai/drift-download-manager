@@ -107,21 +107,24 @@ pub fn validate(d: &Desktop) -> Result<(), String> {
 
 pub fn command(ctx: &Context, d: &Desktop, list_focused: bool) -> Option<Command> {
     ctx.input_mut(|input| {
-        let m = input.modifiers;
         for (action, label, default) in DEFAULTS {
             // Keep Space available to activate a focused button.
-            if !list_focused && (action.navigation() || matches!(action, Toggle | Rename | Remove)) {
+            if !list_focused && (action.navigation() || matches!(action, Toggle | Rename | Remove))
+            {
                 continue;
             }
             let Some((mods, key)) = parse(binding(d, label, default)) else {
                 continue;
             };
-            if (m.command, m.alt, m.shift) == (mods.command, mods.alt, mods.shift)
-                && input.events.iter().any(
-                    |e| matches!(e,egui::Event::Key{key:k,pressed:true,repeat,..} if *k==key && (!repeat || action.navigation())),
-                )
-                && input.consume_key(mods, key)
-            {
+            // A quick chord can be pressed and released before the next
+            // frame. Match the modifiers at key-down, not at render time.
+            if let Some(index) = input.events.iter().position(|e| {
+                matches!(e, egui::Event::Key {
+                    key: k, pressed: true, repeat, modifiers: m, ..
+                } if *k == key && (!repeat || action.navigation())
+                    && (m.command, m.alt, m.shift) == (mods.command, mods.alt, mods.shift))
+            }) {
+                input.events.remove(index);
                 return Some(action);
             }
         }
@@ -194,6 +197,7 @@ fn each_command_dispatches_once_with_default_and_custom_bindings() {
                             pressed: true,
                             repeat: false,
                         },
+                        Event::ModifiersChanged(Modifiers::NONE),
                     ],
                     ..Default::default()
                 },

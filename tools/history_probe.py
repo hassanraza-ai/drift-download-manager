@@ -14,7 +14,7 @@ import time
 from uuid import uuid4
 from zlib import crc32
 
-from Xlib import X, display
+from Xlib import X, XK, display
 from Xlib.ext import xtest
 
 
@@ -37,7 +37,7 @@ def seed(folder, count):
     return profile / "drift.db"
 
 
-def sample(screen, desktop, count):
+def sample(screen, desktop, count, select_all):
     root = screen.screen().root
     until = time.monotonic() + 30
     while True:
@@ -62,6 +62,21 @@ def sample(screen, desktop, count):
 
     def rows():
         return crc32(window.get_image(231, 172, 190, 315, X.ZPixmap, 0xFFFFFFFF).data)
+
+    if select_all:
+        original = rows()
+        window.set_input_focus(X.RevertToParent, X.CurrentTime)
+        screen.sync()
+        control = screen.keysym_to_keycode(XK.XK_Control_L)
+        letter = screen.keysym_to_keycode(XK.XK_a)
+        for key in (control, letter):
+            xtest.fake_input(screen, X.KeyPress, key)
+        screen.sync()
+        for key in (letter, control):
+            xtest.fake_input(screen, X.KeyRelease, key)
+        screen.sync()
+        time.sleep(0.5)
+        assert rows() != original, "Ctrl+A did not change visible rows"
 
     before = rows()
     start = time.monotonic()
@@ -92,6 +107,7 @@ def sample(screen, desktop, count):
     intervals = sorted(1000 * (b - a) for a, b in zip(times, times[1:]))
     return dict(
         rows=count,
+        select_all=select_all,
         display="Xvfb",
         seconds=round(elapsed, 3),
         wheel_events_including_warmup=wheels,
@@ -105,7 +121,7 @@ def sample(screen, desktop, count):
     )
 
 
-def isolated(binary, count):
+def isolated(binary, count, select_all):
     with tempfile.TemporaryDirectory() as tmp, closing(display.Display()) as screen:
         folder = Path(tmp)
         db = seed(folder, count)
@@ -122,7 +138,7 @@ def isolated(binary, count):
         )
         with subprocess.Popen([binary], env=env, stdout=subprocess.DEVNULL) as app:
             try:
-                result = sample(screen, app, count)
+                result = sample(screen, app, count, select_all)
                 with closing(
                     sqlite3.connect(db.as_uri() + "?mode=ro", uri=True)
                 ) as connection:
@@ -139,6 +155,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--binary", type=Path, default=Path("target/release/drift"))
     parser.add_argument("--rows", type=int, default=10000, choices=[2000, 10000])
+    parser.add_argument("--select-all", action="store_true")
     args = parser.parse_args()
     binary = args.binary.resolve(strict=True)
     if binary.with_name("drift.portable").exists():
@@ -155,9 +172,10 @@ if __name__ == "__main__":
             "-screen 0 1152x768x24 -noreset",
             sys.executable,
             "-c",
-            "import history_probe, sys; history_probe.isolated(sys.argv[1],int(sys.argv[2]))",
+            "import history_probe, sys; history_probe.isolated(sys.argv[1],int(sys.argv[2]),bool(int(sys.argv[3])))",
             binary,
             str(args.rows),
+            str(int(args.select_all)),
         ],
         cwd=Path(__file__).resolve().parent,
         env=env,

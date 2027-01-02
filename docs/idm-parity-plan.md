@@ -8,7 +8,7 @@
 
 | Scope | Owner | Work in progress | Files or checks in use |
 |---|---|---|---|
-| Gate 8 | Codex (parity/engine) | Apply section 4.5 job limits, verify 32 connections and ten concurrent jobs | `crates/drift-{core,store,engine}`, `src/ui`, `tools/link_probe.py`, API schema |
+| Section 14.6 | Codex (parity/engine) | Diagnose throughput below the 900 Mbps LAN target | `crates/drift-engine`, `tools/link_probe.py` |
 | B1 | Codex (parity/engine) | Test Firefox handoff on disposable Windows and macOS runners | `browser/firefox_probe.py`, `browser/capture_probe.py`, `.github/workflows/tests.yml` |
 | Gate 32 | Codex (parity/engine) | Localize selection and clipboard counts with Fluent plural rules | `crates/drift-ui`, `src/ui.rs`, `tools/locale_coverage.py` |
 

@@ -556,3 +556,9 @@ The isolated Linux `--settings` accessibility trial switched a running desktop t
 ### Localized desktop values
 
 The desktop applies [language-specific conventions](languages.md#dates-and-numbers) to time, counts, sizes, rates and percentages. The generator reads the desktop language registry and records the ICU version. Run `cargo test --locked -p drift-ui registered_locales` for the registry and formatting examples. Run `cargo test --locked -p drift --bin drift progress_label_stays` for five progress states in 32 language settings and both layout directions. All 320 checks kept the label separate from the progress fill. These automated checks cannot establish translation quality or mixed-script legibility.
+
+### Connection limits and throughput on a shaped link
+
+The [hosted Linux link trial](https://github.com/hassanraza-ai/drift-download-manager/actions/runs/53266123760/job/164955894608) passed gate 8. On a 1 Gbps link all ten jobs ran concurrently at the 32-range host cap. All ten files verified, and a separate single download reached 32 concurrent ranges.
+
+The job failed its separate speed thresholds. For the same 512 MiB file, curl reached 949.7 Mbps, aria2c with 16 connections reached 718.3 and Drift with 8 and 32 connections reached 881.1 and 881.2 respectively. The eight-connection goal is 900. At 100 Mbps with 40 ms RTT and 0.5% loss, seven connections on a CUBIC sender reached 40.0 Mbps, below 85. Even 32 reached only 73.6 (aria2c reached 74.3). With BBR on the fixture server, one connection reached 90.2 and seven reached 88.2. The client cannot select a remote server’s congestion control. File hashes matched across clients for each profile.

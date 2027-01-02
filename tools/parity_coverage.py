@@ -72,9 +72,9 @@ def main():
         key, owner, _, _ = cells
         if key in owners:
             raise SystemExit(f"{key} already assigned to {owners[key]}")
-        if key == "Section 3.7":
-            if "### 3.7 Settings surface" not in plan:
-                raise SystemExit("Missing settings section")
+        if re.fullmatch(r"Section [0-9]+\.[0-9]+", key):
+            if f"\n### {key[8:]} " not in plan:
+                raise SystemExit(f"Unknown plan section: {key}")
         elif key.startswith("Gate "):
             if key[5:] not in gates:
                 raise SystemExit(f"Unknown release gate: {key}")

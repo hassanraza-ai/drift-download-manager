@@ -5,7 +5,9 @@ import json
 import os
 from pathlib import Path
 import shutil
+import subprocess
 import sys
+import tempfile
 
 from package import HOST, load_manifests, origins
 
@@ -51,6 +53,48 @@ def windows_registry(path):
                     winreg.DeleteKey(user, key)
 
 
+def windows_renderer(binaries, root):
+    """Measure native startup separately from the extension's cold launch."""
+    with tempfile.TemporaryDirectory() as directory:
+        probe = Path(directory)
+        (probe / "drift.portable").touch()
+        exe = probe / "drift.exe"
+        shutil.copy2(binaries / exe.name, exe)
+        with subprocess.Popen(
+            [exe],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.PIPE,
+        ) as process:
+            try:
+                _, stderr = process.communicate(timeout=6)
+            except subprocess.TimeoutExpired:
+                process.terminate()
+                process.communicate(timeout=10)
+                if not (probe / "data/drift.db").is_file():
+                    raise RuntimeError("Windows desktop did not initialize its profile")
+                print("Windows desktop stayed open with system graphics", flush=True)
+                return
+            # Only record known graphics diagnostics from the empty test profile.
+            markers = [
+                term
+                for term in ("Wgl", "Glutin", "OpenGL", "PixelFormat", "EGL", "Glow")
+                if term.lower().encode() in stderr.lower()
+            ]
+            print(
+                "Windows desktop exited with system graphics",
+                process.returncode,
+                markers,
+                flush=True,
+            )
+            if not markers:
+                raise RuntimeError("Unexpected desktop exit before Firefox launch")
+    renderer = Path(os.environ["DRIFT_TEST_RENDERER"])
+    for name in ("opengl32.dll", "libgallium_wgl.dll"):
+        shutil.copy2(renderer / name, root / name)
+    print("Using software OpenGL for the isolated Firefox fixture", flush=True)
+
+
 @contextmanager
 def native_runner(root, binaries):
     """Use an isolated portable desktop and the same host binary as the installer."""
@@ -71,6 +115,7 @@ def native_runner(root, binaries):
         shutil.copy2(binaries / executable.name, executable)
     try:
         if os.name == "nt":
+            windows_renderer(binaries, root)
             path = root / (HOST + ".json")
             with registration(path, host), windows_registry(path):
                 yield host

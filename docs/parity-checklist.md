@@ -55,7 +55,7 @@ Run `python3 tools/parity_coverage.py` to verify coverage, ordering and evidence
 
 | ID | State | Implementation or remaining check | Evidence path |
 |---|---|---|---|
-| B1 | Partial | Chromium on 100 distinct loopback origins, Firefox Linux handoff and cancellation race tests. Complete the browser, operating system and 100-site matrix. | `browser/smoke.py` |
+| B1 | Partial | Chromium on 100 distinct loopback origins, Firefox Linux and macOS handoff and cancellation race tests. Windows Firefox retained the file in the browser. Complete the browser, operating system and 100-site matrix. | `browser/smoke.py` |
 | B2 | Exercised | Menu installation and explicit link, media and page routing exercised with both API mocks, including linked images and private skips. Native menu trials remain under gate 16. | `browser/extension/background.js` |
 | B3 | Exercised | [Chromium panel and Firefox keyboard checks](https://github.com/hassanraza-ai/drift-download-manager/actions/runs/53067676993/job/164327549083) exercised synthetic media selection and one-time review. Manual scans explain blob-only players and inspect allowlisted lazy media attributes. 53 extension checks passed. Broader site coverage belongs to gate 16. | `browser/extension/popup.js` |
 | B4 | Exercised | Toolbar and context page link review, hidden selections, filtering and paused batches. Chrome and Firefox simulations cover tab navigation and expired single-use requests. | `browser/background.test.cjs` |

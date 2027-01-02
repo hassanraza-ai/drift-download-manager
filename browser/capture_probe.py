@@ -308,7 +308,7 @@ def ask(page, root):
     """Check both choices while a real Chromium transfer is still active."""
     before = len(jobs(root))
     with ExitStack() as sockets:
-        for index, choice in ((3, "browser"), (5, "drift")):
+        for index, choice in ((3, "keep-download"), (5, "drift")):
             with fixture(sockets, index, "confirm") as (url, filename, payload):
                 with page.context.expect_page(timeout=10000) as opened:
                     identifier = page.evaluate(
@@ -331,7 +331,7 @@ def ask(page, root):
                 item = page.evaluate(
                     "async id => (await chrome.downloads.search({id}))[0]", identifier
                 )
-                if choice == "browser":
+                if choice == "keep-download":
                     assert item["state"] == "complete" and item["exists"]
                     assert len(jobs(root)) == before
                 else:

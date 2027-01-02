@@ -1,6 +1,9 @@
 "use strict";
 
-const driftBrowser = globalThis.browser ?? globalThis.chrome;
+// A named HTML element can create window.browser on Chromium. Only
+// prefer that namespace over Chrome when it supplies the extension API.
+const driftBrowser = globalThis.browser?.runtime || !globalThis.chrome
+  ? globalThis.browser : globalThis.chrome;
 const driftHost = "io.github.hassanraza_ai.drift";
 
 function sendToDrift(message) {

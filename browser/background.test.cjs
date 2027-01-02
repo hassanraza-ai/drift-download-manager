@@ -838,3 +838,42 @@ test("bounded site patterns match the whole host before sharing a URL", async ()
     assert.deepEqual(await browserFixture("chrome", {item, rules:{excludedSites}})(), []);
   }
 });
+
+for (const platform of ["chrome", "browser"]) {
+  test(`${platform} opens the packaged confirmation page and returns either decision`, async () => {
+    const html = fs.readFileSync(path.join(sources,"confirm.html"), "utf8");
+    for (const id of ["keep-download", "drift"]) {
+      const messages = [];
+      let closed = false;
+      const elements = Object.fromEntries([...html.matchAll(/id="([^"]+)"/g)].map(([,name]) =>
+        [name, {disabled:true, focus(){ this.focused = true; }}]));
+      const api = {runtime:{async sendMessage(request) {
+        messages.push(request.type);
+        if (request.type === "drift-confirm-preview") {
+          return {label:download.url, expires:Date.now() + 20000};
+        }
+        messages.push(request.approved);
+        return {ok:true};
+      }}};
+      const context = vm.createContext({
+        ...elements,
+        // Chromium exposes named elements on window when an API is absent.
+        browser:{disabled:true}, [platform]:api,
+        document:{querySelector:selector => elements[selector.slice(1)]},
+        window:{addEventListener(){},close(){closed = true;}},
+        setTimeout:()=>1,clearTimeout(){},
+      });
+      for (const [,script] of html.matchAll(/<script src="([^"]+)"/g)) {
+        vm.runInContext(fs.readFileSync(path.join(sources,script),"utf8"), context);
+      }
+      await new Promise(resolve => setImmediate(resolve));
+      assert.equal(elements.target.textContent, download.url);
+      assert.equal(elements["keep-download"].focused, true);
+      assert.equal(elements[id].disabled, false);
+      await elements[id].onclick();
+      assert.deepEqual(messages, ["drift-confirm-preview","drift-confirm-choice",id === "drift"]);
+      assert.equal(closed,true);
+      assert.equal(elements[id].disabled,true);
+    }
+  });
+}

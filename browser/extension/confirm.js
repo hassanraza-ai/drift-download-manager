@@ -1,6 +1,6 @@
 "use strict";
 
-const keep = document.querySelector("#browser");
+const keep = document.querySelector("#keep-download");
 const useDrift = document.querySelector("#drift");
 const statusLine = document.querySelector("#status");
 let timer;

@@ -518,3 +518,9 @@ The release `history_render_budget` test scrolls 10,000 jobs with zero, one and 
 | All | 1.98 / 0.45 | 4.77 / 0.74 |
 
 These are individual runs on shared Linux hardware. Search with all rows selected took 2.06 ms after the change. Run `python3 tools/history_probe.py --select-all` to check Ctrl+A and observe scrolling on an isolated display. Pressing and releasing Ctrl in the same frame used to miss the shortcut. Dispatch now uses the key-down event's modifiers. The final build showed 74.59 distinct updates per second with all rows selected and 79.78 with none. Intervals reached 215.85 and 266.28 ms respectively, with p95 of 23.17 and 19.65 ms. Earlier runs were slower. Sustained 60 fps presentation still needs measurement on reference hardware.
+
+## Recovery timing checkpoints
+
+`python3 tools/crash_probe.py --binary target/release/drift --mib 96 --kills 5 --mbps 80 --seed 227 --trace-startup` enables `DRIFT_STARTUP_TIMING=1` for the child on each restart. The native matrix includes this for its 200 restarts. The CLI writes fixed phase names and microsecond timings to standard error. The probe keeps the first occurrence of each marker. Its optional process entry estimate compares wall clocks. The worker phases use elapsed time since entry, and the external measurement from launch to first payload stays monotonic. The standard matrix records digest verification separately from the two-second timing threshold.
+
+On Linux, all five restarts reported 15 markers and the 96 MiB output matched its SHA-256. The slowest restart reached queue start at 0.004 s, candidate selection at 0.808 s, the first request at 0.814 s and data at 0.930 s. The source injects a disconnection and the queue preserves retry deadlines. The Windows cause remains unconfirmed.

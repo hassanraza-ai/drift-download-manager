@@ -224,6 +224,7 @@ fn execute(queue: &Queue, cmd: Command) -> Result<Reply> {
 }
 
 fn send(cmd: Command) -> Result<Reply> {
+    drift_engine::startup::mark("command");
     let dir = queue::data_dir();
     if let Some(mut reply) = socket::forward(&dir, &cmd).map_err(unavailable)? {
         if let Some(error) = reply.error.take() {
@@ -235,8 +236,11 @@ fn send(cmd: Command) -> Result<Reply> {
         &cmd,
         Command::Add { later: false, .. } | Command::QueueAction { start: true, .. }
     ) || matches!(&cmd,Command::Change{verb,..} if verb.starts_with("resume"));
+    drift_engine::startup::mark("ipc");
     let queue = Queue::open_idle(&dir).map_err(unavailable)?;
+    drift_engine::startup::mark("queue");
     let reply = execute(&queue, cmd)?;
+    drift_engine::startup::mark("execute");
     if run && !reply.ids.is_empty() {
         queue.start();
         let _server = Server::start(&dir, queue.clone(), || {}).map_err(unavailable)?;

@@ -10,6 +10,8 @@
 |---|---|---|---|
 | B5 | Codex (parity/engine) | Resolve the hosted Chromium confirmation-page timeout and retest both choices | `browser/extension/confirm.*`, `browser/background.test.cjs`, `browser/capture_probe.py` |
 | Gate 2 | Codex (parity/engine) | Trace Windows restart latency before the first request | `crates/drift-engine`, `crates/drift-cli`, `src/main.rs`, `tools/crash_probe.py`, `tools/recovery_matrix.py` |
+| Gate 8 | Codex (parity/engine) | Apply section 4.5 job limits, verify 32 connections and ten concurrent jobs | `crates/drift-{core,store,engine}`, `src/ui`, `tools/link_probe.py`, API schema |
+| Gate 9 | Codex (parity/engine) | Measure rate limits on the optimized executable | `tools/rate_probe.py` |
 
 ### Coordinating changes
 

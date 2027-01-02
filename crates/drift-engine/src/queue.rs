@@ -333,6 +333,7 @@ impl EngineHandle {
 
     pub fn start(&self) {
         self.call(|inner| {
+            crate::startup::mark("start");
             inner.idle = false;
             inner.dispatch()
         })
@@ -794,7 +795,9 @@ impl EngineHandle {
             )
         })?;
 
+        crate::startup::mark("lock");
         let (mut database, mut state) = drift_store::Database::open(directory)?;
+        crate::startup::mark("load");
         let mut changed = portable::relocate(&mut state)?;
         let mut cleanup = Vec::new();
         for job in &mut state.jobs {
@@ -835,9 +838,11 @@ impl EngineHandle {
                 cleanup.push(job.stage());
             }
         }
+        crate::startup::mark("reconcile");
         if changed {
             database.save(&state)?;
         }
+        crate::startup::mark("save");
         for stage in cleanup {
             let _ = fs::remove_dir_all(stage);
         }
@@ -1664,6 +1669,7 @@ impl Inner {
             let Some(index) = self.candidate() else {
                 break;
             };
+            crate::startup::mark("candidate");
             let job = &mut self.state.jobs[index];
             job.status = Status::Downloading;
             let mut job = job.clone();
@@ -1680,6 +1686,7 @@ impl Inner {
                 self.defer_save(error);
                 break;
             }
+            crate::startup::mark("dispatch");
             let stop = Arc::new(AtomicBool::new(false));
             let pending = Arc::new(AtomicU64::new(0));
             let job_bps = Arc::new(AtomicU64::new(job.options.network.limit));

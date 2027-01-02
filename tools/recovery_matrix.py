@@ -33,7 +33,7 @@ def run(binary, mib, kills):
     ]
     if kills:
         # Pace the source so a fast disk cannot finish before all 200 stops.
-        command += ["--mbps", "80"]
+        command += ["--mbps", "80", "--trace-startup"]
     print(f"Running {mib} MiB with {kills} interruptions", flush=True)
     result = subprocess.run(command, stdout=subprocess.PIPE, text=True, timeout=1800)
     lines = result.stdout.splitlines()
@@ -51,7 +51,10 @@ def run(binary, mib, kills):
         and max(times, default=0) <= 2
     )
     record["status"] = "passed" if passed else "failed"
-    print(f"{mib} MiB {record['status']} SHA-256 {record['sha256']}", flush=True)
+    record["digest_verified"] = True  # crash_probe checks this before emitting JSON
+    print(
+        f"{mib} MiB {record['status']} SHA-256 {record['sha256']} verified", flush=True
+    )
     if times:
         slow = record["recovery_seconds"].index(times[-1])
         print(
@@ -61,6 +64,13 @@ def run(binary, mib, kills):
             f"{record['range_seconds'][slow]:.3f}s",
             flush=True,
         )
+        for i, markers in enumerate(record.get("startup_seconds", [])):
+            if i == slow or record["recovery_seconds"][i] > 2:
+                details = " ".join(f"{k}={v:.3f}" for k, v in markers.items())
+                print(
+                    f"Restart {i+1} seconds from launch: {details or 'no markers'}",
+                    flush=True,
+                )
         print(
             f"{len(times)} restarts, p95 {times[(95 * len(times) - 1) // 100]:.3f}s, "
             f"worst {times[-1]:.3f}s",

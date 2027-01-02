@@ -7,6 +7,7 @@ use drift_engine::{queue, transfer, video};
 mod ui;
 
 fn main() -> eframe::Result {
+    drift_engine::startup::begin();
     if let Some(base) = queue::portable::root()
         && let Err(error) = queue::portable::check(base)
     {

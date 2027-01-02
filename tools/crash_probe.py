@@ -21,6 +21,20 @@ def block(index):
     return hashlib.shake_256(index.to_bytes(8, "little")).digest(MIB)
 
 
+def phases(stderr, launch_us):
+    """Convert fixed process markers to seconds from launch. Never store stderr."""
+    marks = {}
+    for line in stderr.splitlines():
+        match = re.fullmatch(rb"drift-start ([a-z]+) ([0-9]+)", line)
+        if match:
+            name = match[1].decode("ascii")
+            marks.setdefault(name, int(match[2]))
+    if "entry" not in marks:
+        return {}
+    start = marks.pop("entry") - launch_us
+    return {"entry": start / 1e6, **{k: (start + v) / 1e6 for k, v in marks.items()}}
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument(
@@ -54,7 +68,14 @@ def main():
     parser.add_argument(
         "--keep-alive", action="store_true", help="Allow HTTP/1.1 connection reuse"
     )
+    parser.add_argument(
+        "--trace-startup",
+        action="store_true",
+        help="Record process entry, queue recovery and worker milestones for each restart",
+    )
     args = parser.parse_args()
+    if args.trace_startup and args.curl:
+        parser.error("Startup tracing requires Drift")
     if args.curl and (not args.stable or args.kills or args.connections != 1):
         parser.error("curl needs --stable --kills 0 --connections 1")
     size = args.mib * MIB
@@ -221,6 +242,7 @@ def main():
             text=True,
         ).strip()
         bitmap = Path(root) / f".drift-{job}.partial" / "ranges.bin"
+        startup = []
         spawn = []
         recovery = []
         probes = []
@@ -232,6 +254,11 @@ def main():
                 generation = attempt
                 deadline = 0.0
                 data.clear()
+            trace = args.trace_startup and attempt > 0
+            stderr = None
+            if trace:
+                env["DRIFT_STARTUP_TIMING"] = "1"
+            launch_us = time.time_ns() // 1000
             before = time.monotonic()
             run = (
                 [
@@ -251,7 +278,12 @@ def main():
                 if args.curl
                 else command("resume", job)
             )
-            proc = subprocess.Popen(run, env=env, stdout=subprocess.DEVNULL)
+            proc = subprocess.Popen(
+                run,
+                env=env,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.PIPE if trace else None,
+            )
             try:
                 if attempt:
                     spawn.append(time.monotonic() - before)
@@ -266,6 +298,8 @@ def main():
                             flush=True,
                         )
                 if attempt == args.kills:
+                    if trace:
+                        _, stderr = proc.communicate(timeout=3600)
                     if proc.wait(timeout=3600):
                         raise RuntimeError("Final transfer failed")
                     break
@@ -283,6 +317,10 @@ def main():
                 if proc.poll() is None:
                     proc.kill()
                     proc.wait()
+                if trace:
+                    if stderr is None:
+                        _, stderr = proc.communicate(timeout=10)
+                    startup.append(phases(stderr, launch_us))
         elapsed = time.monotonic() - start
         final = os.times()
         cpu = (
@@ -311,6 +349,7 @@ def main():
                     connections=args.connections,
                     peak_parallel=peak,
                     goodput_kib=size / 1024 / elapsed,
+                    startup_seconds=startup,
                     spawn_seconds=spawn,
                     probe_seconds=probes,
                     range_seconds=ranges,

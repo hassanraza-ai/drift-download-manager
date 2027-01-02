@@ -722,11 +722,14 @@ pub(crate) fn download_once(
     advance: &Observer<'_>,
     network: &Network,
 ) -> Result<PathBuf> {
+    crate::startup::mark("worker");
     check(stop)?;
     prepare_stage(stage)?;
+    crate::startup::mark("stage");
     let original = validate_url(url)?;
     RUNTIME.block_on(async {
         let profile = Profile::new(original.clone(), network)?;
+        crate::startup::mark("profile");
         let result = attempt(
             &profile,
             original,

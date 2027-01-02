@@ -23,9 +23,16 @@ class CoverageTests(unittest.TestCase):
             root = Path(tmp)
             (root / "src").mkdir()
             shutil.copy(audit.CATALOGS.parent / "src/languages.rs", root / "src")
+            counts = shutil.copytree(audit.CATALOGS.parent / "counts", root / "counts")
             copies = shutil.copytree(audit.CATALOGS, root / "locales")
             with patch.object(audit, "CATALOGS", copies):
                 audit.check_catalogs()
+                count = counts / "de.ftl"
+                original = count.read_text(encoding="utf-8")
+                count.write_text(original * 2, encoding="utf-8")
+                with self.assertRaisesRegex(SystemExit, "Invalid count catalog"):
+                    audit.check_catalogs()
+                count.write_text(original, encoding="utf-8")
                 path = copies / "de.ftl"
                 text = path.read_text(encoding="utf-8")
                 path.write_text(

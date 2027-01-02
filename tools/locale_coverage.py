@@ -72,6 +72,20 @@ def check_catalogs():
         raise SystemExit(
             f"Catalog registration mismatch: {sorted(expected ^ paths.keys())}"
         )
+    counts = {p.stem: p for p in (CATALOGS.parent / "counts").glob("*.ftl")}
+    if expected != counts.keys():
+        raise SystemExit(
+            f"Count catalog registration mismatch: {sorted(expected ^ counts.keys())}"
+        )
+    # Fluent in the Rust test suite validates patterns and resolves selectors.
+    # Catch orphan entries, duplicates and explicit bidi overrides here too.
+    for path in counts.values():
+        text = path.read_text(encoding="utf-8")
+        keys = re.findall(r"^([^\s#][^\s]*)\s*=", text, re.MULTILINE)
+        if sorted(keys) != ["copied-links", "selected-downloads"] or re.search(
+            r"[\u202a-\u202e\u2066-\u2069\ufffd]", text
+        ):
+            raise SystemExit(f"Invalid count catalog: {path.name}")
     for path in paths.values():
         messages = catalog(path)
         if messages.keys() != source.keys():

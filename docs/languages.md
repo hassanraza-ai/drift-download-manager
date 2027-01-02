@@ -19,6 +19,7 @@ Missing glyphs can appear as boxes. On Debian and Ubuntu, check for the system p
 ## Reviewing a translation
 
 1. Edit the matching file beside [the English catalog](../crates/drift-ui/locales/en.ftl). Keep every identifier from `en.ftl` and use a single line for each fixed label. Register new languages in [languages.rs](../crates/drift-ui/src/languages.rs).
+   Edit [count messages](../crates/drift-ui/counts/en.ftl) for the number of selected downloads and copied links. Fluent chooses the grammatical form using `$count`. Use `$formatted` for the visible number. Languages with invariant wording can omit the selector.
 2. Run `cargo test --locked -p drift-ui` to parse and format every message. Run `cargo test --locked change_language_and_render_catalogs` to exercise language changes while displaying a queue and opening Add download.
 3. Check the library, table, action buttons and dialogs at 100%, 150% and 200% scale. Try the expanded English test locale `en-XA` to spot narrow controls. Verify keyboard focus and reading order, especially for right-to-left languages.
 4. Report clipped labels, missing characters and confusing wording with the locale, operating system, text scale, current label and suggested wording. Use synthetic filenames in screenshots.

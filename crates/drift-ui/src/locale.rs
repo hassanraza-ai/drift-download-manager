@@ -1,6 +1,8 @@
-//! Static Fluent messages for the desktop. No queue, path or URL is ever
+//! Fluent messages for the desktop. No queue, path or URL is ever
 //! passed through this formatter. Cache only the small built-in catalogs.
+mod counts;
 pub mod display;
+pub use counts::{copied_links, selected_downloads};
 use drift_core::desktop::Desktop;
 use egui::{Context, FontData, FontDefinitions, FontFamily, Ui};
 use fluent_bundle::{FluentBundle, FluentResource};
@@ -17,13 +19,26 @@ struct Catalog {
     name: &'static str,
     source: &'static str,
     messages: OnceLock<Messages>,
+    counts: counts::Counts,
 }
 const EN: &str = include_str!("../locales/en.ftl");
 macro_rules! catalogs {
     ($(($tag:literal,$language:literal)),+ $(,)?) => {
-        static LANGUAGES:[Catalog;[$($tag,)+ "en-XA"].len()]=[
-            $(Catalog{tag:$tag,name:$language,source:include_str!(concat!("../locales/",$tag,".ftl")),messages:OnceLock::new()},)+
-            Catalog{tag:"en-XA",name:"Expanded English",source:EN,messages:OnceLock::new()},
+        static LANGUAGES: [Catalog; [$($tag,)+ "en-XA"].len()] = [
+            $(Catalog {
+                tag: $tag,
+                name: $language,
+                source: include_str!(concat!("../locales/", $tag, ".ftl")),
+                counts: counts::Counts::new(include_str!(concat!("../counts/", $tag, ".ftl"))),
+                messages: OnceLock::new(),
+            },)+
+            Catalog {
+                tag: "en-XA",
+                name: "Expanded English",
+                source: EN,
+                counts: counts::Counts::new(include_str!("../counts/en.ftl")),
+                messages: OnceLock::new(),
+            },
         ];
     };
 }
@@ -40,7 +55,7 @@ fn visual(tag: &str, text: &str) -> String {
         return text.into();
     }
     // egui currently lays out fixed labels left-to-right. Use visual order
-    // only for static display strings, never editable text or identifiers.
+    // only for display strings, never editable text or identifiers.
     let shaped = if tag == "he" {
         text.to_string()
     } else {

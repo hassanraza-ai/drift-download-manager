@@ -922,11 +922,7 @@ impl Drift {
                         && let Some(links) = self.clipboard.links()
                     {
                         ui.horizontal_wrapped(|ui| {
-                            let caption = if links.lines().count() == 1 {
-                                "Link copied to clipboard".into()
-                            } else {
-                                format!("{} links copied to clipboard", links.lines().count())
-                            };
+                            let caption = locale::copied_links(links.lines().count());
                             ui.label(RichText::new(caption).color(colors.accent));
                             if let Some(host)=crate::clipboard::single_site(&links)
                                 && ui.button(format!("Ignore {host}")).on_hover_text(tr("Stop suggestions for this site and its subdomains. Undo in Settings.")).clicked(){
@@ -1436,7 +1432,7 @@ impl Drift {
                             job.error.clone()
                         }
                     } else if selected.len() > 1 {
-                        format!("{} downloads selected", display::count(selected.len()))
+                        locale::selected_downloads(selected.len())
                     } else {
                         format!("Download folder   {}", settings.folder.display())
                     };
